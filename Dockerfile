@@ -3,7 +3,7 @@
 
 # The output is plain JavaScript (no native modules), so it is built once on the build machine's own platform,
 # also when the image is for another architecture.
-FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -12,7 +12,7 @@ COPY src ./src
 RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 # No RUN steps here, so images for other architectures build without emulation.
-FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 LABEL org.opencontainers.image.title="claude-linkedin-connector" \
       org.opencontainers.image.description="Remote MCP server (custom connector) that lets Claude use your LinkedIn account" \
       org.opencontainers.image.source="https://github.com/adamw7/claude-linkedin-connector" \
