@@ -206,17 +206,19 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 |---|---|---|
 | `listening` / `listen_failed` | info / error | Started, with the MCP URL and the LinkedIn redirect URL to register; or the port couldn't be opened |
 | `warning` | warn | Something to look at, e.g. LinkedIn retired the configured API version and the server switched to a newer one |
-| `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID |
-| `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in |
+| `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
+| `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
 | `tool_call` | info, warn if it failed | Audit trail: tool, member, client, duration, request ID, and for a failure its kind with LinkedIn's HTTP status and error code (e.g. `LinkedInApiError: HTTP 403 ACCESS_DENIED`); never the arguments, nor the error message, which can quote them |
-| `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL |
+| `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
+| `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |
+| `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in, so unless `LINKEDIN_ALLOWED_MEMBERS` is `*` they are refused, even if they are on the list; the error is its HTTP status or the network failure |
 | `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: add the product or turn the feature off |
 | `mcp_error` | warn | A malformed or unsupported MCP request |
 | `unhandled_error`, `uncaught_exception`, `unhandled_rejection` | error | Bugs; please [report them](https://github.com/adamw7/claude-linkedin-connector/issues) |
 | `shutting_down`, `shutdown_timeout` | info, warn | Stopping; requests still running after `SHUTDOWN_TIMEOUT` were cancelled |
 
-Every response carries an `X-Request-Id` header, which also appears in that request's `http_request` and
-`tool_call` entries. An `X-Request-Id` your proxy sends is kept, so proxy and connector logs line up.
+Every response carries an `X-Request-Id` header, which also appears as `requestId` in every entry about that
+request: `http_request`, `tool_call`, `mcp_error`, `unhandled_error` and those about signing in. An `X-Request-Id` your proxy sends is kept, so proxy and connector logs line up.
 
 Worth alerting on: any `error`; a rise in failed `tool_call`s, which often means LinkedIn changed something or the
 app lost a product; `429` responses; and `member_not_allowed`, someone not on the list trying to connect.

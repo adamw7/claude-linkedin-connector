@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
 import {
@@ -138,7 +139,9 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   app.use(oauth.router);
 
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
-  const mcpError = (error: Error) => logger('warn', 'mcp_error', { error });
+  const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
+  /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
+  const mcpRequestId = new AsyncLocalStorage<string | undefined>();
   const handler = createMcpHandler(
     (ctx) => {
       const grant = grantFromAuthInfo(ctx.authInfo);
@@ -190,7 +193,9 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers
   // within their rate limit: buffering 30 MB for anyone who asks would let strangers exhaust memory.
   const mcpBody = express.json({ limit: MAX_BODY });
-  app.all('/mcp', mcpCors, bearer, mcpLimit, mcpBody, (req, res) => void mcp(req, res, req.body));
+  app.all('/mcp', mcpCors, bearer, mcpLimit, mcpBody, (req, res) =>
+    mcpRequestId.run(req.get('x-request-id'), () => void mcp(req, res, req.body)),
+  );
 
   app.get('/', (_req, res) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>

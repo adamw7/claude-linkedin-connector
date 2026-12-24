@@ -289,6 +289,11 @@ class TestOAuthProvider implements OAuthClientProvider {
   }
 }
 
+/** What the server logged about the OAuth requests it refused, without the fields all of them have. */
+function refusals(remote: Remote): Array<Record<string, unknown>> {
+  return remote.logs.filter((entry) => entry.event === 'oauth_refused').map(({ level: _level, event: _event, requestId: _requestId, ...rest }) => rest);
+}
+
 describe('remote connector end to end', () => {
   it('lets an MCP client discover, register, authorize and post', async () => {
     const remote = await startRemote();
@@ -345,7 +350,7 @@ describe('remote connector end to end', () => {
     expect((await client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Hello once more' } })).isError).toBe(true);
     await client.close();
 
-    expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'member_authorized', member: 'abc123' }));
+    expect(remote.logs).toContainEqual(expect.objectContaining({ level: 'info', event: 'member_authorized', member: 'abc123', requestId: expect.any(String) }));
     expect(remote.logs).toContainEqual(
       expect.objectContaining({ level: 'info', event: 'tool_call', tool: 'linkedin_create_post', ok: true, member: 'abc123' }),
     );
@@ -554,7 +559,7 @@ describe('remote connector discovery', () => {
     });
     expect(response.status).toBe(status);
     expect(remote.logs.filter((entry) => entry.event === 'mcp_error')).toEqual([
-      { level: 'warn', event: 'mcp_error', error: expect.objectContaining({ message: expect.stringContaining(message) }) },
+      { level: 'warn', event: 'mcp_error', requestId: response.headers.get('x-request-id'), error: expect.objectContaining({ message: expect.stringContaining(message) }) },
     ]);
   });
 
@@ -639,6 +644,8 @@ describe('dynamic client registration', () => {
     expect((await register(remote, { redirect_uris: ['https://app.example/oauth/callback'] })).status).toBe(201);
     expect((await register(remote, { redirect_uris: [REDIRECT] })).status).toBe(400);
     expect((await register(remote, { redirect_uris: ['https://app.example/oauth/../evil'] })).status).toBe(400);
+    // By code alone: the description quotes the address.
+    expect(refusals(remote)).toEqual(Array(2).fill({ path: '/register', error: 'invalid_redirect_uri' }));
   });
 });
 
@@ -659,6 +666,13 @@ describe('authorization endpoint', () => {
       expect(response.status).toBe(400);
       expect(await response.text()).toContain('Unknown application');
     }
+    const unknown = { path: '/authorize', error: 'invalid_client', reason: 'The client is unknown, or none of its redirect addresses are allowed.' };
+    expect(refusals(remote)).toEqual([
+      unknown,
+      { path: '/authorize', error: 'invalid_redirect_uri', reason: 'The redirect address is not one the client registered.', clientId },
+      unknown,
+    ]);
+    expect(JSON.stringify(remote.logs)).not.toMatch(/evil\.example|made-up/);
   });
 
   it('shows an error page for a request without client_id or redirect_uri', async () => {
@@ -669,6 +683,7 @@ describe('authorization endpoint', () => {
       expect(response.status).toBe(400);
       expect(await response.text()).toContain('The authorization request is missing client_id or redirect_uri.');
     }
+    expect(refusals(remote)).toEqual(Array(3).fill({ path: '/authorize', error: 'invalid_request', reason: 'client_id or redirect_uri is missing.' }));
   });
 
   it('lists what connecting allows, including comments and Pages when they are turned on', async () => {
@@ -745,6 +760,8 @@ describe('authorization endpoint', () => {
     const location = new URL(response.headers.get('location')!);
     expect(location.searchParams.get('error')).toBe(error);
     expect(location.searchParams.get('state')).toBe('s1');
+    expect(refusals(remote)).toEqual([{ path: '/authorize', error, reason: location.searchParams.get('error_description'), clientId }]);
+    expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'oauth_refused', level: 'warn', requestId: response.headers.get('x-request-id') }));
   });
 
   it('protects the consent form against cross-site submission', async () => {
@@ -760,6 +777,9 @@ describe('authorization endpoint', () => {
     expect(attacker.status).toBe(400);
     const crossOrigin = await browser.post(`${remote.base}/authorize`, form, 'https://evil.example');
     expect(crossOrigin.status).toBe(400);
+    expect(refusals(remote)).toEqual(
+      Array(2).fill({ path: '/authorize', error: 'invalid_request', reason: 'The consent page expired or was not opened in this browser.' }),
+    );
   });
 
   it('re-checks the client when the consent is approved', async () => {
@@ -775,6 +795,7 @@ describe('authorization endpoint', () => {
     const response = await browser.post(`${remote.base}/authorize`, { consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: 'approve' }, remote.base);
     expect(response.status).toBe(400);
     expect(await response.text()).toContain('no longer allowed to connect');
+    expect(refusals(remote)).toEqual([{ path: '/authorize', error: 'invalid_client', reason: 'The client is no longer allowed.', clientId }]);
   });
 
   it('accepts an approval sent with an opaque Origin, since the CSRF cookie is what protects it', async () => {
@@ -802,6 +823,9 @@ describe('authorization endpoint', () => {
     expect(described.searchParams.get('error_description')).toBe('The user "cancelled" LinkedIn login');
     const badCode = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: { code: 'wrong' } });
     expect(badCode.searchParams.get('error')).toBe('server_error');
+    expect(remote.logs.filter((entry) => entry.event === 'linkedin_token_exchange_failed')).toEqual([
+      { level: 'warn', event: 'linkedin_token_exchange_failed', clientId, requestId: expect.any(String), error: expect.objectContaining({ name: 'LinkedInOAuthError' }) },
+    ]);
   });
 
   it('tells the client when LinkedIn sends back neither a code nor an error', async () => {
@@ -837,7 +861,7 @@ describe('authorization endpoint', () => {
     expect(await refuse('w_member_social')).toBe("This connector's LinkedIn app doesn't have the Share on LinkedIn product. Ask whoever runs the connector to add it.");
     expect(await refuse('r_ads')).toBe("This connector's LinkedIn app doesn't have the product that grants r_ads. Ask whoever runs the connector to add it.");
     expect(remote.logs.filter((entry) => entry.event === 'linkedin_scope_not_authorized')).toEqual(
-      ['w_member_social_feed', 'w_member_social', 'r_ads'].map((scope) => ({ level: 'warn', event: 'linkedin_scope_not_authorized', scope, clientId })),
+      ['w_member_social_feed', 'w_member_social', 'r_ads'].map((scope) => ({ level: 'warn', event: 'linkedin_scope_not_authorized', scope, clientId, requestId: expect.any(String) })),
     );
   });
 
@@ -845,6 +869,10 @@ describe('authorization endpoint', () => {
     const remote = await startRemote();
     const response = await fetch(`${remote.base}/oauth/callback?code=li-code&state=guess`, { redirect: 'manual' });
     expect(response.status).toBe(400);
+    expect(refusals(remote)).toEqual([
+      { path: '/oauth/callback', error: 'invalid_request', reason: 'The sign-in expired or was not started in this browser.' },
+    ]);
+    expect(JSON.stringify(remote.logs)).not.toMatch(/li-code|guess/);
   });
 
   it('can restrict which LinkedIn members may connect', async () => {
@@ -873,9 +901,25 @@ describe('authorization endpoint', () => {
   it('refuses without naming an ID when LinkedIn says nothing about the member', async () => {
     const remote = await startRemote({ allowedMembers: ['ada@example.com'] });
     remote.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ message: 'Not enough permissions' }, { status: 403 }) : undefined));
-    const { landing } = await obtainCode(remote);
+    const { landing, clientId } = await obtainCode(remote);
     expect(landing.searchParams.get('error')).toBe('access_denied');
     expect(landing.searchParams.get('error_description')).toBe('This LinkedIn account is not allowed to use this connector.');
+    // The operator can tell this from someone missing on the list.
+    const requestId = expect.any(String);
+    expect(remote.logs.filter((entry) => entry.level === 'warn')).toEqual([
+      { level: 'warn', event: 'linkedin_userinfo_failed', clientId, requestId, error: 'LinkedInApiError: HTTP 403' },
+      { level: 'warn', event: 'member_not_allowed', clientId, requestId },
+    ]);
+  });
+
+  it('expects no member from LinkedIn when the sign-in has no OpenID scopes', async () => {
+    const remote = await startRemote({ scopes: ['w_member_social'] });
+    remote.linkedin.grantedScope = 'w_member_social';
+    remote.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ message: 'Not enough permissions' }, { status: 403 }) : undefined));
+    const params = { response_type: 'code', client_id: await client(remote), redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256' };
+    const landing = await approve(new Browser(), authorizeUrl(remote, params), { scope: 'w_member_social' });
+    expect(landing.searchParams.get('code')).toBeTruthy();
+    expect(remote.logs.filter((entry) => entry.level === 'warn')).toEqual([]);
   });
 
   it('cuts off issued tokens when a member is removed from the allowlist', async () => {
@@ -948,6 +992,15 @@ describe('token endpoint', () => {
     expect(ok.body.expires_in).toBeGreaterThan(59 * 24 * 3600);
     const replay = await token(remote, { ...base, code_verifier: verifier });
     expect(replay.body).toMatchObject({ error: 'invalid_grant', error_description: expect.stringContaining('already used') });
+    expect(refusals(remote)).toEqual(
+      [
+        ['invalid_grant', 'PKCE verification failed.'],
+        ['invalid_grant', 'redirect_uri does not match the authorization request.'],
+        ['invalid_target', `This server only issues tokens for ${remote.mcpUrl.href}.`],
+        ['invalid_grant', 'The authorization code was already used.'],
+      ].map(([error, reason]) => ({ path: '/token', error, reason, clientId })),
+    );
+    for (const secret of [code, verifier]) expect(JSON.stringify(remote.logs)).not.toContain(secret);
   });
 
   it('accepts token requests that omit redirect_uri', async () => {
@@ -1038,5 +1091,6 @@ describe('token endpoint', () => {
   it('only supports the authorization_code grant', async () => {
     const remote = await startRemote();
     expect((await token(remote, { grant_type: 'refresh_token', refresh_token: 'x' })).body.error).toBe('unsupported_grant_type');
+    expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason: 'Only the authorization_code grant is supported.' }]);
   });
 });
