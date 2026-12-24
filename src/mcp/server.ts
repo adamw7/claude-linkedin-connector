@@ -74,6 +74,9 @@ const PROCESSING_DEADLINE_MS = 45_000;
 /** How long a tool call waits for the user to finish signing in in the browser, within the same 60-second limit. */
 const SIGN_IN_WAIT_MS = 45_000;
 
+/** How many of a post's images are uploaded at once. */
+const PARALLEL_UPLOADS = 4;
+
 /** Where members request their data export, which holds Connections.csv. */
 const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';
 
@@ -136,6 +139,25 @@ async function publishing<T>(operation: () => Promise<T>, unconfirmed: (reason: 
     const reason = unconfirmedReason(error);
     throw reason === undefined ? error : new UnconfirmedError(unconfirmed(reason), { cause: error });
   }
+}
+
+/** Runs `run` for each item, at most `limit` at once, and returns the results in the items' order. A failure starts no more. */
+async function mapParallel<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await run(items[index]!);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return results;
 }
 
 /** A post's attachments, loaded and checked, ready to upload. */
@@ -703,8 +725,10 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         let content: PostContent | undefined;
         let preview: { title: string; description?: string; thumbnail: boolean } | undefined;
         if (post.images) {
-          const images: Array<{ id: string; altText?: string }> = [];
-          for (const { media, altText } of post.images) images.push({ id: await upload(client, 'images', author, media, deadline), altText });
+          const images = await mapParallel(post.images, PARALLEL_UPLOADS, async ({ media, altText }) => ({
+            id: await upload(client, 'images', author, media, deadline),
+            altText,
+          }));
           content = images.length === 1 ? { media: images[0]! } : { multiImage: { images } };
         } else if (post.document) {
           content = { media: { id: await upload(client, 'documents', author, post.document.media, deadline), title: post.document.title } };
@@ -960,13 +984,17 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
       async (args) => {
-        const before = await auth.status();
-        if (!args.force && before.authenticated && !before.missingScopes) return { alreadySignedIn: true, signedIn: true, message: before.message };
+        const before = await auth.status().catch((error: unknown) => {
+          // A stored sign-in that can't be refreshed now mustn't stop the new one the user asked for.
+          if (args.force) return undefined;
+          throw error;
+        });
+        if (!args.force && before?.authenticated && !before.missingScopes) return { alreadySignedIn: true, signedIn: true, message: before.message };
         // The sign-in would succeed, and the tools would go on using LINKEDIN_ACCESS_TOKEN.
-        if (before.source === 'environment') throw new UserInputError(`The connector uses the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`);
+        if (before?.source === 'environment') throw new UserInputError(`The connector uses the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`);
         const outcome = await signIn!();
         // Users force a sign-in to switch accounts, but LinkedIn keeps whoever is signed in to linkedin.com in the browser.
-        if (args.force && outcome.signedIn && before.memberUrn !== undefined && (await auth.status()).memberUrn === before.memberUrn) {
+        if (args.force && outcome.signedIn && before?.memberUrn !== undefined && (await auth.status()).memberUrn === before.memberUrn) {
           outcome.message += ` That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`;
         }
         return { alreadySignedIn: false, ...outcome };

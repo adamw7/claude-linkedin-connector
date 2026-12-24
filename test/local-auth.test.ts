@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
 import { defaultTokenFile, TokenStore, type StoredToken } from '../src/auth/token-store.js';
 import { loadLocalConfig, type LocalConfig } from '../src/config.js';
-import { ConfigError, NotAuthenticatedError } from '../src/errors.js';
+import { ConfigError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
 import { freePort } from './helpers/http.js';
@@ -126,6 +126,22 @@ describe('LocalAuth', () => {
     await lapsed.store.write({ ...expired, refreshTokenExpiresAt: Date.now() - DAY });
     await expect(lapsed.getSession()).rejects.toThrow(/expired/);
     expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+  });
+
+  it.each([
+    ['the network fails', () => Promise.reject(new TypeError('fetch failed')), new TypeError('fetch failed')],
+    ['LinkedIn has an internal problem', () => Response.json({ error: 'server_error', error_description: 'Down' }, { status: 500 }), new LinkedInApiError(500, 'Down')],
+    ['LinkedIn gives only a code', () => Response.json({ error: 'server_error' }, { status: 503 }), new LinkedInApiError(503, 'server_error')],
+    ['LinkedIn limits the rate', () => new Response('Slow down', { status: 429 }), new LinkedInApiError(429, 'Slow down')],
+  ])('keeps an expired sign-in, and reports the failure, when %s while refreshing it', async (_, answer, failure) => {
+    let failing = true;
+    linkedin.override(({ url }) => (failing && url.pathname === '/oauth/v2/accessToken' ? answer() : undefined));
+    const local = auth();
+    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY }));
+    await expect(local.getSession()).rejects.toStrictEqual(failure);
+    await expect(local.status()).rejects.toStrictEqual(failure);
+    failing = false;
+    expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed' });
   });
 
   it('keeps the refresh token and its expiry when LinkedIn does not issue a new one', async () => {

@@ -19,7 +19,12 @@ export class LinkedInApiError extends Error {
 export class LinkedInOAuthError extends Error {
   override readonly name = 'LinkedInOAuthError';
 
-  constructor(readonly error: string, readonly description?: string) {
+  constructor(
+    readonly error: string,
+    readonly description?: string,
+    /** The HTTP status, when LinkedIn's token endpoint answered with the error. */
+    readonly status?: number,
+  ) {
     super(description ? `${error}: ${description}` : error);
   }
 }

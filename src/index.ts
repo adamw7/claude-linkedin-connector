@@ -141,7 +141,8 @@ async function runLogin(browser: boolean): Promise<void> {
   if (config.accessToken) {
     log('Note: LINKEDIN_ACCESS_TOKEN is set and takes precedence over the token stored by this login.');
   }
-  const before = (await auth.status()).memberUrn;
+  // Only to tell whether the account changed: a stored sign-in that can't be refreshed now mustn't stop a new one.
+  const before = (await auth.status().catch(() => undefined))?.memberUrn;
   const name = await auth.loginAndWait((url) => {
     console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
     console.log(signInPageHint(config.redirectUri));

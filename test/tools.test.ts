@@ -89,8 +89,19 @@ interface Harness {
 class FakeClock {
   time = 0;
   readonly now = () => this.time;
-  readonly sleep = async (ms: number) => {
-    this.time += ms;
+  private sleepers: Array<{ until: number; wake: () => void }> = [];
+  /** Sleepers wake in order of time, once everything else has come to rest, so parallel ones share the clock. */
+  readonly sleep = (ms: number) =>
+    new Promise<void>((wake) => {
+      this.sleepers.push({ until: this.time + ms, wake });
+      if (this.sleepers.length === 1) setImmediate(this.advance);
+    });
+  private readonly advance = () => {
+    this.time = Math.max(this.time, Math.min(...this.sleepers.map(({ until }) => until)));
+    const due = this.sleepers.filter(({ until }) => until <= this.time);
+    this.sleepers = this.sleepers.filter(({ until }) => until > this.time);
+    if (this.sleepers.length > 0) setImmediate(this.advance);
+    for (const { wake } of due) wake();
   };
 }
 
@@ -674,8 +685,44 @@ describe('linkedin_create_post', () => {
     const linkedin = stillProcessing(h, clock);
     const photo = { source: join(files, 'photo.png') };
     expect((await call(h, 'linkedin_create_post', { text: 'Two', images: [photo, photo] })).isError).toBe(false);
-    expect(linkedin.polls).toEqual([0, 500, 1_500, 3_500, 7_500, 11_500, 11_500, 12_000, 13_000, 15_000, 19_000, 23_000]);
-    expect(linkedin.postedAt()).toBe(23_000);
+    expect(linkedin.polls).toEqual([0, 0, 500, 500, 1_500, 1_500, 3_500, 3_500, 7_500, 7_500, 11_500, 11_500]);
+    expect(linkedin.postedAt()).toBe(11_500);
+  });
+
+  it('uploads up to four images at once, and posts them in the order given', async () => {
+    const h = await harness();
+    let uploading = 0;
+    let most = 0;
+    const finished: string[] = [];
+    h.linkedin.override(async ({ method, url }) => {
+      if (method !== 'PUT') return undefined;
+      most = Math.max(most, ++uploading);
+      const n = Number(url.pathname.split('/').at(-1));
+      // The first image takes longest, so the uploads finish out of order.
+      await new Promise((resolve) => setTimeout(resolve, n === 1 ? 100 : 5));
+      uploading -= 1;
+      finished.push(`urn:li:image:D${n}`);
+      return undefined;
+    });
+    const images = Array.from({ length: 10 }, (_, i) => ({ source: join(files, 'photo.png'), altText: `Image ${i + 1}` }));
+    expect((await call(h, 'linkedin_create_post', { text: 'Album', images })).isError).toBe(false);
+    expect(most).toBe(4);
+    expect(finished[0]).not.toBe('urn:li:image:D1');
+    expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).toMatchObject({
+      content: { multiImage: { images: images.map(({ altText }, i) => ({ id: `urn:li:image:D${i + 1}`, altText })) } },
+    });
+  });
+
+  it('starts no more uploads once one fails, and publishes nothing', async () => {
+    const h = await harness();
+    h.linkedin.override(({ method }) => (method === 'PUT' ? Response.json({ message: 'Upload unavailable' }, { status: 503 }) : undefined));
+    const images = Array.from({ length: 10 }, () => ({ source: join(files, 'photo.png') }));
+    expect(await call(h, 'linkedin_create_post', { text: 'Album', images })).toMatchObject({
+      isError: true,
+      text: 'LinkedIn had an internal problem (HTTP 503): Upload unavailable. Try again in a moment.',
+    });
+    expect(h.linkedin.find('POST', '/rest/images')).toHaveLength(4);
+    expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
   });
 
   it('posts as a Page when allowed', async () => {
@@ -1524,6 +1571,25 @@ describe('errors', () => {
     };
     expect((await call(h, 'linkedin_get_profile')).text).toMatch(/^LinkedIn rejected the access token/);
     expect(auth.logins).toBe(0);
+  });
+
+  it("signs in anew when asked to although the stored sign-in can't be refreshed now", async () => {
+    const auth = new StubLocalAuth();
+    auth.status = () => Promise.reject(new TypeError('fetch failed'));
+    auth.completion = Promise.resolve('Ada Lovelace');
+    const h = await harness({ auth });
+    expect(await call(h, 'linkedin_login')).toMatchObject({
+      isError: true,
+      text: 'Could not reach LinkedIn. Check the internet connection and try again.',
+    });
+    expect(auth.logins).toBe(0);
+    expect((await call(h, 'linkedin_login', { force: true })).data).toEqual({
+      alreadySignedIn: false,
+      signedIn: true,
+      name: 'Ada Lovelace',
+      message: 'Signed in to LinkedIn as Ada Lovelace.',
+    });
+    expect(auth.logins).toBe(1);
   });
 
   it('says to replace LINKEDIN_ACCESS_TOKEN when LinkedIn rejects it, since a sign-in would not replace it', async () => {
