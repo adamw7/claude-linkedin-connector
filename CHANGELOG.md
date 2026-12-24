@@ -6,56 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- The README and the guides are shorter, with each detail in one place. The README's troubleshooting table now
-  lists only the problems no error message can explain: the connector's messages say how to fix what they report.
-- A mistyped command or option, such as `lgoin` or `login --nobrowser`, is now reported in one line that suggests
-  what you probably meant, instead of above the whole help text, which pushed the error off the screen.
-- When `npm run setup` finds a Node.js older than 24, it now says where to get a newer one.
-
-### Fixed
-
-- Without the LinkedIn app's Client ID and Client Secret configured, `status` and `linkedin_auth_status` said to
-  sign in, which could only fail. They now say to set the credentials first, and the message names the Claude
-  Desktop extension's settings for them as well as the environment variables.
-- A remote server turned away browser-based MCP clients, such as the MCP Inspector, when they signed in with a
-  client secret: the browser checks first whether it may send the secret to `/token`, and the server didn't answer
-  that check, so the browser never sent the request and connecting failed after LinkedIn's sign-in.
-- A link preview title longer than 200 characters, or description longer than 300, could be cut in the middle of
-  an emoji, which then showed as � at the end of the card on LinkedIn. It is now shortened by whole characters.
-- When LinkedIn refused a sign-in without describing why, the message repeated LinkedIn's raw answer after the
-  error, as in `invalid_grant: {"error":"invalid_grant"}`. It now gives the error alone, and a rejected Client ID or
-  Client Secret is still explained.
-- A remote server didn't log `mcp_error` for MCP requests it refused for an unsupported protocol version, or for an
-  `Accept` header without `text/event-stream`, although the Monitoring table in the deployment guide lists them.
-  They showed only as an `http_request` with status 400 or 406.
-- Editing or deleting a post given by a link with an activity ID (`urn:li:activity:…`) blamed that ID for any refusal
-  from LinkedIn. When LinkedIn had rejected an expired or revoked sign-in, Claude was told to find the post's embed
-  code instead of the connector signing you in again; a rate limit or an outdated API version was reported the same
-  way. The sign-in now starts again, and the rate limit and API version are reported as such.
-- Reloading LinkedIn's "connected" page while the sign-in was still finishing could report the sign-in as failed,
-  in the browser and to Claude, although it had worked. Both now show its actual outcome.
-- A remote server whose LinkedIn app doesn't have the OpenID Connect product counted every connection's `/mcp`
-  requests against one shared `RATE_LIMIT_MCP`, so one busy user could get everyone else turned away with `429`.
-  Without a member ID, each connection now has its own limit.
-- A link preview lost a title or description containing `>` or `<`, such as "Profit > loss", and a page whose preview
-  title was only whitespace got its site's name as the title instead of the page's own.
-- Apostrophes, dashes and quotes that older pages write as `&#146;`, `&#150;` and the like vanished from link previews.
-- Links redirecting to an address with letters such as "ł" or "é" could fail to load, and a document whose download
-  link gives such a file name was titled with garbled letters, when the site sends them unencoded.
-- A stray quotation mark in an unquoted cell of a `Connections.csv` hid the connections listed after it.
-
-### Security
-
-- Images, documents, link previews and client metadata documents are no longer fetched from IPv4-translated IPv6
-  addresses (`::ffff:0:a.b.c.d`) or the rest of the reserved `::/8` block, which a network translating IPv6 to IPv4
-  could route to a private or loopback address.
-- The Docker image now runs Node.js 24.24.0 instead of 24.22.0. That takes in three Node.js security releases (24.22.1,
-  24.22.3 and 24.24.0), with fixes to TLS, HTTP, HTTP/2, DNS and brotli decompression, and newer OpenSSL and root
-  certificates.
-
-## [0.4.0] - 2026-10-24
+## [0.4.0] - 2026-12-24
 
 ### Changed
 
@@ -75,6 +26,13 @@ All notable changes to this project are documented here. The format follows
 - Checking a post warns when its text has a link but the post has no link preview: LinkedIn shows no preview card
   for a link in the text of a post published by an app, so Claude can offer to add one before you approve.
 - Commenting on and reacting to a post give back the post's address on linkedin.com, so Claude can link you to it.
+- A post's images are uploaded four at a time instead of one by one, so a post with many images is published sooner
+  and is less likely to run into the time limit Claude sets for a tool call.
+- The README and the guides are shorter, with each detail in one place. The README's troubleshooting table now
+  lists only the problems no error message can explain: the connector's messages say how to fix what they report.
+- A mistyped command or option, such as `lgoin` or `login --nobrowser`, is now reported in one line that suggests
+  what you probably meant, instead of above the whole help text, which pushed the error off the screen.
+- When `npm run setup` finds a Node.js older than 24, it now says where to get a newer one.
 
 ### Fixed
 
@@ -173,6 +131,38 @@ All notable changes to this project are documented here. The format follows
   reads the newest export that has your connections, and when none has, names the exports it found.
 - An image, document or connections export linked from a site that doesn't support TLS 1.3 failed with a line of
   OpenSSL error codes. The error now says that the site doesn't support TLS 1.3, which the connector requires.
+- When an expired sign-in couldn't be renewed because of a network failure, a rate limit or a problem at LinkedIn, the
+  connector said it had expired and opened LinkedIn's sign-in page. It now reports the failure and keeps the sign-in,
+  so trying again later works. This concerns LinkedIn apps that get refresh tokens.
+- Without the LinkedIn app's Client ID and Client Secret configured, `status` and `linkedin_auth_status` said to
+  sign in, which could only fail. They now say to set the credentials first, and the message names the Claude
+  Desktop extension's settings for them as well as the environment variables.
+- A remote server turned away browser-based MCP clients, such as the MCP Inspector, when they signed in with a
+  client secret: the browser checks first whether it may send the secret to `/token`, and the server didn't answer
+  that check, so the browser never sent the request and connecting failed after LinkedIn's sign-in.
+- A link preview title longer than 200 characters, or description longer than 300, could be cut in the middle of
+  an emoji, which then showed as � at the end of the card on LinkedIn. It is now shortened by whole characters.
+- When LinkedIn refused a sign-in without describing why, the message repeated LinkedIn's raw answer after the
+  error, as in `invalid_grant: {"error":"invalid_grant"}`. It now gives the error alone, and a rejected Client ID or
+  Client Secret is still explained.
+- A remote server didn't log `mcp_error` for MCP requests it refused for an unsupported protocol version, or for an
+  `Accept` header without `text/event-stream`, although the Monitoring table in the deployment guide lists them.
+  They showed only as an `http_request` with status 400 or 406.
+- Editing or deleting a post given by a link with an activity ID (`urn:li:activity:…`) blamed that ID for any refusal
+  from LinkedIn. When LinkedIn had rejected an expired or revoked sign-in, Claude was told to find the post's embed
+  code instead of the connector signing you in again; a rate limit or an outdated API version was reported the same
+  way. The sign-in now starts again, and the rate limit and API version are reported as such.
+- Reloading LinkedIn's "connected" page while the sign-in was still finishing could report the sign-in as failed,
+  in the browser and to Claude, although it had worked. Both now show its actual outcome.
+- A remote server whose LinkedIn app doesn't have the OpenID Connect product counted every connection's `/mcp`
+  requests against one shared `RATE_LIMIT_MCP`, so one busy user could get everyone else turned away with `429`.
+  Without a member ID, each connection now has its own limit.
+- A link preview lost a title or description containing `>` or `<`, such as "Profit > loss", and a page whose preview
+  title was only whitespace got its site's name as the title instead of the page's own.
+- Apostrophes, dashes and quotes that older pages write as `&#146;`, `&#150;` and the like vanished from link previews.
+- Links redirecting to an address with letters such as "ł" or "é" could fail to load, and a document whose download
+  link gives such a file name was titled with garbled letters, when the site sends them unencoded.
+- A stray quotation mark in an unquoted cell of a `Connections.csv` hid the connections listed after it.
 
 ### Security
 
@@ -186,6 +176,14 @@ All notable changes to this project are documented here. The format follows
 - `linkedin_read_connections` told Claude it never reaches beyond LinkedIn, but it downloads the export when given a
   link to it. It now says it does (MCP's open-world hint), as `linkedin_preview_post` does, so Claude apps can
   treat it like the other tools that fetch links.
+- The connector now ships newer versions of `hono` and `@hono/node-server`, with fixes for known vulnerabilities of
+  moderate severity.
+- Images, documents, link previews and client metadata documents are no longer fetched from IPv4-translated IPv6
+  addresses (`::ffff:0:a.b.c.d`) or the rest of the reserved `::/8` block, which a network translating IPv6 to IPv4
+  could route to a private or loopback address.
+- The Docker image now runs Node.js 24.24.0 instead of 24.22.0. That takes in three Node.js security releases (24.22.1,
+  24.22.3 and 24.24.0), with fixes to TLS, HTTP, HTTP/2, DNS and brotli decompression, and newer OpenSSL and root
+  certificates.
 
 ## [0.3.0] - 2026-10-18
 

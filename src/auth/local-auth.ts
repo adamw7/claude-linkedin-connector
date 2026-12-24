@@ -1,5 +1,5 @@
 import type { LocalConfig } from '../config.js';
-import { ConfigError, NotAuthenticatedError, sentence } from '../errors.js';
+import { ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence } from '../errors.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { refreshAccessToken, TOKEN_EXPIRY_MARGIN_MS, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { personUrn } from '../linkedin/urn.js';
@@ -118,17 +118,25 @@ export class LocalAuth implements LinkedInAuth {
     return error ? ` ${LAST_FAILURE} ${sentence(error.message)}` : '';
   }
 
+  /**
+   * Undefined when the sign-in is over. Throws when LinkedIn couldn't be asked (a network failure, a rate limit or an
+   * internal problem), as the refresh token is still good and signing in again would fail the same way.
+   */
   private async tryRefresh(token: StoredToken): Promise<StoredToken | undefined> {
     if (!token.refreshToken || this.isExpired(token.refreshTokenExpiresAt)) return undefined;
     if (!this.canSignIn) return undefined;
+    let refreshed: LinkedInTokens;
     try {
-      const refreshed = await refreshAccessToken(this.oauthApp(), token.refreshToken);
-      const next = toStoredToken(refreshed, token.member, token.refreshToken, token.refreshTokenExpiresAt);
-      await this.store.write(next);
-      return next;
-    } catch {
+      refreshed = await refreshAccessToken(this.oauthApp(), token.refreshToken);
+    } catch (error) {
+      if (!(error instanceof LinkedInOAuthError)) throw error;
+      const { status } = error;
+      if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error);
       return undefined;
     }
+    const next = toStoredToken(refreshed, token.member, token.refreshToken, token.refreshTokenExpiresAt);
+    await this.store.write(next);
+    return next;
   }
 
   async rememberMember(member: MemberInfo): Promise<void> {

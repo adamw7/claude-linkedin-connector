@@ -71,6 +71,7 @@ async function requestToken(app: LinkedInOAuthApp, params: Record<string, string
       error === 'invalid_client'
         ? `${sentence(description ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`
         : description,
+      response.status,
     );
   }
   const expiry = (seconds: unknown) => (typeof seconds === 'number' ? Date.now() + seconds * 1000 : undefined);
