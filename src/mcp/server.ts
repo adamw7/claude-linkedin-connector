@@ -1,9 +1,9 @@
-import { McpServer, type CallToolResult, type ToolAnnotations, type ToolCallback } from '@modelcontextprotocol/server';
+import { McpServer, type CallToolResult, type ServerContext, type ToolAnnotations, type ToolCallback } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { ACCESS_TOKEN_HINT, LAST_FAILURE, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../auth/local-auth.js';
 import { MAX_REMEMBERED_POSTS, type PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
-import { LinkedInApiError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
+import { CancelledError, LinkedInApiError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
 import { LinkedInClient, type AssetKind, type PostContent, type ReactionType } from '../linkedin/client.js';
 import {
   countCompanies,
@@ -76,8 +76,10 @@ const PROCESSING_DEADLINE_MS = 45_000;
 /** How long a tool call waits for the user to finish signing in in the browser, within the same 60-second limit. */
 const SIGN_IN_WAIT_MS = 45_000;
 
-/** How many of a post's images are uploaded at once. */
-const PARALLEL_UPLOADS = 4;
+/** How many of a post's images are loaded, and later uploaded, at once. */
+const PARALLEL_IMAGES = 4;
+/** The most a post's images may add up to on a remote server, which holds them in memory for everyone it serves. */
+const MAX_REMOTE_IMAGES_BYTES = 100 * 1024 * 1024;
 
 /** Where members request their data export, which holds Connections.csv. */
 const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';
@@ -259,25 +261,32 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
-   * The handler gets the LinkedIn client from `connect`, which notes the session the call used.
+   * The handler gets the LinkedIn client from `connect`, which notes the session the call used. `signal` is aborted when
+   * the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop.
    */
   const tool = <In extends z.ZodType, Out extends z.ZodType>(
     name: string,
     config: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations },
-    handler: (args: z.output<In>, connect: Connect) => Promise<z.input<Out>>,
+    handler: (args: z.output<In>, connect: Connect, signal: AbortSignal) => Promise<z.input<Out>>,
   ): void => {
-    const callback = async (args: z.output<In>): Promise<CallToolResult> => {
+    const callback = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult> => {
       const start = performance.now();
       const report = (error?: unknown) =>
         options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error });
       const used: { session?: LinkedInSession } = {};
+      // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
+      const cancellation = new AbortController();
+      const cancel = () => cancellation.abort(new CancelledError());
+      if (ctx.mcpReq.signal.aborted) cancel();
+      else ctx.mcpReq.signal.addEventListener('abort', cancel, { once: true });
+      const { signal } = cancellation;
       const connect: Connect = async (feature) => {
-        const connected = await openClient(feature);
+        const connected = await openClient(feature, signal);
         used.session = connected.session;
         return connected;
       };
       try {
-        const structured = (await handler(args, connect)) as Record<string, unknown>;
+        const structured = (await handler(args, connect, signal)) as Record<string, unknown>;
         report();
         return { content: [{ type: 'text', text: JSON.stringify(structured, null, 2) }], structuredContent: structured };
       } catch (error) {
@@ -292,7 +301,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
           // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
           if ((await auth.status().catch(() => undefined))?.source === 'environment') {
             return errorResult(
-              new NotAuthenticatedError(`LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked). ${ACCESS_TOKEN_HINT}`),
+              new NotAuthenticatedError('LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked).', { hint: ACCESS_TOKEN_HINT }),
               mode,
             );
           }
@@ -307,18 +316,19 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const forget = (session: LinkedInSession): Promise<boolean> => auth.rejected?.(session).catch(() => false) ?? Promise.resolve(false);
 
   /** The client for the signed-in member; `feature` is one the call needs, which a sign-in from before it was turned on lacks. */
-  const openClient: Connect = async (feature) => {
+  const openClient = async (feature: Feature | undefined, signal: AbortSignal): ReturnType<Connect> => {
     const session = await auth.getSession();
     if (feature && !session.scopes.includes(feature.scope)) {
       // Local mode signs the user in again on this error, which also says if the LinkedIn app lacks the product.
       throw new NotAuthenticatedError(
         mode === 'local'
-          ? `Your LinkedIn sign-in predates turning on ${settingName(feature)}, so LinkedIn doesn't allow this yet. ${SIGN_IN_HINT}`
-          : `Your LinkedIn connection predates ${feature.variable} being turned on for this connector, so LinkedIn doesn't allow this yet. ${RECONNECT_HINT}`,
+          ? `Your LinkedIn sign-in predates turning on ${settingName(feature)}, so LinkedIn doesn't allow this yet.`
+          : `Your LinkedIn connection predates ${feature.variable} being turned on for this connector, so LinkedIn doesn't allow this yet.`,
+        { hint: mode === 'local' ? SIGN_IN_HINT : RECONNECT_HINT },
       );
     }
     const { version, apiBaseUrl, fetch } = options;
-    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch }), session };
+    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal }), session };
   };
 
   const memberUrn = async (client: LinkedInClient, session: LinkedInSession): Promise<string> => {
@@ -363,7 +373,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   };
 
   const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
-  const load = (source: string, kind: MediaKind): Promise<LoadedMedia> => loadMedia(source, kind, sources);
+  const load = (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> => loadMedia(source, kind, { ...sources, signal });
 
   /** Uploads an image or document, then waits a while (until `deadline` at the latest) for LinkedIn to process it. */
   const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
@@ -469,11 +479,11 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         query: z.string().optional().describe(
           'Text that must start a word in the name, company, position, email or profile URL ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith). Ignores case and accents.',
         ),
-        company: z.union([z.string(), z.array(z.string()).min(1)]).optional().describe(
+        company: z.union([z.string(), z.array(z.string()).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
             '"ING" finds ING Bank but not Boeing. Ignores case and accents.',
         ),
-        position: z.union([z.string(), z.array(z.string()).min(1)]).optional().describe(
+        position: z.union([z.string(), z.array(z.string()).min(1).max(100)]).optional().describe(
           'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
             'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). Words match from their start, ignoring case and accents.',
         ),
@@ -500,12 +510,12 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       // Open world: `file` may be a link, which it downloads.
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args) => {
+    async (args, _connect, signal) => {
       const [file, csv] = [args.file, args.csv].map(given);
       if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
       // A remote server doesn't hold whole export archives in memory for anyone who asks.
       const maxBytes = mode === 'local' ? MAX_EXPORT_BYTES : MAX_CONNECTIONS_BYTES;
-      const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', sources)).data);
+      const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', { ...sources, signal })).data);
       let found: string | undefined;
       let all: Connection[] | undefined;
       if (file === undefined && csv === undefined) {
@@ -607,7 +617,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   });
 
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
-  const preparePost = async (args: z.output<typeof createPostInput>): Promise<PreparedPost> => {
+  const preparePost = async (args: z.output<typeof createPostInput>, signal: AbortSignal): Promise<PreparedPost> => {
     if ([args.article, args.images, args.document].filter((value) => value !== undefined).length > 1) {
       throw new UserInputError('A post can have only one of: article, images or document.');
     }
@@ -619,13 +629,19 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
     }
     const warnings = textWarnings(args.text);
     if (args.images) {
-      const images = await Promise.all(
-        args.images.map(async ({ source, altText }) => ({ media: await load(source, 'image'), altText: given(altText) })),
-      );
+      let size = 0;
+      const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
+        const media = await load(source, 'image', signal);
+        size += media.data.length;
+        if (mode === 'remote' && size > MAX_REMOTE_IMAGES_BYTES) {
+          throw new UserInputError(`The images are larger than ${MAX_REMOTE_IMAGES_BYTES / 1024 / 1024} MB together. Use fewer or smaller ones.`);
+        }
+        return { media, altText: given(altText) };
+      });
       return { attachment: images.length === 1 ? 'image' : 'images', images, warnings };
     }
     if (args.document) {
-      const media = await load(args.document.source, 'document');
+      const media = await load(args.document.source, 'document', signal);
       // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
       const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
       return { attachment: 'document', document: { media, title }, warnings };
@@ -645,17 +661,17 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
     const page: LinkPreview | undefined =
       title && description && thumbnail
         ? {}
-        : await fetchLinkPreview(url, { allowPrivateNetwork: options.allowPrivateNetwork }).catch(() => undefined);
+        : await fetchLinkPreview(url, { allowPrivateNetwork: options.allowPrivateNetwork, signal }).catch(() => undefined);
     // The page's own preview image is a nice-to-have; post without it if it can't be used.
     let unreachable = '';
     const pageImage =
       !thumbnail && page?.imageUrl
-        ? await load(page.imageUrl, 'image').catch((error: unknown) => {
+        ? await load(page.imageUrl, 'image', signal).catch((error: unknown) => {
             if (error instanceof FetchError) unreachable = error.message;
             return undefined;
           })
         : undefined;
-    const image = thumbnail ? await load(thumbnail, 'image') : pageImage;
+    const image = thumbnail ? await load(thumbnail, 'image', signal) : pageImage;
     if (!title && !page?.title) {
       warnings.push(
         `The link preview's title is just "${hostname}": ${page ? 'the page has none' : `${url} could not be read`}. Pass article.title (and description) to set it.`,
@@ -716,8 +732,8 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args) => {
-      const { attachment, images, document, article, warnings } = await preparePost(args);
+    async (args, _connect, signal) => {
+      const { attachment, images, document, article, warnings } = await preparePost(args, signal);
       return {
         characters: characters(args.text),
         visibility: args.visibility,
@@ -758,17 +774,17 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args, connect) => {
+    async (args, connect, signal) => {
       // From the start, like the client's timeout: loading and uploading the media take time too.
       const deadline = now() + PROCESSING_DEADLINE_MS;
-      const post = await preparePost(args);
+      const post = await preparePost(args, signal);
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         let content: PostContent | undefined;
         let preview: { title: string; description?: string; thumbnail: boolean } | undefined;
         if (post.images) {
-          const images = await mapParallel(post.images, PARALLEL_UPLOADS, async ({ media, altText }) => ({
+          const images = await mapParallel(post.images, PARALLEL_IMAGES, async ({ media, altText }) => ({
             id: await upload(client, 'images', author, media, deadline),
             altText,
           }));
@@ -1099,9 +1115,9 @@ async function signInFor(tool: string, error: NotAuthenticatedError, signIn: () 
   try {
     const outcome = await signIn();
     const waiting = outcome.authorizationUrl !== undefined;
-    let reason = error.message.replace(` ${SIGN_IN_HINT}`, '');
-    // A sign-in that failed again says why itself, so the previous attempt's failure would only repeat it.
-    if (!outcome.signedIn && !waiting) reason = reason.split(` ${LAST_FAILURE} `)[0]!;
+    // The sign-in is under way, so how to start one is left out. One that failed again says why itself, so the previous
+    // attempt's failure would only repeat it.
+    const reason = waiting ? error.explanation : error.reason;
     text = outcome.signedIn
       ? `${outcome.message} Nothing was done yet: call ${tool} again to continue.`
       : `${reason} ${outcome.message}${waiting ? ' Once you have approved access, try again.' : ''}`;

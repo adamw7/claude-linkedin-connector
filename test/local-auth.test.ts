@@ -113,6 +113,46 @@ describe('LocalAuth', () => {
     expect(saved).toMatchObject({ accessToken: 'li-token-refreshed', refreshToken: 'li-refresh-2' });
   });
 
+  describe('when something happens during a refresh', () => {
+    /** An expired sign-in whose refresh does `meanwhile` before LinkedIn answers. */
+    async function refreshing(meanwhile: (store: TokenStore) => Promise<unknown>, answer?: () => Response) {
+      const local = auth();
+      await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+      linkedin.override(async ({ url }) => {
+        if (url.pathname !== '/oauth/v2/accessToken') return undefined;
+        await meanwhile(local.store);
+        return answer?.();
+      });
+      return local;
+    }
+
+    it('refreshes once for calls made at the same time, and again later', async () => {
+      const local = await refreshing(async () => {});
+      const sessions = await Promise.all([local.getSession(), local.getSession(), local.getSession()]);
+      expect(sessions.map(({ accessToken }) => accessToken)).toEqual(Array(3).fill('li-token-refreshed'));
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+      await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+      await local.getSession();
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(2);
+    });
+
+    it('stays signed out after signing out', async () => {
+      const local = await refreshing((store) => store.clear());
+      await expect(local.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: SIGN_IN_HINT }));
+      expect(await local.store.read()).toBeUndefined();
+    });
+
+    it('keeps a sign-in finished meanwhile, also when the refresh fails', async () => {
+      const newer = token({ accessToken: 'newer' });
+      const refused = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+      for (const answer of [undefined, refused]) {
+        const local = await refreshing((store) => store.write(newer), answer);
+        expect((await local.getSession()).accessToken).toBe('newer');
+        expect(await local.store.read()).toEqual(newer);
+      }
+    });
+  });
+
   it('treats an expired sign-in as over when its refresh fails or cannot be tried', async () => {
     const expired = token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY });
     const revoked = auth();
@@ -218,7 +258,7 @@ describe('LocalAuth', () => {
 
   it('says to set the app credentials, not to sign in, while signing in could only fail', async () => {
     const unconfigured = auth({ clientId: undefined, clientSecret: undefined });
-    await expect(unconfigured.getSession()).rejects.toThrow(new NotAuthenticatedError(`You are not signed in to LinkedIn. ${CREDENTIALS_HINT}`));
+    await expect(unconfigured.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: CREDENTIALS_HINT }));
     expect(await unconfigured.status()).toEqual({
       authenticated: false,
       source: 'none',
@@ -228,9 +268,9 @@ describe('LocalAuth', () => {
     // An expired sign-in can't be renewed without them either.
     await new TokenStore(config.tokenFile).write(token({ expiresAt: Date.now() - DAY }));
     await expect(auth({ clientSecret: undefined }).getSession()).rejects.toThrow(
-      new NotAuthenticatedError(`Your LinkedIn sign-in has expired. ${CREDENTIALS_HINT}`),
+      new NotAuthenticatedError('Your LinkedIn sign-in has expired.', { hint: CREDENTIALS_HINT }),
     );
-    await expect(auth().getSession()).rejects.toThrow(new NotAuthenticatedError(`Your LinkedIn sign-in has expired. ${SIGN_IN_HINT}`));
+    await expect(auth().getSession()).rejects.toThrow(new NotAuthenticatedError('Your LinkedIn sign-in has expired.', { hint: SIGN_IN_HINT }));
   });
 
   it('only accepts loopback redirect URIs with a fixed port', async () => {

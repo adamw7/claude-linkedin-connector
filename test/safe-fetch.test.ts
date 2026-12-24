@@ -119,6 +119,28 @@ describe('safeFetch', () => {
     await expect(safeFetch(`${server.url}/redirect/9`, { ...open, maxRedirects: 3 })).rejects.toThrow(/Too many redirects/);
   });
 
+  it("stops when its signal is aborted, with the signal's reason", async () => {
+    let requests = 0;
+    let closed = false;
+    const slow = await startServer((_req, res) => {
+      requests += 1;
+      res.on('close', () => (closed = true));
+      res.write('some');
+      setTimeout(() => controller.abort(reason), 20);
+    });
+    const controller = new AbortController();
+    const reason = new Error('No longer needed');
+    const options = { maxBytes: 100, allowPrivateNetwork: true, signal: controller.signal };
+    try {
+      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+      await vi.waitFor(() => expect(closed).toBe(true));
+      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+      expect(requests).toBe(1);
+    } finally {
+      await slow.close();
+    }
+  });
+
   it('enforces the size limit, or truncates when asked', async () => {
     await expect(safeFetch(`${server.url}/big`, open)).rejects.toThrow(/larger than/);
     const truncated = await safeFetch(`${server.url}/big`, { ...open, truncate: true });

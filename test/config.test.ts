@@ -87,6 +87,14 @@ describe('configuration', () => {
       previousSecret: undefined,
     });
     expect(config.allowedRedirectUris).toContain('https://claude.ai/api/mcp/auth_callback');
+    const redirects = (entries: string) => loadRemoteConfig({ ...remoteEnv, OAUTH_ALLOWED_REDIRECT_URIS: entries }).allowedRedirectUris;
+    const allowed = ['*', 'loopback', 'https://app.example/*', 'http://localhost:3000/oauth/*', 'https://app.example/callback'];
+    expect(redirects(allowed.join(','))).toEqual(allowed);
+    for (const open of ['https://app.example*', 'https://app.example:*', 'https://*', 'https://app.example?/*']) {
+      expect(() => redirects(`loopback,${open}`)).toThrow(
+        new ConfigError(`OAUTH_ALLOWED_REDIRECT_URIS: "${open}" would also allow other hosts. End the host with a slash, as in https://host/*.`),
+      );
+    }
     expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_CLIENT_ID: '' })).toThrow(/LINKEDIN_CLIENT_ID/);
     expect(() => loadRemoteConfig({ ...remoteEnv, PUBLIC_URL: 'http://example.com' })).toThrow(/https/);
     expect(() => loadRemoteConfig({ ...remoteEnv, PUBLIC_URL: 'https://example.com/linkedin' })).toThrow(/without a path/);

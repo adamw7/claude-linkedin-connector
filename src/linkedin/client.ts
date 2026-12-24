@@ -42,12 +42,19 @@ export interface LinkedInClientOptions {
   fetch?: typeof globalThis.fetch;
   apiBaseUrl?: string;
   timeoutMs?: number;
+  /**
+   * Aborted when the caller gives up: no request is sent after that, and reads and uploads under way stop. A request
+   * that changes something on LinkedIn runs to its end once sent, as stopping it wouldn't tell whether it took effect.
+   */
+  signal?: AbortSignal;
 }
 
 interface CallOptions {
   body?: unknown;
   versioned?: boolean;
   restliMethod?: string;
+  /** Whether the request may stop halfway when the caller gives up, as it changes nothing the user would see. */
+  interruptible?: boolean;
 }
 
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
@@ -63,7 +70,7 @@ export class LinkedInClient {
   }
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
-    const response = await this.call('GET', '/v2/userinfo', { versioned: false });
+    const response = await this.call('GET', '/v2/userinfo', { versioned: false, interruptible: true });
     return (await response.json()) as LinkedInUserInfo;
   }
 
@@ -100,7 +107,10 @@ export class LinkedInClient {
 
   /** Registers an upload and returns the URL to PUT the bytes to plus the asset URN. */
   async initializeUpload(kind: AssetKind, owner: string): Promise<{ uploadUrl: string; urn: string }> {
-    const response = await this.call('POST', `/rest/${kind}?action=initializeUpload`, { body: { initializeUploadRequest: { owner } } });
+    const response = await this.call('POST', `/rest/${kind}?action=initializeUpload`, {
+      body: { initializeUploadRequest: { owner } },
+      interruptible: true,
+    });
     const json = (await response.json()) as { value?: { uploadUrl?: string; image?: string; document?: string } };
     const uploadUrl = json.value?.uploadUrl;
     const urn = kind === 'images' ? json.value?.image : json.value?.document;
@@ -111,11 +121,12 @@ export class LinkedInClient {
   }
 
   async upload(uploadUrl: string, data: Uint8Array): Promise<void> {
+    this.options.signal?.throwIfAborted();
     const response = await this.fetchImpl(uploadUrl, {
       method: 'PUT',
       headers: { ...this.authHeaders(), 'Content-Type': 'application/octet-stream' },
       body: data,
-      signal: AbortSignal.timeout(Math.max(this.timeoutMs, 300_000)),
+      signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
     });
     await this.check(response);
     await response.body?.cancel();
@@ -123,7 +134,7 @@ export class LinkedInClient {
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind, urn: string): Promise<string | undefined> {
-    const response = await this.call('GET', `/rest/${kind}/${encodeURIComponent(urn)}`);
+    const response = await this.call('GET', `/rest/${kind}/${encodeURIComponent(urn)}`, { interruptible: true });
     return ((await response.json()) as { status?: string }).status;
   }
 
@@ -150,14 +161,21 @@ export class LinkedInClient {
     return { Authorization: `Bearer ${this.options.accessToken}`, 'User-Agent': USER_AGENT };
   }
 
+  /** Ends a request after `timeoutMs` and, when it is interruptible, as soon as the caller gives up. */
+  private stopAfter(timeoutMs: number, interruptible: boolean | undefined): AbortSignal {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
+  }
+
   private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
-    const send = (version: string | undefined) => {
+    const send = async (version: string | undefined) => {
+      this.options.signal?.throwIfAborted();
       const headers: Record<string, string> = { ...this.authHeaders(), 'X-Restli-Protocol-Version': '2.0.0' };
       if (version) headers['LinkedIn-Version'] = version;
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (options.restliMethod) headers['X-RestLi-Method'] = options.restliMethod;
-      return this.fetchImpl(this.apiBase + path, { method, headers, body, signal: AbortSignal.timeout(this.timeoutMs) });
+      return this.fetchImpl(this.apiBase + path, { method, headers, body, signal: this.stopAfter(this.timeoutMs, options.interruptible) });
     };
     if (options.versioned === false) return this.check(await send(undefined));
     const version = this.options.version.value;

@@ -415,9 +415,16 @@ async function main() {
     if (options.comments) {
       await step('Commenting on and reacting to a test post', async () => {
         check(first, 'there is no post to comment on');
-        const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: 'Test comment (please ignore).' });
+        const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
+        const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT });
         check(!comment.isError, 'linkedin_comment_on_post failed', comment.text);
         note(`Comment ${comment.structuredContent.commentId ?? '(LinkedIn returned no ID)'}`);
+        // LinkedIn documents the escaping for posts, not for comments, and apps can't read a comment back.
+        note(
+          options.keep
+            ? `Check on ${first.url} that the comment reads exactly: ${COMMENT}  If it shows backslashes, comments must not be escaped.`
+            : 'Add --keep to check on LinkedIn that the comment shows no backslashes.',
+        );
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
       });

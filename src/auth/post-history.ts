@@ -1,4 +1,5 @@
-import { readJsonFile, writePrivateJsonFile } from './json-file.js';
+import { rename } from 'node:fs/promises';
+import { readJsonFile, withFileLock, writePrivateJsonFile } from './json-file.js';
 
 /** A post published through the connector. */
 export interface PublishedPost {
@@ -35,8 +36,13 @@ export class PostHistory {
   constructor(readonly path: string, private readonly now: () => number = Date.now) {}
 
   async list(): Promise<PublishedPost[]> {
+    return (await this.read()) ?? [];
+  }
+
+  /** Undefined when there is no file, or none this version can read. */
+  private async read(): Promise<PublishedPost[] | undefined> {
     const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown } | undefined;
-    return data?.version === 1 && Array.isArray(data.posts) ? data.posts.filter(isPublishedPost) : [];
+    return data?.version === 1 && Array.isArray(data.posts) ? data.posts.filter(isPublishedPost) : undefined;
   }
 
   add(post: Omit<PublishedPost, 'publishedAt' | 'editedAt'>): Promise<void> {
@@ -64,13 +70,23 @@ export class PostHistory {
     return new Date(this.now()).toISOString();
   }
 
+  private async setAside(): Promise<void> {
+    await rename(this.path, `${this.path}.unreadable-${this.now()}`).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  }
+
   /** Applies `change` to the stored posts; it returns undefined when there is nothing to write. */
   private update(change: (posts: PublishedPost[]) => PublishedPost[] | undefined): Promise<void> {
     const run = async () => {
-      const posts = change(await this.list());
-      if (posts) await writePrivateJsonFile(this.path, { version: 1, posts });
+      const known = await this.read();
+      const posts = change(known ?? []);
+      if (!posts) return;
+      // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
+      if (!known) await this.setAside();
+      await writePrivateJsonFile(this.path, { version: 1, posts });
     };
-    const result = this.updating.then(run);
+    const result = this.updating.then(() => withFileLock(this.path, run));
     this.updating = result.catch(() => {});
     return result;
   }

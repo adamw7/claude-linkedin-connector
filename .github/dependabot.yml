@@ -7,6 +7,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Updates merge themselves once green, so leave time for a compromised release to be found and withdrawn.
+    # Security updates don't wait.
+    cooldown:
+      default-days: 7
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
@@ -20,6 +24,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       # Move to the next Node.js LTS on purpose, together with engines and CI.
       - dependency-name: node

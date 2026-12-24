@@ -27,6 +27,8 @@ export interface MediaSourceOptions {
    */
   localFileDirs?: string[];
   allowPrivateNetwork?: boolean;
+  /** Stops a download when aborted. */
+  signal?: AbortSignal;
   cwd?: string;
   home?: string;
 }
@@ -193,7 +195,12 @@ export async function readSource(
   }
 
   if (/^https?:\/\//i.test(trimmed)) {
-    const result = await safeFetch(trimmed, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork: options.allowPrivateNetwork });
+    const result = await safeFetch(trimmed, {
+      maxBytes,
+      timeoutMs: 60_000,
+      allowPrivateNetwork: options.allowPrivateNetwork,
+      signal: options.signal,
+    });
     const name = basename(new URL(result.url).pathname);
     // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download.
     return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? ((decodePercent(name) ?? name) || undefined) };

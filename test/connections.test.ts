@@ -211,3 +211,17 @@ describe('countCompanies', () => {
     expect(countCompanies([at('Łódź Labs'), at('Lodz Labs')])).toEqual([{ company: 'Łódź Labs', count: 2 }]);
   });
 });
+
+describe('parseCsv on hostile input', () => {
+  it('takes time in proportion to the text, however many quotes a cell holds', () => {
+    const text = 'a"'.repeat(500_000);
+    const start = performance.now();
+    expect(parseCsv(text)).toEqual([[text]]);
+    // Well under a second; looking through the cell at each quote took minutes.
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
+  it('starts quoting after spaces, and again in a cell left empty', () => {
+    expect(parseCsv('  "a,b", "" "c,d",x "y"\n"e"" ""f"')).toEqual([['  a,b', '  c,d', 'x "y"'], ['e" "f']]);
+  });
+});

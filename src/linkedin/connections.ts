@@ -44,10 +44,17 @@ export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
+  /** Whether the cell holds only spaces so far; looking through the cell at each quote would take quadratic time. */
+  let blank = true;
   let quoted = false;
+  const append = (char: string) => {
+    cell += char;
+    blank &&= char.trim() === '';
+  };
   const endCell = () => {
     row.push(cell);
     cell = '';
+    blank = true;
   };
   const endRow = () => {
     endCell();
@@ -57,17 +64,17 @@ export function parseCsv(text: string): string[][] {
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!;
     if (quoted) {
-      if (char !== '"') cell += char;
+      if (char !== '"') append(char);
       else if (text[i + 1] === '"') {
-        cell += '"';
+        append('"');
         i++;
       } else quoted = false;
-    } else if (char === '"' && cell.trim() === '') quoted = true;
+    } else if (char === '"' && blank) quoted = true;
     else if (char === ',') endCell();
     else if (char === '\n' || char === '\r') {
       if (char === '\r' && text[i + 1] === '\n') i++;
       endRow();
-    } else cell += char;
+    } else append(char);
   }
   if (cell !== '' || row.length > 0) endRow();
   return rows;

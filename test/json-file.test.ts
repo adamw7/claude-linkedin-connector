@@ -1,8 +1,8 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readJsonFile, writePrivateJsonFile } from '../src/auth/json-file.js';
+import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
 
 describe('JSON files', () => {
   let dir: string;
@@ -46,5 +46,44 @@ describe('JSON files', () => {
     await writeFile(join(path, 'keep'), '');
     await expect(writePrivateJsonFile(path, { lost: true })).rejects.toThrow();
     expect(await readdir(dir)).toEqual(['taken']);
+  });
+});
+
+describe('withFileLock', () => {
+  let path: string;
+
+  beforeEach(async () => {
+    path = join(await mkdtemp(join(tmpdir(), 'linkedin-lock-')), 'nested', 'value.json');
+  });
+
+  it('runs one operation at a time and leaves no lock behind', async () => {
+    let running = 0;
+    let most = 0;
+    const operation = async (result: number) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return result;
+    };
+    expect(await Promise.all([1, 2, 3].map((n) => withFileLock(path, () => operation(n))))).toEqual([1, 2, 3]);
+    expect(most).toBe(1);
+    expect(await readdir(join(path, '..'))).toEqual([]);
+  });
+
+  it('releases the lock when the operation fails', async () => {
+    await expect(withFileLock(path, () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    expect(await readdir(join(path, '..'))).toEqual([]);
+  });
+
+  it('takes over the lock of a process that died, but waits for one still in use', async () => {
+    await mkdir(join(path, '..'));
+    await writeFile(`${path}.lock`, '');
+    let done = false;
+    const waiting = withFileLock(path, async () => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(done).toBe(false);
+    const old = new Date(Date.now() - 6_000);
+    await utimes(`${path}.lock`, old, old);
+    expect(await waiting).toBe(true);
   });
 });
