@@ -4,9 +4,9 @@ name: Setup script
 # runs npm.cmd / claude.cmd through cmd.exe there, with its own quoting.
 on:
   push:
-    paths: ['scripts/setup-claude-code.mjs', '.github/workflows/setup-script.yml']
+    paths: ['scripts/setup-claude-code.mjs', 'scripts/check-registered-server.mjs', '.github/workflows/setup-script.yml']
   pull_request:
-    paths: ['scripts/setup-claude-code.mjs', '.github/workflows/setup-script.yml']
+    paths: ['scripts/setup-claude-code.mjs', 'scripts/check-registered-server.mjs', '.github/workflows/setup-script.yml']
   workflow_dispatch:
 
 permissions:
@@ -47,22 +47,20 @@ jobs:
       - name: npm run setup (fresh clone, credentials from the environment)
         run: npm run setup -- --no-login
       - name: Check the registered server
-        run: |
-          $out = claude mcp get linkedin | Out-String
-          $out
-          if (-not $out.Contains("LINKEDIN_CLIENT_SECRET=$env:LINKEDIN_CLIENT_SECRET")) { throw 'secret was mangled' }
-          if (-not $out.Contains('LINKEDIN_SCOPES=openid profile email w_member_social')) { throw 'scopes were mangled' }
-          if (-not $out.Contains('Connected')) { throw 'server does not start' }
+        run: node scripts/check-registered-server.mjs LINKEDIN_CLIENT_ID=test-client-id 'LINKEDIN_SCOPES=openid profile email w_member_social'
 
       - name: Re-run with flags, replacing the existing server
         run: node scripts/setup-claude-code.mjs --yes --no-login --skip-build --client-id flag-id --scopes 'openid profile'
       - name: Check the replaced server
-        run: |
-          $out = claude mcp get linkedin | Out-String
-          $out
-          if (-not $out.Contains('LINKEDIN_CLIENT_ID=flag-id')) { throw 'client id flag ignored' }
-          if (-not $out.Contains('LINKEDIN_SCOPES=openid profile')) { throw 'scopes flag ignored' }
-          if (-not $out.Contains('Connected')) { throw 'server does not start' }
+        run: node scripts/check-registered-server.mjs LINKEDIN_CLIENT_ID=flag-id 'LINKEDIN_SCOPES=openid profile'
+
+      - name: Re-run without credentials, changing one setting
+        env:
+          LINKEDIN_CLIENT_ID: ''
+          LINKEDIN_CLIENT_SECRET: ''
+        run: node scripts/setup-claude-code.mjs --yes --no-login --skip-build --comments
+      - name: Check that the other settings were kept
+        run: node scripts/check-registered-server.mjs LINKEDIN_CLIENT_ID=flag-id 'LINKEDIN_SCOPES=openid profile w_member_social_feed'
 
       - name: Refuses to replace without --yes
         run: |

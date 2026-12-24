@@ -11,9 +11,18 @@ All notable changes to this project are documented here. The format follows
 - Claude can search your connections by position, whatever the order of the words: "marketing director" finds Director
   of Marketing, and "software engineer" finds Software Development Engineer.
 - Claude can list the posts you published in a period, as in "What have I posted this month?".
+- Claude knows how recent your connections export is, so it can tell you when newer connections are missing from it
+  instead of answering "Who did I connect with this month?" with nobody.
+- When there is no file by the name you gave, the message lists files with similar names, such as `Slides-final.pdf` for
+  "slides.pdf", so Claude can ask whether you meant one of them.
+- `npm run setup -- --no-comments` and `--no-pages` turn comments and reactions, or posting as Pages, off again.
 
 ### Changed
 
+- Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
+  config scope: `npm run setup -- --yes --comments` turns on comments and changes nothing else. Before, it asked for
+  the credentials again and reset the other settings to their defaults.
+- Claude is told about Markdown and `@mentions` in an edited post or a comment too, not only when checking a new post.
 - Finding a post you published from Claude takes its words in any order: "2.0 release" finds "the release of version
   2.0".
 - A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just

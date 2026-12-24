@@ -460,6 +460,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
           ? 'Pass the file (Connections.csv or the zip archive LinkedIn sent), or its text as csv; with neither, the newest export that has them is read from the folders local files may come from. '
           : 'Pass the text of Connections.csv as csv when the user attached or pasted it (an attached zip archive cannot be passed on), or a link to the file. ') +
         'Filter with query, company, position and connection dates; text matches the start of words, ignoring case and accents. Results are newest first and paged with limit and offset. ' +
+          'The export is a snapshot: if its latestConnectedOn is not recent, tell the user that newer connections are missing. ' +
           'Set companyCounts to also see how many matching connections work at each company, e.g. to find where the network is concentrated.',
       // Strict: with a mistyped filter dropped, connections that don't match would be returned as if they did.
       inputSchema: z.strictObject({
@@ -485,6 +486,9 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       outputSchema: z.object({
         file: z.string().optional().describe('The export that was found and read, when no file or csv was passed.'),
         total: z.number().describe('Connections in the file.'),
+        latestConnectedOn: z.string().optional().describe(
+          'When the newest connection in the whole file was made (YYYY-MM-DD). Anyone the user connected with after the export is missing from it.',
+        ),
         matched: z.number().describe('Connections matching the filters.'),
         offset: z.number(),
         connections: z.array(connectionSchema),
@@ -555,12 +559,14 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       });
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
       const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
+      const latest = all.map(({ connectedOn }) => dated(connectedOn) ?? '').reduce((newest, date) => (date > newest ? date : newest), '');
       const page = sorted.slice(args.offset, args.offset + args.limit);
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
       return {
         file: found,
         total: all.length,
+        latestConnectedOn: latest || undefined,
         matched: matches.length,
         offset: args.offset,
         connections: page,
@@ -677,6 +683,14 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
     if (history) await update(history).catch(() => {});
   };
 
+  /** For results of publishing `text`: what LinkedIn shows differently than meant, in case nobody checked it before. */
+  const shownLiterally = (text: string): { warnings?: string[] } => {
+    const warnings = textWarnings(text);
+    return warnings.length > 0 ? { warnings } : {};
+  };
+  const publishedWarnings = (fix: string) =>
+    z.array(z.string()).optional().describe(`What LinkedIn shows differently than the user may expect. Tell the user, unless they already know; ${fix}`);
+
   tool(
     'linkedin_preview_post',
     {
@@ -740,6 +754,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         linkPreview: z.object({ title: z.string(), description: z.string().optional(), thumbnail: z.boolean() }).optional().describe(
           'The preview card published with an article, so the user can be told if it came out bare.',
         ),
+        warnings: publishedWarnings('linkedin_edit_post can change the text.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -778,7 +793,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       const url = postUrl(postUrn);
       const { attachment } = post;
       await remember((history) => history.add({ postUrn, url, author, text: args.text, visibility: args.visibility, attachment }));
-      return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview };
+      return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text) };
     },
   );
 
@@ -827,15 +842,20 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
-        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only.`),
+        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
       }),
-      outputSchema: z.object({ updated: z.boolean(), postUrn: z.string(), url: z.string() }),
+      outputSchema: z.object({
+        updated: z.boolean(),
+        postUrn: z.string(),
+        url: z.string(),
+        warnings: publishedWarnings('another edit can fix it.'),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async (args, connect) => {
       const urn = await onOwnPost(connect, args.post, 'edit', (client, urn) => client.updatePostText(urn, escapeLittleText(args.text)));
       await remember((history) => history.edited(urn, args.text));
-      return { updated: true, postUrn: urn, url: postUrl(urn) };
+      return { updated: true, postUrn: urn, url: postUrl(urn), ...shownLiterally(args.text) };
     },
   );
 
@@ -933,9 +953,15 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
           'Adds a comment to a LinkedIn post, publicly and immediately. Only call this after the user has approved the exact comment text.',
         inputSchema: withOrganization({
           post: z.string().describe('Post URN or URL.'),
-          text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`Comment text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only.`),
+          text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`Comment text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
         }),
-        outputSchema: z.object({ postUrn: z.string(), url: z.string(), commentId: z.string().optional(), actor: z.string() }),
+        outputSchema: z.object({
+          postUrn: z.string(),
+          url: z.string(),
+          commentId: z.string().optional(),
+          actor: z.string(),
+          warnings: publishedWarnings('they can edit the comment on linkedin.com.'),
+        }),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
       async (args, connect) => {
@@ -946,7 +972,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
             (reason) => `${reason} The comment may have been posted anyway: look for it on ${postUrl(target)} before trying again, so it is not posted twice.`,
           ),
         );
-        return { postUrn: target, url: postUrl(target), actor, commentId };
+        return { postUrn: target, url: postUrl(target), actor, commentId, ...shownLiterally(args.text) };
       },
     );
 

@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/setup-claude-code.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const ENTRY = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 
@@ -125,6 +126,78 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     };
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
+  });
+
+  describe('run again for a server that is registered', () => {
+    const NO_CREDENTIALS = { LINKEDIN_CLIENT_ID: '', LINKEDIN_CLIENT_SECRET: '', FAKE_EXISTS: '1' };
+    const CURRENT = {
+      LINKEDIN_CLIENT_ID: 'old-id',
+      LINKEDIN_CLIENT_SECRET: 'old-secret',
+      LINKEDIN_SCOPES: 'openid profile email w_member_social w_member_social_feed',
+      LINKEDIN_REDIRECT_URI: 'http://localhost:9000/cb',
+      LINKEDIN_FILE_DIRS: '/srv/media',
+      LINKEDIN_API_VERSION: '202608',
+    };
+    const inUserScope = (env: Record<string, string>) => ({ mcpServers: { linkedin: { type: 'stdio', env } } });
+    const inLocalScope = (env: Record<string, string>) => ({ projects: { [ROOT]: inUserScope(env) } });
+
+    /** Runs setup with Claude Code's config file holding `config`, and returns what it registers. */
+    function change(config: unknown, args: string[], env: Record<string, string> = {}, configDir = dir) {
+      rmSync(log, { force: true });
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(join(configDir, '.claude.json'), typeof config === 'string' ? config : JSON.stringify(config));
+      const result = setup(args, { ...NO_CREDENTIALS, ...env });
+      const add = result.calls.find((call) => call.startsWith('mcp add-json'));
+      return {
+        ...result,
+        env: add && (JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env as Record<string, string>),
+        scope: add?.split(' ').at(-1),
+      };
+    }
+
+    it('keeps the settings that are not given', () => {
+      expect(change(inUserScope(CURRENT), ['--yes'])).toMatchObject({ status: 0, env: CURRENT, scope: 'user' });
+      expect(change(inUserScope(CURRENT), ['--yes', '--file-dirs', '/data']).env).toEqual({ ...CURRENT, LINKEDIN_FILE_DIRS: '/data' });
+      expect(change(inUserScope(CURRENT), ['--yes', '--pages']).env).toEqual({
+        ...CURRENT,
+        LINKEDIN_SCOPES: `${CURRENT.LINKEDIN_SCOPES} w_organization_social`,
+      });
+      expect(change(inUserScope(CURRENT), ['--yes'], { LINKEDIN_CLIENT_SECRET: 'new-secret' }).env).toEqual({
+        ...CURRENT,
+        LINKEDIN_CLIENT_SECRET: 'new-secret',
+      });
+    });
+
+    it('turns settings off again', () => {
+      const { LINKEDIN_FILE_DIRS: _, ...withoutFolders } = CURRENT;
+      expect(change(inUserScope(CURRENT), ['--yes', '--file-dirs', '']).env).toEqual(withoutFolders);
+      expect(change(inUserScope({ ...CURRENT, LINKEDIN_COMMENTS: 'true' }), ['--yes', '--no-comments']).env).toEqual({
+        ...CURRENT,
+        LINKEDIN_SCOPES: 'openid profile email w_member_social',
+      });
+      const both = change(inUserScope(CURRENT), ['--yes', '--pages', '--no-pages']);
+      expect(both.stderr).toContain('Pass either --pages or --no-pages, not both.');
+      expect(both.env).toBeUndefined();
+    });
+
+    it('keeps the config scope, whose settings are the ones in use, unless another is given', () => {
+      const config = { ...inUserScope({ ...CURRENT, LINKEDIN_CLIENT_ID: 'other' }), ...inLocalScope(CURRENT) };
+      expect(change(config, ['--yes'])).toMatchObject({ env: CURRENT, scope: 'local' });
+      expect(change(config, ['--yes', '--scope', 'user'])).toMatchObject({ env: CURRENT, scope: 'user' });
+    });
+
+    it("doesn't use the Client Secret with another app's Client ID", () => {
+      const { status, stderr, env } = change(inUserScope(CURRENT), ['--yes', '--client-id', 'new-id']);
+      expect(status).toBe(1);
+      expect(stderr).toContain('Pass --client-secret or set LINKEDIN_CLIENT_SECRET.');
+      expect(env).toBeUndefined();
+    });
+
+    it('reads the config folder Claude Code is set to use, and does without a file it cannot read', () => {
+      const elsewhere = join(dir, 'claude-config');
+      expect(change(inUserScope(CURRENT), ['--yes'], { CLAUDE_CONFIG_DIR: elsewhere }, elsewhere).env).toEqual(CURRENT);
+      expect(change('{ not JSON', ['--yes']).stderr).toContain('Pass --client-id or set LINKEDIN_CLIENT_ID.');
+    });
   });
 
   it('refuses to overwrite an existing server unless --yes is given', () => {

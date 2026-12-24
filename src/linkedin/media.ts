@@ -1,11 +1,12 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { expandHome, isInside } from '../paths.js';
+import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
 export type MediaKind = 'image' | 'document';
@@ -29,6 +30,9 @@ export interface MediaSourceOptions {
   cwd?: string;
   home?: string;
 }
+
+/** How many files with similar names an error about a missing one lists. */
+const MAX_SIMILAR_FILES = 5;
 
 const DOCUMENT_TYPES = 'PDF, DOC, DOCX, PPT or PPTX';
 
@@ -104,6 +108,39 @@ async function lookAlike(path: string, dirs: string[]): Promise<string | undefin
   return names.length === 1 ? join(dirname(path), names[0]!) : undefined;
 }
 
+/** The words of a file name without its extension: "Q3_results (1).pdf" is "q3 results 1". */
+function nameWords(name: string): string {
+  return foldText(basename(name, extname(name)))
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
+ * For the error about a file that isn't there: the files one of whose name and the wanted name has all words of the
+ * other ("slides.pdf" was "Slides-final.pdf"), newest first. Looks directly in `dirs` and in the folder of `path` if
+ * it is inside one of them, so it tells nothing about other folders. Empty when there are none.
+ */
+async function similarFiles(path: string, dirs: string[]): Promise<string> {
+  const wanted = nameWords(path);
+  if (!wanted) return '';
+  const folders = new Set(dirs.map((dir) => resolve(dir)));
+  const own = await realpath(dirname(path)).catch(() => undefined);
+  if (own !== undefined && (await inAllowedDir(own, dirs))) folders.add(resolve(dirname(path)));
+  const found: Array<{ file: string; modified: number }> = [];
+  for (const folder of folders) {
+    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      const words = nameWords(entry.name);
+      if (!entry.isFile() || !words || !(matchesWords(words, wanted) || matchesWords(wanted, words))) continue;
+      const file = join(folder, entry.name);
+      const info = await stat(file).catch(() => undefined);
+      if (info) found.push({ file, modified: info.mtimeMs });
+    }
+  }
+  if (found.length === 0) return '';
+  const newest = found.sort((a, b) => b.modified - a.modified).slice(0, MAX_SIMILAR_FILES);
+  return ` Files with similar names: ${newest.map(({ file }) => file).join(', ')}. Check with the user before using one of them.`;
+}
+
 /**
  * The file a relative path such as "photo.jpg" or "Downloads/photo.jpg" names. The working directory comes first, as
  * Claude Code starts the server in the project; but Claude Desktop starts it in /, so otherwise the one file by that
@@ -132,7 +169,7 @@ async function locate(path: string, dirs: string[], cwd: string, home: string, f
     }
     if (matches.length === 1) return matches[0]!;
   }
-  throw new UserInputError(`Cannot find "${path}" in ${folders}. If it is somewhere else, pass its full path.`);
+  throw new UserInputError(`Cannot find "${path}" in ${folders}.${await similarFiles(inCwd, dirs)} If it is somewhere else, pass its full path.`);
 }
 
 /** Reads up to `maxBytes` from a local path (when allowed), an http(s) URL or a base64 data: URI. */
@@ -204,7 +241,7 @@ export async function readSource(
     if (!lexicallyInside) throw outside(false);
     const { code, message } = error as NodeJS.ErrnoException;
     const reason = code === 'ENOENT' ? 'the file does not exist' : code === 'EACCES' ? 'permission denied' : message;
-    throw new UserInputError(`Cannot read ${absolute}: ${reason}.`);
+    throw new UserInputError(`Cannot read ${absolute}: ${reason}.${code === 'ENOENT' ? await similarFiles(absolute, dirs) : ''}`);
   }
   if (size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / 1024 / 1024} MB.`);
   return { data: await readFile(real), filename: basename(absolute) };
