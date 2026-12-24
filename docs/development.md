@@ -116,6 +116,12 @@ propose all three, but so far detects only GitHub Actions
 ([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)); once it detects the rest, delete
 `.github/dependabot.yml`. Their pull requests merge on green like any other.
 
+The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
+Docker image also runs; the other workflows, `Release` included, use Node.js 26. Dependabot and Renovate leave new
+major versions of the base image and `@types/node` alone, so moving those is a deliberate step, together with
+`engines` and `CI`. Renovate does propose new majors for the `node-version` of the workflows, as part of its GitHub
+Actions updates.
+
 The `Audit` workflow runs `npm audit --omit=dev --audit-level=high` on every push to `main`, every pull request and
 every day, so an advisory published since the last push shows up without one. It fails when a dependency that ships
 in the npm package, the `.mcpb` or the Docker image has a known high or critical vulnerability; development tools
