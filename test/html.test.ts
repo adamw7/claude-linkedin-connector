@@ -13,6 +13,10 @@ describe('decodeHtmlEntities', () => {
     expect(decodeHtmlEntities('&#169; &#x1F680; &unknown;')).toBe('© 🚀 &unknown;');
   });
 
+  it('reads numeric entities for Windows-1252 control codes as the characters older pages mean', () => {
+    expect(decodeHtmlEntities('It&#146;s &#x80;5 &#150; &#159;&#127;&#160;')).toBe('It\u2019s \u20ac5 \u2013 \u0178\u007f\u00a0');
+  });
+
   it('decodes the named entities pages use for typography, symbols and accented letters', () => {
     expect(decodeHtmlEntities('We launched 2.0 &mdash; it&rsquo;s here&hellip; &ldquo;Caf&eacute;&rdquo; &AMP; Gr&Uuml;&szlig;e &copy;&nbsp;2026')).toBe(
       'We launched 2.0 — it’s here… “Café” & GrÜße © 2026',

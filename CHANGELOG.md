@@ -40,6 +40,12 @@ All notable changes to this project are documented here. The format follows
 - A remote server whose LinkedIn app doesn't have the OpenID Connect product counted every connection's `/mcp`
   requests against one shared `RATE_LIMIT_MCP`, so one busy user could get everyone else turned away with `429`.
   Without a member ID, each connection now has its own limit.
+- A link preview lost a title or description containing `>` or `<`, such as "Profit > loss", and a page whose preview
+  title was only whitespace got its site's name as the title instead of the page's own.
+- Apostrophes, dashes and quotes that older pages write as `&#146;`, `&#150;` and the like vanished from link previews.
+- Links redirecting to an address with letters such as "ł" or "é" could fail to load, and a document whose download
+  link gives such a file name was titled with garbled letters, when the site sends them unencoded.
+- A stray quotation mark in an unquoted cell of a `Connections.csv` hid the connections listed after it.
 
 ### Security
 

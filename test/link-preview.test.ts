@@ -36,6 +36,10 @@ describe('parseLinkPreview', () => {
     parseLinkPreview(`<meta ${'a'.repeat(megabyte)}>`, 'https://example.com/');
     parseLinkPreview('<meta'.repeat(megabyte / 5), 'https://example.com/');
     parseLinkPreview('<title'.repeat(megabyte / 6), 'https://example.com/');
+    parseLinkPreview('<title>'.repeat(megabyte / 7), 'https://example.com/');
+    for (const part of ['<meta ="', "<meta ='<meta =\"", '=""', '<meta =" ', '= ']) {
+      parseLinkPreview(`<meta ${part.repeat(megabyte / part.length)}`, 'https://example.com/');
+    }
     expect(performance.now() - start).toBeLessThan(2_000);
   });
 
@@ -50,6 +54,22 @@ describe('parseLinkPreview', () => {
     const html = '<meta property="og:title" content=""><meta property="og:title" content="First"><meta property="og:title" content="Second"><title> \n </title>';
     expect(parseLinkPreview(html, 'https://example.com/')).toEqual({ title: 'First' });
     expect(parseLinkPreview('<title> &nbsp; </title>', 'https://example.com/')).toEqual({});
+  });
+
+  it('reads titles and descriptions that hold < or >', () => {
+    const html = `<title>Fallback</title><meta property="og:title" content="Profit > loss"><meta name='description' content = 'We <3 "it"'>`;
+    expect(parseLinkPreview(html, 'https://example.com/')).toEqual({ title: 'Profit > loss', description: 'We <3 "it"' });
+    expect(parseLinkPreview('<TITLE lang="en">I <3 maps</TITLE>', 'https://example.com/')).toEqual({ title: 'I <3 maps' });
+    expect(parseLinkPreview('<title>Never closed', 'https://example.com/')).toEqual({});
+  });
+
+  it('does not let a stray quote in one tag hide the next', () => {
+    const html = `<meta name="keywords" content="5" screen"><meta name=x content=Don't><meta property="og:title" content="Launch">`;
+    expect(parseLinkPreview(html, 'https://example.com/')).toEqual({ title: 'Launch' });
+  });
+
+  it('falls back to <title> when the preview title is only whitespace', () => {
+    expect(parseLinkPreview('<title>Launch</title><meta property="og:title" content=" &nbsp; ">', 'https://example.com/')).toEqual({ title: 'Launch' });
   });
 
   it('ignores non-http image URLs', () => {
