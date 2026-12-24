@@ -8,8 +8,17 @@ export type Logger = (level: LogLevel, event: string, fields?: Record<string, un
 
 export const silentLogger: Logger = () => {};
 
-function serialize(value: unknown): unknown {
-  return value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value;
+/** Causes logged below an error; enough for any real chain, and an end to one that loops. */
+const MAX_CAUSES = 5;
+
+/**
+ * Errors have no enumerable fields, so JSON would show them as `{}`. The code and cause matter most for network
+ * failures, whose own message is a bare "fetch failed".
+ */
+function serialize(value: unknown, causes = MAX_CAUSES): unknown {
+  if (!(value instanceof Error)) return value;
+  const { name, message, code, stack, cause } = value as NodeJS.ErrnoException;
+  return { name, message, code, stack, cause: cause instanceof Error && causes > 0 ? serialize(cause, causes - 1) : undefined };
 }
 
 /** Logs one JSON object per line (stderr by default), the format log collectors ingest without parsing rules. */
@@ -43,21 +52,28 @@ export const requestId: RequestHandler = (req, res, next) => {
 };
 
 /**
- * Logs each finished request. Only the path is logged: OAuth query strings
+ * Logs each request once it is over, including those whose client left before the answer was complete
+ * (`aborted`), e.g. as a tool call took longer than it waits. Only the path is logged: OAuth query strings
  * carry codes and state, and bodies carry tokens and post text.
  */
 export function requestLogger(logger: Logger, now: () => number = performance.now.bind(performance)): RequestHandler {
   return (req, res, next) => {
     const start = now();
-    res.once('finish', () => {
+    // Read now: once the client is gone, so is its address.
+    const { ip } = req;
+    // Not `finish`, which never comes for a request whose client left.
+    res.once('close', () => {
       const path = pathOf(req);
       if (path === '/healthz') return;
+      // Until the headers are sent, the status code is a mere default, 200.
+      const status = res.headersSent ? res.statusCode : undefined;
       logger(res.statusCode >= 500 ? 'error' : 'info', 'http_request', {
         method: req.method,
         path,
-        status: res.statusCode,
+        status,
+        aborted: res.writableFinished ? undefined : true,
         durationMs: Math.round(now() - start),
-        ip: req.ip,
+        ip,
         requestId: req.get('x-request-id'),
       });
     });
