@@ -28,6 +28,7 @@ export interface MediaSourceOptions {
   allowPrivateNetwork?: boolean;
   cwd?: string;
   home?: string;
+  platform?: NodeJS.Platform;
 }
 
 const DOCUMENT_TYPES = 'PDF, DOC, DOCX, PPT or PPTX';
@@ -75,6 +76,15 @@ function fileUrlPath(url: string): string {
   } catch (error) {
     throw new UserInputError(`"${url}" is not a local file URL (${(error as Error).message}). Pass the file's path instead.`);
   }
+}
+
+/**
+ * Whether Windows would look for `path` on another computer: \\server\share, also written with forward slashes, and the
+ * \\?\, \\.\ and \??\ forms, which can name one too. Merely looking there signs in to that computer, sending it the
+ * user's name and a hash of their password, so a page Claude reads could collect those by getting it to post such a "file".
+ */
+function isNetworkPath(path: string, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' && /^[\\/](?:[\\/]|\?\?)/.test(path);
 }
 
 /** Whether `path` (already resolved) lies in one of `dirs`, comparing real paths so symlinks can't lead outside. */
@@ -168,6 +178,10 @@ export async function readSource(
   }
   const path = trimmed.startsWith('file://') ? fileUrlPath(trimmed) : expandHome(trimmed);
   const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
+  // Before anything looks at the path.
+  if (isNetworkPath(path, options.platform ?? process.platform) && !dirs.some((dir) => isInside(resolve(dir), path))) {
+    throw new UserInputError(`${path} is on another computer, outside ${folders}. Copy the file into one of them.`);
+  }
   const home = options.home ?? homedir();
   const absolute = isAbsolute(path)
     ? await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path)

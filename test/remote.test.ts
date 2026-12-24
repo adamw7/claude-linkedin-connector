@@ -951,6 +951,17 @@ describe('rate limiting', () => {
     expect((await fetch(`${remote.base}/healthz`)).status).toBe(200);
   });
 
+  it('counts IPv6 clients by network, as each can use countless addresses', async () => {
+    const remote = await startRemote({ oauthRateLimit: 1, trustProxy: true });
+    const from = async (ip: string) => (await fetch(`${remote.base}/token`, { method: 'POST', headers: { 'X-Forwarded-For': ip } })).status;
+    expect(await from('2001:db8:1:2::1')).toBe(400);
+    expect(await from('2001:db8:1:2:ffff::9')).toBe(429);
+    expect(await from('2001:db8:1:3::1')).toBe(400);
+    expect(await from('::ffff:203.0.113.7')).toBe(400);
+    expect(await from('::ffff:203.0.113.8')).toBe(400);
+    expect(await from('203.0.113.7')).toBe(429);
+  });
+
   it('limits MCP requests per connected account', async () => {
     const remote = await startRemote({ mcpRateLimit: 1 });
     const bearer = await accessToken(remote);

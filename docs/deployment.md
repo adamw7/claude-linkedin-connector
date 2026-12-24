@@ -192,9 +192,10 @@ lets requests in flight finish for up to `SHUTDOWN_TIMEOUT` seconds. Read the [c
 changes that need action.
 
 Run as many replicas as you like behind a load balancer, without sticky sessions, as long as they share
-`SERVER_SECRET`. The OAuth endpoints allow `RATE_LIMIT_OAUTH` requests per minute per client IP, and `/mcp` allows
-`RATE_LIMIT_MCP` per connected LinkedIn account, or per connection when LinkedIn gives no member ID (`LINKEDIN_SCOPES`
-without `openid`); over the limit the server answers `429` with `Retry-After`. Rate limits are counted per replica, so
+`SERVER_SECRET`. The OAuth endpoints allow `RATE_LIMIT_OAUTH` requests per minute per client IP (for IPv6, per /64
+network, as one client has that many addresses), and `/mcp` allows `RATE_LIMIT_MCP` per connected LinkedIn account, or
+per connection when LinkedIn gives no member ID (`LINKEDIN_SCOPES` without `openid`); over the limit the server answers
+`429` with `Retry-After`. Rate limits are counted per replica, so
 each allows the full limit, and so are single-use authorization codes; a stolen code still can't be used without the
 PKCE verifier only the client has, and it expires after 5 minutes.
 

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FetchError, isBlockedAddress, safeFetch } from '../src/net/safe-fetch.js';
+import { FetchError, isBlockedAddress, networkOf, safeFetch } from '../src/net/safe-fetch.js';
 import { fakeTransport } from './helpers/fake-transport.js';
 import { startServer, type TestServer } from './helpers/http.js';
 
@@ -66,6 +66,20 @@ describe('isBlockedAddress', () => {
 
   it.each(['example.com', '', '1.2.3', '::ffff:1.2.3'])('blocks %j, which is not an IP address', (address) => {
     expect(isBlockedAddress(address)).toBe(true);
+  });
+});
+
+describe('networkOf', () => {
+  it.each([
+    ['203.0.113.7', '203.0.113.7'],
+    ['::ffff:203.0.113.7', '203.0.113.7'],
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'],
+    ['2001:0DB8:1:2::9', '2001:db8:1:2::/64'],
+    ['2001:db8::1', '2001:db8:0:0::/64'],
+    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
+    ['unknown', 'unknown'],
+  ])('counts %s as %s', (address, network) => {
+    expect(networkOf(address)).toBe(network);
   });
 });
 

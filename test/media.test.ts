@@ -234,6 +234,22 @@ describe('loadMedia', () => {
     );
   });
 
+  it('never looks at a path on another computer on Windows, unless it lies in an allowed folder', async () => {
+    // Elsewhere a second slash means nothing, so these are the files in `dir`, one of them through a link outside it.
+    const link = join(root, 'link-to-allowed');
+    await symlink(dir, link);
+    const windows = { localFileDirs: [dir], platform: 'win32' as const };
+    const linked = `/${link}/pixel.png`;
+    expect((await loadMedia(linked, 'image', { ...windows, platform: 'linux' })).mimeType).toBe('image/png');
+    expect((await loadMedia(`${link}//pixel.png`, 'image', windows)).mimeType).toBe('image/png');
+    expect((await loadMedia(`/${dir}/pixel.png`, 'image', { ...windows, localFileDirs: [second, dir] })).mimeType).toBe('image/png');
+    for (const path of [linked, '\\\\server\\share\\photo.png', '\\\\?\\UNC\\server\\share\\photo.png', '/\\server/share/photo.png', '/??/UNC/server/share/photo.png']) {
+      await expect(loadMedia(path, 'image', windows)).rejects.toThrow(
+        new UserInputError(`${path} is on another computer, outside the folders this connector may read files from (${dir}). Copy the file into one of them.`),
+      );
+    }
+  });
+
   it('reads file: URLs, and explains the ones that name no local file', async () => {
     expect((await loadMedia(pathToFileURL(join(dir, 'pixel.png')).href, 'image', { localFileDirs: [dir] })).mimeType).toBe('image/png');
     const failure = loadMedia('file://server/share/photo.png', 'image', { localFileDirs: [dir] });

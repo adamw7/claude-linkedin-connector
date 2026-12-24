@@ -51,6 +51,17 @@ All notable changes to this project are documented here. The format follows
 - The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
   call that took longer than Claude waits. They are now logged as `aborted`.
 
+### Security
+
+- A crafted `Connections.csv` or zip archive, such as one behind a link, could keep the connector busy for hours or use
+  up its memory, which stopped a remote server for everyone. Reading one now takes seconds at most, and a file with more
+  than 100,000 connections is refused.
+- On Windows, a page or document Claude reads could get the connector to look for a file on someone else's computer
+  (`\\server\share`), which sends that computer your Windows user name and a hash of your password. Such paths are now
+  refused unless their folder is one you allowed.
+- The remote server's limit on sign-in requests per client IP could be avoided over IPv6, where one client has countless
+  addresses. IPv6 clients are now counted by their /64 network.
+
 ## [0.4.0] - 2026-12-24
 
 ### Changed

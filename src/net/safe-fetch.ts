@@ -67,6 +67,16 @@ export function isBlockedAddress(address: string): boolean {
   return true;
 }
 
+/**
+ * The network an address counts as when limiting what one visitor may do: an IPv4 address itself, also when it is written
+ * as an IPv6 one, but for IPv6 the /64 around it, as every connection gets at least that many addresses to pick from.
+ */
+export function networkOf(address: string): string {
+  if (isIP(address.split('%')[0]!) !== 6) return address;
+  const network = ipv6Hextets(address)!.slice(0, 4).map((part) => part.toString(16)).join(':');
+  return embeddedIPv4(address) ?? `${network}::/64`;
+}
+
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
 /** DNS lookup that refuses hostnames resolving to non-public addresses (checked at connect time, so DNS rebinding can't bypass it). */

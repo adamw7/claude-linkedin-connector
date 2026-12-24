@@ -86,7 +86,8 @@ More things to try:
   Windows) and the folder the connector runs in, so a page or document Claude reads can't get it to post other files
   from your computer. To allow other folders, set **Folders for local files** in the Claude Desktop extension's
   settings, or run `npm run setup -- --yes --file-dirs <folders>` again for Claude Code (`LINKEDIN_FILE_DIRS`); for
-  a file outside them, the error message gives the value to use.
+  a file outside them, the error message gives the value to use. On Windows, files on a network share
+  (`\\server\share`) need their folder allowed this way too.
 - **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards.
 - **Claude can't read your feed or past posts**: LinkedIn only lets partner apps. In local mode the connector
   remembers the last 100 posts it published, with their text, so you can find them by words or date and edit or
