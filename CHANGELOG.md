@@ -19,7 +19,6 @@ All notable changes to this project are documented here. The format follows
 - Without the LinkedIn app's Client ID and Client Secret configured, `status` and `linkedin_auth_status` said to
   sign in, which could only fail. They now say to set the credentials first, and the message names the Claude
   Desktop extension's settings for them as well as the environment variables.
-
 - A remote server turned away browser-based MCP clients, such as the MCP Inspector, when they signed in with a
   client secret: the browser checks first whether it may send the secret to `/token`, and the server didn't answer
   that check, so the browser never sent the request and connecting failed after LinkedIn's sign-in.
@@ -46,8 +45,9 @@ All notable changes to this project are documented here. The format follows
 - Images, documents, link previews and client metadata documents are no longer fetched from IPv4-translated IPv6
   addresses (`::ffff:0:a.b.c.d`) or the rest of the reserved `::/8` block, which a network translating IPv6 to IPv4
   could route to a private or loopback address.
-- The Docker image now runs Node.js 24.22.1, a security release with fixes to TLS certificate checks, HTTP, DNS and
-  brotli decompression, and newer OpenSSL and root certificates. The image had Node.js 24.22.0.
+- The Docker image now runs Node.js 24.24.0 instead of 24.22.0. That takes in three Node.js security releases (24.22.1,
+  24.22.3 and 24.24.0), with fixes to TLS, HTTP, HTTP/2, DNS and brotli decompression, and newer OpenSSL and root
+  certificates.
 
 ## [0.4.0] - 2026-10-24
 
