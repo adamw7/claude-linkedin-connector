@@ -1,8 +1,8 @@
 import type { AuthInfo } from '@modelcontextprotocol/server';
+import { sessionStatus } from '../auth/status.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, MemberInfo } from '../auth/types.js';
 import { NotAuthenticatedError } from '../errors.js';
-import { TOKEN_EXPIRY_MARGIN_MS } from '../linkedin/oauth.js';
-import { personUrn } from '../linkedin/urn.js';
+import { isExpired } from '../linkedin/oauth.js';
 import { RECONNECT_HINT } from '../mcp/errors.js';
 import type { LinkedInGrant } from './oauth-server.js';
 
@@ -18,7 +18,7 @@ export class ConnectorAuth implements LinkedInAuth {
   async getSession(): Promise<LinkedInSession> {
     const grant = this.grant;
     if (!grant) throw new NotAuthenticatedError(`This request carries no LinkedIn authorization. ${RECONNECT_HINT}`);
-    if (grant.exp !== undefined && grant.exp - TOKEN_EXPIRY_MARGIN_MS <= this.now()) {
+    if (isExpired(grant.exp, this.now())) {
       throw new NotAuthenticatedError(`The LinkedIn authorization has expired. ${RECONNECT_HINT}`);
     }
     return { accessToken: grant.at, scopes: grant.sc, expiresAt: grant.exp, memberId: grant.sub, name: grant.name, email: grant.email };
@@ -28,23 +28,10 @@ export class ConnectorAuth implements LinkedInAuth {
     if (this.grant) this.grant = { ...this.grant, sub: member.id, name: member.name ?? this.grant.name };
   }
 
-  async status(): Promise<AuthStatus> {
-    let session: LinkedInSession;
-    try {
-      session = await this.getSession();
-    } catch (error) {
-      if (!(error instanceof NotAuthenticatedError)) throw error;
-      return { authenticated: false, source: 'none', scopes: [], message: error.message };
-    }
-    return {
-      authenticated: true,
-      source: 'connector',
-      scopes: session.scopes,
-      name: session.name,
-      email: session.email,
-      memberUrn: session.memberId && personUrn(session.memberId),
-      expiresAt: session.expiresAt === undefined ? undefined : new Date(session.expiresAt).toISOString(),
-      message: `Connected to LinkedIn${session.name ? ` as ${session.name}` : ''}.`,
-    };
+  status(): Promise<AuthStatus> {
+    return sessionStatus(
+      () => this.getSession(),
+      ({ name }) => ({ source: 'connector', message: `Connected to LinkedIn${name ? ` as ${name}` : ''}.` }),
+    );
   }
 }

@@ -1,10 +1,10 @@
 import type { LocalConfig } from '../config.js';
 import { ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence } from '../errors.js';
 import { LinkedInClient } from '../linkedin/client.js';
-import { refreshAccessToken, TOKEN_EXPIRY_MARGIN_MS, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
-import { personUrn } from '../linkedin/urn.js';
+import { isExpired, refreshAccessToken, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { LoopbackLogin } from './loopback-login.js';
+import { sessionStatus } from './status.js';
 import { TokenStore, type StoredToken } from './token-store.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from './types.js';
 
@@ -85,17 +85,13 @@ export class LocalAuth implements LinkedInAuth {
     return { clientId, clientSecret, scopes, oauthBaseUrl, fetch: this.options.fetch };
   }
 
-  private isExpired(expiresAt: number | undefined): boolean {
-    return expiresAt !== undefined && expiresAt - TOKEN_EXPIRY_MARGIN_MS <= this.now();
-  }
-
   async getSession(): Promise<LinkedInSession> {
     if (this.config.accessToken) {
       return { accessToken: this.config.accessToken, scopes: this.config.scopes, ...memberFields(this.envMember) };
     }
     let token = await this.store.read();
     if (!token) throw new NotAuthenticatedError(`You are not signed in to LinkedIn.${this.lastFailure()} ${this.signInHint()}`);
-    if (this.isExpired(token.expiresAt)) {
+    if (isExpired(token.expiresAt, this.now())) {
       token = await this.tryRefresh(token);
       if (!token) throw new NotAuthenticatedError(`Your LinkedIn sign-in has expired.${this.lastFailure()} ${this.signInHint()}`);
     }
@@ -123,8 +119,7 @@ export class LocalAuth implements LinkedInAuth {
    * internal problem), as the refresh token is still good and signing in again would fail the same way.
    */
   private async tryRefresh(token: StoredToken): Promise<StoredToken | undefined> {
-    if (!token.refreshToken || this.isExpired(token.refreshTokenExpiresAt)) return undefined;
-    if (!this.canSignIn) return undefined;
+    if (!token.refreshToken || isExpired(token.refreshTokenExpiresAt, this.now()) || !this.canSignIn) return undefined;
     let refreshed: LinkedInTokens;
     try {
       // An answer that names no scopes grants those of the sign-in it renews (RFC 6749 §6), not the ones configured since.
@@ -135,7 +130,11 @@ export class LocalAuth implements LinkedInAuth {
       if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error);
       return undefined;
     }
-    const next = toStoredToken(refreshed, token.member, token.refreshToken, token.refreshTokenExpiresAt);
+    // Without a new refresh token, the current one stays in use.
+    const kept = refreshed.refreshToken
+      ? undefined
+      : { refreshToken: token.refreshToken, refreshTokenExpiresAt: refreshed.refreshTokenExpiresAt ?? token.refreshTokenExpiresAt };
+    const next: StoredToken = { version: 1, ...refreshed, ...kept, member: token.member };
     await this.store.write(next);
     return next;
   }
@@ -149,35 +148,21 @@ export class LocalAuth implements LinkedInAuth {
     if (token && token.member?.id !== member.id) await this.store.write({ ...token, member });
   }
 
-  async status(): Promise<AuthStatus> {
-    let session: LinkedInSession;
-    try {
-      session = await this.getSession();
-    } catch (error) {
-      if (!(error instanceof NotAuthenticatedError)) throw error;
-      return { authenticated: false, source: 'none', scopes: [], message: error.message };
-    }
-    const member = session.memberId ? { memberUrn: personUrn(session.memberId), name: session.name, email: session.email } : {};
-    if (this.config.accessToken) {
-      const message = 'Using the access token from LINKEDIN_ACCESS_TOKEN.';
-      return { authenticated: true, source: 'environment', scopes: session.scopes, ...member, message };
-    }
-    const expires = session.expiresAt === undefined ? '' : ` until ${new Date(session.expiresAt).toISOString().slice(0, 10)}`;
-    // Scopes added to LINKEDIN_SCOPES after signing in (e.g. for comments) need a new sign-in to take effect.
-    const missingScopes = this.config.scopes.filter((scope) => !session.scopes.includes(scope));
-    const missing =
-      missingScopes.length === 0
-        ? ''
-        : ` That sign-in predates the ${missingScopes.join(', ')} permission${missingScopes.length > 1 ? 's' : ''} now configured: sign in again to grant ${missingScopes.length > 1 ? 'them' : 'it'}.`;
-    return {
-      authenticated: true,
-      source: 'token-file',
-      scopes: session.scopes,
-      ...(missingScopes.length > 0 ? { missingScopes } : {}),
-      expiresAt: session.expiresAt === undefined ? undefined : new Date(session.expiresAt).toISOString(),
-      ...member,
-      message: `Signed in${session.name ? ` as ${session.name}` : ''}${expires} (token stored in ${this.store.path}).${missing}`,
-    };
+  status(): Promise<AuthStatus> {
+    return sessionStatus(
+      () => this.getSession(),
+      ({ name, scopes, expiresAt }) => {
+        if (this.config.accessToken) return { source: 'environment', message: 'Using the access token from LINKEDIN_ACCESS_TOKEN.' };
+        const expires = expiresAt === undefined ? '' : ` until ${new Date(expiresAt).toISOString().slice(0, 10)}`;
+        const message = `Signed in${name ? ` as ${name}` : ''}${expires} (token stored in ${this.store.path}).`;
+        // Scopes added to LINKEDIN_SCOPES after signing in (e.g. for comments) need a new sign-in to take effect.
+        const missingScopes = this.config.scopes.filter((scope) => !scopes.includes(scope));
+        if (missingScopes.length === 0) return { source: 'token-file', message };
+        const [plural, them] = missingScopes.length > 1 ? ['s', 'them'] : ['', 'it'];
+        const missing = `That sign-in predates the ${missingScopes.join(', ')} permission${plural} now configured: sign in again to grant ${them}.`;
+        return { source: 'token-file', missingScopes, message: `${message} ${missing}` };
+      },
+    );
   }
 
   async login(): Promise<LoginStart> {
@@ -239,21 +224,9 @@ export class LocalAuth implements LinkedInAuth {
     } catch {
       // Without the openid/profile scopes there is no userinfo; posting will report the problem.
     }
-    await this.store.write(toStoredToken(tokens, member));
+    await this.store.write({ version: 1, ...tokens, member });
     return member?.name;
   }
-}
-
-function toStoredToken(tokens: LinkedInTokens, member?: MemberInfo, previousRefreshToken?: string, previousRefreshExpiry?: number): StoredToken {
-  return {
-    version: 1,
-    accessToken: tokens.accessToken,
-    scopes: tokens.scopes,
-    expiresAt: tokens.expiresAt,
-    refreshToken: tokens.refreshToken ?? previousRefreshToken,
-    refreshTokenExpiresAt: tokens.refreshTokenExpiresAt ?? (tokens.refreshToken ? undefined : previousRefreshExpiry),
-    member,
-  };
 }
 
 function memberFields(member: MemberInfo | undefined): Partial<LinkedInSession> {

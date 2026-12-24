@@ -19,6 +19,11 @@ All notable changes to this project are documented here. The format follows
 - A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just
   "Invalid URL".
 - Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
+- The remote server's log says why connecting failed: `oauth_refused` gives the reason a sign-in request was refused,
+  such as a redirect address that isn't allowed, and `linkedin_userinfo_failed` tells when someone on
+  `LINKEDIN_ALLOWED_MEMBERS` was refused because LinkedIn didn't say who they are.
+- Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
+  code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
 
 ### Fixed
 
@@ -43,6 +48,8 @@ All notable changes to this project are documented here. The format follows
 - After you turned on comments or Pages, renewing an expired sign-in could make the connector believe LinkedIn had
   granted the new permission. Comments, reactions or posts as a Page then failed instead of asking you to sign in again.
 - A link's preview card could show an old title, description or image that the page only has in an HTML comment.
+- The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
+  call that took longer than Claude waits. They are now logged as `aborted`.
 
 ## [0.4.0] - 2026-12-24
 

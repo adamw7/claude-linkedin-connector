@@ -153,6 +153,39 @@ function reason(error: Error): string {
   return error.message;
 }
 
+async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes, truncate }: SafeFetchOptions): Promise<SingleResponse> {
+  const { statusCode: status = 0, headers } = response;
+  if (status >= 300 && status < 400 && headers.location) {
+    response.resume();
+    return { redirect: headerText(headers.location), data: Buffer.alloc(0) };
+  }
+  if (status < 200 || status >= 300) {
+    response.resume();
+    throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}.`);
+  }
+  const tooLarge = () => new FetchError(`${url.toString()} is larger than the ${maxBytes} byte limit.`);
+  if (!truncate && Number(headers['content-length']) > maxBytes) {
+    response.destroy();
+    throw tooLarge();
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  // Leaving the loop early closes the connection.
+  for await (const chunk of response as AsyncIterable<Buffer>) {
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size <= maxBytes) continue;
+    if (!truncate) throw tooLarge();
+    break;
+  }
+  const disposition = headers['content-disposition'];
+  return {
+    data: Buffer.concat(chunks).subarray(0, maxBytes),
+    contentType: headers['content-type'],
+    contentDisposition: disposition && headerText(disposition),
+  };
+}
+
 function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
   const allowPrivate = options.allowPrivateNetwork ?? false;
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
@@ -160,7 +193,8 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
     return Promise.reject(new FetchError(`Refusing to fetch from ${url.host}: it is a private or reserved address.`));
   }
   const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`);
-  const failed = (error: Error) => new FetchError(`Fetching ${url.toString()} failed: ${reason(error)}`);
+  const asFetchError = (error: Error) =>
+    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error)}`);
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(timedOut());
 
@@ -177,61 +211,14 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
         ...(allowPrivate ? {} : { lookup: guardedLookup }),
       },
       (response) => {
-        const status = response.statusCode ?? 0;
-        if (status >= 300 && status < 400 && response.headers.location) {
-          response.resume();
-          return resolve({ redirect: headerText(response.headers.location), data: Buffer.alloc(0) });
-        }
-        if (status < 200 || status >= 300) {
-          response.resume();
-          return reject(new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}.`));
-        }
-        const tooLarge = () => new FetchError(`${url.toString()} is larger than the ${options.maxBytes} byte limit.`);
-        const declared = Number(response.headers['content-length']);
-        if (!options.truncate && Number.isFinite(declared) && declared > options.maxBytes) {
-          response.destroy();
-          return reject(tooLarge());
-        }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          const disposition = response.headers['content-disposition'];
-          resolve({
-            data: Buffer.concat(chunks),
-            contentType: response.headers['content-type'],
-            contentDisposition: disposition && headerText(disposition),
-          });
-        };
-        response.on('data', (chunk: Buffer) => {
-          if (settled) return;
-          if (size + chunk.length > options.maxBytes) {
-            if (options.truncate) {
-              chunks.push(chunk.subarray(0, options.maxBytes - size));
-              finish();
-            } else {
-              settled = true;
-              reject(tooLarge());
-            }
-            response.destroy();
-            return;
-          }
-          size += chunk.length;
-          chunks.push(chunk);
-        });
-        response.on('end', finish);
-        response.on('error', (error) => {
-          if (!settled) reject(failed(error));
-          settled = true;
-        });
+        // A failed or destroyed request settles this first, with the more telling error.
+        readResponse(response, url, options).then(resolve, (error: Error) => reject(asFetchError(error)));
       },
     );
     const timer = setTimeout(() => request.destroy(timedOut()), remaining);
     request.on('close', () => clearTimeout(timer));
     request.on('timeout', () => request.destroy(timedOut()));
-    request.on('error', (error) => reject(error instanceof FetchError ? error : failed(error)));
+    request.on('error', (error) => reject(asFetchError(error)));
     request.end();
   });
 }

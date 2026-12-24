@@ -4,8 +4,10 @@ import { USER_AGENT } from '../version.js';
 
 export const LINKEDIN_OAUTH_BASE = 'https://www.linkedin.com';
 
-/** Treat LinkedIn tokens this close to expiry as expired. */
-export const TOKEN_EXPIRY_MARGIN_MS = 60_000;
+/** Whether a token is expired at `now`, or so close to it (a minute) that it counts as expired. */
+export function isExpired(expiresAt: number | undefined, now: number): boolean {
+  return expiresAt !== undefined && expiresAt - 60_000 <= now;
+}
 
 export interface LinkedInOAuthApp {
   clientId: string;

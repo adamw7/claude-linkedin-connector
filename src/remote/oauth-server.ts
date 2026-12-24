@@ -1,15 +1,16 @@
 import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthMetadata, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import type { RemoteConfig } from '../config.js';
-import { decodeHtmlEntities } from '../html.js';
+import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp } from '../linkedin/oauth.js';
 import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { errorKind } from '../mcp/errors.js';
 import { HOMEPAGE } from '../version.js';
 import { redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
-import { silentLogger, type Logger } from './logger.js';
+import { pathOf, silentLogger, type Logger } from './logger.js';
 import { sendConsentPage, sendErrorPage } from './pages.js';
 
 /** The LinkedIn credentials an access token carries (encrypted inside it). */
@@ -90,13 +91,7 @@ function sameResource(a: string, b: string): boolean {
 function readCookie(req: Request, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const index = part.indexOf('=');
-    if (index > 0 && part.slice(0, index).trim() === name) {
-      try {
-        return decodeURIComponent(part.slice(index + 1).trim());
-      } catch {
-        return undefined;
-      }
-    }
+    if (index > 0 && part.slice(0, index).trim() === name) return decodePercent(part.slice(index + 1).trim());
   }
   return undefined;
 }
@@ -121,11 +116,8 @@ function parseBasicAuth(header: string | undefined): { id: string; secret: strin
   const decoded = Buffer.from(match[1]!, 'base64').toString('utf8');
   const colon = decoded.indexOf(':');
   if (colon < 0) return undefined;
-  try {
-    return { id: decodeURIComponent(decoded.slice(0, colon)), secret: decodeURIComponent(decoded.slice(colon + 1)) };
-  } catch {
-    return undefined;
-  }
+  const [id, secret] = [decoded.slice(0, colon), decoded.slice(colon + 1)].map(decodePercent);
+  return id === undefined || secret === undefined ? undefined : { id, secret };
 }
 
 /** Lets browser-based MCP clients call an endpoint from any origin, with `headers` for the request; answers preflights. */
@@ -149,6 +141,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const { config, sealer, clients, resource } = options;
   const now = options.now ?? Date.now;
   const logger = options.logger ?? silentLogger;
+  /**
+   * Notes a request this server turned down, whose answer only the client or the user sees. `reason` must not quote the
+   * request: that can hold codes, and anyone can send one.
+   */
+  const refused = (req: Request, error: string, reason?: string, clientId?: string) =>
+    logger('warn', 'oauth_refused', { path: pathOf(req), error, reason, clientId, requestId: req.get('x-request-id') });
   const nowSeconds = () => Math.floor(now() / 1000);
   const issuer = config.publicUrl.origin;
   const callbackUrl = new URL('/oauth/callback', config.publicUrl).href;
@@ -197,10 +195,13 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const clientId = str(query.client_id);
     const redirectUri = str(query.redirect_uri);
     if (!clientId || !redirectUri) {
+      refused(req, 'invalid_request', 'client_id or redirect_uri is missing.');
       return sendErrorPage(res, 400, 'Invalid request', 'The authorization request is missing client_id or redirect_uri.');
     }
     const client = await clients.resolve(clientId);
     if (!clientAccepts(client, redirectUri)) {
+      if (client) refused(req, 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
+      else refused(req, 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
       // Never redirect to an unverified URI: show the error here instead.
       return sendErrorPage(
         res,
@@ -210,8 +211,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       );
     }
     const state = str(query.state);
-    const fail = (error: string, description: string) =>
+    const fail = (error: string, description: string) => {
+      refused(req, error, description, clientId);
       redirectWith(res, redirectUri, { error, error_description: description, state, iss: issuer });
+    };
     if (query.response_type !== 'code') return fail('unsupported_response_type', 'Only response_type=code is supported.');
     const challenge = str(query.code_challenge);
     if (query.code_challenge_method !== 'S256' || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
@@ -246,10 +249,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     clearCookie(res, 'csrf');
     const expired = !payload || payload.exp < nowSeconds();
     if (expired || !csrf || !cookieCsrf || !safeEqual(csrf, cookieCsrf) || !safeEqual(csrf, payload.csrf) || foreignOrigin) {
+      refused(req, 'invalid_request', 'The consent page expired or was not opened in this browser.');
       return sendErrorPage(res, 400, 'This page has expired', 'Go back to Claude and start connecting LinkedIn again.');
     }
     const request = payload.req;
     if (!clientAccepts(await clients.resolve(request.cid), request.ru)) {
+      refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
       return sendErrorPage(res, 400, 'Unknown application', 'This application is no longer allowed to connect.');
     }
     if (body.decision !== 'approve') {
@@ -267,9 +272,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const state = str(query.state);
     clearCookie(res, 'auth');
     if (!pending || pending.exp < nowSeconds() || !state || !safeEqual(state, pending.ls)) {
+      refused(req, 'invalid_request', 'The sign-in expired or was not started in this browser.');
       return sendErrorPage(res, 400, 'Sign-in session expired', 'Go back to Claude and start connecting LinkedIn again.');
     }
     const request = pending.req;
+    const requestId = req.get('x-request-id');
     const back = (params: Record<string, string | undefined>) => redirectWith(res, request.ru, { ...params, state: request.st, iss: issuer });
 
     const error = str(query.error);
@@ -277,11 +284,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
       const description = decodeHtmlEntities(str(query.error_description) ?? 'LinkedIn sign-in was cancelled.');
       // The app lacks a product for a scope this server asks for: only its operator can fix that.
-      const refused = refusedScope(error, description, config.scopes);
-      if (!refused) return back({ error: 'access_denied', error_description: description });
-      logger('warn', 'linkedin_scope_not_authorized', { scope: refused.scope, clientId: request.cid });
-      const product = refused.product ? `the ${refused.product} product` : `the product that grants ${refused.scope}`;
-      const off = refused.feature ? ` or turn off ${refused.feature.variable}` : '';
+      const denied = refusedScope(error, description, config.scopes);
+      if (!denied) return back({ error: 'access_denied', error_description: description });
+      logger('warn', 'linkedin_scope_not_authorized', { scope: denied.scope, clientId: request.cid, requestId });
+      const product = denied.product ? `the ${denied.product} product` : `the product that grants ${denied.scope}`;
+      const off = denied.feature ? ` or turn off ${denied.feature.variable}` : '';
       return back({
         error: 'access_denied',
         error_description: `This connector's LinkedIn app doesn't have ${product}. Ask whoever runs the connector to add it${off}.`,
@@ -294,7 +301,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const tokens = await exchangeAuthorizationCode(linkedInApp, code, callbackUrl);
       grant = { at: tokens.accessToken, sc: tokens.scopes, exp: tokens.expiresAt };
     } catch (error) {
-      logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, error });
+      logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, requestId, error });
       return back({ error: 'server_error', error_description: `LinkedIn sign-in failed: ${(error as Error).message}` });
     }
     try {
@@ -302,17 +309,19 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const info = await new LinkedInClient({ accessToken: grant.at, version, apiBaseUrl: config.apiBaseUrl, fetch }).getUserInfo();
       // An unconfirmed email could be anyone's address, so only a verified one may match the allowlist.
       grant = { ...grant, sub: info.sub, name: info.name, email: info.email_verified === true ? info.email : undefined };
-    } catch {
-      // Without OpenID scopes there is no userinfo; tools report what is missing.
+    } catch (error) {
+      // Without OpenID scopes there is no userinfo; tools report what is missing. With them, this is why a member on
+      // the allowlist is refused.
+      if (grant.sc.includes('openid')) logger('warn', 'linkedin_userinfo_failed', { clientId: request.cid, requestId, error: errorKind(error) });
     }
     if (!memberAllowed(grant)) {
-      logger('warn', 'member_not_allowed', { member: grant.sub, clientId: request.cid });
+      logger('warn', 'member_not_allowed', { member: grant.sub, clientId: request.cid, requestId });
       // The member ID is what the operator can always add: linkedin.com shows it nowhere, and an email only matches
       // the account's primary one, once LinkedIn has verified it.
       const add = grant.sub ? ` Ask whoever runs it to add your LinkedIn member ID, ${grant.sub}, to LINKEDIN_ALLOWED_MEMBERS.` : '';
       return back({ error: 'access_denied', error_description: `This LinkedIn account is not allowed to use this connector.${add}` });
     }
-    logger('info', 'member_authorized', { member: grant.sub, clientId: request.cid, scopes: grant.sc });
+    logger('info', 'member_authorized', { member: grant.sub, clientId: request.cid, requestId, scopes: grant.sc });
     const codePayload: CodePayload = { req: request, li: grant, jti: randomToken(16), exp: nowSeconds() + CODE_TTL_S };
     back({ code: sealer.seal('code', codePayload) });
   });
@@ -321,7 +330,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   router.options('/token', oauthCors);
   router.post('/token', oauthCors, formBody, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const fail = (error: string, description: string, status = 400) => oauthError(res, status, error, description);
+    let client: OAuthClient | undefined;
+    const fail = (error: string, description: string, status = 400) => {
+      refused(req, error, description, client?.clientId);
+      oauthError(res, status, error, description);
+    };
     if (body.grant_type !== 'authorization_code') return fail('unsupported_grant_type', 'Only the authorization_code grant is supported.');
     const basic = parseBasicAuth(req.headers.authorization);
     const bodyClientId = str(body.client_id);
@@ -329,7 +342,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       return fail('invalid_request', 'client_id does not match the Authorization header.');
     }
     const clientId = basic?.id ?? bodyClientId;
-    const client = clientId ? await clients.resolve(clientId) : undefined;
+    client = clientId ? await clients.resolve(clientId) : undefined;
     if (!client || !clients.authenticate(client, basic?.secret ?? str(body.client_secret))) {
       return fail('invalid_client', 'Client authentication failed.', 401);
     }
@@ -363,6 +376,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   router.options('/register', oauthCors);
   router.post('/register', oauthCors, (req, res) => {
     const result = clients.register(req.body);
+    // Only the error's code: the description quotes the redirect address.
+    const { error } = result.body;
+    if (typeof error === 'string') refused(req, error);
     res.status(result.status).set('Cache-Control', 'no-store').json(result.body);
   });
 
