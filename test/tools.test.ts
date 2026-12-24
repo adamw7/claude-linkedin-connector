@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACCESS_TOKEN_HINT, LAST_FAILURE, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
@@ -1277,22 +1277,17 @@ describe('post history', () => {
   });
 
   it("finds posts by the day they were published in the user's time zone", async () => {
-    vi.stubEnv('TZ', 'Europe/Warsaw');
-    try {
-      const h = await withHistory();
-      // Half past midnight on 1 November in Warsaw.
-      for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
-        at(time);
-        await call(h, 'linkedin_create_post', { text });
-      }
-      const texts = async (args: Record<string, string>) =>
-        (await call(h, 'linkedin_list_posts', args)).data!.posts.map((post: { text: string }) => post.text);
-      expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
-      expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
-      expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
-    } finally {
-      vi.unstubAllEnvs();
+    const h = await withHistory();
+    // Half past midnight on 1 November in Warsaw, the time zone vitest.config.ts sets.
+    for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
+      at(time);
+      await call(h, 'linkedin_create_post', { text });
     }
+    const texts = async (args: Record<string, string>) =>
+      (await call(h, 'linkedin_list_posts', args)).data!.posts.map((post: { text: string }) => post.text);
+    expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
+    expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
+    expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
   });
 
   it('refuses a filter it does not have, rather than returning every post', async () => {
