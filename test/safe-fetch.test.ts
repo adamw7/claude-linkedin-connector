@@ -72,6 +72,19 @@ describe('isBlockedAddress', () => {
 describe('safeFetch', () => {
   let server: TestServer;
 
+  it('follows a redirect whose address is sent as raw UTF-8', async () => {
+    const site = await startServer((req, res) => {
+      if (req.url === '/start') res.writeHead(302, { Location: Buffer.from('/łódź').toString('latin1') }).end();
+      else res.end(req.url);
+    });
+    try {
+      const result = await safeFetch(`${site.url}/start`, { maxBytes: 100, allowPrivateNetwork: true });
+      expect(result.data.toString()).toBe('/%C5%82%C3%B3d%C5%BA');
+    } finally {
+      await site.close();
+    }
+  });
+
   beforeAll(async () => {
     server = await startServer((req, res) => {
       if (req.url === '/hello') res.end('hello world');

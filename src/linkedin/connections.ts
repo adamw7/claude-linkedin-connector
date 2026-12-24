@@ -36,7 +36,7 @@ const COLUMNS = {
   connectedOn: ['connected on'],
 } satisfies Record<keyof Omit<Connection, 'name'>, string[]>;
 
-/** Splits CSV text into rows of cells (RFC 4180: quoted fields may hold commas, quotes and line breaks). */
+/** Splits CSV text into rows of cells (RFC 4180: quoted fields may hold commas, quotes and line breaks). A quote within an unquoted cell is just text. */
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -50,7 +50,7 @@ export function parseCsv(text: string): string[][] {
         cell += '"';
         i++;
       } else quoted = false;
-    } else if (char === '"') quoted = true;
+    } else if (char === '"' && cell.trim() === '') quoted = true;
     else if (char === ',') {
       row.push(cell);
       cell = '';
