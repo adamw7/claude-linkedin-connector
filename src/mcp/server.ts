@@ -9,6 +9,7 @@ import {
   countCompanies,
   findConnectionsExports,
   foldText,
+  matchesName,
   matchesWordStart,
   MAX_CONNECTIONS_BYTES,
   MAX_EXPORT_BYTES,
@@ -22,6 +23,7 @@ import { COMMENTS, PAGES, type Feature } from '../linkedin/scopes.js';
 import { escapeLittleText, textWarnings } from '../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parsePostReference, personUrn, postUrl } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { FetchError } from '../net/safe-fetch.js';
 import { NAME, VERSION } from '../version.js';
 import { describeError, errorResult, isFetchFailure, isTimeout, RECONNECT_HINT, type Mode } from './errors.js';
 
@@ -92,9 +94,9 @@ const given = (text: string | undefined) => (text?.trim() ? text : undefined);
 /** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
 const characters = (text: string) => [...text].length;
 
-/** Text of up to `max` characters. Text that is too long says by how much, which Claude can't count for itself. */
+/** Text of up to `max` characters, not blank: LinkedIn would publish an empty post. Text that is too long says by how much, which Claude can't count for itself. */
 function limitedText(max: number, noun: string) {
-  return z.string().min(1).max(max, {
+  return z.string().regex(/\S/, { error: `The ${noun} is empty.` }).max(max, {
     error: (issue) => {
       const length = characters(issue.input as string);
       const over = length - max;
@@ -456,7 +458,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${mediaSources}.`),
         csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
         query: z.string().optional().describe(
-          'Text that must start a word in the name, company, position, email or profile URL ("ann" finds Ann and Annette, not Joanna). Ignores case and accents.',
+          'Text that must start a word in the name, company, position, email or profile URL ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith). Ignores case and accents.',
         ),
         company: z.union([z.string(), z.array(z.string()).min(1)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
@@ -483,13 +485,14 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args) => {
-      if (args.file !== undefined && args.csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
+      const [file, csv] = [args.file, args.csv].map(given);
+      if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
       // A remote server doesn't hold whole export archives in memory for anyone who asks.
       const maxBytes = mode === 'local' ? MAX_EXPORT_BYTES : MAX_CONNECTIONS_BYTES;
-      const read = async (file: string) => parseConnections((await readSource(file, maxBytes, 'file', sources)).data);
+      const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', sources)).data);
       let found: string | undefined;
       let all: Connection[] | undefined;
-      if (args.file === undefined && args.csv === undefined) {
+      if (file === undefined && csv === undefined) {
         if (localFileDirs === undefined) throw new UserInputError('Pass either file or csv.');
         const exports = await findConnectionsExports(localFileDirs);
         const searched = localFileDirs.join(', ') || 'any folder: local files are disabled';
@@ -514,15 +517,15 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
           );
         }
       } else {
-        all = args.file !== undefined ? await read(args.file) : parseConnections(args.csv!);
+        all = file !== undefined ? await read(file) : parseConnections(csv!);
       }
       const query = args.query === undefined ? '' : foldText(args.query);
       const companies = [args.company ?? []].flat().map(foldText).filter(Boolean);
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
       const matches = all.filter((connection) => {
         if (query) {
-          const fields = [connection.name, connection.company, connection.position, connection.email, connection.profileUrl];
-          if (!fields.some((field) => field && matchesWordStart(foldText(field), query))) return false;
+          const fields = [connection.company, connection.position, connection.email, connection.profileUrl];
+          if (!matchesName(foldText(connection.name), query) && !fields.some((field) => field && matchesWordStart(foldText(field), query))) return false;
         }
         if (companies.length > 0) {
           const company = foldText(connection.company ?? '');
@@ -621,7 +624,14 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         ? {}
         : await fetchLinkPreview(url, { allowPrivateNetwork: options.allowPrivateNetwork }).catch(() => undefined);
     // The page's own preview image is a nice-to-have; post without it if it can't be used.
-    const pageImage = !thumbnail && page?.imageUrl ? await load(page.imageUrl, 'image').catch(() => undefined) : undefined;
+    let unreachable = '';
+    const pageImage =
+      !thumbnail && page?.imageUrl
+        ? await load(page.imageUrl, 'image').catch((error: unknown) => {
+            if (error instanceof FetchError) unreachable = error.message;
+            return undefined;
+          })
+        : undefined;
     const image = thumbnail ? await load(thumbnail, 'image') : pageImage;
     if (!title && !page?.title) {
       warnings.push(
@@ -629,7 +639,8 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       );
     }
     if (!image) {
-      warnings.push(`The link preview has no image${page ? ': the page offers none in JPEG, PNG or GIF' : ''}. Pass article.thumbnail to add one.`);
+      const why = unreachable ? `: the page's own could not be loaded. ${sentence(unreachable)}` : `${page ? ': the page offers none in JPEG, PNG or GIF' : ''}.`;
+      warnings.push(`The link preview has no image${why} Pass article.thumbnail to add one.`);
     }
     return {
       attachment: 'article',

@@ -253,6 +253,49 @@ describe('loadMedia', () => {
     );
   });
 
+  it('finds a file whose name only looks like the one typed, as macOS screenshots have a narrow no-break space', async () => {
+    const shots = await mkdtemp(join(root, 'shots-'));
+    const named = 'Screenshot 2026-12-20 at 3.15.02\u202fPM.png';
+    await writeFile(join(shots, named), PNG);
+    await writeFile(join(shots, 'Ada’s Cafe\u0301.png'), PNG);
+    const options = { localFileDirs: [shots], cwd: '/', home: root };
+    const typed = 'Screenshot 2026-12-20 at 3.15.02 PM.png';
+    expect((await loadMedia(typed, 'image', options)).filename).toBe(named);
+    expect((await loadMedia(typed, 'image', { ...options, cwd: shots })).filename).toBe(named);
+    expect((await loadMedia(join(shots, typed), 'image', options)).filename).toBe(named);
+    expect((await loadMedia("Ada's Café.png", 'image', options)).filename).toBe('Ada’s Cafe\u0301.png');
+
+    // A space is still one: this is another name.
+    await expect(loadMedia(typed.replace(' PM', 'PM'), 'image', options)).rejects.toThrow(/^Cannot find/);
+
+    // The exact name wins; without one, two that look alike are not guessed between.
+    await writeFile(join(shots, 'a b.png'), PNG);
+    await writeFile(join(shots, 'a\u00a0b.png'), GIF);
+    expect((await loadMedia('a b.png', 'image', options)).mimeType).toBe('image/png');
+    await expect(loadMedia('a\u2009b.png', 'image', options)).rejects.toThrow(/^Cannot find/);
+    await expect(loadMedia(join(shots, 'a\u2009b.png'), 'image', options)).rejects.toThrow(/the file does not exist\.$/);
+  });
+
+  it('does not look for similar names outside the allowed folders', async () => {
+    const shots = await mkdtemp(join(root, 'hidden-'));
+    await writeFile(join(shots, 'x\u202fy.png'), PNG);
+    await symlink(shots, join(dir, 'linked-out'));
+    // Named as typed, so nothing tells that a similar file exists.
+    await expect(loadMedia(join(shots, 'x y.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow(`${join(shots, 'x y.png')} is outside`);
+    await expect(loadMedia(join(dir, 'linked-out', 'x y.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow('the file does not exist');
+    await expect(loadMedia('linked-out/x y.png', 'image', { localFileDirs: [dir], cwd: '/', home: root })).rejects.toThrow(/^Cannot find/);
+  });
+
+  it('says when a file is empty or none was named', async () => {
+    await writeFile(join(dir, 'empty.png'), '');
+    await expect(loadMedia(join(dir, 'empty.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow(
+      /empty\.png" is an empty file, not a JPEG, PNG or GIF image\. Download or save it again\.$/,
+    );
+    await expect(loadMedia(' ', 'image', { localFileDirs: [dir], cwd: dir })).rejects.toThrow(
+      new UserInputError('No image was given: its name, path or link is empty.'),
+    );
+  });
+
   it('asks which file is meant when a file name is in several folders, unless one is the working directory', async () => {
     await expect(loadMedia('dupe.png', 'image', { localFileDirs: [dir, second], cwd: '/', home: root })).rejects.toThrow(
       new UserInputError(`"dupe.png" matches more than one file: ${join(dir, 'dupe.png')}, ${join(second, 'dupe.png')}. Pass the full path of the one you mean.`),
