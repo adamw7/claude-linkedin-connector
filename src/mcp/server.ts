@@ -97,6 +97,10 @@ function localDay(time: string): string {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
 }
 
+/** Whether `day` (YYYY-MM-DD) lies between two optional days, both included; an unknown day does only when neither is given. */
+const inPeriod = (day: string | undefined, after: string | undefined, before: string | undefined) =>
+  (!after || (day !== undefined && day >= after)) && (!before || (day !== undefined && day <= before));
+
 /** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
 const characters = (text: string) => [...text].length;
 
@@ -234,20 +238,17 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const signIn = auth.login && (async (): Promise<SignInOutcome> => {
     const start = await auth.login!();
     // A page that didn't open can't be approved while this call waits: the user needs its link now.
-    const finished = start.browserOpened
+    const finished: SignInOutcome | undefined = start.browserOpened
       ? await Promise.race([
           start.completion.then(
-            (name) => ({ name }),
-            (error: unknown) => ({ error: error instanceof Error ? error : new Error(String(error)) }),
+            (name) => ({ signedIn: true, name, message: `Signed in to LinkedIn${name ? ` as ${name}` : ''}.` }),
+            // A failed sign-in has closed its link, so there is nothing to open: the failure says what to do.
+            (error: unknown) => ({ signedIn: false, message: sentence(error instanceof Error ? error.message : String(error)) }),
           ),
           sleep(SIGN_IN_WAIT_MS).then(() => undefined),
         ])
       : undefined;
-    // A failed sign-in has closed its link, so there is nothing to open: the failure says what to do.
-    if (finished && 'error' in finished) return { signedIn: false, message: sentence(finished.error.message) };
-    if (finished) {
-      return { signedIn: true, name: finished.name, message: `Signed in to LinkedIn${finished.name ? ` as ${finished.name}` : ''}.` };
-    }
+    if (finished) return finished;
     const minutes = Math.round(start.expiresInSeconds / 60);
     const link = start.browserOpened
       ? `The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for ${minutes} minutes): ${start.authorizationUrl}`
@@ -539,26 +540,22 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       const companies = anyOf(args.company);
       const positions = anyOf(args.position);
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
-      const matches = all.filter((connection) => {
-        if (query) {
-          const fields = [connection.company, connection.position, connection.email, connection.profileUrl];
-          if (!matchesWords(foldText(connection.name), query) && !fields.some((field) => field && matchesWordStart(foldText(field), query))) return false;
-        }
-        if (companies.length > 0) {
-          const company = foldText(connection.company ?? '');
-          if (!company || !companies.some((name) => matchesWordStart(company, name))) return false;
-        }
-        if (positions.length > 0) {
-          const position = foldText(connection.position ?? '');
-          if (!positions.some((words) => matchesWords(position, words))) return false;
-        }
-        if (args.connectedAfter || args.connectedBefore) {
-          const date = dated(connection.connectedOn);
-          if (!date) return false;
-          if (args.connectedAfter && date < args.connectedAfter) return false;
-          if (args.connectedBefore && date > args.connectedBefore) return false;
-        }
-        return true;
+      /** Whether `value` matches any of the texts, when there are any. */
+      const matchesAny = (value: string | undefined, texts: string[], matches: (text: string, term: string) => boolean) => {
+        const folded = texts.length > 0 ? foldText(value ?? '') : '';
+        return texts.length === 0 || texts.some((text) => matches(folded, text));
+      };
+      const matches = all.filter(({ name, company, position, email, profileUrl, connectedOn }) => {
+        const found =
+          !query ||
+          matchesWords(foldText(name), query) ||
+          [company, position, email, profileUrl].some((field) => field && matchesWordStart(foldText(field), query));
+        return (
+          found &&
+          matchesAny(company, companies, matchesWordStart) &&
+          matchesAny(position, positions, matchesWords) &&
+          inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore)
+        );
       });
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
       const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
@@ -567,7 +564,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
       return {
-        ...(found !== undefined ? { file: found } : {}),
+        file: found,
         total: all.length,
         latestConnectedOn: latest || undefined,
         matched: matches.length,
@@ -913,12 +910,8 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       async (args) => {
         const words = foldText(args.query ?? '').split(' ');
         const matches = (await history.list()).filter((post) => {
-          const [text, day] = [foldText(post.text), localDay(post.publishedAt)];
-          return (
-            words.every((word) => text.includes(word)) &&
-            (args.publishedAfter === undefined || day >= args.publishedAfter) &&
-            (args.publishedBefore === undefined || day <= args.publishedBefore)
-          );
+          const text = foldText(post.text);
+          return words.every((word) => text.includes(word)) && inPeriod(localDay(post.publishedAt), args.publishedAfter, args.publishedBefore);
         });
         return { posts: matches.slice(0, args.limit), matched: matches.length };
       },

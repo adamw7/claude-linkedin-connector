@@ -36,8 +36,23 @@ function clean(value: string | undefined, maxLength: number): string | undefined
   return characters.length > maxLength ? `${characters.slice(0, maxLength - 1).join('')}…` : text;
 }
 
+/** The page without its HTML comments, which may hold tags no longer in use; one that is never closed is kept. */
+function withoutComments(html: string): string {
+  let text = '';
+  let at = 0;
+  for (;;) {
+    const start = html.indexOf('<!--', at);
+    // The opening's own dashes may close it: `<!-->` is an empty comment.
+    const end = start < 0 ? -1 : html.indexOf('-->', start + 2);
+    if (end < 0) return text + html.slice(at);
+    text += html.slice(at, start);
+    at = end + 3;
+  }
+}
+
 /** Extracts Open Graph / Twitter card metadata, as LinkedIn's Posts API does not generate link previews itself. */
-export function parseLinkPreview(html: string, pageUrl: string): LinkPreview {
+export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
+  const html = withoutComments(page);
   const meta = new Map<string, string>();
   // A quoted value may hold < and >, as in content="Profit > loss". The page is untrusted: matching a tag never fails
   // once begun, and the lookbehind stops retries within a name, so these scans stay linear and a crafted page

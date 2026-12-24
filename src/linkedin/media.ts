@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
+import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { expandHome, isInside } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
@@ -58,15 +59,6 @@ export function sniffDocument(data: Uint8Array): string | undefined {
   return undefined;
 }
 
-/** A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. */
-function decodeFilename(name: string): string {
-  try {
-    return decodeURIComponent(name);
-  } catch {
-    return name;
-  }
-}
-
 /**
  * The file name a Content-Disposition header gives (RFC 6266), preferring `filename*` (RFC 8187). Download links of
  * cloud drives end in a path such as /download (Google Drive) or /file (Dropbox) instead, so only this names the file.
@@ -74,13 +66,8 @@ function decodeFilename(name: string): string {
 function dispositionFilename(header = ''): string | undefined {
   const extended = /\bfilename\*\s*=\s*utf-8'[^']*'([^\s;]+)/i.exec(header)?.[1];
   const plain = /\bfilename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]+))/i.exec(header);
-  let name: string | undefined;
-  try {
-    name = extended && decodeURIComponent(extended);
-  } catch {
-    // Not valid UTF-8 after all; the plain filename may do.
-  }
-  name ||= plain?.[1]?.replace(/\\(.)/g, '$1') ?? plain?.[2];
+  // When the extended one isn't valid UTF-8 after all, the plain filename may do.
+  const name = (extended && decodePercent(extended)) || (plain?.[1]?.replace(/\\(.)/g, '$1') ?? plain?.[2]);
   // A name, never a path.
   return (name && basename(name.replaceAll('\\', '/'))) || undefined;
 }
@@ -208,7 +195,8 @@ export async function readSource(
   if (/^https?:\/\//i.test(trimmed)) {
     const result = await safeFetch(trimmed, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork: options.allowPrivateNetwork });
     const name = basename(new URL(result.url).pathname);
-    return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? (name ? decodeFilename(name) : undefined) };
+    // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download.
+    return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? ((decodePercent(name) ?? name) || undefined) };
   }
 
   const dirs = options.localFileDirs;

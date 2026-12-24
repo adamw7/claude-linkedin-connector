@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
-// A fixed time zone other than UTC, so that a day taken in UTC instead of the user's time zone fails on CI too. Set here,
-// before the workers start: Stryker runs the tests in worker threads, where a test can't change the time zone.
+// Tests run in one time zone, and not UTC, so mixing up local days and UTC ones shows. Set here because a test can't
+// change it under Stryker, which runs tests in worker threads: only the main thread's TZ counts.
 process.env.TZ = 'Europe/Warsaw';
 
 export default defineConfig({

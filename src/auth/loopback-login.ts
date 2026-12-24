@@ -23,6 +23,11 @@ export interface LoopbackLoginHandle {
   expiresAt: number;
 }
 
+interface ActiveLogin extends LoopbackLoginHandle {
+  /** Ends the sign-in as timed out. */
+  expire: () => void;
+}
+
 /** The setting as the Claude Desktop extension names it, then as an environment variable. */
 const REDIRECT_SETTING = '"Redirect URL" (LINKEDIN_REDIRECT_URI)';
 
@@ -60,7 +65,7 @@ function respond(res: ServerResponse, status: number, title: string, body: strin
  * temporary HTTP listener on the loopback redirect URI to receive the code.
  */
 export class LoopbackLogin {
-  private active: LoopbackLoginHandle | undefined;
+  private active: ActiveLogin | undefined;
   /** A start still binding the listener, so concurrent calls share it instead of racing for the port. */
   private starting: Promise<LoopbackLoginHandle> | undefined;
   /** Why the most recent sign-in failed, until another one starts; only the browser showed it otherwise. */
@@ -70,7 +75,11 @@ export class LoopbackLogin {
 
   /** Starts a sign-in, or returns the one already waiting for the browser. */
   async start(): Promise<LoopbackLoginHandle> {
-    if (this.active && this.active.expiresAt > Date.now()) return this.active;
+    if (this.active) {
+      if (this.active.expiresAt > Date.now()) return this.active;
+      // Timers stand still while the computer sleeps, so its own may be yet to fire: free the port for the next one.
+      this.active.expire();
+    }
     this.starting ??= this.begin().finally(() => {
       this.starting = undefined;
     });
@@ -88,7 +97,7 @@ export class LoopbackLogin {
 
     const servers: Server[] = [];
     let timer: NodeJS.Timeout | undefined;
-    let flow: LoopbackLoginHandle | undefined;
+    let flow: ActiveLogin | undefined;
     let finished = false;
     /**
      * The code exchange under way. A callback that arrives meanwhile, as when the page is reloaded, gets its outcome:
@@ -162,12 +171,14 @@ export class LoopbackLogin {
       }
     }
 
-    timer = setTimeout(() => finish(new Error('LinkedIn sign-in timed out. Start it again.')), timeoutMs);
+    const expire = () => finish(new Error('LinkedIn sign-in timed out. Start it again.'));
+    timer = setTimeout(expire, timeoutMs);
     timer.unref();
     flow = {
       authorizationUrl: buildAuthorizationUrl(this.options.app, this.options.redirectUri, state),
       completion,
       expiresAt: Date.now() + timeoutMs,
+      expire,
     };
     this.active = flow;
     this.lastError = undefined;

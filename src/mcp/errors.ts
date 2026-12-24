@@ -24,17 +24,12 @@ export function isFetchFailure(error: unknown): error is TypeError {
   return error instanceof TypeError && error.message === 'fetch failed';
 }
 
+/** Errors whose message already says what went wrong and what to do. */
+const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, UnconfirmedError];
+
 /** Turns any failure into a message that tells the user (via Claude) what went wrong and what to do. */
 export function describeError(error: unknown, mode: Mode): string {
-  if (
-    error instanceof NotAuthenticatedError ||
-    error instanceof UserInputError ||
-    error instanceof ConfigError ||
-    error instanceof FetchError ||
-    error instanceof UnconfirmedError
-  ) {
-    return error.message;
-  }
+  if (WRITTEN_FOR_USERS.some((type) => error instanceof type)) return (error as Error).message;
   if (error instanceof LinkedInApiError) {
     // LinkedIn did what was asked but its answer lacked something, e.g. a created post's ID: never say it was rejected,
     // which could get the post published again.

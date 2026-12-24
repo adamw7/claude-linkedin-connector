@@ -1,6 +1,6 @@
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { jsonLogger, requestLogger } from '../src/remote/logger.js';
+import { jsonLogger, requestLogger, type Logger } from '../src/remote/logger.js';
 import { startServer, type TestServer } from './helpers/http.js';
 
 const servers: TestServer[] = [];
@@ -20,9 +20,65 @@ describe('jsonLogger', () => {
     expect(entry.error.stack).toContain('TypeError');
     expect('missing' in entry).toBe(false);
   });
+
+  it("includes an error's code and its causes, which say why a fetch failed", () => {
+    const lines: string[] = [];
+    const log = jsonLogger((line) => lines.push(line));
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' });
+    log('warn', 'failed', { error: new TypeError('fetch failed', { cause: refused }) });
+    log('warn', 'failed', { error: new Error('odd', { cause: { note: 'not an error' } }) });
+    const [fetchFailed, odd] = lines.map((line) => JSON.parse(line).error);
+    const stack = expect.any(String);
+    expect(fetchFailed).toEqual({
+      name: 'TypeError',
+      message: 'fetch failed',
+      stack,
+      cause: { name: 'Error', message: 'connect ECONNREFUSED 127.0.0.1:443', code: 'ECONNREFUSED', stack },
+    });
+    expect(odd).toEqual({ name: 'Error', message: 'odd', stack });
+  });
+
+  it('logs an error that is its own cause, up to five causes deep', () => {
+    const lines: string[] = [];
+    const error = new Error('loop');
+    error.cause = error;
+    jsonLogger((line) => lines.push(line))('error', 'boom', { error });
+    expect(lines[0]!.match(/"message":"loop"/g)).toHaveLength(6);
+  });
 });
 
 describe('requestLogger', () => {
+  it('logs requests whose client left before the answer was complete', async () => {
+    const entries: Array<Record<string, unknown>> = [];
+    const logger: Logger = (level, event, fields) => entries.push({ level, event, ...fields });
+    const app = express();
+    const arrived = Promise.withResolvers<void>();
+    app.use(requestLogger(logger));
+    app.get('/slow', () => arrived.resolve());
+    app.get('/partial', (_req, res) => void res.status(202).write('some'));
+    const server = await startServer(app);
+    servers.push(server);
+
+    const slow = new AbortController();
+    const unanswered = fetch(`${server.url}/slow`, { signal: slow.signal });
+    await arrived.promise;
+    slow.abort();
+    await expect(unanswered).rejects.toThrow();
+    await expect.poll(() => entries).toHaveLength(1);
+
+    const partial = new AbortController();
+    await fetch(`${server.url}/partial`, { signal: partial.signal });
+    partial.abort();
+    await expect.poll(() => entries).toHaveLength(2);
+
+    const common = { level: 'info', event: 'http_request', method: 'GET', durationMs: expect.any(Number), ip: '127.0.0.1', aborted: true };
+    // toEqual ignores undefined fields, as the JSON does: no status was sent for the first one.
+    expect(entries).toEqual([
+      { ...common, path: '/slow' },
+      { ...common, path: '/partial', status: 202 },
+    ]);
+  });
+
   it('logs method, path and status without the query string, and skips health checks', async () => {
     const entries: Array<Record<string, unknown>> = [];
     const app = express();
@@ -40,6 +96,7 @@ describe('requestLogger', () => {
       expect.objectContaining({ level: 'info', event: 'http_request', method: 'GET', path: '/ok', status: 200, durationMs: expect.any(Number) }),
       expect.objectContaining({ level: 'error', path: '/fail', status: 503 }),
     ]);
+    expect(entries.map((entry) => entry.aborted)).toEqual([undefined, undefined]);
     expect(JSON.stringify(entries)).not.toContain('secret');
   });
 });

@@ -1278,7 +1278,7 @@ describe('post history', () => {
 
   it("finds posts by the day they were published in the user's time zone", async () => {
     const h = await withHistory();
-    // Half past midnight on 1 November in Warsaw, the time zone vitest.config.ts sets.
+    // Half past midnight on 1 November in Warsaw, the tests' time zone (vitest.config.ts).
     for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
       at(time);
       await call(h, 'linkedin_create_post', { text });

@@ -139,7 +139,7 @@ C4Component
   Rel(app, mcp, "Creates per request")
   Rel(app, connAuth, "Creates from auth info")
   Rel(app, logger, "Requests, errors, tool-call audit")
-  Rel(oauth, logger, "Sign-ins")
+  Rel(oauth, logger, "Sign-ins, refused requests")
   Rel(oauth, clients, "Looks up / registers clients")
   Rel(oauth, crypto, "Signs and seals state, codes, tokens")
   Rel(oauth, pages, "Renders")
