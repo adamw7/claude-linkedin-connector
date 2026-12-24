@@ -105,7 +105,8 @@ Desktop and Pictures folders, zipped or not. You can also give its path or a lin
 thousands of connections.
 
 Claude can search it by name, company (one or several), position or connection date, and count your connections at
-each company. Matching ignores case and accents ("Lodz" finds "Łódź") and looks at the start of words ("ING" finds
-ING Bank but not Boeing). Email addresses appear only for connections who allow it.
+each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"
+finds ING Bank but not Boeing). A name matches when it has every word you give, in any order ("Ann Smith" finds Ann
+Marie Smith). Email addresses appear only for connections who allow it.
 
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).

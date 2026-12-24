@@ -113,6 +113,14 @@ describe('findConnectionsExports', () => {
     await at(join(desktop, 'connections.csv'), 20);
     expect(await findConnectionsExports([downloads, desktop])).toEqual([join(desktop, 'connections.csv'), join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip')]);
 
+    // Browsers number a file saved next to one of the same name.
+    const saved = await mkdtemp(join(tmpdir(), 'linkedin-saved-'));
+    const copies = ['Connections (1).csv', 'Connections(2).csv', 'Connections-3.csv', 'connections 4.csv', 'Connections.csv'];
+    for (const [index, name] of copies.entries()) await at(join(saved, name), index);
+    await at(join(saved, 'Connections list.csv'), 0);
+    await at(join(saved, 'My Connections (1).csv'), 0);
+    expect(await findConnectionsExports([saved])).toEqual(copies.map((name) => join(saved, name)));
+
     const extracted = join(downloads, 'Complete_LinkedInDataExport_03-04-2026');
     await mkdir(extracted);
     expect(await findConnectionsExports([downloads, desktop])).toHaveLength(2);
@@ -126,6 +134,13 @@ describe('findConnectionsExports', () => {
 });
 
 describe('foldText', () => {
+  it('straightens apostrophes and takes hyphenated words apart, keeping other dashes', () => {
+    expect(foldText('L’Oréal')).toBe("l'oreal");
+    expect(foldText('O‘Brien Oʼbrien')).toBe("o'brien o'brien");
+    expect(foldText('Coca-Cola Rolls‑Royce 2024–2025')).toBe('coca cola rolls royce 2024 2025');
+    expect(foldText('Acme - Labs -')).toBe('acme - labs -');
+  });
+
   it('ignores case, accents and spacing, including letters Unicode does not decompose', () => {
     expect(foldText('  ŁÓDŹ  Software  ')).toBe('lodz software');
     expect(foldText('Zażółć gęślą jaźń')).toBe('zazolc gesla jazn');
@@ -153,6 +168,23 @@ describe('matchesWordStart', () => {
   it('lets a term that starts with a symbol match anywhere', () => {
     expect(matchesWordStart('jane@gmail.com', '@gmail')).toBe(true);
     expect(matchesWordStart('jane@gmail.com', '@yahoo')).toBe(false);
+  });
+});
+
+describe('matchesWordStart in scripts without spaces', () => {
+  it.each([
+    ['株式会社東京電力', '東京電力'],
+    ['株式会社ソニー', 'ソニー'],
+    ['株式会社みずほ', 'みずほ'],
+    ['บริษัทไทย', 'ไทย'],
+  ])('finds the word anywhere in %s', (text, term) => {
+    expect(matchesWordStart(foldText(text), foldText(term))).toBe(true);
+  });
+
+  it('still needs the word to be there', () => {
+    expect(matchesWordStart('株式会社東京電力', '大阪')).toBe(false);
+    // A term that starts with a spaced word is matched like one.
+    expect(matchesWordStart('nippon東京', 'pon東京')).toBe(false);
   });
 });
 

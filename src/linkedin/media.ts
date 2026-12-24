@@ -1,10 +1,11 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { expandHome, isInside } from '../paths.js';
+import { straightApostrophes } from './text.js';
 
 export type MediaKind = 'image' | 'document';
 
@@ -98,29 +99,53 @@ async function inAllowedDir(path: string, dirs: string[]): Promise<boolean> {
   return false;
 }
 
+/** A file name as people, and Claude, type it: with ordinary spaces and apostrophes, and accents in one form. */
+function typedName(name: string): string {
+  return straightApostrophes(name).normalize('NFC').replace(/\s/g, ' ');
+}
+
+/**
+ * The one file in the folder of `path` whose name looks the same as the one typed, for a name that can't be typed as
+ * it is: macOS puts a narrow no-break space before the AM or PM in "Screenshot 2026-12-20 at 3.15.02 PM.png".
+ * Undefined without looking when the folder isn't in one of `dirs`.
+ */
+async function lookAlike(path: string, dirs: string[]): Promise<string | undefined> {
+  const folder = await realpath(dirname(path)).catch(() => undefined);
+  if (folder === undefined || !(await inAllowedDir(folder, dirs))) return undefined;
+  const wanted = typedName(basename(path));
+  const names = (await readdir(folder).catch(() => [])).filter((name) => typedName(name) === wanted);
+  return names.length === 1 ? join(dirname(path), names[0]!) : undefined;
+}
+
 /**
  * The file a relative path such as "photo.jpg" or "Downloads/photo.jpg" names. The working directory comes first, as
  * Claude Code starts the server in the project; but Claude Desktop starts it in /, so otherwise the one file by that
- * path in the allowed folders, or under the home folder, is meant. Nothing outside the folders is looked at.
+ * path in the allowed folders, or under the home folder, is meant. Names that only look the same count when no file has
+ * exactly that one. Nothing outside the folders is looked at.
  */
 async function locate(path: string, dirs: string[], cwd: string, home: string, folders: string): Promise<string> {
   /** The real path of an existing candidate inside the folders. */
   const existing = async (candidate: string) =>
     dirs.some((dir) => isInside(resolve(dir), candidate)) ? realpath(candidate).catch(() => undefined) : undefined;
   const inCwd = resolve(cwd, path);
-  if ((await existing(inCwd)) !== undefined) return inCwd;
-  // By real path, so a folder listed twice, or linked from another, doesn't make the file look ambiguous.
-  const found = new Map<string, string>();
-  for (const candidate of [home, ...dirs].map((base) => resolve(base, path))) {
-    const real = await existing(candidate);
-    if (real !== undefined && !found.has(real)) found.set(real, candidate);
+  const elsewhere = [home, ...dirs].map((base) => resolve(base, path));
+  for (const spelled of [async (candidate: string) => candidate, (candidate: string) => lookAlike(candidate, dirs)]) {
+    const here = await spelled(inCwd);
+    if (here !== undefined && (await existing(here)) !== undefined) return here;
+    // By real path, so a folder listed twice, or linked from another, doesn't make the file look ambiguous.
+    const found = new Map<string, string>();
+    for (const base of elsewhere) {
+      const candidate = await spelled(base);
+      const real = candidate && (await existing(candidate));
+      if (candidate && real && !found.has(real)) found.set(real, candidate);
+    }
+    const matches = [...found.values()];
+    if (matches.length > 1) {
+      throw new UserInputError(`"${path}" matches more than one file: ${matches.join(', ')}. Pass the full path of the one you mean.`);
+    }
+    if (matches.length === 1) return matches[0]!;
   }
-  const matches = [...found.values()];
-  if (matches.length === 0) throw new UserInputError(`Cannot find "${path}" in ${folders}. If it is somewhere else, pass its full path.`);
-  if (matches.length > 1) {
-    throw new UserInputError(`"${path}" matches more than one file: ${matches.join(', ')}. Pass the full path of the one you mean.`);
-  }
-  return matches[0]!;
+  throw new UserInputError(`Cannot find "${path}" in ${folders}. If it is somewhere else, pass its full path.`);
 }
 
 /** Reads up to `maxBytes` from a local path (when allowed), an http(s) URL or a base64 data: URI. */
@@ -131,6 +156,8 @@ export async function readSource(
   options: MediaSourceOptions,
 ): Promise<{ data: Buffer; filename?: string }> {
   const trimmed = source.trim();
+  // An empty path would name the working directory.
+  if (!trimmed) throw new UserInputError(`No ${noun} was given: its name, path or link is empty.`);
 
   // The media type may carry parameters (`data:text/csv;charset=utf-8;base64,…`); `;base64` comes last.
   const dataUri = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(trimmed);
@@ -154,7 +181,9 @@ export async function readSource(
   const path = trimmed.startsWith('file://') ? fileUrlPath(trimmed) : expandHome(trimmed);
   const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
   const home = options.home ?? homedir();
-  const absolute = isAbsolute(path) ? path : await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
+  const absolute = isAbsolute(path)
+    ? await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path)
+    : await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
   const lexicallyInside = dirs.some((dir) => isInside(resolve(dir), absolute));
   const folder = dirname(absolute);
   /** `link`: the path lies in an allowed folder but leads out of it, so allowing its folder wouldn't help. */
@@ -223,6 +252,7 @@ const NAMES: Record<string, string> = {
 
 /** Recognizes files people often try to post that LinkedIn won't take, so the error can say what to do instead. */
 function identifyUnsupported(data: Buffer, kind: MediaKind): { what: string; fix: string } | undefined {
+  if (data.length === 0) return { what: 'an empty file', fix: 'Download or save it again.' };
   const other = kind === 'image' ? sniffDocument(data) : sniffImage(data);
   if (other) return { what: NAMES[other]!, fix: kind === 'image' ? "Attach it as the post's document instead." : 'Attach it under images instead.' };
   const head = data.subarray(0, 1024).toString('latin1');

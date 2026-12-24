@@ -167,6 +167,9 @@ beforeAll(async () => {
     else if (req.url === '/bare') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<html><body>No metadata here</body></html>');
+    } else if (req.url === '/broken-card') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<title>Broken</title><meta property="og:image" content="/gone.png">');
     } else if (req.url === '/webp-card') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>');
@@ -298,6 +301,22 @@ describe('linkedin_get_profile', () => {
 });
 
 describe('linkedin_read_connections', () => {
+  it('finds names however they are typed: other apostrophes and hyphens, words in another order or left out', async () => {
+    const h = await harness();
+    const csv = 'First Name,Last Name,Company,Position\nJean-Luc,O’Brien,L’Oréal,CTO\nAnn Marie,Smith,Coca-Cola HBC,VP Sales\nJoanna,Smithson,Acme,VP of Sales';
+    const names = async (args: Record<string, unknown>) =>
+      (await call(h, 'linkedin_read_connections', { csv, ...args })).data!.connections.map((c: { name: string }) => c.name);
+    expect(await names({ query: "O'Brien" })).toEqual(['Jean-Luc O’Brien']);
+    expect(await names({ query: 'jean luc o‘brien' })).toEqual(['Jean-Luc O’Brien']);
+    expect(await names({ company: "L'Oreal" })).toEqual(['Jean-Luc O’Brien']);
+    expect(await names({ company: 'Coca Cola' })).toEqual(['Ann Marie Smith']);
+    expect(await names({ query: 'Ann Smith' })).toEqual(['Ann Marie Smith']);
+    expect(await names({ query: 'Smith, Ann' })).toEqual([]);
+    expect(await names({ query: 'smith joanna' })).toEqual(['Joanna Smithson']);
+    // Only names: other text is still searched as a phrase.
+    expect(await names({ query: 'VP Sales' })).toEqual(['Ann Marie Smith']);
+  });
+
   it('reads a local file newest first, without signing in', async () => {
     const h = await harness();
     h.auth.signedIn = false;
@@ -444,7 +463,10 @@ describe('linkedin_read_connections', () => {
 
   it('needs file or csv in remote mode, not both, and rejects other files', async () => {
     expect((await call(await harness({ mode: 'remote' }), 'linkedin_read_connections')).text).toBe('Pass either file or csv.');
+    // Blank arguments are ones Claude left out.
+    expect((await call(await harness({ mode: 'remote' }), 'linkedin_read_connections', { file: '', csv: ' ' })).text).toBe('Pass either file or csv.');
     const h = await harness();
+    expect((await call(h, 'linkedin_read_connections', { file: '', csv: CONNECTIONS_CSV })).data!.total).toBe(3);
     expect((await call(h, 'linkedin_read_connections', { file: join(files, 'Connections.csv'), csv: CONNECTIONS_CSV })).text).toBe(
       'Pass either file or csv, not both.',
     );
@@ -873,7 +895,12 @@ describe('linkedin_create_post', () => {
     // Other mistakes keep their own explanation.
     const invalid = 'Input validation error: Invalid arguments for tool linkedin_create_post: ';
     expect((await call(h, 'linkedin_create_post', { text: 'Hi', visibilty: 'CONNECTIONS' })).text).toBe(`${invalid}Unrecognized key: "visibilty"`);
-    expect((await call(h, 'linkedin_create_post', { text: '' })).text).toBe(`${invalid}text: Too small: expected string to have >=1 characters`);
+    expect((await call(h, 'linkedin_create_post', { text: '' })).text).toBe(`${invalid}text: The post text is empty.`);
+    // Spaces and line breaks alone would publish an empty post.
+    expect((await call(h, 'linkedin_create_post', { text: ' \n ' })).text).toBe(`${invalid}text: The post text is empty.`);
+    expect((await call(h, 'linkedin_edit_post', { post: 'urn:li:share:1', text: '  ' })).text).toBe(
+      'Input validation error: Invalid arguments for tool linkedin_edit_post: text: The post text is empty.',
+    );
     expect(h.linkedin.requests).toHaveLength(0);
   });
 
@@ -957,6 +984,13 @@ describe('linkedin_preview_post', () => {
     const webp = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/webp-card` } });
     expect(webp.data!.linkPreview).toEqual({ url: `${web.url}/webp-card`, title: 'Modern', thumbnail: false });
     expect(webp.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
+
+    // The page has an image, so the format isn't what's wrong with it.
+    const broken = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/broken-card` } });
+    expect(broken.data!.linkPreview).toEqual({ url: `${web.url}/broken-card`, title: 'Broken', thumbnail: false });
+    expect(broken.data!.warnings).toEqual([
+      `The link preview has no image: the page's own could not be loaded. Fetching ${web.url}/gone.png failed with HTTP 404. Pass article.thumbnail to add one.`,
+    ]);
 
     const missing = `${web.url}/missing-page`;
     const unreadable = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: missing } });

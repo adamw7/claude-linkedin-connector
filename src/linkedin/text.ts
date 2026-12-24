@@ -22,6 +22,11 @@ function startsHashtag(text: string, index: number): boolean {
   return TAG_BODY.test(text.slice(index + 1, index + 101));
 }
 
+/** Typographic apostrophes as the one on a keyboard: people type "O'Brien", but profiles and file names often have "O’Brien". */
+export function straightApostrophes(text: string): string {
+  return text.replace(/[\u2018\u2019\u02bc]/g, "'");
+}
+
 /** Ways LinkedIn would show plain text differently than its author probably meant, e.g. Markdown written out of habit. */
 export function textWarnings(text: string): string[] {
   const warnings: string[] = [];
@@ -31,6 +36,9 @@ export function textWarnings(text: string): string[] {
   }
   if (/\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/.test(text)) {
     warnings.push('The text has a Markdown link ([text](url)), which LinkedIn shows literally. Write the URL out instead: LinkedIn makes it clickable.');
+  }
+  if (/`[^`\n]+`|```/.test(text)) {
+    warnings.push('The text uses Markdown code (`like this`), which LinkedIn shows literally, backticks and all.');
   }
   if (/^#{1,6} /m.test(text)) warnings.push('A line starts with "# ", a Markdown heading, which LinkedIn shows literally.');
   // Not e-mail addresses or URLs: the @ must not follow a letter, digit, dot, underscore or slash.

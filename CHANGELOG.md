@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
+
+### Fixed
+
+- Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
+  now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, and "Ann Smith" finds Ann Marie Smith.
+  Counts per company no longer list such spellings separately.
+- Searching for a Chinese, Japanese or Thai word found it only at the start of a name, as those languages don't put
+  spaces between words: "東京電力" now finds 株式会社東京電力.
+- A `Connections.csv` downloaded again, which browsers save as `Connections (1).csv`, wasn't found, so Claude searched
+  the older file without saying so.
+- A macOS screenshot couldn't be posted by its name or path: the name has a special space before "AM" or "PM" that
+  can't be typed. The same goes for typographic apostrophes and accents stored in another form.
+- A post, edit or comment with nothing but spaces was sent to LinkedIn; an edit replaced the post's text with nothing.
+- When a page's preview image couldn't be loaded, checking a post said the page has none in a usable format. It now
+  gives the actual reason.
+- An empty file name no longer results in "… is not a file" about the folder the connector runs in, and an empty file is
+  reported as such.
+
 ## [0.4.0] - 2026-12-24
 
 ### Changed

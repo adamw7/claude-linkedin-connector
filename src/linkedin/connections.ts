@@ -1,6 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
+import { straightApostrophes } from './text.js';
 import { extractZipEntry, isZip } from './zip.js';
 
 /** One row of the Connections.csv file in LinkedIn's "Get a copy of your data" export. */
@@ -21,6 +22,8 @@ export const MAX_CONNECTIONS_BYTES = 20 * 1024 * 1024;
 export const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
 
 const isConnectionsCsv = (path: string) => /(^|\/)connections\.csv$/i.test(path);
+/** Connections.csv as browsers save it when the folder already has one: "Connections (1).csv", "Connections(1).csv" or "Connections-1.csv". */
+const SAVED_CONNECTIONS_CSV = /^connections(?: ?\(\d+\)|[ -]\d+)?\.csv$/i;
 /** LinkedIn names its archives Basic_LinkedInDataExport_MM-DD-YYYY.zip and Complete_LinkedInDataExport_….zip. */
 const EXPORT_NAME = /linkedindataexport/i;
 
@@ -154,28 +157,44 @@ function normalize(cell: string): string {
 // Letters that Unicode does not decompose into a base letter plus an accent.
 const UNDECOMPOSED: Record<string, string> = { ł: 'l', đ: 'd', ø: 'o', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', þ: 'th' };
 
-/** Lowercases text and strips accents ("Łódź" → "lodz") so searches match however names are typed. */
+/** A hyphen or dash that joins two words. */
+const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
+
+/**
+ * Lowercases text, strips accents ("Łódź" → "lodz"), straightens apostrophes and takes hyphenated words apart
+ * ("Coca-Cola" → "coca cola") so searches match however names are typed.
+ */
 export function foldText(text: string): string {
-  return text
+  return straightApostrophes(text)
     .toLowerCase()
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .replace(/[łđøßæœıþ]/g, (char) => UNDECOMPOSED[char]!)
+    .replace(JOINING_DASH, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+/** Text starting in a script that writes words without spaces between them, so where one starts can't be told. */
+const UNSPACED_SCRIPT = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 
 /**
  * Whether `term` starts a word in `text` (both folded): "ing" finds "ing bank" but not "boeing", and "ey" finds "ey"
- * but not "disney", which plain substring matching would. A term that starts with a symbol ("@gmail") may match anywhere.
+ * but not "disney", which plain substring matching would. A term that starts with a symbol ("@gmail"), or in a script without spaces
+ * between words ("東京" in "株式会社東京電力"), may match anywhere.
  */
 export function matchesWordStart(text: string, term: string): boolean {
+  if (UNSPACED_SCRIPT.test(term)) return text.includes(term);
   for (let index = text.indexOf(term); index >= 0; index = text.indexOf(term, index + 1)) {
     if (index === 0 || !WORD_CHARACTER.test(text[index - 1]!) || !WORD_CHARACTER.test(term[0]!)) return true;
   }
   return false;
+}
+
+/** Whether each word of `term` starts a word in `name` (both folded), in any order: "john smith" finds "john a. smith" and "smith john". */
+export function matchesName(name: string, term: string): boolean {
+  return term.split(' ').every((word) => matchesWordStart(name, word));
 }
 
 export interface CompanyCount {
@@ -184,7 +203,7 @@ export interface CompanyCount {
 }
 
 /**
- * Counts connections per company, most first. Spellings that differ only in case, accents or spacing are
+ * Counts connections per company, most first. Spellings that differ only in case, accents, spacing or hyphens are
  * one company, shown under its most common spelling. Connections without a company are not counted.
  */
 export function countCompanies(connections: Connection[]): CompanyCount[] {
@@ -212,7 +231,7 @@ export async function findConnectionsExports(dirs: string[]): Promise<string[]> 
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isFile() && (isConnectionsCsv(entry.name) || (EXPORT_NAME.test(entry.name) && /\.zip$/i.test(entry.name)))) {
+      if (entry.isFile() && (SAVED_CONNECTIONS_CSV.test(entry.name) || (EXPORT_NAME.test(entry.name) && /\.zip$/i.test(entry.name)))) {
         candidates.push(path);
       } else if (entry.isDirectory() && EXPORT_NAME.test(entry.name)) {
         candidates.push(join(path, 'Connections.csv'));

@@ -44,6 +44,9 @@ describe('textWarnings', () => {
       'The text has a Markdown link ([text](url)), which LinkedIn shows literally. Write the URL out instead: LinkedIn makes it clickable.',
     ]);
     expect(textWarnings('Read [the post](http://example.com/post).')).toHaveLength(1);
+    const code = ['The text uses Markdown code (`like this`), which LinkedIn shows literally, backticks and all.'];
+    expect(textWarnings('Run `npm install` first')).toEqual(code);
+    expect(textWarnings('Try:\n```\nnpm install\n```')).toEqual(code);
     expect(textWarnings('Intro\n## Results\nGood')).toEqual(['A line starts with "# ", a Markdown heading, which LinkedIn shows literally.']);
   });
 
@@ -51,6 +54,7 @@ describe('textWarnings', () => {
     ['bold across a line break', 'Not **this\nline** at all'],
     ['spaced-out asterisks', 'x ** 2 + y ** 2 = r ** 2'],
     ['asterisks before a space', 'Rated ** by critics, ** by fans'],
+    ['a lone backtick', 'The ` key,\nor the ` one'],
     ['a heading marker without a space', '#1 priority\n##Results'],
     ['seven hashes', '####### Not a heading'],
     ['an indented line', 'List:\n  first\n  second'],
