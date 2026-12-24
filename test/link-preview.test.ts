@@ -36,11 +36,22 @@ describe('parseLinkPreview', () => {
     parseLinkPreview(`<meta ${'a'.repeat(megabyte)}>`, 'https://example.com/');
     parseLinkPreview('<meta'.repeat(megabyte / 5), 'https://example.com/');
     parseLinkPreview('<title'.repeat(megabyte / 6), 'https://example.com/');
+    parseLinkPreview('<!--'.repeat(megabyte / 4), 'https://example.com/');
+    parseLinkPreview('<!---->'.repeat(megabyte / 7), 'https://example.com/');
     parseLinkPreview('<title>'.repeat(megabyte / 7), 'https://example.com/');
     for (const part of ['<meta ="', "<meta ='<meta =\"", '=""', '<meta =" ', '= ']) {
       parseLinkPreview(`<meta ${part.repeat(megabyte / part.length)}`, 'https://example.com/');
     }
     expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it('ignores tags in HTML comments', () => {
+    const title = (html: string) => parseLinkPreview(html, 'https://example.com/').title;
+    expect(title('<!-- <meta property="og:title" content="Old"> --><meta property="og:title" content="New"><!-- <title>x</title> -->')).toBe('New');
+    expect(title('<!--><title>After an empty comment</title><!-- -->')).toBe('After an empty comment');
+    expect(title('<!--[if !IE]><!--><title>Conditional</title><!--<![endif]-->')).toBe('Conditional');
+    expect(title('<title>Before</title><!-- cut off')).toBe('Before');
+    expect(title('<script>s = "<!--"</script><title>After a script</title>')).toBe('After a script');
   });
 
   it('reads unquoted attribute values, as HTML allows', () => {

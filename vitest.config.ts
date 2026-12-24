@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitest/config';
 
+// Tests run in one time zone, and not UTC, so mixing up local days and UTC ones shows. Set here because a test can't
+// change it under Stryker, which runs tests in worker threads: only the main thread's TZ counts.
+process.env.TZ = 'Europe/Warsaw';
+
 export default defineConfig({
   test: {
     globals: true,

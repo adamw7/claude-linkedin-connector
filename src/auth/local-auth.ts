@@ -127,7 +127,8 @@ export class LocalAuth implements LinkedInAuth {
     if (!this.canSignIn) return undefined;
     let refreshed: LinkedInTokens;
     try {
-      refreshed = await refreshAccessToken(this.oauthApp(), token.refreshToken);
+      // An answer that names no scopes grants those of the sign-in it renews (RFC 6749 §6), not the ones configured since.
+      refreshed = await refreshAccessToken({ ...this.oauthApp(), scopes: token.scopes }, token.refreshToken);
     } catch (error) {
       if (!(error instanceof LinkedInOAuthError)) throw error;
       const { status } = error;

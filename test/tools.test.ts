@@ -1267,22 +1267,17 @@ describe('post history', () => {
   });
 
   it("finds posts by the day they were published in the user's time zone", async () => {
-    vi.stubEnv('TZ', 'Europe/Warsaw');
-    try {
-      const h = await withHistory();
-      // Half past midnight on 1 November in Warsaw.
-      for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
-        at(time);
-        await call(h, 'linkedin_create_post', { text });
-      }
-      const texts = async (args: Record<string, string>) =>
-        (await call(h, 'linkedin_list_posts', args)).data!.posts.map((post: { text: string }) => post.text);
-      expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
-      expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
-      expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
-    } finally {
-      vi.unstubAllEnvs();
+    const h = await withHistory();
+    // Half past midnight on 1 November in Warsaw, the tests' time zone (vitest.config.ts).
+    for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
+      at(time);
+      await call(h, 'linkedin_create_post', { text });
     }
+    const texts = async (args: Record<string, string>) =>
+      (await call(h, 'linkedin_list_posts', args)).data!.posts.map((post: { text: string }) => post.text);
+    expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
+    expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
+    expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
   });
 
   it('refuses a filter it does not have, rather than returning every post', async () => {
