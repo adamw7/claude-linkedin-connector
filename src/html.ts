@@ -37,6 +37,15 @@ export function decodeHtmlEntities(text: string): string {
   });
 }
 
+/** Decodes percent-encoding; undefined when the text isn't valid percent-encoded UTF-8. */
+export function decodePercent(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A minimal standalone page for OAuth screens; `body` must already be escaped. */
 export function page(title: string, body: string): string {
   return `<!doctype html>
