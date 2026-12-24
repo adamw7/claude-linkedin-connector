@@ -155,6 +155,17 @@ describe('LocalAuth', () => {
     expect(await local.store.read()).toMatchObject({ accessToken: 'li-token-refreshed', refreshToken: 'li-refresh', refreshTokenExpiresAt });
   });
 
+  it('keeps the scopes of the sign-in when refreshing it names none, so ones configured since are still missing', async () => {
+    linkedin.override(({ url }) =>
+      url.pathname === '/oauth/v2/accessToken' ? Response.json({ access_token: 'li-token-refreshed', expires_in: 3600 }) : undefined,
+    );
+    config = { ...config, scopes: ['openid', 'w_member_social', 'w_member_social_feed'] };
+    const local = auth();
+    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+    expect(await local.status()).toMatchObject({ scopes: ['openid', 'w_member_social'], missingScopes: ['w_member_social_feed'] });
+    expect(await local.store.read()).toMatchObject({ accessToken: 'li-token-refreshed', scopes: ['openid', 'w_member_social'] });
+  });
+
   it('does not give a new refresh token the expiry of the one it replaces', async () => {
     linkedin.override(({ url }) =>
       url.pathname === '/oauth/v2/accessToken' ? Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, refresh_token: 'li-refresh-2' }) : undefined,

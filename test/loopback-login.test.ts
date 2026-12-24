@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoopbackLogin, validateLoopbackRedirect, type LoopbackLoginHandle } from '../src/auth/loopback-login.js';
 import { ConfigError } from '../src/errors.js';
 import { escapeHtml } from '../src/html.js';
@@ -9,6 +9,7 @@ import { freePort, startServer, type TestServer } from './helpers/http.js';
 const pending: LoopbackLoginHandle[] = [];
 const servers: TestServer[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   // Finish any flow a test left open so its listener is released.
   await Promise.all(pending.splice(0).map((flow) => fetch(callback(flow, { error: 'cleanup' })).catch(() => {})));
   await Promise.all(servers.splice(0).map((server) => server.close()));
@@ -236,6 +237,20 @@ describe('LoopbackLogin', () => {
     const { loopback } = await login({ timeoutMs: 50 });
     const flow = await loopback.start();
     await expect(flow.completion).rejects.toThrow(/timed out/);
+  });
+
+  it('replaces a sign-in that expired while the computer slept, when its timer has not fired', async () => {
+    const { loopback } = await login();
+    const first = await loopback.start();
+    vi.spyOn(Date, 'now').mockReturnValue(first.expiresAt);
+    const second = await loopback.start();
+    pending.push(second);
+    expect(second.authorizationUrl).not.toBe(first.authorizationUrl);
+    await expect(first.completion).rejects.toThrow('LinkedIn sign-in timed out. Start it again.');
+    // The first one's failure is not the second one's, which goes on waiting.
+    expect(loopback.lastError).toBeUndefined();
+    vi.restoreAllMocks();
+    expect(await loopback.start()).toBe(second);
   });
 
   it('explains when the callback port is taken', async () => {

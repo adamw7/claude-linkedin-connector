@@ -43,6 +43,11 @@ All notable changes to this project are documented here. The format follows
   gives the actual reason.
 - An empty file name no longer results in "… is not a file" about the folder the connector runs in, and an empty file is
   reported as such.
+- Signing in failed with "Port 8723 is already in use" when an earlier sign-in was left unfinished and the computer had
+  slept since.
+- After you turned on comments or Pages, renewing an expired sign-in could make the connector believe LinkedIn had
+  granted the new permission. Comments, reactions or posts as a Page then failed instead of asking you to sign in again.
+- A link's preview card could show an old title, description or image that the page only has in an HTML comment.
 - The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
   call that took longer than Claude waits. They are now logged as `aborted`.
 
