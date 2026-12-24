@@ -129,6 +129,12 @@ export async function safeFetch(input: string, options: SafeFetchOptions): Promi
   }
 }
 
+/** Node reads header bytes as Latin-1, but servers send names beyond ASCII as UTF-8: decodes those, keeping real Latin-1. */
+function headerText(value: string): string {
+  const decoded = Buffer.from(value, 'latin1').toString('utf8');
+  return decoded.includes('\ufffd') ? value : decoded;
+}
+
 interface SingleResponse {
   redirect?: string;
   data: Buffer;
@@ -174,7 +180,7 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
         const status = response.statusCode ?? 0;
         if (status >= 300 && status < 400 && response.headers.location) {
           response.resume();
-          return resolve({ redirect: response.headers.location, data: Buffer.alloc(0) });
+          return resolve({ redirect: headerText(response.headers.location), data: Buffer.alloc(0) });
         }
         if (status < 200 || status >= 300) {
           response.resume();
@@ -192,10 +198,11 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
         const finish = () => {
           if (settled) return;
           settled = true;
+          const disposition = response.headers['content-disposition'];
           resolve({
             data: Buffer.concat(chunks),
             contentType: response.headers['content-type'],
-            contentDisposition: response.headers['content-disposition'],
+            contentDisposition: disposition && headerText(disposition),
           });
         };
         response.on('data', (chunk: Buffer) => {

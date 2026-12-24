@@ -24,6 +24,13 @@ describe('parseCsv', () => {
       ['1', '2', '3'],
     ]);
   });
+
+  it('keeps a quote within an unquoted cell as text, rather than reading the rows after it as one cell', () => {
+    expect(parseCsv('Ada,5" screens,x\nBob, "a, b","",y')).toEqual([
+      ['Ada', '5" screens', 'x'],
+      ['Bob', ' a, b', '', 'y'],
+    ]);
+  });
 });
 
 describe('parseConnectedOn', () => {

@@ -308,6 +308,21 @@ describe('loadMedia', () => {
     expect(media.filename).toBe(filename);
   });
 
+  it.each([
+    ['UTF-8', 'utf8', 'Łódź.pdf'],
+    ['Latin-1', 'latin1', 'Café.pdf'],
+  ] as const)('reads a file name sent as raw %s bytes', async (_name, encoding, filename) => {
+    // Written to the socket, as Node's server garbles such a Content-Disposition header.
+    const site = await startServer((_req, res) => {
+      res.socket!.end(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="${filename}"\r\nConnection: close\r\n\r\n%PDF-1.7`, encoding));
+    });
+    try {
+      expect((await loadMedia(`${site.url}/get`, 'document', { allowPrivateNetwork: true })).filename).toBe(filename);
+    } finally {
+      await site.close();
+    }
+  });
+
   it('leaves a download unnamed when neither its headers nor its URL name it', async () => {
     const media = await loadMedia(`${server.url}/`, 'document', { allowPrivateNetwork: true });
     expect(media.mimeType).toBe('application/pdf');

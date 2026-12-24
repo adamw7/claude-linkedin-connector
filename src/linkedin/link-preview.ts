@@ -39,19 +39,24 @@ function clean(value: string | undefined, maxLength: number): string | undefined
 /** Extracts Open Graph / Twitter card metadata, as LinkedIn's Posts API does not generate link previews itself. */
 export function parseLinkPreview(html: string, pageUrl: string): LinkPreview {
   const meta = new Map<string, string>();
-  // The page is untrusted: `[^<>]` and the lookbehind keep these scans linear, so a crafted page
+  // A quoted value may hold < and >, as in content="Profit > loss". The page is untrusted: matching a tag never fails
+  // once begun, and the lookbehind stops retries within a name, so these scans stay linear and a crafted page
   // (`<meta<meta…`, or a huge attribute name) can't stall the server for minutes.
-  for (const tag of html.matchAll(/<meta\b[^<>]*>/gi)) {
+  for (const tag of html.matchAll(/<meta\b(?:[^<>=]+|=\s*"[^"]*"|=\s*'[^']*'|=)*/gi)) {
     const attributes = new Map<string, string>();
     for (const attr of tag[0].matchAll(/(?<![a-zA-Z_:.-])([a-zA-Z_:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
       attributes.set(attr[1]!.toLowerCase(), attr[2] ?? attr[3] ?? attr[4] ?? '');
     }
     const key = (attributes.get('property') ?? attributes.get('name'))?.toLowerCase();
     const content = attributes.get('content');
-    if (key && content && !meta.has(key)) meta.set(key, content);
+    if (key && content && decodeHtmlEntities(content).trim() && !meta.has(key)) meta.set(key, content);
   }
   const first = (keys: string[]) => keys.map((key) => meta.get(key)).find(Boolean);
-  const titleTag = /<title\b[^<>]*>([^<]*)<\/title>/i.exec(html)?.[1];
+  // Up to the closing tag, as a title is plain text that may hold a <; split in two steps to stay linear.
+  const titleStart = /<title\b[^<>]*>/i.exec(html);
+  const titleText = titleStart ? html.slice(titleStart.index + titleStart[0].length) : '';
+  const titleEnd = titleText.search(/<\/title/i);
+  const titleTag = titleEnd < 0 ? undefined : titleText.slice(0, titleEnd);
 
   const preview: LinkPreview = { title: clean(first(TITLE_KEYS) ?? titleTag, 200), description: clean(first(DESCRIPTION_KEYS), 300) };
   // Unparseable and non-http(s) image URLs are ignored.
