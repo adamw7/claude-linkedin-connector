@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_TOKEN_HINT, LAST_FAILURE, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
@@ -379,6 +379,30 @@ describe('linkedin_read_connections', () => {
     expect(await names({ company: ['ey', 'boeing'] })).toEqual(['Joanna Boe', 'Ewa Young']);
     expect(await names({ query: 'ann' })).toEqual(['Anna Bank']);
     expect(await names({ query: 'ey' })).toEqual(['Ewa Young']);
+  });
+
+  it('finds positions by their words in any order, for any of several names of the job', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,,,Acme,Director of Marketing,05 Oct 2026',
+      'Bob,Jones,,,Acme,"Senior Software Development Engineer",04 Oct 2026',
+      'Cy,Lee,,,Marketing Directors Ltd,CTO,03 Oct 2026',
+      'Zofia,Lis,,,Other,Chief Technology Officer,02 Oct 2026',
+      'Dan,Poe,,,Acme,,01 Oct 2026',
+    ]);
+    expect(await names({ position: 'marketing director' })).toEqual(['Ann Smith']);
+    expect(await names({ position: 'Software Engineer' })).toEqual(['Bob Jones']);
+    expect(await names({ position: ['CTO', 'chief technology officer'] })).toEqual(['Cy Lee', 'Zofia Lis']);
+    expect(await names({ position: 'engineer', company: 'other' })).toEqual([]);
+    // Matched from the start of words, as elsewhere: "rector" is not a director.
+    expect(await names({ position: 'rector' })).toEqual([]);
+    expect(await names({ position: ' ' })).toHaveLength(5);
+  });
+
+  it('refuses a filter it does not have, rather than returning every connection', async () => {
+    const h = await harness();
+    const { isError, text } = await call(h, 'linkedin_read_connections', { csv: CONNECTIONS_CSV, title: 'engineer' });
+    expect(isError).toBe(true);
+    expect(text).toContain('Unrecognized key: "title"');
   });
 
   it('counts connections per company, optionally without listing them', async () => {
@@ -939,6 +963,15 @@ describe('linkedin_create_post', () => {
 });
 
 describe('linkedin_preview_post', () => {
+  it('says how to write a link it cannot use', async () => {
+    const h = await harness();
+    for (const url of ['example.com/blog', 'ftp://example.com/blog']) {
+      const { isError, text } = await call(h, 'linkedin_preview_post', { text: 'Read this', article: { url } });
+      expect(isError).toBe(true);
+      expect(text).toContain(`article.url: "${url}" is not a web address. Pass the whole link, starting with https:// (or http://).`);
+    }
+  });
+
   it('checks a post without signing in or calling LinkedIn, and flags Markdown', async () => {
     const auth = new StubLocalAuth();
     auth.signedIn = false;
@@ -1220,6 +1253,42 @@ describe('post history', () => {
     const limited = (await call(h, 'linkedin_list_posts', { query: 'hiring', limit: 1 })).data;
     expect(limited).toMatchObject({ matched: 2 });
     expect(texts(limited)).toEqual(['Hiring in Kraków']);
+  });
+
+  it('finds posts by words that are apart or in another order', async () => {
+    const h = await withHistory();
+    at('2026-10-01T09:00:00Z');
+    for (const text of ['Announcing the release of version 2.0!', 'Release party on Friday']) await call(h, 'linkedin_create_post', { text });
+    const texts = async (query: string) =>
+      (await call(h, 'linkedin_list_posts', { query })).data!.posts.map((post: { text: string }) => post.text);
+    expect(await texts('2.0 release')).toEqual(['Announcing the release of version 2.0!']);
+    expect(await texts('release')).toHaveLength(2);
+    expect(await texts('2.0 party')).toEqual([]);
+  });
+
+  it("finds posts by the day they were published in the user's time zone", async () => {
+    vi.stubEnv('TZ', 'Europe/Warsaw');
+    try {
+      const h = await withHistory();
+      // Half past midnight on 1 November in Warsaw.
+      for (const [time, text] of [['2026-10-31T12:00:00Z', 'October'], ['2026-10-31T23:30:00Z', 'First'], ['2026-11-09T12:00:00Z', 'Ninth']] as const) {
+        at(time);
+        await call(h, 'linkedin_create_post', { text });
+      }
+      const texts = async (args: Record<string, string>) =>
+        (await call(h, 'linkedin_list_posts', args)).data!.posts.map((post: { text: string }) => post.text);
+      expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
+      expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
+      expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses a filter it does not have, rather than returning every post', async () => {
+    const { isError, text } = await call(await withHistory(), 'linkedin_list_posts', { since: '2026-10-01' });
+    expect(isError).toBe(true);
+    expect(text).toContain('Unrecognized key: "since"');
   });
 
   it('remembers who published a post as a Page', async () => {

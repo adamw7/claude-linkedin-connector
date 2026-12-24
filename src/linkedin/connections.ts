@@ -192,9 +192,9 @@ export function matchesWordStart(text: string, term: string): boolean {
   return false;
 }
 
-/** Whether each word of `term` starts a word in `name` (both folded), in any order: "john smith" finds "john a. smith" and "smith john". */
-export function matchesName(name: string, term: string): boolean {
-  return term.split(' ').every((word) => matchesWordStart(name, word));
+/** Whether each word of `term` starts a word in `text` (both folded), in any order: "john smith" finds "john a. smith" and "smith john". */
+export function matchesWords(text: string, term: string): boolean {
+  return term.split(' ').every((word) => matchesWordStart(text, word));
 }
 
 export interface CompanyCount {
