@@ -8,5 +8,7 @@ fi
 
 cd "$CLAUDE_PROJECT_DIR"
 # npm install (not ci) reuses the cached node_modules from earlier sessions.
-# --ignore-scripts skips `prepare` (a full build); tests and typecheck run from source.
+# --ignore-scripts keeps dependencies' install scripts from running; it skips `prepare` too, so build here:
+# test/setup-script.test.ts needs dist/.
 npm install --no-audit --no-fund --ignore-scripts
+npm run build
