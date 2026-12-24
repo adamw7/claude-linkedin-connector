@@ -1,4 +1,5 @@
 import { UserInputError } from '../errors.js';
+import { decodePercent } from '../html.js';
 
 const POST_URN = /urn:li:(share|ugcPost|activity):(\d+)/;
 const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/;
@@ -32,16 +33,10 @@ export function organizationUrn(idOrUrn: string): string {
  * `https://www.linkedin.com/posts/jane_slug-activity-7123456789012345678-AbCd` (or `-ugcPost-…`).
  */
 export function parsePostReference(input: string): string {
-  let text = input.trim();
-  try {
-    text = decodeURIComponent(text);
-  } catch {
-    // Not percent-encoded; match against the raw input.
-  }
-  const urn = POST_URN.exec(text);
-  if (urn) return `urn:li:${urn[1]}:${urn[2]}`;
-  const slug = POST_SLUG.exec(text);
-  if (slug) return `urn:li:${slug[1]}:${slug[2]}`;
+  // Text that isn't percent-encoded is matched as it is.
+  const text = decodePercent(input.trim()) ?? input;
+  const match = POST_URN.exec(text) ?? POST_SLUG.exec(text);
+  if (match) return `urn:li:${match[1]}:${match[2]}`;
   throw new UserInputError(
     `Could not find a LinkedIn post in "${input}". Pass a post URN (urn:li:share:…, urn:li:ugcPost:… or urn:li:activity:…) or the post's URL.`,
   );

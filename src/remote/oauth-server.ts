@@ -1,7 +1,7 @@
 import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthMetadata, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
 import type { RemoteConfig } from '../config.js';
-import { decodeHtmlEntities } from '../html.js';
+import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp } from '../linkedin/oauth.js';
 import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
@@ -91,13 +91,7 @@ function sameResource(a: string, b: string): boolean {
 function readCookie(req: Request, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const index = part.indexOf('=');
-    if (index > 0 && part.slice(0, index).trim() === name) {
-      try {
-        return decodeURIComponent(part.slice(index + 1).trim());
-      } catch {
-        return undefined;
-      }
-    }
+    if (index > 0 && part.slice(0, index).trim() === name) return decodePercent(part.slice(index + 1).trim());
   }
   return undefined;
 }
@@ -122,11 +116,8 @@ function parseBasicAuth(header: string | undefined): { id: string; secret: strin
   const decoded = Buffer.from(match[1]!, 'base64').toString('utf8');
   const colon = decoded.indexOf(':');
   if (colon < 0) return undefined;
-  try {
-    return { id: decodeURIComponent(decoded.slice(0, colon)), secret: decodeURIComponent(decoded.slice(colon + 1)) };
-  } catch {
-    return undefined;
-  }
+  const [id, secret] = [decoded.slice(0, colon), decoded.slice(colon + 1)].map(decodePercent);
+  return id === undefined || secret === undefined ? undefined : { id, secret };
 }
 
 /** Lets browser-based MCP clients call an endpoint from any origin, with `headers` for the request; answers preflights. */

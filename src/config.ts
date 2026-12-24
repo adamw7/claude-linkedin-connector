@@ -69,8 +69,7 @@ export interface RemoteConfig extends CommonConfig {
 type Env = NodeJS.ProcessEnv;
 
 function value(env: Env, name: string): string | undefined {
-  const raw = env[name]?.trim();
-  return raw ? raw : undefined;
+  return env[name]?.trim() || undefined;
 }
 
 /** A secret from NAME, or from the file NAME_FILE names, as Docker and Kubernetes secrets are mounted. */
@@ -132,6 +131,12 @@ function count(env: Env, name: string, fallback: number, min = 0): number {
 
 const SECRET_HINT = 'at least 32 characters (try: openssl rand -base64 32)';
 
+function serverSecret(env: Env, name: string): string | undefined {
+  const secret = secretValue(env, name);
+  if (secret !== undefined && secret.length < 32) throw new ConfigError(`${name} must be ${SECRET_HINT}.`);
+  return secret;
+}
+
 /** `true`/`false`, a hop count, or the subnets Express accepts (e.g. `loopback, 10.0.0.0/8`). */
 function trustProxy(raw: string | undefined): boolean | number | string {
   if (raw === undefined || raw === 'false') return false;
@@ -190,17 +195,14 @@ export function loadRemoteConfig(env: Env = process.env, warn: (message: string)
   const port = Number(value(env, 'PORT') ?? 3000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new ConfigError(`PORT "${env.PORT}" is not a valid port.`);
 
-  let secret = secretValue(env, 'SERVER_SECRET');
+  let secret = serverSecret(env, 'SERVER_SECRET');
   if (secret === undefined) {
     // A random secret differs per restart and per replica, so a public server would keep disconnecting everyone.
     if (!loopback) throw new ConfigError(`SERVER_SECRET is required: set it to ${SECRET_HINT} and keep it across restarts.`);
     secret = randomBytes(32).toString('base64url');
     warn('SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.');
-  } else if (secret.length < 32) {
-    throw new ConfigError(`SERVER_SECRET must be ${SECRET_HINT}.`);
   }
-  const previousSecret = secretValue(env, 'SERVER_SECRET_PREVIOUS');
-  if (previousSecret !== undefined && previousSecret.length < 32) throw new ConfigError(`SERVER_SECRET_PREVIOUS must be ${SECRET_HINT}.`);
+  const previousSecret = serverSecret(env, 'SERVER_SECRET_PREVIOUS');
 
   // A public server must say who may use it; local testing defaults to anyone.
   const allowedMembers = list(env, 'LINKEDIN_ALLOWED_MEMBERS') ?? (loopback ? ['*'] : undefined);

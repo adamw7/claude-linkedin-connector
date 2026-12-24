@@ -61,12 +61,8 @@ function distance(from: string, to: string): number {
 
 /** The candidate `input` was most likely a typo of: the nearest within two edits, as "lgoin" is of "login". */
 function nearest(input: string, candidates: readonly string[]): string | undefined {
-  let best: { candidate: string; edits: number } | undefined;
-  for (const candidate of candidates) {
-    const edits = distance(input, candidate);
-    if (edits <= 2 && (best === undefined || edits < best.edits)) best = { candidate, edits };
-  }
-  return best?.candidate;
+  const edits = candidates.map((candidate) => ({ candidate, count: distance(input, candidate) })).filter(({ count }) => count <= 2);
+  return edits.sort((a, b) => a.count - b.count)[0]?.candidate;
 }
 
 function localSetup(browser = true) {
