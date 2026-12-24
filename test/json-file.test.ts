@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
 
 describe('JSON files', () => {
@@ -85,5 +85,24 @@ describe('withFileLock', () => {
     const old = new Date(Date.now() - 6_000);
     await utimes(`${path}.lock`, old, old);
     expect(await waiting).toBe(true);
+  });
+
+  it('takes over a lock that seems to be from the future, after waiting as long', async () => {
+    await mkdir(join(path, '..'));
+    await writeFile(`${path}.lock`, '');
+    const future = new Date(Date.now() + 3_600_000);
+    await utimes(`${path}.lock`, future, future);
+    let passed = 0;
+    const real = Date.now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed);
+    try {
+      const waiting = withFileLock(path, async () => 'done');
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(await readdir(join(path, '..'))).toEqual(['value.json.lock']);
+      passed = 5_000;
+      expect(await waiting).toBe('done');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

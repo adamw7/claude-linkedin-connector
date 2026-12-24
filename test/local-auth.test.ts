@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -28,6 +28,19 @@ describe('TokenStore', () => {
     expect(await store.clear()).toBe(false);
   });
 
+  it('replaces or removes only the token it is told to', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
+    const store = new TokenStore(join(dir, 'token.json'));
+    await store.write(token({ accessToken: 'one' }));
+    expect(await store.replace('other', undefined)).toBe(false);
+    expect(await store.replace('one', token({ accessToken: 'two' }))).toBe(true);
+    expect(await store.replace('one', undefined)).toBe(false);
+    expect((await store.read())?.accessToken).toBe('two');
+    expect(await store.replace('two', undefined)).toBe(true);
+    expect(await readdir(dir)).toEqual([]);
+    expect(await store.replace('two', token())).toBe(false);
+  });
+
   it('ignores corrupt files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
     const store = new TokenStore(join(dir, 'token.json'));
@@ -42,7 +55,7 @@ describe('TokenStore', () => {
   });
 
   it('defaults to the per-user config directory', () => {
-    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe('/cfg/claude-linkedin-connector/token.json');
+    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe(join('/cfg', 'claude-linkedin-connector', 'token.json'));
     expect(defaultTokenFile({ APPDATA: 'C:\\Users\\ada\\AppData\\Roaming' }, 'win32')).toContain('claude-linkedin-connector');
   });
 });

@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SCOPES, defaultFileDirs, loadLocalConfig, loadRemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
@@ -20,11 +20,11 @@ describe('configuration', () => {
     expect(config).toMatchObject({
       scopes: DEFAULT_SCOPES,
       redirectUri: 'http://localhost:8723/callback',
-      tokenFile: '/cfg/claude-linkedin-connector/token.json',
-      postHistoryFile: '/cfg/claude-linkedin-connector/posts.json',
+      tokenFile: normalize('/cfg/claude-linkedin-connector/token.json'),
+      postHistoryFile: normalize('/cfg/claude-linkedin-connector/posts.json'),
       accessToken: undefined,
     });
-    expect(loadLocalConfig({ LINKEDIN_TOKEN_FILE: '/secrets/linkedin.json' }).postHistoryFile).toBe('/secrets/posts.json');
+    expect(loadLocalConfig({ LINKEDIN_TOKEN_FILE: '/secrets/linkedin.json' }).postHistoryFile).toBe(normalize('/secrets/posts.json'));
   });
 
   it('reads overrides and treats blank values as unset', () => {
@@ -44,7 +44,7 @@ describe('configuration', () => {
   });
 
   it('limits local files to the usual folders, plus a working directory that is not above home', () => {
-    const usual = ['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'];
+    const usual = ['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize);
     expect(defaultFileDirs('/home/ada/project', '/home/ada')).toEqual([...usual, '/home/ada/project']);
     expect(defaultFileDirs('/srv/work', '/home/ada')).toEqual([...usual, '/srv/work']);
     expect(defaultFileDirs('/home/ada', '/home/ada')).toEqual(usual);
@@ -62,12 +62,12 @@ describe('configuration', () => {
       join(env.OneDriveCommercial, 'Desktop'),
       join(env.OneDriveCommercial, 'Pictures'),
     ]);
-    expect(defaultFileDirs('/home/ada', '/home/ada', env, 'linux')).toEqual(['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures']);
+    expect(defaultFileDirs('/home/ada', '/home/ada', env, 'linux')).toEqual(['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize));
   });
 
   it('reads LINKEDIN_FILE_DIRS, expanding ~ and resolving relative folders', () => {
     const config = loadLocalConfig({ LINKEDIN_FILE_DIRS: '~/Posts, assets ,/data/media' }, '/work');
-    expect(config.fileDirs).toEqual([join(homedir(), 'Posts'), '/work/assets', '/data/media']);
+    expect(config.fileDirs).toEqual([join(homedir(), 'Posts'), resolve('/work/assets'), resolve('/data/media')]);
     expect(loadLocalConfig({}, '/').fileDirs).toEqual(defaultFileDirs('/', homedir(), {}));
   });
 

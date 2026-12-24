@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
-import { expandHome, isInside } from '../paths.js';
+import { expandHome, isInside, isNetworkPath } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
@@ -213,10 +213,13 @@ export async function readSource(
   const path = trimmed.startsWith('file://') ? fileUrlPath(trimmed) : expandHome(trimmed);
   const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
   const home = options.home ?? homedir();
-  const absolute = isAbsolute(path)
-    ? await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path)
-    : await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
-  const lexicallyInside = dirs.some((dir) => isInside(resolve(dir), absolute));
+  const inside = (file: string) => dirs.some((dir) => isInside(resolve(dir), file));
+  // Not even looked at: whoever wrote what Claude reads could make the computer connect to theirs.
+  const unreachable = isNetworkPath(path) && !inside(path);
+  let absolute = path;
+  if (!isAbsolute(path)) absolute = await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
+  else if (!unreachable) absolute = await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path);
+  const lexicallyInside = inside(absolute);
   const folder = dirname(absolute);
   /** `link`: the path lies in an allowed folder but leads out of it, so allowing its folder wouldn't help. */
   const outside = (link: boolean) => {
@@ -233,6 +236,7 @@ export async function readSource(
         'the setting replaces the folders allowed now rather than adding to them, so this keeps them.',
     );
   };
+  if (unreachable) throw outside(false);
   let real: string;
   let size: number;
   try {

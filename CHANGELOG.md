@@ -40,6 +40,12 @@ All notable changes to this project are documented here. The format follows
 - Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
   code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
 
+### Security
+
+- On Windows, asking to post a file on a network share, such as `\\server\share\photo.png`, made the computer connect to
+  that server before the connector refused it. Someone who got Claude to read such a path could have received your
+  Windows sign-in in hashed form. Shares outside the folders you allow are now refused without contacting them.
+
 ### Fixed
 
 - Cancelling a post, edit or comment while the connector was still loading or uploading its attachments, or looking up
