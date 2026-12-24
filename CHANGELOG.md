@@ -6,12 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude can search your connections by position, whatever the order of the words: "marketing director" finds Director
+  of Marketing, and "software engineer" finds Software Development Engineer.
+- Claude can list the posts you published in a period, as in "What have I posted this month?".
+
 ### Changed
 
+- Finding a post you published from Claude takes its words in any order: "2.0 release" finds "the release of version
+  2.0".
+- A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just
+  "Invalid URL".
 - Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
 
 ### Fixed
 
+- When Claude filtered your connections or posts by something the connector can't filter by, the filter was ignored and
+  everything came back as if it matched. Claude is now told, so it can ask in another way.
 - Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
   now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, and "Ann Smith" finds Ann Marie Smith.
   Counts per company no longer list such spellings separately.

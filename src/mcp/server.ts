@@ -9,7 +9,7 @@ import {
   countCompanies,
   findConnectionsExports,
   foldText,
-  matchesName,
+  matchesWords,
   matchesWordStart,
   MAX_CONNECTIONS_BYTES,
   MAX_EXPORT_BYTES,
@@ -90,6 +90,12 @@ const MAX_COMMENT_CHARACTERS = 1250;
 
 /** Optional text as given, or undefined when it is blank: Claude sometimes passes "" for an argument it leaves out. */
 const given = (text: string | undefined) => (text?.trim() ? text : undefined);
+
+/** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
+function localDay(time: string): string {
+  const date = new Date(time);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
+}
 
 /** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
 const characters = (text: string) => [...text].length;
@@ -452,9 +458,10 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         (localFileDirs !== undefined
           ? 'Pass the file (Connections.csv or the zip archive LinkedIn sent), or its text as csv; with neither, the newest export that has them is read from the folders local files may come from. '
           : 'Pass the text of Connections.csv as csv when the user attached or pasted it (an attached zip archive cannot be passed on), or a link to the file. ') +
-        'Filter with query, company and connection dates; text matches the start of words, ignoring case and accents. Results are newest first and paged with limit and offset. ' +
+        'Filter with query, company, position and connection dates; text matches the start of words, ignoring case and accents. Results are newest first and paged with limit and offset. ' +
           'Set companyCounts to also see how many matching connections work at each company, e.g. to find where the network is concentrated.',
-      inputSchema: z.object({
+      // Strict: with a mistyped filter dropped, connections that don't match would be returned as if they did.
+      inputSchema: z.strictObject({
         file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${mediaSources}.`),
         csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
         query: z.string().optional().describe(
@@ -463,6 +470,10 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         company: z.union([z.string(), z.array(z.string()).min(1)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
             '"ING" finds ING Bank but not Boeing. Ignores case and accents.',
+        ),
+        position: z.union([z.string(), z.array(z.string()).min(1)]).optional().describe(
+          'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
+            'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). Words match from their start, ignoring case and accents.',
         ),
         connectedAfter: isoDate.optional().describe('Only connections made on or after this date (YYYY-MM-DD).'),
         connectedBefore: isoDate.optional().describe('Only connections made on or before this date (YYYY-MM-DD).'),
@@ -520,16 +531,22 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         all = file !== undefined ? await read(file) : parseConnections(csv!);
       }
       const query = args.query === undefined ? '' : foldText(args.query);
-      const companies = [args.company ?? []].flat().map(foldText).filter(Boolean);
+      const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().map(foldText).filter(Boolean);
+      const companies = anyOf(args.company);
+      const positions = anyOf(args.position);
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
       const matches = all.filter((connection) => {
         if (query) {
           const fields = [connection.company, connection.position, connection.email, connection.profileUrl];
-          if (!matchesName(foldText(connection.name), query) && !fields.some((field) => field && matchesWordStart(foldText(field), query))) return false;
+          if (!matchesWords(foldText(connection.name), query) && !fields.some((field) => field && matchesWordStart(foldText(field), query))) return false;
         }
         if (companies.length > 0) {
           const company = foldText(connection.company ?? '');
           if (!company || !companies.some((name) => matchesWordStart(company, name))) return false;
+        }
+        if (positions.length > 0) {
+          const position = foldText(connection.position ?? '');
+          if (!positions.some((words) => matchesWords(position, words))) return false;
         }
         if (args.connectedAfter || args.connectedBefore) {
           const date = dated(connection.connectedOn);
@@ -568,7 +585,10 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
       "PUBLIC: anyone on or off LinkedIn. CONNECTIONS: 1st-degree connections only (not for a Page's posts, which are public).",
     ),
     article: z.strictObject({
-      url: z.url({ protocol: /^https?$/ }).describe('The link to share.'),
+      url: z.url({
+        protocol: /^https?$/,
+        error: (issue) => `"${issue.input}" is not a web address. Pass the whole link, starting with https:// (or http://).`,
+      }).describe('The link to share.'),
       title: z.string().max(200).optional().describe("Preview title. Defaults to the page's own title."),
       description: z.string().max(300).optional().describe("Preview description. Defaults to the page's description."),
       thumbnail: z.string().optional().describe(`Preview image as ${mediaSources}. Defaults to the page's preview image.`),
@@ -846,8 +866,11 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
         description:
           "Lists the posts published with linkedin_create_post on this computer, newest first, with their URN and current text. LinkedIn's API doesn't let apps read the member's posts, so posts made elsewhere aren't included. " +
           'Use it to find a post from an earlier conversation to edit or delete; to edit one, change the text it returns.',
-        inputSchema: z.object({
-          query: z.string().optional().describe('Only posts whose text contains this. Ignores case and accents.'),
+        // Strict, like linkedin_read_connections: a mistyped filter must not return every post.
+        inputSchema: z.strictObject({
+          query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Ignores case and accents.'),
+          publishedAfter: isoDate.optional().describe("Only posts published on or after this date (YYYY-MM-DD, in the user's time zone)."),
+          publishedBefore: isoDate.optional().describe("Only posts published on or before this date (YYYY-MM-DD, in the user's time zone)."),
           limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum posts to return.'),
         }),
         outputSchema: z.object({
@@ -863,13 +886,20 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
               editedAt: z.string().optional(),
             }),
           ),
-          matched: z.number().describe('Remembered posts matching the query.'),
+          matched: z.number().describe('Remembered posts matching the filters.'),
         }),
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async (args) => {
-        const query = args.query === undefined ? '' : foldText(args.query);
-        const matches = (await history.list()).filter((post) => !query || foldText(post.text).includes(query));
+        const words = foldText(args.query ?? '').split(' ');
+        const matches = (await history.list()).filter((post) => {
+          const [text, day] = [foldText(post.text), localDay(post.publishedAt)];
+          return (
+            words.every((word) => text.includes(word)) &&
+            (args.publishedAfter === undefined || day >= args.publishedAfter) &&
+            (args.publishedBefore === undefined || day <= args.publishedBefore)
+          );
+        });
         return { posts: matches.slice(0, args.limit), matched: matches.length };
       },
     );

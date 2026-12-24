@@ -58,6 +58,7 @@ More things to try:
 | "Publish slides.pdf as a LinkedIn carousel titled 'Q3 results'." | `linkedin_create_post` (document) |
 | "Fix the typo in the post you just published." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
+| "Which marketing directors do I know?" | `linkedin_read_connections` |
 | "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
 | "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'." (local mode, any conversation) | `linkedin_list_posts`, then `linkedin_edit_post` |
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
@@ -88,7 +89,8 @@ More things to try:
   a file outside them, the error message gives the value to use.
 - **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards.
 - **Claude can't read your feed or past posts**: LinkedIn only lets partner apps. In local mode the connector
-  remembers the last 100 posts it published, with their text, so you can edit or delete them from any conversation.
+  remembers the last 100 posts it published, with their text, so you can find them by words or date and edit or
+  delete them from any conversation.
   For other posts, or in remote mode, keep the URL Claude gives you: a link copied from linkedin.com often won't
   work, but the code from the post's **Embed this post** menu item will.
 - **Posting as a Page** (if turned on) works for Pages you're a super admin or content admin of. Name the Page by
@@ -106,7 +108,8 @@ thousands of connections.
 
 Claude can search it by name, company (one or several), position or connection date, and count your connections at
 each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"
-finds ING Bank but not Boeing). A name matches when it has every word you give, in any order ("Ann Smith" finds Ann
-Marie Smith). Email addresses appear only for connections who allow it.
+finds ING Bank but not Boeing). A name or position matches when it has every word you give, in any order ("Ann Smith"
+finds Ann Marie Smith, "marketing director" finds Director of Marketing). Email addresses appear only for connections
+who allow it.
 
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).
