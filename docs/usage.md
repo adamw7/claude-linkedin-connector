@@ -133,8 +133,8 @@ The export is a snapshot: people you connected with after requesting it aren't i
 connection in the file and can tell you when it's time for a new export.
 
 Claude can search it by name, company (one or several), position or connection date, and count your connections at
-each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"
-finds ING Bank but not Boeing). A name or position matches when it has every word you give, in any order ("Ann Smith"
+each company. Matching ignores case, accents, hyphens and the punctuation after a word ("Lodz" finds "Łódź", and "Acme
+Inc." finds "Acme, Inc") and looks at the start of words ("ING" finds ING Bank but not Boeing). A name or position matches when it has every word you give, in any order ("Ann Smith"
 finds Ann Marie Smith, "marketing director" finds Director of Marketing), and in positions VP and Vice President, or Sr and
 Senior, are the same. Email addresses appear only for connections
 who allow it.

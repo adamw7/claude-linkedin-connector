@@ -147,6 +147,9 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     };
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
+    // Blank ones mean the defaults, as for the connector.
+    expect(scopes(['--scopes', '', '--comments'])).toBe('openid profile email w_member_social w_member_social_feed');
+    expect(scopes(['--scopes', ' '])).toBe('openid profile email w_member_social');
   });
 
   describe('run again for a server that is registered', () => {

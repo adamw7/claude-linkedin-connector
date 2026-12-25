@@ -74,10 +74,13 @@ export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
   const titleTag = titleEnd < 0 ? undefined : titleText.slice(0, titleEnd);
 
   const preview: LinkPreview = { title: clean(first(TITLE_KEYS) ?? titleTag, 200), description: clean(first(DESCRIPTION_KEYS), 300) };
-  // Unparseable and non-http(s) image URLs are ignored.
-  const image = first(IMAGE_KEYS);
-  const imageUrl = image ? URL.parse(decodeHtmlEntities(image.trim()), pageUrl) : null;
-  if (imageUrl?.protocol === 'http:' || imageUrl?.protocol === 'https:') preview.imageUrl = imageUrl.toString();
+  // The first that can be fetched: unparseable and non-http(s) image URLs, such as data: URIs, are passed over.
+  for (const image of IMAGE_KEYS.map((key) => meta.get(key))) {
+    const imageUrl = image ? URL.parse(decodeHtmlEntities(image.trim()), pageUrl) : null;
+    if (imageUrl?.protocol !== 'http:' && imageUrl?.protocol !== 'https:') continue;
+    preview.imageUrl = imageUrl.toString();
+    break;
+  }
   return preview;
 }
 

@@ -487,6 +487,26 @@ describe('linkedin_read_connections', () => {
     expect(await names({ query: 'ey' })).toEqual(['Ewa Young']);
   });
 
+  it('finds a company or position with or without the punctuation that ends its words', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,,,"Acme, Inc.",Sr. Eng. Manager,05 Oct 2026',
+      'Bob,Jones,,,Acme Inc,Senior Engineer,04 Oct 2026',
+      'Cy,Lee,,,Acme Inc.,Designer,03 Oct 2026',
+      'Dan A.,Poe,,,Acme Incubator,,02 Oct 2026',
+      'Eve,Ray,,,Node.js Foundation,,01 Oct 2026',
+    ]);
+    for (const company of ['Acme Inc.', 'Acme Inc', 'ACME, INC.']) {
+      expect(await names({ company }), company).toEqual(['Ann Smith', 'Bob Jones', 'Cy Lee', 'Dan A. Poe']);
+      expect(await names({ query: company }), company).toEqual(['Ann Smith', 'Bob Jones', 'Cy Lee', 'Dan A. Poe']);
+    }
+    expect(await names({ position: 'Sr. Eng.' })).toEqual(['Ann Smith', 'Bob Jones']);
+    expect(await names({ query: 'Dan A Poe' })).toEqual(['Dan A. Poe']);
+    // Within a word it counts, and on its own it is all there is to go by.
+    expect(await names({ company: 'node.js' })).toEqual(['Eve Ray']);
+    expect(await names({ company: 'nodejs' })).toEqual([]);
+    expect(await names({ company: '.' })).toEqual(['Eve Ray']);
+  });
+
   it('finds positions by their words in any order, for any of several names of the job', async () => {
     const names = await connectionNames([
       'Ann,Smith,,,Acme,Director of Marketing,05 Oct 2026',
@@ -1359,6 +1379,21 @@ describe('reposts', () => {
       expect((await call(h, 'linkedin_create_post', { text: 'So true', repost })).text).toMatch(/^Could not find a LinkedIn post in "/);
     }
     expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('ignores a blank repost next to another attachment, as one Claude left out', async () => {
+    const h = await harness();
+    const poll = { question: 'Which?', options: ['A', 'B'] };
+    for (const repost of ['', ' ']) {
+      expect((await call(h, 'linkedin_create_post', { text: 'Vote!', poll, repost })).data).toMatchObject({ attachment: 'poll' });
+      const article = { url: 'https://example.com/a', title: 'A', description: 'B', thumbnail: join(files, 'photo.png') };
+      expect((await call(h, 'linkedin_preview_post', { text: 'Read this', article, repost })).data).toMatchObject({ attachment: 'article' });
+    }
+    expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).not.toHaveProperty('reshareContext');
+    // A real one is still one attachment too many.
+    expect((await call(h, 'linkedin_create_post', { text: 'Vote!', poll, repost: 'urn:li:share:7' })).text).toBe(
+      'A post can have only one of: article, images, document, video, poll or repost.',
+    );
   });
 
   it('explains activity URNs, before publishing and when LinkedIn refuses one', async () => {

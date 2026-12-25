@@ -8,7 +8,14 @@ describe('sentence', () => {
   it('ends text with exactly one full stop', () => {
     expect(sentence('Scope not authorized')).toBe('Scope not authorized.');
     expect(sentence('Scope not authorized.')).toBe('Scope not authorized.');
+    expect(sentence('Not allowed. Ask the owner')).toBe('Not allowed. Ask the owner.');
     expect(sentence('')).toBe('.');
+  });
+
+  it('adds none to text that ends a sentence another way, or that a line break follows', () => {
+    for (const text of ['Is the URN right?', 'Too many requests!', 'Still processing…']) expect(sentence(text)).toBe(text);
+    expect(sentence('Scope not authorized.\n')).toBe('Scope not authorized.');
+    expect(sentence('Scope not authorized \n')).toBe('Scope not authorized.');
   });
 });
 

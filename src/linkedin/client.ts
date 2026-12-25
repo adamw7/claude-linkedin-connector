@@ -84,7 +84,7 @@ export class LinkedInClient {
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
     const response = await this.call('GET', '/v2/userinfo', { versioned: false, interruptible: true });
-    return (await response.json()) as LinkedInUserInfo;
+    return (await this.json(response)) as LinkedInUserInfo;
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */
@@ -124,7 +124,7 @@ export class LinkedInClient {
       body: { initializeUploadRequest: { owner } },
       interruptible: true,
     });
-    const json = (await response.json()) as { value?: { uploadUrl?: string; image?: string; document?: string } };
+    const json = (await this.json(response)) as { value?: { uploadUrl?: string; image?: string; document?: string } };
     const uploadUrl = json.value?.uploadUrl;
     const urn = kind === 'images' ? json.value?.image : json.value?.document;
     if (!uploadUrl || !urn) {
@@ -143,7 +143,7 @@ export class LinkedInClient {
       body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } },
       interruptible: true,
     });
-    const { value } = (await response.json()) as { value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } };
+    const { value } = (await this.json(response)) as { value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } };
     if (!value?.video || !value.uploadInstructions?.length) {
       throw new LinkedInApiError(response.status, 'LinkedIn returned an unexpected videos upload response.');
     }
@@ -183,7 +183,7 @@ export class LinkedInClient {
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
     const response = await this.call('GET', `/rest/${kind}/${encodeURIComponent(urn)}`, { interruptible: true });
-    return ((await response.json()) as { status?: string }).status;
+    return ((await this.json(response)) as { status?: string }).status;
   }
 
   /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
@@ -213,6 +213,17 @@ export class LinkedInClient {
     const response = await this.call(...args);
     await response.body?.cancel();
     return response;
+  }
+
+  /** The JSON object an answer holds. An answer without one isn't LinkedIn's, so it says who may have sent it. */
+  private async json(response: Response): Promise<object> {
+    const json = parseJson(await response.text());
+    if (typeof json === 'object' && json !== null) return json;
+    throw new LinkedInApiError(
+      response.status,
+      "LinkedIn's answer could not be read. Something on the network may have answered instead, such as the sign-in page of a Wi-Fi network or a company's filter: " +
+        'open linkedin.com in a browser to check, then try again.',
+    );
   }
 
   private authHeaders(): Record<string, string> {

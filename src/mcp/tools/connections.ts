@@ -4,6 +4,7 @@ import {
   type Connection,
   countCompanies,
   findConnectionsExports,
+  foldCompany,
   foldPosition,
   foldText,
   matchesWords,
@@ -152,13 +153,14 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       } else {
         all = file !== undefined ? await read(file) : parseConnections(csv!);
       }
-      const query = args.query === undefined ? '' : foldText(args.query);
-      const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().map(foldText).filter(Boolean);
-      const companies = anyOf(args.company);
-      const positions = anyOf(args.position).map(positionWords);
+      const query = args.query ?? '';
+      const [person, phrase] = [foldText(query), foldCompany(query)];
+      const anyOf = (texts: string | string[] | undefined, fold: (text: string) => string) => [texts ?? []].flat().map(fold).filter(Boolean);
+      const companies = anyOf(args.company, foldCompany);
+      const positions = anyOf(args.position, foldText).map(positionWords);
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
       const inCompany = (company: string | undefined) => {
-        const folded = foldText(company ?? '');
+        const folded = foldCompany(company ?? '');
         return companies.some((text) => matchesWordStart(folded, text));
       };
       const inPosition = (position: string | undefined) => {
@@ -167,9 +169,9 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       };
       const matches = all.filter(({ name, company, position, email, profileUrl, connectedOn }) => {
         const found =
-          !query ||
-          matchesWords(foldText(name), query) ||
-          [company, position, email, profileUrl].some((field) => field && matchesWordStart(foldText(field), query));
+          !person ||
+          matchesWords(foldText(name), person) ||
+          [company, position, email, profileUrl].some((field) => field && matchesWordStart(foldCompany(field), phrase));
         return (
           found &&
           (companies.length === 0 || inCompany(company)) &&

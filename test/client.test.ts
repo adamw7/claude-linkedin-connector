@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LinkedInApiError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
+import { describeError, errorKind } from '../src/mcp/errors.js';
 import { API_BASE, FakeLinkedIn, MEMBER } from './helpers/fake-linkedin.js';
-import { PNG } from './helpers/http.js';
+import { PNG, startServer } from './helpers/http.js';
 
 describe('LinkedInClient', () => {
   let linkedin: FakeLinkedIn;
@@ -258,6 +259,42 @@ describe('LinkedInClient', () => {
     value = { uploadUrl: 'https://upload.linkedin.test/2', image: 'urn:li:image:2' };
     await expect(client.initializeUpload('documents', 'urn:li:person:abc123')).rejects.toThrow('LinkedIn returned an unexpected documents upload response.');
     expect(linkedin.find('POST', '/rest/')).toHaveLength(4);
+  });
+
+  it('says that something else may have answered when an answer is not what LinkedIn sends', async () => {
+    let body = '';
+    linkedin.override(({ url }) => (url.hostname === new URL(API_BASE).hostname ? new Response(body) : undefined));
+    for (body of ['<!DOCTYPE html><title>Hotel Wi-Fi: sign in</title>', '', 'null', '"text"']) {
+      for (const request of [
+        () => client.getUserInfo(),
+        () => client.initializeUpload('images', 'urn:li:person:abc123'),
+        () => client.initializeVideoUpload('urn:li:person:abc123', 1),
+        () => client.getAssetStatus('images', 'urn:li:image:1'),
+      ]) {
+        const error = await request().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(LinkedInApiError);
+        expect(error).toMatchObject({ status: 200 });
+        expect(describeError(error, 'local')).toBe(
+          "LinkedIn's answer could not be read. Something on the network may have answered instead, such as the sign-in page of a Wi-Fi network or a company's filter: " +
+            'open linkedin.com in a browser to check, then try again.',
+        );
+      }
+    }
+  });
+
+  it('says that the connection broke when it does in the middle of an answer', async () => {
+    const site = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': 100 });
+      res.write('{"sub":', () => res.destroy());
+    });
+    try {
+      const cut = new LinkedInClient({ accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: site.url });
+      const error = await cut.getUserInfo().catch((e: unknown) => e);
+      expect(describeError(error, 'local')).toBe('Could not reach LinkedIn (UND_ERR_SOCKET). Check the internet connection and try again.');
+      expect(errorKind(error)).toBe('TypeError: fetch failed (UND_ERR_SOCKET)');
+    } finally {
+      await site.close();
+    }
   });
 
   it('returns no comment ID when LinkedIn sends none', async () => {

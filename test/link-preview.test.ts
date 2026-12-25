@@ -17,6 +17,14 @@ describe('parseLinkPreview', () => {
     });
   });
 
+  it('takes the first preview image that has an address on the web', () => {
+    for (const unusable of ['data:image/png;base64,iVBORw0KGgo=', 'http://[', 'blob:https://example.com/1']) {
+      const html = `<meta property="og:image" content="${unusable}"><meta name="twitter:image" content="/card.png"><meta name="twitter:image:src" content="/other.png">`;
+      expect(parseLinkPreview(html, 'https://example.com/a'), unusable).toEqual({ imageUrl: 'https://example.com/card.png' });
+      expect(parseLinkPreview(`<meta property="og:image" content="${unusable}">`, 'https://example.com/a'), unusable).toEqual({});
+    }
+  });
+
   it('falls back to <title> and the meta description', () => {
     const html = '<title>\n  Plain   page </title><meta name="description" content="About us">';
     expect(parseLinkPreview(html, 'https://example.com/')).toEqual({ title: 'Plain page', description: 'About us' });

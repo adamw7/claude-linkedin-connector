@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   countCompanies,
   findConnectionsExports,
+  foldCompany,
   foldPosition,
   foldText,
   matchesWordStart,
@@ -195,6 +196,9 @@ describe('positions', () => {
     ['Director of Engineering', 'Engineering Director'],
     ['President', 'Vice President'],
     ['C++ developer', 'Developer, C++'],
+    ['Sr. Eng.', 'Senior Engineer'],
+    ['Eng. of the.', 'Engineer'],
+    ['Ph.D.', 'Researcher, Ph.D'],
   ])('finds "%s" in "%s"', (title, position) => expect(finds(title, position)).toBe(true));
 
   it.each([
@@ -207,6 +211,25 @@ describe('positions', () => {
   it('keeps a title that has one spelling as it is', () => {
     expect(foldPosition('Director, Łódź')).toBe('director, lodz');
     expect(foldPosition('Sr. Engineer')).toBe('sr. engineer senior  engineer');
+  });
+});
+
+describe('foldCompany', () => {
+  it.each([
+    ['Acme, Inc.', 'acme inc'],
+    ['Acme , Inc.,', 'acme inc'],
+    ['XYZ Sp. z o.o.', 'xyz sp z o.o'],
+    ['Node.js, .NET', 'node.js .net'],
+    ['Łódź. Works', 'lodz works'],
+    ['1,000 Co', '1,000 co'],
+    [', Acme', 'acme'],
+    ['...', '...'],
+  ])('leaves out the full stops and commas that end the words of "%s"', (name, folded) => expect(foldCompany(name)).toBe(folded));
+
+  it('takes no longer than a moment for a cell full of them', () => {
+    const start = performance.now();
+    foldCompany(`${'.'.repeat(1_000_000)}x`);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 

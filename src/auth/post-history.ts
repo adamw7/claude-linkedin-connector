@@ -1,4 +1,5 @@
 import { rename } from 'node:fs/promises';
+import { postUrl } from '../linkedin/urn.js';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from './json-file.js';
 
 /** A post published through the connector. */
@@ -19,9 +20,24 @@ export interface PublishedPost {
 /** Older posts are forgotten beyond this many. */
 export const MAX_REMEMBERED_POSTS = 100;
 
-function isPublishedPost(value: unknown): value is PublishedPost {
-  const post = value as Partial<PublishedPost> | null | undefined;
-  return typeof post?.postUrn === 'string' && typeof post.text === 'string' && typeof post.publishedAt === 'string';
+/**
+ * A post as the file has it; undefined without the text, date and URN that make it one. Whatever else it lacks, as
+ * after someone edited the file, is filled in, so that it can still be found, edited and deleted.
+ */
+function storedPost(value: unknown): PublishedPost | undefined {
+  const { postUrn, text, publishedAt, editedAt, ...rest } = (value ?? {}) as { [key in keyof PublishedPost]?: unknown };
+  if (typeof postUrn !== 'string' || typeof text !== 'string' || typeof publishedAt !== 'string') return undefined;
+  const known = (field: unknown, otherwise = 'unknown') => (typeof field === 'string' ? field : otherwise);
+  return {
+    postUrn,
+    url: known(rest.url, postUrl(postUrn)),
+    author: known(rest.author),
+    text,
+    visibility: known(rest.visibility),
+    attachment: known(rest.attachment),
+    publishedAt,
+    ...(typeof editedAt === 'string' ? { editedAt } : {}),
+  };
 }
 
 /**
@@ -42,7 +58,7 @@ export class PostHistory {
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<PublishedPost[] | undefined> {
     const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown } | undefined;
-    return data?.version === 1 && Array.isArray(data.posts) ? data.posts.filter(isPublishedPost) : undefined;
+    return data?.version === 1 && Array.isArray(data.posts) ? data.posts.flatMap((post) => storedPost(post) ?? []) : undefined;
   }
 
   add(post: Omit<PublishedPost, 'publishedAt' | 'editedAt'>): Promise<void> {

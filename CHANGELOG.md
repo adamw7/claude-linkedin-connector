@@ -44,6 +44,16 @@ All notable changes to this project are documented here. The format follows
   now "Q3 results".
 - When Claude Code refused the new settings, running `setup` again lost the old ones, the Client Secret included. They are
   now put back, and if that fails, setup says what to do.
+- Searching connections for "Acme Inc." now finds Acme Inc and Acme, Inc. too, and the other way round, and "Sr. Eng."
+  finds Senior Engineer.
+- When a Wi-Fi sign-in page or a company's filter answers in LinkedIn's place, or the connection breaks in the middle of
+  an answer, Claude says so instead of giving an "Unexpected error".
+- Claude no longer refuses a post with a poll, link or other attachment because it also passed an empty repost.
+- A link preview uses the page's second choice of image when the first can't be used, instead of having none.
+- A post whose entry in `posts.json` lacks something, for example after you edited the file, no longer keeps Claude from
+  listing the posts you published.
+- `setup --scopes "" --comments` keeps the default permissions, instead of asking LinkedIn only for the one for comments.
+- Some messages ended in "?." or "!.".
 - Remote server: MCP clients that run in a browser can read why `/register` or `/token` turned them down when they sent
   too many requests or invalid JSON.
 

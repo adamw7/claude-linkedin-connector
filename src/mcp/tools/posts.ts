@@ -137,7 +137,11 @@ export function registerPostTools(toolkit: Toolkit): void {
 
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
   const preparePost = async (args: z.output<typeof createPostInput>, signal: AbortSignal): Promise<PreparedPost> => {
-    if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
+    const others = [args.article, args.images, args.document, args.video, args.poll].filter((value) => value !== undefined).length;
+    // A blank one next to another attachment is one Claude left out. On its own it is refused below: a repost must not
+    // go out as a post of the user's own.
+    const repost = others > 0 ? given(args.repost) : args.repost;
+    if (others + (repost === undefined ? 0 : 1) > 1) {
       throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
     }
     if (args.organization) {
@@ -180,8 +184,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       if (new Set(options).size < options.length) throw new UserInputError('Two of the poll options are the same.');
       return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
     }
-    if (args.repost !== undefined) {
-      const repostOf = parsePostReference(args.repost);
+    if (repost !== undefined) {
+      const repostOf = parsePostReference(repost);
       if (repostOf.startsWith('urn:li:activity:')) {
         warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
       }

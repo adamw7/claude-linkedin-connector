@@ -201,6 +201,18 @@ function withoutAccents(text: string): string {
     .replace(/[łđøßæœıþðħŧ]/g, (char) => UNDECOMPOSED[char]!);
 }
 
+/** Full stops and commas that end a word, with the space before ones that stand alone. The lookbehind keeps a long run of them from being tried again from each. */
+const ENDING_PUNCTUATION = / ?(?<![.,])[.,]+(?=\s|$)/g;
+
+/**
+ * Folds a company's name for comparing (see {@link foldText}), without the full stops and commas that end its words,
+ * which are left out as often as not: "Acme, Inc." and "Acme Inc" are the same. A name of nothing else is kept.
+ */
+export function foldCompany(name: string): string {
+  const folded = foldText(name);
+  return folded.replace(ENDING_PUNCTUATION, '').trim() || folded;
+}
+
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 /** What ends a word: as {@link WORD_CHARACTER} is tested on single UTF-16 units, a character of two of them does too. */
 const WORD_END = /[^\p{L}\p{N}]|[\u{10000}-\u{10ffff}]/gu;
@@ -250,9 +262,12 @@ export function foldPosition(position: string): string {
   return common === folded ? folded : `${folded} ${common}`;
 }
 
-/** The words of a job title (folded) that count when searching for it; the title itself when none does. */
+/** The words of a job title (folded) that count when searching for it, without the full stop of an abbreviation ("Eng."); the title itself when none does. */
 export function positionWords(title: string): string[] {
-  const words = commonSpelling(title).split(/[\s,;|()/]+/).filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
+  const words = commonSpelling(title)
+    .split(/[\s,;|()/]+/)
+    .map((word) => word.replace(/\.$/, ''))
+    .filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
   return words.length > 0 ? words : [title];
 }
 

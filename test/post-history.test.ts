@@ -113,6 +113,23 @@ describe('PostHistory', () => {
     expect(await history.list()).toEqual([]);
   });
 
+  it('keeps an entry that lacks something, as after the file was edited by hand', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'linkedin-history-'));
+    const file = join(dir, 'posts.json');
+    const history = new PostHistory(file);
+    const publishedAt = '2026-10-18T12:00:00.000Z';
+    const bare = { postUrn: 'urn:li:share:1', text: 'Post 1', publishedAt };
+    await writeFile(file, JSON.stringify({ version: 1, posts: [bare, { ...post(2), publishedAt, visibility: 7, editedAt: 7 }] }));
+    const known = [
+      { ...bare, url: post(1).url, author: 'unknown', visibility: 'unknown', attachment: 'unknown' },
+      { ...post(2), publishedAt, visibility: 'unknown' },
+    ];
+    expect(await history.list()).toEqual(known);
+    // Nor does the next update lose it.
+    await history.add(post(3));
+    expect((await history.list()).slice(1)).toEqual(known);
+  });
+
   it('remembers posts published at once by separate connectors', async () => {
     const histories = [1, 2, 3, 4].map(() => new PostHistory(path));
     await Promise.all(histories.map((history, index) => history.add(post(index + 1))));

@@ -443,7 +443,8 @@ async function main() {
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
   delete kept.LINKEDIN_FILE_DIRS;
-  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
+  // Blank ones mean the defaults, as they do for the connector.
+  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || '')).trim() || DEFAULT_SCOPES;
   for (const [feature, { scope, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
     if (options[feature] && !listed.includes(scope)) scopes += ` ${scope}`;

@@ -34,9 +34,9 @@ export function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
-/** Whether this is undici's report of a network failure: a bare "fetch failed" with the reason in `cause`. */
+/** Whether this is undici's report of a network failure: a bare "fetch failed", or "terminated" once the answer had begun, with the reason in `cause`. */
 export function isFetchFailure(error: unknown): error is TypeError {
-  return error instanceof TypeError && error.message === 'fetch failed';
+  return error instanceof TypeError && ['fetch failed', 'terminated'].includes(error.message);
 }
 
 /** Errors whose message already says what went wrong and what to do. */
