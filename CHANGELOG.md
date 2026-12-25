@@ -6,80 +6,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- Deleting a post you published from Claude on this computer gives back its text, so you can post it again if you change
-  your mind.
-- Before anything is published, edited or deleted, the connector itself asks for your OK, with the exact text, in apps that
-  can show its question. Until now, only Claude's instructions said to ask. To leave it to Claude, turn off
-  **Ask before publishing** in the Claude Desktop extension's settings, or set `LINKEDIN_ASK_APPROVAL=false`.
-- When LinkedIn doesn't confirm a post, as after a timeout, Claude can still tell you later which one it was, so it isn't
-  published twice.
-- Before you approve a post, Claude warns you of images with more than 36 megapixels, which LinkedIn may refuse.
-- Remote server: apps can end a connection at `/revoke`. The
-  [deployment guide](docs/deployment.md#how-sign-in-works) says what that does and doesn't cover.
-
-### Changed
-
-- Remote server: the images, documents and videos of all requests together take up to 100 MB of memory, or `MEDIA_MEMORY`,
-  and more wait their turn, so several large posts at once no longer make the server run out of memory. The
-  [deployment guide](docs/deployment.md#memory) now recommends 768 MB for the container.
-- Images, documents and videos that fail to upload because of a brief problem at LinkedIn or on the network are tried
-  again, up to twice, before the post is given up.
-- `setup --file-dirs` refuses folders that don't exist, before it changes anything, so a typo no longer goes unnoticed.
-- When you ask for a post to go out later, Claude knows that LinkedIn's API can't schedule posts or save drafts. It can
-  tell you so before you approve the post, and give you the text to schedule in LinkedIn's own post editor.
-- Before you change who can see a post or what is attached to it, Claude can tell you that the post has to be deleted and
-  published again, which loses its comments and reactions.
-- Opening a remote server's `/mcp` address in a browser shows how to add it to Claude, instead of an `invalid_token` error.
-
-### Fixed
-
-- Given a link to a comment, Claude would delete, edit, comment on, react to or repost the whole post the comment is on. It
-  now says that it can't do that to a comment.
-- Closing Claude while a post was being published made the connector forget it. It now waits for LinkedIn's answer first.
-- One newer file in your Downloads that isn't a LinkedIn export, or is too large, no longer keeps Claude from searching your
-  connections. It tells you which files it passed over and why.
-- MP4 videos from some cameras, such as Sony's, were refused as not being MP4.
-- On a computer whose Downloads, Desktop and Pictures folders have other names, such as Pobrane, or are somewhere else,
-  Claude couldn't read files from them unless you allowed them yourself.
-- Remote server: when LinkedIn stops accepting a connection, Claude now asks you to reconnect, instead of failing with every
-  request until you do so yourself.
-- Emoji that a web page writes as two numeric codes showed as broken characters in link previews.
-- When your computer didn't let the connector look in a folder, as macOS does after **Don't Allow** for Downloads or
-  Desktop, Claude said there was no such file, or no LinkedIn data export, and to request a new one. It now says which
-  folder it couldn't look in and where to allow it. The same goes for a file it may not open, which gave an "Unexpected
-  error".
-- When a folder set for local files doesn't exist, for example because of a typo, Claude now says so instead of only
-  that it can't find the file.
-- Signing out with `LINKEDIN_ACCESS_TOKEN` set only said that there was no stored token, although the connector stayed
-  connected. It now says so, and how to sign out.
-- A short `lnkd.in` link to a post gets a message saying which link or code to use instead, rather than being asked for
-  the post's URL.
-- Searching connections or posts between two dates given the wrong way round says so, instead of finding nothing.
-- Some links to posts led to the wrong post, which Claude would then have commented on, reacted to or reposted: those
-  whose text has a number that looks like a post's ID, as in "market share 2026010112", and those to a comment, whose
-  address can name a second post.
-- A LinkedIn data export whose download was cut off no longer keeps Claude from searching an older one that is fine. It
-  tells you which file is damaged.
-- When the connection to LinkedIn was refused because of its certificate, as on some company networks, Claude warned that
-  the post may have been published anyway. Nothing had been sent, and it no longer says so.
-- A document posted from a link such as `…/reports%2F2026%2FQ3%20results.pdf` was titled "reports/2026/Q3 results". It is
-  now "Q3 results".
-- When Claude Code refused the new settings, running `setup` again lost the old ones, the Client Secret included. They are
-  now put back, and if that fails, setup says what to do.
-- Remote server: MCP clients that run in a browser can read why `/register` or `/token` turned them down when they sent
-  too many requests or invalid JSON.
-
-### Security
-
-- `LINKEDIN_API_BASE_URL` and `LINKEDIN_OAUTH_BASE_URL`, meant for tests, must be `https` addresses, or `http` on this
-  computer: your LinkedIn token and the Client Secret are sent there.
-- Deleting a post with an argument the connector doesn't know, such as a dry run, is refused instead of deleting it anyway.
-- When a link given to the connector answered with a redirect or an error, the rest of the answer was still downloaded
-  until the time limit, whatever its size. On a remote server, anyone could cause this without signing in. The connector
-  now hangs up at once.
-
 ## [0.4.0] - 2026-12-25
 
 ### Added
@@ -91,12 +17,18 @@ All notable changes to this project are documented here. The format follows
 - Posts can tag companies, when you tell Claude the exact name and the ID of their LinkedIn Page. LinkedIn doesn't let
   apps look those up, and shows the name as plain text if it doesn't match. The
   [usage guide](docs/usage.md#what-to-expect-when-posting) says where to find the ID.
+- Before anything is published, edited or deleted, the connector itself asks for your OK, with the exact text, in apps that
+  can show its question. Until now, only Claude's instructions said to ask. To leave it to Claude, turn off
+  **Ask before publishing** in the Claude Desktop extension's settings, or set `LINKEDIN_ASK_APPROVAL=false`.
 - `npx claude-linkedin-connector@latest setup` sets the connector up in Claude Code, without cloning the repository. Run
   it again with `--yes` to update.
 - With comments and reactions turned on, Claude can delete a comment or reply you made and take back a
   reaction.
+- Deleting a post you published from Claude on this computer gives back its text, so you can post it again if you change
+  your mind.
 - Claude shows how far a post with images, a document or a video has got, where the app you use Claude in shows
   progress, and warns you before you post a video of more than 50 MB from your computer.
+- Before you approve a post, Claude warns you of images with more than 36 megapixels, which LinkedIn may refuse.
 - Setup for Claude Code shows how to create the LinkedIn app, step by step, when it has to ask for the Client ID.
 - The README says how to [update and uninstall](README.md#updating-and-uninstalling) the connector, and what to do if you
   have no LinkedIn Page to create the LinkedIn app with.
@@ -109,6 +41,8 @@ All notable changes to this project are documented here. The format follows
 - When there is no file by the name you gave, the message lists files with similar names, such as `Slides-final.pdf` for
   "slides.pdf", so Claude can ask whether you meant one of them.
 - `npm run setup -- --no-comments` and `--no-pages` turn comments and reactions, or posting as Pages, off again.
+- Remote server: apps can end a connection at `/revoke`. The
+  [deployment guide](docs/deployment.md#how-sign-in-works) says what that does and doesn't cover.
 
 ### Changed
 
@@ -138,7 +72,9 @@ All notable changes to this project are documented here. The format follows
 - `OAUTH_ALLOWED_REDIRECT_URIS` refuses a prefix that ends within the host name, such as `https://example.com*`, which
   also allowed `https://example.com.evil.example`. The remote server doesn't start with one: write
   `https://example.com/*`.
-- On a remote server, a post's images can add up to 100 MB, so one post can't use up the server's memory.
+- Remote server: a post's images can add up to 100 MB, and the images, documents and videos of all requests together
+  take up to 100 MB of memory, or `MEDIA_MEMORY`. More wait their turn, so several large posts at once no longer make the
+  server run out of memory. The [deployment guide](docs/deployment.md#memory) now recommends 768 MB for the container.
 - A connections search takes up to 100 companies or positions at once, each of up to 200 characters.
 - The sign-in rate limit counts an IPv6 network (/64) as one client, which could avoid it by changing addresses.
 - Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
@@ -172,6 +108,13 @@ All notable changes to this project are documented here. The format follows
 - Error messages say more about what to do: when to try again after LinkedIn's rate limit, in minutes or hours; what to
   check when LinkedIn can't process an image, document or video; that a post to edit or delete may be deleted already; and
   why a link you gave couldn't be read, such as a page that doesn't exist or a site that needs a sign-in.
+- Images, documents and videos that fail to upload because of a brief problem at LinkedIn or on the network are tried
+  again, up to twice, before the post is given up.
+- When you ask for a post to go out later, Claude knows that LinkedIn's API can't schedule posts or save drafts. It can
+  tell you so before you approve the post, and give you the text to schedule in LinkedIn's own post editor.
+- Before you change who can see a post or what is attached to it, Claude can tell you that the post has to be deleted and
+  published again, which loses its comments and reactions.
+- Opening a remote server's `/mcp` address in a browser shows how to add it to Claude, instead of an `invalid_token` error.
 
 ### Fixed
 
@@ -188,7 +131,7 @@ All notable changes to this project are documented here. The format follows
 - `npm run setup` signed in with the `LINKEDIN_REDIRECT_URI` and `LINKEDIN_FILE_DIRS` set in your terminal, but
   didn't register them with Claude Code. Signing in again from Claude Code then used port 8723 after all, and the
   folders you had allowed weren't. Setup now registers both, also takes them as `--redirect-uri` and `--file-dirs`,
-  and refuses a redirect URL the connector can't listen on before registering anything.
+  and refuses a redirect URL the connector can't listen on, or a folder that doesn't exist, before registering anything.
 - When you weren't signed in, Claude could suggest running `claude-linkedin-connector login` in a terminal. The
   Claude Desktop extension and `npm run setup` don't install that command, and it needs your LinkedIn app
   credentials in the terminal too. Claude now offers to sign you in itself, and `claude-linkedin-connector status`
@@ -199,7 +142,8 @@ All notable changes to this project are documented here. The format follows
 - When LinkedIn didn't answer a request to publish a post or a comment in time, the connection to it broke, or it
   failed with HTTP 500, 502 or 504, the connector said to try again, although LinkedIn may have published it, and
   `linkedin_list_posts` didn't list it: trying again could publish it twice. It now says that the post or comment may
-  have been published, and where to look for it before trying again.
+  have been published, and where to look for it before trying again. Claude can also tell you later which posts LinkedIn
+  never confirmed.
 - A post with emoji got contradictory lengths: the 3,000-character limit counted an emoji as one character, but the
   message saying how long a post was and how much to cut, and the character count of `linkedin_preview_post`,
   counted it as two. All of them now count an emoji as one character.
@@ -267,8 +211,10 @@ All notable changes to this project are documented here. The format follows
   from Claude waited 45 seconds and then said the page was open in your browser. Claude now gives you the link to
   open right away.
 - Asking about your connections failed when the newest LinkedIn data export in your Downloads, Desktop or Pictures
-  folder had no `Connections.csv`, as when you requested only other data, such as your messages. The connector now
-  reads the newest export that has your connections, and when none has, names the exports it found.
+  folder had no `Connections.csv`, as when you requested only other data, such as your messages. The same happened when its
+  download had been cut off, or when it was too large or not from LinkedIn at all. The connector now reads the newest export
+  that has your connections and tells you which newer files are damaged or couldn't be read. When none has them, it names
+  the exports it found.
 - An image, document or connections export linked from a site that doesn't support TLS 1.3 failed with a line of
   OpenSSL error codes. The error now says that the site doesn't support TLS 1.3, which the connector requires.
 - When an expired sign-in couldn't be renewed because of a network failure, a rate limit or a problem at LinkedIn, the
@@ -351,6 +297,31 @@ All notable changes to this project are documented here. The format follows
   file was in such a folder, sign in again.
 - When LinkedIn's rate limit is reached and it names a time to try again, the message gives that time as it is, not
   with an "s" for seconds after it.
+- Given a link to a comment, Claude would delete, edit, comment on or react to the whole post the comment is on. It now says
+  that it can't do that to a comment.
+- Some links to posts led to the wrong post, which Claude would then have commented on or reacted to: those whose text has
+  a number that looks like a post's ID, as in "market share 2026010112".
+- Closing Claude while a post was being published made the connector forget it. It now waits for LinkedIn's answer first.
+- On a computer whose Downloads, Desktop and Pictures folders have other names, such as Pobrane, or are somewhere else,
+  Claude couldn't read files from them unless you allowed them yourself.
+- Remote server: when LinkedIn stops accepting a connection, Claude now asks you to reconnect, instead of failing with every
+  request until you do so yourself.
+- When a folder set for local files doesn't exist, for example because of a typo, Claude now says so instead of only
+  that it can't find the file.
+- Signing out with `LINKEDIN_ACCESS_TOKEN` set only said that there was no stored token, although the connector stayed
+  connected. It now says so, and how to sign out.
+- A short `lnkd.in` link to a post gets a message saying which link or code to use instead, rather than being asked for
+  the post's URL.
+- A document posted from a link such as `…/reports%2F2026%2FQ3%20results.pdf` was titled "reports/2026/Q3 results". It is
+  now "Q3 results".
+- When Claude Code refused the new settings, running `setup` again lost the old ones, the Client Secret included. They are
+  now put back, and if that fails, setup says what to do.
+- Remote server: MCP clients that run in a browser can read why `/register` or `/token` turned them down when they sent
+  too many requests or invalid JSON.
+- Searching connections between two dates given the wrong way round says so, instead of finding nothing.
+- When your computer didn't let the connector look in a folder, as macOS does after **Don't Allow** for Downloads or
+  Desktop, Claude said there was no LinkedIn data export, and to request a new one. It now says which folder it couldn't
+  look in and where to allow it. The same goes for a file it may not open, which gave an "Unexpected error".
 
 ### Security
 
@@ -378,6 +349,12 @@ All notable changes to this project are documented here. The format follows
 - A crafted `Connections.csv`, or a small zip archive holding one, such as one behind a link, could use up the
   connector's memory, which stopped a remote server for everyone. It is now read line by line, and a file with more than
   100,000 connections is refused.
+- `LINKEDIN_API_BASE_URL` and `LINKEDIN_OAUTH_BASE_URL`, meant for tests, must be `https` addresses, or `http` on this
+  computer: your LinkedIn token and the Client Secret are sent there.
+- Deleting a post with an argument the connector doesn't know, such as a dry run, is refused instead of deleting it anyway.
+- When a link given to the connector answered with a redirect or an error, the rest of the answer was still downloaded
+  until the time limit, whatever its size. On a remote server, anyone could cause this without signing in. The connector
+  now hangs up at once.
 
 ## [0.3.0] - 2026-10-18
 
