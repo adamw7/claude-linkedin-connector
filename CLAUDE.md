@@ -57,4 +57,4 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
   open.
 - Every user-visible change gets a `CHANGELOG.md` entry under `## [Unreleased]`, written for users.
   The version lives in `package.json`, `package-lock.json`, `src/version.ts` and `mcpb/manifest.json`; `test/release.test.ts`
-  keeps them in sync.
+  keeps them in sync. To release, follow `.claude/skills/release/SKILL.md`.
