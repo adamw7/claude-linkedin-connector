@@ -460,6 +460,28 @@ describe('linkedin_read_connections', () => {
     expect(text).toContain('Unrecognized key: "title"');
   });
 
+  it('takes filters of up to 200 characters, alone or in a list', async () => {
+    const h = await harness();
+    const refused = 'A filter can have at most 200 characters. Shorten it: the first words are enough to match.';
+    const read = (args: Record<string, unknown>) => call(h, 'linkedin_read_connections', { csv: CONNECTIONS_CSV, ...args });
+    const long = 'x'.repeat(201);
+    for (const [args, path] of [
+      [{ query: long }, 'query'],
+      [{ company: long }, 'company'],
+      [{ company: ['acme', long] }, 'company.1'],
+      [{ position: long }, 'position'],
+      [{ position: ['cto', long] }, 'position.1'],
+    ] as const) {
+      expect(await read(args)).toEqual({
+        isError: true,
+        data: undefined,
+        text: `Input validation error: Invalid arguments for tool linkedin_read_connections: ${path}: ${refused}`,
+      });
+    }
+    const longest = 'x'.repeat(200);
+    expect((await read({ query: longest, company: [longest], position: longest })).data).toMatchObject({ total: 3, matched: 0 });
+  });
+
   it('counts connections per company, optionally without listing them', async () => {
     const h = await harness();
     const { data } = await call(h, 'linkedin_read_connections', { csv: CONNECTIONS_CSV, limit: 0, companyCounts: 1 });

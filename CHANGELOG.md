@@ -30,6 +30,8 @@ All notable changes to this project are documented here. The format follows
 - Searching your connections returns at most 200 at a time, 50 unless Claude asks for more, and no longer gives first and
   last names apart from the whole name, so long lists take up less of the conversation. Claude can still page through all.
 - A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
+- Searching a large connections export by name is faster.
+- Each text Claude filters your connections by can have up to 200 characters.
 
 ### Fixed
 
@@ -37,6 +39,8 @@ All notable changes to this project are documented here. The format follows
   Engineering Director for "Director of Engineering", and Sr. Engineer for "senior engineer". Before, it found nobody.
 - Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
   ID with the new sign-in, so that every post failed until you signed in again.
+- One search of connections with very long text in the file and the filter could keep a remote server from answering
+  anyone for minutes.
 - Searching your connections finds people whose name or job is written in styled letters, such as "𝐉𝐨𝐡𝐧 𝐒𝐦𝐢𝐭𝐡".
 - `LINKEDIN_TOKEN_FILE`, `LINKEDIN_CLIENT_SECRET_FILE` and the server's other `_FILE` settings may start with `~` for
   your home folder, as `LINKEDIN_FILE_DIRS` could. Before, a folder named `~` was created or looked for. If your token

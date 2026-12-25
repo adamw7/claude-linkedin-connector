@@ -199,6 +199,7 @@ describe('foldText', () => {
     expect(foldText('O‘Brien Oʼbrien')).toBe("o'brien o'brien");
     expect(foldText('Coca-Cola Rolls‑Royce 2024–2025')).toBe('coca cola rolls royce 2024 2025');
     expect(foldText('Acme - Labs -')).toBe('acme - labs -');
+    expect(foldText(' Coca-Cola \t HBC\n')).toBe('coca cola hbc');
   });
 
   it('ignores case, accents and spacing, including letters Unicode does not decompose', () => {
@@ -229,6 +230,27 @@ describe('matchesWordStart', () => {
     expect(matchesWordStart('https://www.linkedin.com/in/jane-doe', 'jane-doe')).toBe(true);
     expect(matchesWordStart('jane@gmail.com', 'gmail')).toBe(true);
     expect(matchesWordStart('acme', 'acme corp')).toBe(false);
+  });
+
+  it('goes on after the word an occurrence is within, at whatever ends it', () => {
+    expect(matchesWordStart('xaaaa', 'aa')).toBe(false);
+    expect(matchesWordStart('xaaaa aa', 'aa')).toBe(true);
+    expect(matchesWordStart('xaaaa.aa', 'aa')).toBe(true);
+    expect(matchesWordStart('xaa🚀aa', 'aa')).toBe(true);
+    // A letter outside Unicode's basic plane, two UTF-16 units long.
+    expect(matchesWordStart('xaa𐍈aa', 'aa')).toBe(true);
+    // The term itself goes over the end of the word.
+    expect(matchesWordStart('xa a a b', 'a a b')).toBe(true);
+    // One search does not affect where the next one starts.
+    expect(matchesWordStart('xaaaaaaaaaa aa', 'aa')).toBe(true);
+    expect(matchesWordStart('xa a', 'a')).toBe(true);
+  });
+
+  it('takes time in proportion to the text, however often the term is within a word', () => {
+    const start = performance.now();
+    expect(matchesWordStart(`x${'a'.repeat(1_000_000)}`, 'a'.repeat(500_000))).toBe(false);
+    // Milliseconds; trying the term at each letter took over a minute.
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 
   it('lets a term that starts with a symbol match anywhere', () => {

@@ -66,6 +66,19 @@ test('searches connections in time proportional to their number', { timeout: TIM
   expect(ratio(result.get('search 30,000 connections'), result.get('search 3,000 connections'))).toBeLessThan(TEN_TIMES_AT_MOST);
 });
 
+test('searches long text in time proportional to its length, even when it repeats the search text', { timeout: TIMEOUT }, async ({ bench }) => {
+  const search = async (length: number) => {
+    const csv = `First Name,Last Name,Company\nAda,Lovelace,x${'a'.repeat(length)}`;
+    expect(await callTool(local.client, 'linkedin_read_connections', { csv, query: 'a'.repeat(200) })).toMatchObject({ total: 1, matched: 0 });
+  };
+  const result = await bench.compare(
+    bench('search a company of 100,000 letters', () => search(100_000)),
+    bench('search a company of 1,000,000 letters', () => search(1_000_000)),
+    SLOW,
+  );
+  expect(ratio(result.get('search a company of 1,000,000 letters'), result.get('search a company of 100,000 letters'))).toBeLessThan(TEN_TIMES_AT_MOST);
+});
+
 test('reads 30,000 connections with each kind of filter', { timeout: TIMEOUT }, async ({ bench }) => {
   const read = (args: Record<string, unknown>) => callTool(local.client, 'linkedin_read_connections', { file: 'Connections.csv', ...args });
   const companies = await read({ limit: 0, companyCounts: 5 });

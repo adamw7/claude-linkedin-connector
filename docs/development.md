@@ -39,8 +39,8 @@ LinkedIn's own response times; `npx vitest bench --run --reporter=default bench/
   export archive.
 
 Each is also a test: it first checks what the calls return and which LinkedIn requests they make, and fails if a call
-fails. `connections.bench.ts` also fails when parsing or searching ten times the connections takes more than 25 times
-as long, as a step that grows quadratically would. CI runs them on every push; to see whether a change makes the
+fails. `connections.bench.ts` also fails when parsing or searching ten times the connections, or text ten times as long,
+takes more than 25 times as long, as a step that grows quadratically would. CI runs them on every push; to see whether a change makes the
 connector slower, compare their tables before and after it on the same machine.
 
 ## Testing against the real LinkedIn API

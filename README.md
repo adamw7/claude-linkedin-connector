@@ -23,7 +23,7 @@ extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 | You use | Do this |
 |---|---|
 | **Claude Desktop** | Download `claude-linkedin-connector.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest), double-click it and enter the Client ID and Client Secret. |
-| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It asks for the Client ID and Client Secret, registers the connector and signs you in. |
+| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It asks for the Client ID and Client Secret, registers the connector and signs you in. If it says `Unknown command "setup"`, the npm package doesn't have it yet: install [from a clone](#other-ways-to-install-locally). |
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then

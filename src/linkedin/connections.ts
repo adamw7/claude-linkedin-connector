@@ -179,23 +179,31 @@ const UNDECOMPOSED: Record<string, string> = { ł: 'l', đ: 'd', ø: 'o', ß: 's
 /** A hyphen or dash that joins two words. */
 const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
 
+/** Text without accents, styled letters or typographic punctuation to fold, as most of an export is. */
+const ASCII = /^[\0-\x7f]*$/;
+
 /**
  * Lowercases text, strips accents ("Łódź" → "lodz"), straightens apostrophes and takes hyphenated words apart
  * ("Coca-Cola" → "coca cola") so searches match however names are typed.
  */
 export function foldText(text: string): string {
+  // Only a shortcut: the steps it skips leave ASCII as it is, but take most of the time a search does.
+  const plain = ASCII.test(text) ? text.toLowerCase() : withoutAccents(text);
+  return plain.replace(JOINING_DASH, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function withoutAccents(text: string): string {
   return straightApostrophes(text)
     // Before lowercasing: letters styled with Unicode's mathematical alphabets ("𝐉𝐨𝐡𝐧") have no lowercase of their own.
     .normalize('NFKD')
     .toLowerCase()
     .replace(/\p{M}/gu, '')
-    .replace(/[łđøßæœıþ]/g, (char) => UNDECOMPOSED[char]!)
-    .replace(JOINING_DASH, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/[łđøßæœıþ]/g, (char) => UNDECOMPOSED[char]!);
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+/** What ends a word: as {@link WORD_CHARACTER} is tested on single UTF-16 units, a character of two of them does too. */
+const WORD_END = /[^\p{L}\p{N}]|[\u{10000}-\u{10ffff}]/gu;
 /** Text starting in a script that writes words without spaces between them, so where one starts can't be told. */
 const UNSPACED_SCRIPT = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 
@@ -206,8 +214,14 @@ const UNSPACED_SCRIPT = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p
  */
 export function matchesWordStart(text: string, term: string): boolean {
   if (UNSPACED_SCRIPT.test(term)) return text.includes(term);
-  for (let index = text.indexOf(term); index >= 0; index = text.indexOf(term, index + 1)) {
+  let index = text.indexOf(term);
+  while (index >= 0) {
     if (index === 0 || !WORD_CHARACTER.test(text[index - 1]!) || !WORD_CHARACTER.test(term[0]!)) return true;
+    // Within a word: the next one starts after its end. Trying each letter up to there would take a server minutes
+    // when a cell and the term both repeat one letter for megabytes.
+    WORD_END.lastIndex = index;
+    const end = WORD_END.exec(text);
+    index = end ? text.indexOf(term, end.index + 1) : -1;
   }
   return false;
 }
