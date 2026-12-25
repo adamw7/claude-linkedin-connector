@@ -2,7 +2,7 @@ import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 
 const POST_URN = /urn:li:(share|ugcPost|activity):(\d+)/;
-const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/;
+const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/g;
 /** An address of LinkedIn's link shortener. */
 const SHORT_LINK = /^(?:https?:\/\/)?lnkd\.in\//i;
 /** The address of a Page's admin view, the one place linkedin.com shows its organization ID: linkedin.com/company/<ID>/admin/. */
@@ -37,8 +37,12 @@ export function organizationUrn(idOrUrn: string): string {
 export function parsePostReference(input: string): string {
   // Text that isn't percent-encoded is matched as it is.
   const text = decodePercent(input.trim()) ?? input;
-  const match = POST_URN.exec(text) ?? POST_SLUG.exec(text);
-  if (match) return `urn:li:${match[1]}:${match[2]}`;
+  // The path of an address comes before its query, which can name the post by another URN, or another post.
+  for (const part of text.split(/[\s?#]/)) {
+    // A slug starts with words of the post's text, which can look like an ID too: the last one is the post's.
+    const match = POST_URN.exec(part) ?? [...part.matchAll(POST_SLUG)].at(-1);
+    if (match) return `urn:li:${match[1]}:${match[2]}`;
+  }
   if (SHORT_LINK.test(text.trim())) {
     throw new UserInputError(
       `"${input}" is a short link, which doesn't say which post it leads to. Open it in a browser and pass the address of the post it opens, ` +

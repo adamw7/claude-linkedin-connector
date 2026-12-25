@@ -45,7 +45,7 @@ export function fakeTransport(respond: (request: FakeRequest) => FakeResponse, p
         });
         onResponse(response as unknown as IncomingMessage);
         response.end(body);
-        response.on('end', () => fake.destroy());
+        response.on('close', () => fake.destroy());
       };
       if (publicHosts.includes(url.hostname) || isIP(url.hostname.replace(/^\[|\]$/g, ''))) {
         answer();

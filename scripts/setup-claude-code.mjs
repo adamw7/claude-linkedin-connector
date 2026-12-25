@@ -292,20 +292,55 @@ function credentialProblem(option, value, clientId) {
 
 /**
  * The config scope and environment variables a server is registered with, so that changing one setting keeps the
- * others. Read from Claude Code's own file, as `claude mcp get` hides the Client Secret. If there is no such server,
- * or the file can't be read, setup goes on as it does the first time.
+ * others, and its whole registration in each scope (`servers`), to put back if replacing it fails. Read from Claude
+ * Code's own file, as `claude mcp get` hides the Client Secret. If there is no such server, or the file can't be read,
+ * setup goes on as it does the first time.
  */
 function registered(name) {
   let config;
   try {
     config = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'), 'utf8'));
   } catch {
-    return { scope: 'user', env: {} };
+    return { scope: 'user', env: {}, servers: {} };
   }
   // A server in local scope is the one Claude Code uses here, as setup registers it for this project.
   const project = config?.projects?.[PROJECT] ?? config?.projects?.[PROJECT.replaceAll('\\', '/')];
-  const local = project?.mcpServers?.[name];
-  return { scope: local ? 'local' : 'user', env: (local ?? config?.mcpServers?.[name])?.env ?? {} };
+  const servers = { user: config?.mcpServers?.[name], local: project?.mcpServers?.[name] };
+  return { scope: servers.local ? 'local' : 'user', env: (servers.local ?? servers.user)?.env ?? {}, servers };
+}
+
+function register(name, server, scope) {
+  runOrFail('claude', ['mcp', 'add-json', name, JSON.stringify(server), '--scope', scope], { quiet: true });
+}
+
+/**
+ * Registers `server` in place of the ones in `servers`. Claude Code doesn't add a server under a name that is taken, so
+ * those have to go first; if it then refuses the new one, they are put back rather than lost.
+ */
+function replaceServer(name, server, configScope, servers) {
+  // From both scopes, so Claude Code doesn't end up with two servers of the same name.
+  const removed = ['user', 'local'].filter((scope) => run('claude', ['mcp', 'remove', name, '--scope', scope], { quiet: true }).status === 0);
+  try {
+    register(name, server, configScope);
+  } catch (error) {
+    if (removed.length === 0) throw error;
+    const lost = removed.filter((scope) => {
+      if (!servers[scope]) return true;
+      try {
+        register(name, servers[scope], scope);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    throw new SetupError(
+      `${error.message}\n` +
+        (lost.length === 0
+          ? `"${name}" is still registered as it was before.`
+          : `"${name}" had to be removed first (${lost.join(' and ')} scope) and could not be put back, so its settings are gone, the Client Secret included. ` +
+            `Once the problem is fixed, run "${SETUP}" again with the options you want and the Client ID and Client Secret from the Auth tab of ${APPS}.`),
+    );
+  }
 }
 
 /** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
@@ -355,7 +390,7 @@ async function main() {
   }
   checkClaudeCode();
 
-  const { scope: currentScope, env: current } = registered(options.name);
+  const { scope: currentScope, env: current, servers } = registered(options.name);
   const configScope = options.scope ?? currentScope;
   // Registered with the server, not only used to sign in now: its own sign-ins would otherwise listen on the default
   // port, and it wouldn't read files from the folders given here. Checked before asking for anything.
@@ -439,12 +474,9 @@ async function main() {
   }
 
   step(`Registering "${options.name}" with Claude Code (${configScope} scope)`);
-  if (exists) {
-    // Remove it from both scopes, so Claude Code doesn't end up with two servers of the same name.
-    for (const scope of ['user', 'local']) run('claude', ['mcp', 'remove', options.name, '--scope', scope], { quiet: true });
-  }
   const server = { type: 'stdio', ...startCommand(), env };
-  runOrFail('claude', ['mcp', 'add-json', options.name, JSON.stringify(server), '--scope', configScope], { quiet: true });
+  if (exists) replaceServer(options.name, server, configScope, servers);
+  else register(options.name, server, configScope);
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);
 
   if (options['no-login']) {

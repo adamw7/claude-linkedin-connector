@@ -93,6 +93,12 @@ const mcpCors = cors((req) => ({
   'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id, Mcp-Protocol-Version',
 }));
 
+/** A client authenticating with client_secret_basic sends an Authorization header, which takes a preflight. */
+const oauthCors = cors(() => ({
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
+}));
+
 /** The HTTP server for claude.ai custom connectors: OAuth + Streamable HTTP MCP endpoint. */
 export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const { config } = options;
@@ -130,9 +136,12 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const resourceMetadata = buildOAuthProtectedResourceMetadata(metadataOptions);
   app.get('/.well-known/oauth-protected-resource', (_req, res) => void res.set('Access-Control-Allow-Origin', '*').json(resourceMetadata));
 
+  // Ahead of the limit and the body parser, so that browsers let clients read what those refuse too. It answers
+  // preflights, which therefore don't count towards the limit.
+  app.all(['/token', '/register'], oauthCors);
   app.use(
     OAUTH_PATHS,
-    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.method === 'OPTIONS' || req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
+    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
     // OAuth clients don't compress these small bodies. Refusing compressed ones keeps decompression, and its bugs
     // (such as GHSA-27r3-jxmh-p828), out of reach of anyone who hasn't signed in.
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),

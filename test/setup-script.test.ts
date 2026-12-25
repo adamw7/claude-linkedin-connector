@@ -236,6 +236,69 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     expect(replaced.calls.findIndex((call) => call.startsWith('mcp add-json'))).toBeGreaterThan(removeAt);
   });
 
+  describe('when Claude Code refuses the new registration', () => {
+    /** A registration from an earlier setup. */
+    const old = (secret: string) => ({ type: 'stdio', command: 'node', args: ['old.js'], env: { LINKEDIN_CLIENT_ID: 'old-id', LINKEDIN_CLIENT_SECRET: secret } });
+    const adds = (calls: string[]) => calls.filter((call) => call.startsWith('mcp add-json'));
+
+    /** Replaces the servers registered in `scopes`, with a `claude` that refuses the first `refusals` additions. */
+    function replace(scopes: Array<'user' | 'local'>, refusals: number, { readable = true } = {}) {
+      rmSync(log, { force: true });
+      writeFileSync(
+        join(dir, 'claude'),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "mcp remove") case " ${scopes.join(' ')} " in *" $5 "*) exit 0;; esac; exit 1;;
+  "mcp add-json") if [ "$(grep -c '^mcp add-json' "$FAKE_LOG")" -le ${refusals} ]; then echo 'Refused by policy' >&2; exit 1; fi;;
+esac
+`,
+      );
+      const config = {
+        ...(scopes.includes('user') ? { mcpServers: { linkedin: old('user-secret') } } : {}),
+        ...(scopes.includes('local') ? { projects: { [ROOT]: { mcpServers: { linkedin: old('local-secret') } } } } : {}),
+      };
+      writeFileSync(join(dir, '.claude.json'), readable ? JSON.stringify(config) : '{ not JSON');
+      return setup(['--yes']);
+    }
+
+    it('puts the old one back, and says so', () => {
+      const { status, stderr, calls } = replace(['user'], 1);
+      expect(status).toBe(1);
+      expect(adds(calls)).toHaveLength(2);
+      expect(adds(calls)[1]).toBe(`mcp add-json linkedin ${JSON.stringify(old('user-secret'))} --scope user`);
+      expect(stderr).toBe('\nSetup failed: `claude mcp` failed (exit code 1).\nRefused by policy\n"linkedin" is still registered as it was before.\n');
+    });
+
+    it('puts both back when it was registered in both scopes', () => {
+      const { calls, stderr } = replace(['user', 'local'], 1);
+      expect(adds(calls).slice(1)).toEqual([
+        `mcp add-json linkedin ${JSON.stringify(old('user-secret'))} --scope user`,
+        `mcp add-json linkedin ${JSON.stringify(old('local-secret'))} --scope local`,
+      ]);
+      expect(stderr).toContain('"linkedin" is still registered as it was before.');
+    });
+
+    it('says what is gone, without its secret, when the old one cannot be put back', () => {
+      const lost = (scope: string) =>
+        '\nSetup failed: `claude mcp` failed (exit code 1).\nRefused by policy\n' +
+        `"linkedin" had to be removed first (${scope} scope) and could not be put back, so its settings are gone, the Client Secret included. ` +
+        'Once the problem is fixed, run "node scripts/setup-claude-code.mjs" again with the options you want and the Client ID and Client Secret from the ' +
+        'Auth tab of https://www.linkedin.com/developers/apps.\n';
+      expect(replace(['user'], 9).stderr).toBe(lost('user'));
+      expect(replace(['user', 'local'], 2).stderr).toBe(lost('user'));
+      expect(replace(['user', 'local'], 9).stderr).toBe(lost('user and local'));
+      // Without Claude Code's file, there is nothing to put back.
+      const { stderr, calls } = replace(['user'], 1, { readable: false });
+      expect(stderr).toBe(lost('user'));
+      expect(adds(calls)).toHaveLength(1);
+    });
+
+    it('says nothing about the old one when none was removed', () => {
+      expect(replace([], 1).stderr).toBe('\nSetup failed: `claude mcp` failed (exit code 1).\nRefused by policy\n');
+    });
+  });
+
   it('fails without credentials when it cannot ask for them', () => {
     const { status, stderr, calls } = setup([], { LINKEDIN_CLIENT_ID: '' });
     expect(status).toBe(1);

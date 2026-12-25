@@ -1202,6 +1202,20 @@ describe('rate limiting', () => {
     for (const endpoint of endpoints) expect(await call(endpoint), endpoint).toBe(429);
   });
 
+  it('lets browser-based clients read why the token and registration endpoints turned a request down', async () => {
+    const remote = await startRemote({ oauthRateLimit: 2 });
+    const post = (path: string) => fetch(`${remote.base}${path}`, { method: 'POST', headers: { Origin: 'https://inspector.example', 'Content-Type': 'application/json' }, body: '{' });
+    for (const status of [400, 429]) {
+      for (const path of ['/token', '/register']) {
+        const response = await post(path);
+        expect(response.status, path).toBe(status);
+        expect(response.headers.get('access-control-allow-origin'), `${path} ${status}`).toBe('*');
+      }
+    }
+    // The pages people sign in on are not for scripts.
+    expect((await fetch(`${remote.base}/authorize`)).headers.get('access-control-allow-origin')).toBeNull();
+  });
+
   it('counts the addresses of one IPv6 network as one client', async () => {
     const remote = await startRemote({ oauthRateLimit: 1, trustProxy: 1 });
     const from = async (address: string) => (await fetch(`${remote.base}/authorize`, { headers: { 'X-Forwarded-For': address } })).status;

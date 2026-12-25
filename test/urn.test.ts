@@ -19,6 +19,34 @@ describe('parsePostReference', () => {
     expect(parsePostReference(input)).toBe(expected);
   });
 
+  it.each([
+    // The address of a post starts with words of its text, which can look like an ID; its own ID is the last one.
+    ['https://www.linkedin.com/posts/acme_our-market-share-2026010112-activity-7123456789012345678-AbCd', 'urn:li:activity:7123456789012345678'],
+    // What follows the address can name another post, or the same one by another URN.
+    [
+      'https://www.linkedin.com/posts/ada_engines-activity-7123456789012345678-AbCd?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287999%2Curn%3Ali%3Aactivity%3A7999999999999999999%29',
+      'urn:li:activity:7123456789012345678',
+    ],
+    ['https://www.linkedin.com/posts/ada_engines-share-7123456789012345678-AbCd#urn:li:activity:7999999999999999999', 'urn:li:share:7123456789012345678'],
+    [
+      'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678?commentUrn=urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A7999999999999999999%2C1%29',
+      'urn:li:activity:7123456789012345678',
+    ],
+    // Some addresses have the post only there.
+    ['https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7123456789012345678&origin=x', 'urn:li:activity:7123456789012345678'],
+    [
+      'https://www.linkedin.com/login?session_redirect=https%3A%2F%2Fwww.linkedin.com%2Fposts%2Fada_market-share-2026010112-activity-7123456789012345678-AbCd%3FcommentUrn%3Durn%3Ali%3Aactivity%3A7999999999999999999',
+      'urn:li:activity:7123456789012345678',
+    ],
+    // The first of several addresses, with or without a question before it.
+    [
+      'Like this? https://www.linkedin.com/posts/ada_engines-activity-7123456789012345678-AbCd or https://www.linkedin.com/posts/ada_looms-activity-7999999999999999999-EfGh',
+      'urn:li:activity:7123456789012345678',
+    ],
+  ])('takes the post %s leads to, not another one it mentions', (input, expected) => {
+    expect(parsePostReference(input)).toBe(expected);
+  });
+
   it('rejects things that are not posts', () => {
     expect(() => parsePostReference('https://www.linkedin.com/in/ada')).toThrow(UserInputError);
     expect(() => parsePostReference('12345')).toThrow(UserInputError);
