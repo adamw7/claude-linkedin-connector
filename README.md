@@ -71,7 +71,8 @@ features you haven't turned on aren't offered to Claude.
   ```
 
   With the npm package, end the command with `-- claude-linkedin-connector` instead. `npm run setup -- --help`
-  lists the setup script's options, such as `--scope local` and `--no-login`.
+  lists the setup script's options, such as `--scope local` and `--no-login`. To change a setting later, run it again
+  with `--yes` and that option, e.g. `npm run setup -- --yes --comments`: it keeps the others.
 - **Claude Desktop, by hand:** in **Settings → Developer → Edit Config**, add
 
   ```json

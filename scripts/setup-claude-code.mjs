@@ -3,7 +3,8 @@
 //   node scripts/setup-claude-code.mjs        (or: npm run setup)
 // Uses only Node built-ins, so it runs before `npm ci`.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +14,11 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ENTRY = join(ROOT, 'dist', 'index.js');
 const DEFAULT_SCOPES = 'openid profile email w_member_social';
 const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
-/** The scopes --comments and --pages add, as LINKEDIN_COMMENTS and LINKEDIN_PAGES do (src/linkedin/scopes.ts). */
-const FEATURE_SCOPES = { comments: 'w_member_social_feed', pages: 'w_organization_social' };
+/** What --comments and --pages turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
+const FEATURES = {
+  comments: { scope: 'w_member_social_feed', variable: 'LINKEDIN_COMMENTS' },
+  pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
+};
 const IS_WINDOWS = process.platform === 'win32';
 /** How to run this script again with options, for messages. */
 const SETUP = process.env.npm_lifecycle_event ? 'npm run setup --' : 'node scripts/setup-claude-code.mjs';
@@ -31,21 +35,24 @@ Options:
   --client-secret <secret> LinkedIn app Client Secret (default: $LINKEDIN_CLIENT_SECRET, else asks)
   --comments               Let Claude comment on and react to posts (needs the Community Management API)
   --pages                  Let Claude act as LinkedIn Pages you administer (needs the Community Management API)
+  --no-comments, --no-pages  Turn these off again
   --scopes <scopes>        LinkedIn permissions (default: $LINKEDIN_SCOPES, else "${DEFAULT_SCOPES}")
   --redirect-uri <url>     Sign-in callback, if not ${DEFAULT_REDIRECT_URI} (default: $LINKEDIN_REDIRECT_URI);
                            add it to your LinkedIn app's redirect URLs too
   --file-dirs <folders>    Comma-separated folders Claude may read images, documents and Connections.csv from
                            (default: $LINKEDIN_FILE_DIRS). They replace the defaults, Downloads, Desktop, Pictures
-                           and the project Claude Code runs in, so list the ones you want to keep
+                           and the project Claude Code runs in, so list the ones you want to keep. "" restores the
+                           defaults
   --scope <user|local>     Claude Code config scope: user = every project (default), local = this clone only
   --name <name>            MCP server name (default: linkedin)
-  --yes, -y                Replace an existing server with the same name without asking
+  --yes, -y                Replace an existing server with the same name, and keep its settings, without asking
   --skip-build             Use the existing dist/ instead of running npm
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
 
 Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL; see the README.
-Run it again with --yes to change these settings.`;
+To change a setting later, run it again with --yes and that option, e.g. --yes --comments: the other settings,
+the Client ID and Client Secret included, stay as they are.`;
 
 class SetupError extends Error {}
 
@@ -191,7 +198,9 @@ function parseOptions() {
         'file-dirs': { type: 'string' },
         comments: { type: 'boolean', default: false },
         pages: { type: 'boolean', default: false },
-        scope: { type: 'string', default: 'user' },
+        'no-comments': { type: 'boolean', default: false },
+        'no-pages': { type: 'boolean', default: false },
+        scope: { type: 'string' },
         name: { type: 'string', default: 'linkedin' },
         yes: { type: 'boolean', short: 'y', default: false },
         'skip-build': { type: 'boolean', default: false },
@@ -213,6 +222,24 @@ function checkRedirectUri(uri, source) {
   }
 }
 
+/**
+ * The config scope and environment variables a server is registered with, so that changing one setting keeps the
+ * others. Read from Claude Code's own file, as `claude mcp get` hides the Client Secret. If there is no such server,
+ * or the file can't be read, setup goes on as it does the first time.
+ */
+function registered(name) {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'), 'utf8'));
+  } catch {
+    return { scope: 'user', env: {} };
+  }
+  // A server in local scope is the one Claude Code uses here, as setup registers it for this clone.
+  const project = config?.projects?.[ROOT] ?? config?.projects?.[ROOT.replaceAll('\\', '/')];
+  const local = project?.mcpServers?.[name];
+  return { scope: local ? 'local' : 'user', env: (local ?? config?.mcpServers?.[name])?.env ?? {} };
+}
+
 async function main() {
   checkOptionsReachedSetup(process.env);
   const options = parseOptions();
@@ -221,9 +248,12 @@ async function main() {
     return;
   }
   // Project scope would write the Client Secret into .mcp.json, which is meant to be committed.
-  if (!['user', 'local'].includes(options.scope)) {
+  if (options.scope !== undefined && !['user', 'local'].includes(options.scope)) {
     const hint = options.scope === 'project' ? '' : ' LinkedIn permissions go in --scopes.';
     throw new SetupError(`--scope must be "user" or "local", not "${options.scope}".${hint}`);
+  }
+  for (const feature of Object.keys(FEATURES)) {
+    if (options[feature] && options[`no-${feature}`]) throw new SetupError(`Pass either --${feature} or --no-${feature}, not both.`);
   }
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 24) {
@@ -236,32 +266,49 @@ async function main() {
     throw new SetupError('`claude --version` failed. Is Claude Code installed?');
   }
 
+  const { scope: currentScope, env: current } = registered(options.name);
+  const configScope = options.scope ?? currentScope;
   // Registered with the server, not only used to sign in now: its own sign-ins would otherwise listen on the default
   // port, and it wouldn't read files from the folders given here. Checked before asking for anything.
-  const redirectUri = (options['redirect-uri'] ?? process.env.LINKEDIN_REDIRECT_URI)?.trim();
+  const redirectUri = (options['redirect-uri'] ?? (process.env.LINKEDIN_REDIRECT_URI || current.LINKEDIN_REDIRECT_URI))?.trim();
   if (redirectUri) checkRedirectUri(redirectUri, options['redirect-uri'] === undefined ? 'LINKEDIN_REDIRECT_URI' : '--redirect-uri');
-  const fileDirs = (options['file-dirs'] ?? process.env.LINKEDIN_FILE_DIRS)?.trim();
+  const fileDirs = (options['file-dirs'] ?? (process.env.LINKEDIN_FILE_DIRS || current.LINKEDIN_FILE_DIRS))?.trim();
 
   const interactive = Boolean(process.stdin.isTTY);
-  const value = async (option, envName, question, secret) => {
+  /** `kept` is the value registered now: --yes takes it without asking, and otherwise Enter does. */
+  const value = async (option, envName, name, secret, kept) => {
     const given = options[option] ?? process.env[envName];
     if (given) return given;
+    if (kept && (options.yes || !interactive)) return kept;
     if (!interactive) throw new SetupError(`Pass --${option} or set ${envName}.`);
-    const answer = secret ? await askSecret(question) : await ask(question);
-    if (!answer) throw new SetupError(`A ${question.replace(/:\s*$/, '')} is required.`);
+    const question = `${name}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
+    const answer = (secret ? await askSecret(question) : await ask(question)) || kept;
+    if (!answer) throw new SetupError(`A ${name} is required.`);
     return answer;
   };
   console.log('LinkedIn app credentials are on the Auth tab of https://www.linkedin.com/developers/apps');
-  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', 'LinkedIn Client ID: ', false);
-  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', 'LinkedIn Client Secret: ', true);
-  const scopes = [(options.scopes ?? process.env.LINKEDIN_SCOPES ?? DEFAULT_SCOPES).trim()];
-  for (const [feature, scope] of Object.entries(FEATURE_SCOPES)) {
-    if (options[feature] && !scopes[0].split(/[\s,]+/).includes(scope)) scopes.push(scope);
+  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', 'LinkedIn Client ID', false, current.LINKEDIN_CLIENT_ID);
+  // The secret belongs to the app: another app's Client ID needs its own.
+  const currentSecret = clientId === current.LINKEDIN_CLIENT_ID ? current.LINKEDIN_CLIENT_SECRET : undefined;
+  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', 'LinkedIn Client Secret', true, currentSecret);
+  // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
+  const kept = { ...current };
+  delete kept.LINKEDIN_REDIRECT_URI;
+  delete kept.LINKEDIN_FILE_DIRS;
+  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
+  for (const [feature, { scope, variable }] of Object.entries(FEATURES)) {
+    const listed = scopes.split(/[\s,]+/);
+    if (options[feature] && !listed.includes(scope)) scopes += ` ${scope}`;
+    if (options[`no-${feature}`]) {
+      delete kept[variable];
+      if (listed.includes(scope)) scopes = listed.filter((item) => item !== scope).join(' ');
+    }
   }
   const env = {
+    ...kept,
     LINKEDIN_CLIENT_ID: clientId,
     LINKEDIN_CLIENT_SECRET: clientSecret,
-    LINKEDIN_SCOPES: scopes.join(' '),
+    LINKEDIN_SCOPES: scopes,
     ...(redirectUri ? { LINKEDIN_REDIRECT_URI: redirectUri } : {}),
     ...(fileDirs ? { LINKEDIN_FILE_DIRS: fileDirs } : {}),
   };
@@ -276,7 +323,7 @@ async function main() {
     runOrFail('npm', ['ci']);
   }
 
-  step(`Registering "${options.name}" with Claude Code (${options.scope} scope)`);
+  step(`Registering "${options.name}" with Claude Code (${configScope} scope)`);
   if (run('claude', ['mcp', 'get', options.name], { quiet: true }).status === 0) {
     const replace = options.yes || (interactive && (await confirm(`A server named "${options.name}" already exists. Replace it?`)));
     if (!replace) {
@@ -286,7 +333,7 @@ async function main() {
     for (const scope of ['user', 'local']) run('claude', ['mcp', 'remove', options.name, '--scope', scope], { quiet: true });
   }
   const server = { type: 'stdio', command: process.execPath, args: [ENTRY], env };
-  runOrFail('claude', ['mcp', 'add-json', options.name, JSON.stringify(server), '--scope', options.scope], { quiet: true });
+  runOrFail('claude', ['mcp', 'add-json', options.name, JSON.stringify(server), '--scope', configScope], { quiet: true });
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);
 
   if (options['no-login']) {
@@ -299,7 +346,8 @@ async function main() {
   } else if (run(process.execPath, [ENTRY, 'login'], { env }).status !== 0) {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
-        `run "${SETUP} --yes" again, or ask Claude to "connect my LinkedIn account".`,
+        `ask Claude to "connect my LinkedIn account", or run "${SETUP}" again to change a setting (Enter keeps the current one; ` +
+        '--no-comments and --no-pages turn those off).',
     );
   }
   console.log('\nDone. Start `claude` and ask it to, for example, "show my LinkedIn profile".');

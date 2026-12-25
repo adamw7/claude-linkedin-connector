@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACCESS_TOKEN_HINT, LAST_FAILURE, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
@@ -353,6 +353,16 @@ describe('linkedin_read_connections', () => {
     expect(await names({ connectedBefore: '2030-01-01' })).toEqual(['New Friend', 'Old Friend']);
   });
 
+  it('says how recent the export is, whatever the filters, as newer connections are missing from it', async () => {
+    const h = await harness();
+    const latest = async (...dates: string[]) => {
+      const csv = ['First Name,Last Name,Connected On', ...dates.map((date, n) => `Person,${n},${date}`)].join('\n');
+      return (await call(h, 'linkedin_read_connections', { csv, query: 'nobody' })).data!.latestConnectedOn;
+    };
+    expect(await latest('01 Jan 2020', '05 Mar 2024', '', '28 Feb 2023', 'yesterday')).toBe('2024-03-05');
+    expect(await latest('', 'yesterday')).toBeUndefined();
+  });
+
   it('matches companies and text regardless of accents, and any of several companies', async () => {
     const names = await connectionNames([
       'Zofia,Wójcik,,,Łódzka Spółka,Księgowa,01 Oct 2026',
@@ -435,8 +445,8 @@ describe('linkedin_read_connections', () => {
     const archive = join(downloads, 'Basic_LinkedInDataExport_10-18-2026.zip');
     await writeFile(archive, zipArchive({ 'Profile.csv': 'First Name,Last Name', 'Connections.csv': CONNECTIONS_CSV }));
     const h = await harness({ localFileDirs: [downloads] });
-    expect((await call(h, 'linkedin_read_connections', { file: archive, limit: 0 })).data).toEqual({ total: 3, matched: 3, offset: 0, connections: [] });
-    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: archive, total: 3, matched: 3, offset: 0, connections: [] });
+    expect((await call(h, 'linkedin_read_connections', { file: archive, limit: 0 })).data).toEqual({ total: 3, latestConnectedOn: '2026-10-15', matched: 3, offset: 0, connections: [] });
+    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: archive, total: 3, latestConnectedOn: '2026-10-15', matched: 3, offset: 0, connections: [] });
   });
 
   it('passes over a newer export without Connections.csv, such as one requested for messages', async () => {
@@ -447,7 +457,7 @@ describe('linkedin_read_connections', () => {
     await writeFile(newer, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }));
     await utimes(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     const h = await harness({ localFileDirs: [downloads] });
-    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: older, total: 3, matched: 3, offset: 0, connections: [] });
+    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: older, total: 3, latestConnectedOn: '2026-10-15', matched: 3, offset: 0, connections: [] });
     // Given by name, the archive without the connections is still refused.
     expect((await call(h, 'linkedin_read_connections', { file: newer })).text).toMatch(/^This zip archive has no Connections\.csv\./);
     // Only an archive without the connections is passed over: a newer Connections.csv that isn't one says so.
@@ -1369,6 +1379,22 @@ describe('linkedin_edit_post', () => {
     const result = await call(h, 'linkedin_edit_post', { post: 'urn:li:share:42', text: 'Now with (fixed) typos' });
     expect(result.data).toEqual({ updated: true, postUrn: 'urn:li:share:42', url: 'https://www.linkedin.com/feed/update/urn:li:share:42/' });
     expect(h.linkedin.find('POST', '/rest/posts/')[0]!.json).toEqual({ patch: { $set: { commentary: 'Now with \\(fixed\\) typos' } } });
+  });
+
+  it('says what LinkedIn shows differently than meant after publishing too, in case the text was not checked before', async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    const warnings = [
+      'The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
+      '@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.',
+    ];
+    for (const [name, args] of [
+      ['linkedin_create_post', {}],
+      ['linkedin_edit_post', { post: 'urn:li:share:42' }],
+      ['linkedin_comment_on_post', { post: 'urn:li:share:42' }],
+    ] as const) {
+      expect((await call(h, name, { ...args, text: '**Thanks** @Grace' })).data!.warnings).toEqual(warnings);
+      expect((await call(h, name, { ...args, text: 'Thanks, Grace' })).data).not.toHaveProperty('warnings');
+    }
   });
 
   it('refuses arguments it does not know, rather than report a change it dropped', async () => {

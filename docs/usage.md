@@ -81,7 +81,7 @@ More things to try:
   Video posts aren't supported.
 - **Give files by name or link, not as chat attachments**: Claude sees what's in those, but can't pass the file on.
   In local mode, save the file and tell Claude its name; the connector asks for the full path if two folders have a
-  file by that name. With a remote server, give a link to the file itself.
+  file by that name, and lists similar names if none has. With a remote server, give a link to the file itself.
 - **Local files are only read from** your Downloads, Desktop and Pictures folders (also the ones OneDrive keeps on
   Windows) and the folder the connector runs in, so a page or document Claude reads can't get it to post other files
   from your computer. To allow other folders, set **Folders for local files** in the Claude Desktop extension's
@@ -106,6 +106,9 @@ emails you. In local mode, just ask: the connector finds the newest export with 
 Desktop and Pictures folders, zipped or not. You can also give its path or a link, or attach or paste
 `Connections.csv` (not the zip archive): Claude then copies its text to the connector, which takes a while for
 thousands of connections.
+
+The export is a snapshot: people you connected with after requesting it aren't in it. Claude sees the date of the newest
+connection in the file and can tell you when it's time for a new export.
 
 Claude can search it by name, company (one or several), position or connection date, and count your connections at
 each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"

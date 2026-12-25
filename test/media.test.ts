@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, open, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -289,7 +289,55 @@ describe('loadMedia', () => {
     await writeFile(join(shots, 'a\u00a0b.png'), GIF);
     expect((await loadMedia('a b.png', 'image', options)).mimeType).toBe('image/png');
     await expect(loadMedia('a\u2009b.png', 'image', options)).rejects.toThrow(/^Cannot find/);
-    await expect(loadMedia(join(shots, 'a\u2009b.png'), 'image', options)).rejects.toThrow(/the file does not exist\.$/);
+    await expect(loadMedia(join(shots, 'a\u2009b.png'), 'image', options)).rejects.toThrow(/the file does not exist\. Files with similar names: /);
+  });
+
+  it('lists files with similar names when there is none by that name, newest first', async () => {
+    const [downloads, desktop] = [await mkdtemp(join(root, 'downloads-')), await mkdtemp(join(root, 'desktop-'))];
+    const options = { localFileDirs: [downloads, desktop], cwd: '/', home: root };
+    const folders = `the folders this connector may read files from (${downloads}, ${desktop})`;
+    /** Writes a file last changed `age` minutes ago. */
+    const save = async (path: string, age: number) => {
+      await writeFile(path, PDF);
+      await utimes(path, new Date(Date.now() - age * 60_000), new Date(Date.now() - age * 60_000));
+      return path;
+    };
+    const older = await save(join(downloads, 'Q3_Résults (1).pdf'), 9);
+    const newer = await save(join(desktop, 'final-q3-results.pptx'), 3);
+    await save(join(downloads, 'Q3 budget.pdf'), 1);
+    await save(join(downloads, '---.pdf'), 1);
+    await mkdir(join(downloads, 'q3 results'));
+    const similar = (...paths: string[]) => ` Files with similar names: ${paths.join(', ')}. Check with the user before using one of them.`;
+
+    await expect(loadMedia('q3 results.pdf', 'document', options)).rejects.toThrow(
+      new UserInputError(`Cannot find "q3 results.pdf" in ${folders}.${similar(newer, older)} If it is somewhere else, pass its full path.`),
+    );
+    // Also a name with words the file's lacks.
+    await expect(loadMedia('The final Q3 results.pdf', 'document', options)).rejects.toThrow(similar(newer));
+    // By full path: in the other folders, where the file may be instead, and in its own.
+    const wrong = join(downloads, 'final-q3-results.pptx');
+    await expect(loadMedia(wrong, 'document', options)).rejects.toThrow(
+      new UserInputError(`Cannot read ${wrong}: the file does not exist.${similar(newer)}`),
+    );
+    await mkdir(join(downloads, 'talks'));
+    const talk = await save(join(downloads, 'talks', 'keynote v2.pdf'), 1);
+    const misnamed = join(downloads, 'talks', 'keynote.pdf');
+    await expect(loadMedia(misnamed, 'document', options)).rejects.toThrow(
+      new UserInputError(`Cannot read ${misnamed}: the file does not exist.${similar(talk)}`),
+    );
+    // Nothing similar, or a name without a word to go by.
+    for (const name of ['roadmap.pdf', '???.pdf']) {
+      await expect(loadMedia(name, 'document', options)).rejects.toThrow(
+        new UserInputError(`Cannot find "${name}" in ${folders}. If it is somewhere else, pass its full path.`),
+      );
+    }
+
+    // An allowed folder that doesn't exist, as Pictures may not, is passed over.
+    await expect(loadMedia('q3 -- results.pdf', 'document', { ...options, localFileDirs: [join(root, 'none'), desktop] })).rejects.toThrow(similar(newer));
+
+    const many = [];
+    for (let n = 1; n <= 6; n++) many.push(await save(join(desktop, `slide ${n}.pdf`), n));
+    await expect(loadMedia('slide.pdf', 'document', options)).rejects.toThrow(similar(...many.slice(0, 5)));
   });
 
   it('does not look for similar names outside the allowed folders', async () => {
@@ -298,8 +346,8 @@ describe('loadMedia', () => {
     await symlink(shots, join(dir, 'linked-out'));
     // Named as typed, so nothing tells that a similar file exists.
     await expect(loadMedia(join(shots, 'x y.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow(`${join(shots, 'x y.png')} is outside`);
-    await expect(loadMedia(join(dir, 'linked-out', 'x y.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow('the file does not exist');
-    await expect(loadMedia('linked-out/x y.png', 'image', { localFileDirs: [dir], cwd: '/', home: root })).rejects.toThrow(/^Cannot find/);
+    await expect(loadMedia(join(dir, 'linked-out', 'x y.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow(/the file does not exist\.$/);
+    await expect(loadMedia('linked-out/x y.png', 'image', { localFileDirs: [dir], cwd: '/', home: root })).rejects.toThrow(/\(\S+\)\. If it is somewhere else/);
   });
 
   it('says when a file is empty or none was named', async () => {
