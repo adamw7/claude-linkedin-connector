@@ -391,7 +391,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const client = await authenticated(req, fail);
     if (!client) return;
     const { clientId } = client;
-    const token = str((req.body as Record<string, unknown>).token);
+    const token = str(((req.body ?? {}) as Record<string, unknown>).token);
     if (!token) return fail('invalid_request', 'token is missing.', 400, clientId);
     const payload = sealer.unseal<AccessTokenPayload>('access', token);
     if (payload && payload.cid !== clientId) return fail('invalid_grant', 'The token was issued to another client.', 400, clientId);

@@ -83,6 +83,10 @@ const MAX_RETRY_DELAY_MS = 5_000;
 /** Connections that broke or weren't made in time. The next may well work, unlike after a refused one or an unknown name. */
 const BROKEN_CONNECTION = new Set<string | undefined>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
 
+const UNREADABLE_ANSWER =
+  "LinkedIn's answer could not be read. Something between the connector and LinkedIn, such as a proxy or a Wi-Fi sign-in page, " +
+  'may have answered instead: check the internet connection and try again.';
+
 /** How long to wait before sending a request that failed with `error` again; undefined when that wouldn't help. */
 function retryDelay(error: unknown, usual: number): number | undefined {
   if (error instanceof LinkedInApiError) {
@@ -107,8 +111,8 @@ export class LinkedInClient {
   }
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
-    const response = await this.call('GET', '/v2/userinfo', { versioned: false, interruptible: true });
-    return (await response.json()) as LinkedInUserInfo;
+    const { json } = await this.callForJson<LinkedInUserInfo>('GET', '/v2/userinfo', { versioned: false });
+    return json;
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */
@@ -144,15 +148,15 @@ export class LinkedInClient {
 
   /** Registers an upload and returns the URL to PUT the bytes to plus the asset URN. */
   async initializeUpload(kind: AssetKind, owner: string): Promise<{ uploadUrl: string; urn: string }> {
-    const response = await this.call('POST', `/rest/${kind}?action=initializeUpload`, {
-      body: { initializeUploadRequest: { owner } },
-      interruptible: true,
-    });
-    const json = (await response.json()) as { value?: { uploadUrl?: string; image?: string; document?: string } };
+    const { status, json } = await this.callForJson<{ value?: { uploadUrl?: string; image?: string; document?: string } }>(
+      'POST',
+      `/rest/${kind}?action=initializeUpload`,
+      { body: { initializeUploadRequest: { owner } } },
+    );
     const uploadUrl = json.value?.uploadUrl;
     const urn = kind === 'images' ? json.value?.image : json.value?.document;
     if (!uploadUrl || !urn) {
-      throw new LinkedInApiError(response.status, `LinkedIn returned an unexpected ${kind} upload response.`);
+      throw new LinkedInApiError(status, `LinkedIn returned an unexpected ${kind} upload response.`);
     }
     return { uploadUrl, urn };
   }
@@ -163,13 +167,14 @@ export class LinkedInClient {
 
   /** Registers a video of `size` bytes; LinkedIn decides how to split it. */
   async initializeVideoUpload(owner: string, size: number): Promise<VideoUpload> {
-    const response = await this.call('POST', '/rest/videos?action=initializeUpload', {
-      body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } },
-      interruptible: true,
-    });
-    const { value } = (await response.json()) as { value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } };
+    const { status, json } = await this.callForJson<{ value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } }>(
+      'POST',
+      '/rest/videos?action=initializeUpload',
+      { body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } } },
+    );
+    const { value } = json;
     if (!value?.video || !value.uploadInstructions?.length) {
-      throw new LinkedInApiError(response.status, 'LinkedIn returned an unexpected videos upload response.');
+      throw new LinkedInApiError(status, 'LinkedIn returned an unexpected videos upload response.');
     }
     return { urn: value.video, uploadToken: value.uploadToken ?? '', parts: value.uploadInstructions };
   }
@@ -207,7 +212,7 @@ export class LinkedInClient {
   }
 
   /** Runs a request that is safe to repeat, again if it fails for the moment: one of a video's many parts shouldn't fail the post. */
-  private async retrying(request: () => Promise<Response>): Promise<Response> {
+  private async retrying<T>(request: () => Promise<T>): Promise<T> {
     for (const usual of RETRY_DELAYS_MS) {
       try {
         return await request();
@@ -222,8 +227,8 @@ export class LinkedInClient {
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
-    const response = await this.call('GET', `/rest/${kind}/${encodeURIComponent(urn)}`, { interruptible: true });
-    return ((await response.json()) as { status?: string }).status;
+    const { json } = await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`);
+    return json.status;
   }
 
   /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
@@ -246,6 +251,19 @@ export class LinkedInClient {
 
   async deleteReaction(target: string, actor: string): Promise<void> {
     await this.callAndDiscard('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+  }
+
+  /**
+   * Like {@link call}, for reads and for registering uploads, whose answer is a JSON object. It is read before the
+   * request counts as done: a connection that breaks off halfway through the answer is as good a reason to ask again.
+   */
+  private callForJson<T extends object>(method: string, path: string, options: Omit<CallOptions, 'interruptible'> = {}): Promise<{ status: number; json: T }> {
+    return this.retrying(async () => {
+      const response = await this.callOnce(method, path, { ...options, interruptible: true });
+      const json = parseJson(await response.text());
+      if (typeof json !== 'object' || json === null) throw new LinkedInApiError(response.status, UNREADABLE_ANSWER);
+      return { status: response.status, json: json as T };
+    });
   }
 
   /** Like {@link call}, for responses whose body is not needed. */

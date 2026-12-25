@@ -1472,7 +1472,8 @@ describe('a connection that ends early', () => {
     const { clientId, bearer } = await connected(remote);
     expect((await revoke(remote, { token: 'forged', client_id: clientId })).status).toBe(200);
     expect(remote.logs.filter(({ event }) => event === 'member_disconnected')).toEqual([]);
-    expect(await revoke(remote, { client_id: clientId })).toMatchObject({ status: 400, body: JSON.stringify({ error: 'invalid_request', error_description: 'token is missing.' }) });
+    const missing = JSON.stringify({ error: 'invalid_request', error_description: 'token is missing.' });
+    expect(await revoke(remote, { client_id: clientId })).toMatchObject({ status: 400, body: missing });
     const unknown = JSON.stringify({ error: 'invalid_client', error_description: 'Client authentication failed.' });
     expect(await revoke(remote, { token: bearer })).toMatchObject({ status: 401, body: unknown });
     expect(await revoke(remote, { token: bearer }, { Authorization: `Basic ${Buffer.from('nobody:secret').toString('base64')}` })).toMatchObject({ status: 401, body: unknown });
@@ -1482,6 +1483,18 @@ describe('a connection that ends early', () => {
       { path: '/revoke', error: 'invalid_client', reason: 'Client authentication failed.' },
       { path: '/revoke', error: 'invalid_client', reason: 'Client authentication failed.' },
     ]);
+  });
+
+  it('says that the token is missing when a client sends no form to /revoke', async () => {
+    const remote = await startRemote();
+    const { body: client } = await register(remote, { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' });
+    const Authorization = `Basic ${Buffer.from(`${client.client_id}:${client.client_secret}`).toString('base64')}`;
+    for (const body of [undefined, 'token=abc']) {
+      const response = await fetch(`${remote.base}/revoke`, { method: 'POST', headers: { Authorization }, body });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'invalid_request', error_description: 'token is missing.' });
+    }
+    expect(remote.logs.filter(({ event }) => event === 'unhandled_error')).toEqual([]);
   });
 
   it('can be revoked from a web page, within the rate limit', async () => {
@@ -1516,12 +1529,14 @@ describe('media in memory', () => {
   it('are loaded for one call after the other when there is no room for both', async () => {
     let loading = 0;
     let most = 0;
-    const site = createServer((_req, res) => {
+    let expected = 1;
+    const site = createServer(async (_req, res) => {
       most = Math.max(most, ++loading);
-      setTimeout(() => {
-        loading -= 1;
-        res.end(PNG);
-      }, 20);
+      // Until those that should load together have all come, however slow this computer is; then long enough for one that shouldn't.
+      await vi.waitFor(() => expect(most).toBeGreaterThanOrEqual(expected), 3000).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      loading -= 1;
+      res.end(PNG);
     });
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
     try {
@@ -1538,6 +1553,7 @@ describe('media in memory', () => {
         return most;
       };
       expect(await preview(1024 * 1024)).toBe(1);
+      expected = 3;
       expect(await preview(200 * 1024 * 1024)).toBe(3);
     } finally {
       site.close();
