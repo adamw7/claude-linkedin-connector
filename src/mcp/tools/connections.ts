@@ -19,6 +19,12 @@ import type { Toolkit } from '../toolkit.js';
 /** Where members request their data export, which holds Connections.csv. */
 const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';
 
+/** Longer than any name, company or job title; matching takes longer the more text there is to match. */
+const MAX_FILTER_CHARACTERS = 200;
+const filterText = z.string().max(MAX_FILTER_CHARACTERS, {
+  error: `A filter can have at most ${MAX_FILTER_CHARACTERS} characters. Shorten it: the first words are enough to match.`,
+});
+
 /** Searching the member's exported connections. */
 export function registerConnectionTools(toolkit: Toolkit): void {
   const { mode, localFileDirs, mediaSources, tool, sources } = toolkit;
@@ -51,14 +57,14 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       inputSchema: z.strictObject({
         file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${mediaSources}.`),
         csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
-        query: z.string().optional().describe(
+        query: filterText.optional().describe(
           'Text that must start a word in the name, company, position, email or profile URL ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith). Ignores case and accents.',
         ),
-        company: z.union([z.string(), z.array(z.string()).min(1).max(100)]).optional().describe(
+        company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
             '"ING" finds ING Bank but not Boeing. Ignores case and accents.',
         ),
-        position: z.union([z.string(), z.array(z.string()).min(1).max(100)]).optional().describe(
+        position: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
             'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). Words match from their start, ignoring case and accents.',
         ),
