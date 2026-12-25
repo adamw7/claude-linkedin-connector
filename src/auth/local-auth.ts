@@ -91,7 +91,7 @@ export class LocalAuth implements LinkedInAuth {
     let token = await this.store.read();
     if (!token) throw this.signedOut();
     if (isExpired(token.expiresAt, this.now())) {
-      this.refreshing ??= this.tryRefresh(token).finally(() => {
+      this.refreshing ??= this.tryRefresh().finally(() => {
         this.refreshing = undefined;
       });
       token = await this.refreshing;
@@ -123,7 +123,11 @@ export class LocalAuth implements LinkedInAuth {
    * Undefined when the sign-in is over. Throws when LinkedIn couldn't be asked (a network failure, a rate limit or an
    * internal problem), as the refresh token is still good and signing in again would fail the same way.
    */
-  private async tryRefresh(token: StoredToken): Promise<StoredToken | undefined> {
+  private async tryRefresh(): Promise<StoredToken | undefined> {
+    // Read again: a slow read that began before the last refresh ended gets here after it, with the token it replaced.
+    const token = await this.store.read();
+    if (!token) throw this.signedOut();
+    if (!isExpired(token.expiresAt, this.now())) return token;
     if (!token.refreshToken || isExpired(token.refreshTokenExpiresAt, this.now()) || !this.canSignIn) return undefined;
     let refreshed: LinkedInTokens;
     try {

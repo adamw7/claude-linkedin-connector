@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
 import { defaultTokenFile, TokenStore, type StoredToken } from '../src/auth/token-store.js';
 import { loadLocalConfig, type LocalConfig } from '../src/config.js';
@@ -160,6 +160,23 @@ describe('LocalAuth', () => {
       await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
       await local.getSession();
       expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(2);
+    });
+
+    it('does not refresh again for a call that read the token before the refresh and continued after it', async () => {
+      const local = await refreshing(async () => {});
+      const old = await local.store.read();
+      await local.getSession();
+      const read = vi.spyOn(local.store, 'read').mockResolvedValueOnce(old);
+      expect((await local.getSession()).accessToken).toBe('li-token-refreshed');
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+      // The file is read again only for a token that looks expired.
+      read.mockClear();
+      await local.getSession();
+      expect(read).toHaveBeenCalledTimes(1);
+      await local.store.clear();
+      read.mockResolvedValueOnce(old);
+      await expect(local.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: SIGN_IN_HINT }));
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
     });
 
     it('stays signed out after signing out', async () => {
