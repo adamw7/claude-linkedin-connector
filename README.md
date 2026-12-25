@@ -40,7 +40,7 @@ walks through this with screenshots, lists more requests to try and explains wha
 | `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN or URL) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN or URL) | default scopes |
-| `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them | no sign-in; local mode only |
+| `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
 | `linkedin_comment_on_post` | Comments on a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_delete_comment` | Deletes a comment you made | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
@@ -50,6 +50,7 @@ walks through this with screenshots, lists more requests to try and explains wha
 | `linkedin_logout` | Deletes the stored token | local mode only |
 
 Claude shows you the exact text and asks for your approval before publishing, editing, commenting, reacting or deleting.
+In apps that can show a question from a connector, [the connector asks too](docs/usage.md#what-to-expect-when-posting).
 
 **Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
 grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the
