@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, open, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
@@ -128,7 +128,8 @@ describe('loadMedia', () => {
   it("says why a path in the allowed folders can't be read", async () => {
     const path = join(dir, 'pixel.png', 'inside-a-file.png');
     await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(
-      new UserInputError(`Cannot read ${path}: ENOTDIR: not a directory, realpath '${path}'.`),
+      // Windows says only that there is no such file.
+      new UserInputError(`Cannot read ${path}: ${process.platform === 'win32' ? 'the file does not exist' : `ENOTDIR: not a directory, realpath '${path}'`}.`),
     );
   });
 
@@ -139,7 +140,8 @@ describe('loadMedia', () => {
   it('rejects files that are not the expected type', async () => {
     await expect(loadMedia(join(dir, 'notes.txt'), 'image', { localFileDirs: [dir] })).rejects.toThrow(UserInputError);
     await expect(loadMedia(join(dir, 'notes.txt'), 'document', { localFileDirs: [dir] })).rejects.toThrow(
-      `"${join(dir, 'notes.txt')}" is not a PDF, DOC, DOCX, PPT or PPTX document.`,
+      // Only the end: the temporary folder's path is long on macOS, and long paths are shortened.
+      `notes.txt" is not a PDF, DOC, DOCX, PPT or PPTX document.`,
     );
     await expect(loadMedia(join(dir, 'missing.png'), 'image', { localFileDirs: [dir] })).rejects.toThrow(
       `Cannot read ${join(dir, 'missing.png')}: the file does not exist.`,
@@ -234,27 +236,25 @@ describe('loadMedia', () => {
     );
   });
 
-  it('never looks at a path on another computer on Windows, unless it lies in an allowed folder', async () => {
-    // Elsewhere a second slash means nothing, so these are the files in `dir`, one of them through a link outside it.
-    const link = join(root, 'link-to-allowed');
-    await symlink(dir, link);
-    const windows = { localFileDirs: [dir], platform: 'win32' as const };
-    const linked = `/${link}/pixel.png`;
-    expect((await loadMedia(linked, 'image', { ...windows, platform: 'linux' })).mimeType).toBe('image/png');
-    expect((await loadMedia(`${link}//pixel.png`, 'image', windows)).mimeType).toBe('image/png');
-    expect((await loadMedia(`/${dir}/pixel.png`, 'image', { ...windows, localFileDirs: [second, dir] })).mimeType).toBe('image/png');
-    for (const path of [linked, '\\\\server\\share\\photo.png', '\\\\?\\UNC\\server\\share\\photo.png', '/\\server/share/photo.png', '/??/UNC/server/share/photo.png']) {
-      await expect(loadMedia(path, 'image', windows)).rejects.toThrow(
-        new UserInputError(`${path} is on another computer, outside the folders this connector may read files from (${dir}). Copy the file into one of them.`),
-      );
-    }
-  });
-
   it('reads file: URLs, and explains the ones that name no local file', async () => {
     expect((await loadMedia(pathToFileURL(join(dir, 'pixel.png')).href, 'image', { localFileDirs: [dir] })).mimeType).toBe('image/png');
     const failure = loadMedia('file://server/share/photo.png', 'image', { localFileDirs: [dir] });
     await expect(failure).rejects.toThrow(UserInputError);
-    await expect(failure).rejects.toThrow(/^"file:\/\/server\/share\/photo\.png" is not a local file URL \(.+\)\. Pass the file's path instead\.$/);
+    await expect(failure).rejects.toThrow(
+      // On Windows it names a network share.
+      process.platform === 'win32'
+        ? /^\\\\server\\share\\photo\.png is outside the folders/
+        : /^"file:\/\/server\/share\/photo\.png" is not a local file URL \(.+\)\. Pass the file's path instead\.$/,
+    );
+  });
+
+  it.runIf(process.platform === 'win32')('refuses network shares outside the allowed folders without contacting the server', async () => {
+    const start = performance.now();
+    // Reserved addresses nothing answers on: Windows takes 20 seconds or more to give up on one.
+    for (const path of ['\\\\192.0.2.1\\share\\photo.png', '//192.0.2.1/share/photo.png', '\\\\?\\UNC\\192.0.2.1\\share\\photo.png']) {
+      await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(/ is outside the folders/);
+    }
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   it('looks for a file name in the allowed folders, since Claude Desktop runs the server in /', async () => {
@@ -371,7 +371,7 @@ describe('loadMedia', () => {
   });
 
   it('never suggests allowing the home folder, or a folder holding it such as /', async () => {
-    for (const path of [join(root, 'top.png'), '/top.png']) {
+    for (const path of [join(root, 'top.png'), join(parse(root).root, 'top.png')]) {
       await expect(loadMedia(path, 'image', { localFileDirs: [dir], home: root })).rejects.toThrow(
         new UserInputError(
           `${path} is outside the folders this connector may read files from (${dir}). ` +

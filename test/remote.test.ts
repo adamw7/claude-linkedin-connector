@@ -10,7 +10,7 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, type RemoteConfig } from '../src/config.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createRemoteApp } from '../src/remote/app.js';
@@ -951,15 +951,12 @@ describe('rate limiting', () => {
     expect((await fetch(`${remote.base}/healthz`)).status).toBe(200);
   });
 
-  it('counts IPv6 clients by network, as each can use countless addresses', async () => {
-    const remote = await startRemote({ oauthRateLimit: 1, trustProxy: true });
-    const from = async (ip: string) => (await fetch(`${remote.base}/token`, { method: 'POST', headers: { 'X-Forwarded-For': ip } })).status;
-    expect(await from('2001:db8:1:2::1')).toBe(400);
-    expect(await from('2001:db8:1:2:ffff::9')).toBe(429);
-    expect(await from('2001:db8:1:3::1')).toBe(400);
-    expect(await from('::ffff:203.0.113.7')).toBe(400);
-    expect(await from('::ffff:203.0.113.8')).toBe(400);
-    expect(await from('203.0.113.7')).toBe(429);
+  it('counts the addresses of one IPv6 network as one client', async () => {
+    const remote = await startRemote({ oauthRateLimit: 1, trustProxy: 1 });
+    const from = async (address: string) => (await fetch(`${remote.base}/authorize`, { headers: { 'X-Forwarded-For': address } })).status;
+    expect(await from('2001:db8:0:1::1')).toBe(400);
+    expect(await from('2001:db8:0:1:abcd::2')).toBe(429);
+    expect(await from('2001:db8:0:2::1')).toBe(400);
   });
 
   it('limits MCP requests per connected account', async () => {
@@ -1103,5 +1100,34 @@ describe('token endpoint', () => {
     const remote = await startRemote();
     expect((await token(remote, { grant_type: 'refresh_token', refresh_token: 'x' })).body.error).toBe('unsupported_grant_type');
     expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason: 'Only the authorization_code grant is supported.' }]);
+  });
+});
+
+describe('a client that leaves during a tool call', () => {
+  it('gets nothing published after it left', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    const controller = new AbortController();
+    remote.linkedin.override(async ({ method }) => {
+      if (method !== 'PUT') return undefined;
+      controller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return undefined;
+    });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const request = fetch(remote.mcpUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'linkedin_create_post', arguments: { text: 'Hello', images: [{ source: png }] } },
+      }),
+      signal: controller.signal,
+    });
+    await expect(request).rejects.toThrow();
+    await vi.waitFor(() => expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'tool_call', ok: false, error: 'CancelledError' })));
+    expect(remote.linkedin.find('POST', '/rest/posts')).toEqual([]);
   });
 });

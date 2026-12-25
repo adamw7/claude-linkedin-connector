@@ -1,0 +1,251 @@
+import { type CallToolResult, McpServer, type ServerContext, type ToolAnnotations, type ToolCallback } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { ACCESS_TOKEN_HINT, SIGN_IN_HINT } from '../auth/local-auth.js';
+import type { PostHistory } from '../auth/post-history.js';
+import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
+import { CancelledError, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
+import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
+import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.js';
+import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
+import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
+import type { ApiVersion } from '../linkedin/versions.js';
+import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
+import { signInFor, startSignIn } from './sign-in.js';
+
+export interface ConnectorOptions {
+  mode: Mode;
+  auth: LinkedInAuth;
+  version: ApiVersion;
+  /** Scopes the LinkedIn app is configured with; optional tools appear only when their scope is present. */
+  scopes: string[];
+  apiBaseUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  /** Permit fetching media from private networks (tests only). */
+  allowPrivateNetwork?: boolean;
+  /** Local mode: folders local file paths may point into. */
+  localFileDirs?: string[];
+  /** Local mode: remembers published posts, so later conversations can find them to edit or delete. */
+  history?: PostHistory;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  /** Called after every tool call, e.g. for an audit log. */
+  onToolCall?: (event: ToolCallEvent) => void;
+}
+
+export interface ToolCallEvent {
+  tool: string;
+  ok: boolean;
+  durationMs: number;
+  /** The failure, when `ok` is false. */
+  error?: unknown;
+}
+
+/** The LinkedIn client for the signed-in member, and their session; `feature` is one the call needs. */
+export type Connect = (feature?: Feature) => Promise<{ client: LinkedInClient; session: LinkedInSession }>;
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The longest wait for LinkedIn to process one image, so a slow one leaves time for the rest. */
+const IMAGE_WAIT_MS = 15_000;
+
+/** Where local files may come from; undefined on a remote server, which must never read its own disk. */
+const localFolderPaths = ({ mode, localFileDirs }: ConnectorOptions) => (mode === 'local' ? (localFileDirs ?? []) : undefined);
+
+/** The same folders in words, for Claude. */
+export const localFolders = (options: ConnectorOptions): string | undefined => {
+  const paths = localFolderPaths(options);
+  return paths && (paths.join(', ') || 'no folder: local files are disabled');
+};
+
+/** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
+export function createToolkit(server: McpServer, options: ConnectorOptions) {
+  const { mode, auth, history } = options;
+  const scopes = new Set(options.scopes);
+  const organizations = scopes.has(PAGES.scope);
+  const memberEngagement = scopes.has(COMMENTS.scope);
+  const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? Date.now;
+  const localFileDirs = localFolderPaths(options);
+  const folders = localFolders(options);
+  const mediaSources =
+    localFileDirs !== undefined
+      ? `a local file in ${folders} (its absolute path, or just its name), an http(s) URL or a base64 data: URI`
+      : 'an http(s) URL or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files)';
+  /** Names a feature's setting for whoever can change it: the user (in the Claude Desktop extension or as a variable), or the server's operator. */
+  const settingName = (feature: Feature) => (mode === 'local' ? `"${feature.setting}" (${feature.variable})` : feature.variable);
+
+  /** Local mode: starts a browser sign-in and waits a while for the user to finish it. */
+  const login = auth.login?.bind(auth);
+  const signIn = login && (() => startSignIn(login, sleep));
+
+  /**
+   * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
+   * The handler gets the LinkedIn client from `connect`, which notes the session the call used. `signal` is aborted when
+   * the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop.
+   */
+  const tool = <In extends z.ZodType, Out extends z.ZodType>(
+    name: string,
+    config: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations },
+    handler: (args: z.output<In>, connect: Connect, signal: AbortSignal) => Promise<z.input<Out>>,
+  ): void => {
+    const callback = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult> => {
+      const start = performance.now();
+      const report = (error?: unknown) =>
+        options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error });
+      const used: { session?: LinkedInSession } = {};
+      // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
+      const cancellation = new AbortController();
+      const cancel = () => cancellation.abort(new CancelledError());
+      if (ctx.mcpReq.signal.aborted) cancel();
+      else ctx.mcpReq.signal.addEventListener('abort', cancel, { once: true });
+      const { signal } = cancellation;
+      const connect: Connect = async (feature) => {
+        const connected = await openClient(feature, signal);
+        used.session = connected.session;
+        return connected;
+      };
+      try {
+        const structured = (await handler(args, connect, signal)) as Record<string, unknown>;
+        report();
+        return { content: [{ type: 'text', text: JSON.stringify(structured, null, 2) }], structuredContent: structured };
+      } catch (error) {
+        report(error);
+        if (signIn && error instanceof NotAuthenticatedError) return signInFor(name, error, signIn);
+        if (signIn && used.session && error instanceof LinkedInApiError && error.status === 401) {
+          // A token LinkedIn no longer accepts is as good as none once it is forgotten: sign in now, as above, rather
+          // than say how to, while status and linkedin_login would still report the user signed in.
+          if (await forget(used.session)) {
+            return signInFor(name, new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'), signIn);
+          }
+          // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
+          if ((await auth.status().catch(() => undefined))?.source === 'environment') {
+            return errorResult(
+              new NotAuthenticatedError('LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked).', { hint: ACCESS_TOKEN_HINT }),
+              mode,
+            );
+          }
+        }
+        return errorResult(error, mode);
+      }
+    };
+    server.registerTool(name, config, callback as ToolCallback<In>);
+  };
+
+  /** Forgets a token LinkedIn rejected; false when that didn't happen (so the user is told how to replace it). */
+  const forget = (session: LinkedInSession): Promise<boolean> => auth.rejected?.(session).catch(() => false) ?? Promise.resolve(false);
+
+  /** The client for the signed-in member; `feature` is one the call needs, which a sign-in from before it was turned on lacks. */
+  const openClient = async (feature: Feature | undefined, signal: AbortSignal): ReturnType<Connect> => {
+    const session = await auth.getSession();
+    if (feature && !session.scopes.includes(feature.scope)) {
+      // Local mode signs the user in again on this error, which also says if the LinkedIn app lacks the product.
+      throw new NotAuthenticatedError(
+        mode === 'local'
+          ? `Your LinkedIn sign-in predates turning on ${settingName(feature)}, so LinkedIn doesn't allow this yet.`
+          : `Your LinkedIn connection predates ${feature.variable} being turned on for this connector, so LinkedIn doesn't allow this yet.`,
+        { hint: mode === 'local' ? SIGN_IN_HINT : RECONNECT_HINT },
+      );
+    }
+    const { version, apiBaseUrl, fetch } = options;
+    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal }), session };
+  };
+
+  const memberUrn = async (client: LinkedInClient, session: LinkedInSession): Promise<string> => {
+    if (session.memberId) return personUrn(session.memberId);
+    try {
+      const info = await client.getUserInfo();
+      await auth.rememberMember({ id: info.sub, name: info.name, email: info.email });
+      return personUrn(info.sub);
+    } catch (error) {
+      if (error instanceof LinkedInApiError && error.status === 403) {
+        throw new UserInputError(
+          'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again.',
+        );
+      }
+      throw error;
+    }
+  };
+
+  const actorUrn = async (client: LinkedInClient, session: LinkedInSession, organization: string | undefined) =>
+    organization ? organizationUrn(organization) : memberUrn(client, session);
+
+  /**
+   * Runs `operation` for `actor`. The generic message for a 403 suggests signing in again, which won't fix the ones
+   * explained here instead: a Page refuses its actions to members without the right role on it, and `refusal`, when
+   * given, says why a post may refuse the member although their sign-in has the scope the action needs.
+   */
+  const actingAs = async <T>(actor: string, operation: () => Promise<T>, refusal?: (detail: string) => string): Promise<T> => {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!(error instanceof LinkedInApiError) || error.status !== 403) throw error;
+      const detail = sentence(error.message);
+      if (isOrganizationUrn(actor)) {
+        throw new UserInputError(
+          `LinkedIn didn't let you act as the Page ${actor}: ${detail} ` +
+            "Only a Page's super admins and content admins can post, comment and react as it: check your role on the Page, and that it is the right Page.",
+        );
+      }
+      if (refusal) throw new UserInputError(refusal(detail));
+      throw error;
+    }
+  };
+
+  const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
+  const load = (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> => loadMedia(source, kind, { ...sources, signal });
+
+  /** Uploads an image or document, then waits a while (until `deadline` at the latest) for LinkedIn to process it. */
+  const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
+    const { uploadUrl, urn } = await client.initializeUpload(kind, owner);
+    await client.upload(uploadUrl, media.data);
+    const until = kind === 'images' ? Math.min(deadline, now() + IMAGE_WAIT_MS) : deadline;
+    for (let delay = 500; ; delay = Math.min(delay * 2, 4_000)) {
+      // Status lookups are best effort; LinkedIn validates the asset when posting.
+      const status = await client.getAssetStatus(kind, urn).catch(() => undefined);
+      if (status === undefined || status === 'AVAILABLE') return urn;
+      if (status === 'PROCESSING_FAILED') {
+        throw new UserInputError(`LinkedIn could not process the uploaded ${kind === 'images' ? 'image' : 'document'}.`);
+      }
+      if (now() + delay > until) return urn;
+      await sleep(delay);
+    }
+  };
+
+  const organizationField = z.string().optional().describe(
+    "Act as this LinkedIn Page instead of as the member: its organization ID (the number in the address of the Page's admin view, " +
+      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.',
+  );
+  // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
+  // `organization` without Pages) would publish something other than what the user approved, or as someone else.
+  const pagesOff = `Acting as a Page needs ${settingName(PAGES)} turned on for this connector (Community Management API). Leave out "organization" to act as yourself.`;
+  const withOrganization = <T extends z.ZodRawShape>(shape: T) =>
+    (organizations
+      ? z.strictObject({ ...shape, organization: organizationField })
+      : z.strictObject(shape, {
+          error: (issue) => (issue.code === 'unrecognized_keys' && issue.keys.includes('organization') ? pagesOff : undefined),
+        })) as unknown as z.ZodObject<T & { organization: typeof organizationField }>;
+
+  return {
+    mode,
+    auth,
+    history,
+    scopes,
+    organizations,
+    memberEngagement,
+    now,
+    localFileDirs,
+    folders,
+    mediaSources,
+    settingName,
+    signIn,
+    tool,
+    actorUrn,
+    actingAs,
+    sources,
+    load,
+    upload,
+    withOrganization,
+  };
+}
+
+export type Toolkit = ReturnType<typeof createToolkit>;

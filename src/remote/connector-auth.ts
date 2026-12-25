@@ -17,9 +17,9 @@ export class ConnectorAuth implements LinkedInAuth {
 
   async getSession(): Promise<LinkedInSession> {
     const grant = this.grant;
-    if (!grant) throw new NotAuthenticatedError(`This request carries no LinkedIn authorization. ${RECONNECT_HINT}`);
+    if (!grant) throw new NotAuthenticatedError('This request carries no LinkedIn authorization.', { hint: RECONNECT_HINT });
     if (isExpired(grant.exp, this.now())) {
-      throw new NotAuthenticatedError(`The LinkedIn authorization has expired. ${RECONNECT_HINT}`);
+      throw new NotAuthenticatedError('The LinkedIn authorization has expired.', { hint: RECONNECT_HINT });
     }
     return { accessToken: grant.at, scopes: grant.sc, expiresAt: grant.exp, memberId: grant.sub, name: grant.name, email: grant.email };
   }

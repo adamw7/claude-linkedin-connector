@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `OAUTH_ALLOWED_REDIRECT_URIS` refuses a prefix that ends within the host name, such as `https://example.com*`, which
+  also allowed `https://example.com.evil.example`. The remote server doesn't start with one: write
+  `https://example.com/*`.
+- On a remote server, a post's images can add up to 100 MB, so one post can't use up the server's memory.
+- A connections search takes up to 100 companies or positions at once.
+- The sign-in rate limit counts an IPv6 network (/64) as one client, which could avoid it by changing addresses.
 - Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
   config scope: `npm run setup -- --yes --comments` turns on comments and changes nothing else. Before, it asked for
   the credentials again and reset the other settings to their defaults.
@@ -34,8 +40,27 @@ All notable changes to this project are documented here. The format follows
 - Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
   code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
 
+### Security
+
+- On Windows, asking to post a file on a network share, such as `\\server\share\photo.png`, made the computer connect to
+  that server before the connector refused it. Someone who got Claude to read such a path could have received your
+  Windows sign-in in hashed form. Shares outside the folders you allow are now refused without contacting them.
+- A crafted `Connections.csv`, or a small zip archive holding one, such as one behind a link, could use up the
+  connector's memory, which stopped a remote server for everyone. It is now read line by line, and a file with more than
+  100,000 connections is refused.
+
 ### Fixed
 
+- Cancelling a post, edit or comment while the connector was still loading or uploading its attachments, or looking up
+  your account, didn't stop it: it was published anyway. Now nothing is sent after you cancel; a request LinkedIn
+  already has is left to finish.
+- Signing out while the connector was renewing an expired sign-in brought the sign-in back. Calls made at the same time
+  also renewed it once each.
+- Posts published at the same time from two Claude windows or apps weren't all remembered.
+- A damaged `posts.json` was overwritten by the next post. It is now kept next to the new one, as
+  `posts.json.unreadable-<time>`.
+- A malformed `Connections.csv` with many quotes in one field could keep the connector busy for minutes, on a remote
+  server for everyone.
 - When Claude filtered your connections or posts by something the connector can't filter by, the filter was ignored and
   everything came back as if it matched. Claude is now told, so it can ask in another way.
 - Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
@@ -59,17 +84,6 @@ All notable changes to this project are documented here. The format follows
 - A link's preview card could show an old title, description or image that the page only has in an HTML comment.
 - The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
   call that took longer than Claude waits. They are now logged as `aborted`.
-
-### Security
-
-- A crafted `Connections.csv` or zip archive, such as one behind a link, could keep the connector busy for hours or use
-  up its memory, which stopped a remote server for everyone. Reading one now takes seconds at most, and a file with more
-  than 100,000 connections is refused.
-- On Windows, a page or document Claude reads could get the connector to look for a file on someone else's computer
-  (`\\server\share`), which sends that computer your Windows user name and a hash of your password. Such paths are now
-  refused unless their folder is one you allowed.
-- The remote server's limit on sign-in requests per client IP could be avoided over IPv6, where one client has countless
-  addresses. IPv6 clients are now counted by their /64 network.
 
 ## [0.4.0] - 2026-12-24
 

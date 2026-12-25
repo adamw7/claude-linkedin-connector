@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FetchError, isBlockedAddress, networkOf, safeFetch } from '../src/net/safe-fetch.js';
+import { FetchError, isBlockedAddress, safeFetch } from '../src/net/safe-fetch.js';
 import { fakeTransport } from './helpers/fake-transport.js';
 import { startServer, type TestServer } from './helpers/http.js';
 
@@ -69,20 +69,6 @@ describe('isBlockedAddress', () => {
   });
 });
 
-describe('networkOf', () => {
-  it.each([
-    ['203.0.113.7', '203.0.113.7'],
-    ['::ffff:203.0.113.7', '203.0.113.7'],
-    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'],
-    ['2001:0DB8:1:2::9', '2001:db8:1:2::/64'],
-    ['2001:db8::1', '2001:db8:0:0::/64'],
-    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
-    ['unknown', 'unknown'],
-  ])('counts %s as %s', (address, network) => {
-    expect(networkOf(address)).toBe(network);
-  });
-});
-
 describe('safeFetch', () => {
   let server: TestServer;
 
@@ -131,6 +117,28 @@ describe('safeFetch', () => {
 
   it('limits redirects', async () => {
     await expect(safeFetch(`${server.url}/redirect/9`, { ...open, maxRedirects: 3 })).rejects.toThrow(/Too many redirects/);
+  });
+
+  it("stops when its signal is aborted, with the signal's reason", async () => {
+    let requests = 0;
+    let closed = false;
+    const slow = await startServer((_req, res) => {
+      requests += 1;
+      res.on('close', () => (closed = true));
+      res.write('some');
+      setTimeout(() => controller.abort(reason), 20);
+    });
+    const controller = new AbortController();
+    const reason = new Error('No longer needed');
+    const options = { maxBytes: 100, allowPrivateNetwork: true, signal: controller.signal };
+    try {
+      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+      await vi.waitFor(() => expect(closed).toBe(true));
+      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+      expect(requests).toBe(1);
+    } finally {
+      await slow.close();
+    }
   });
 
   it('enforces the size limit, or truncates when asked', async () => {

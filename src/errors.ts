@@ -37,9 +37,37 @@ export class UnconfirmedError extends Error {
   override readonly name = 'UnconfirmedError';
 }
 
-/** There is no usable LinkedIn token; the message tells the user how to get one. */
+/** The MCP client cancelled the tool call; thrown before anything more is sent, so nothing is published after it. */
+export class CancelledError extends Error {
+  override readonly name = 'CancelledError';
+
+  constructor() {
+    super('The request was cancelled.');
+  }
+}
+
+/** Starts the note, in "not signed in" messages, on why the last browser sign-in failed. */
+const LAST_FAILURE = 'The last sign-in attempt failed:';
+
+/**
+ * There is no usable LinkedIn token. The message says why (`reason`), why the last sign-in failed, if one did, and how
+ * to get a token (`hint`); whoever signs the user in right away needs only some of these.
+ */
 export class NotAuthenticatedError extends Error {
   override readonly name = 'NotAuthenticatedError';
+
+  constructor(
+    readonly reason: string,
+    readonly details: { lastFailure?: string; hint?: string } = {},
+  ) {
+    const { lastFailure, hint } = details;
+    super([reason, lastFailure && `${LAST_FAILURE} ${lastFailure}`, hint].filter(Boolean).join(' '));
+  }
+
+  /** The message without the hint. */
+  get explanation(): string {
+    return new NotAuthenticatedError(this.reason, { lastFailure: this.details.lastFailure }).message;
+  }
 }
 
 /** A tool argument is invalid in a way the input schema cannot express. */

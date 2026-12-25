@@ -131,3 +131,12 @@ describe('error classes', () => {
     expect(new UnconfirmedError('x', { cause })).toMatchObject({ name: 'UnconfirmedError', cause });
   });
 });
+
+describe('NotAuthenticatedError', () => {
+  it('says why, why the last sign-in failed, and what to do, and can leave the last out', () => {
+    const error = new NotAuthenticatedError('Not signed in.', { lastFailure: 'It timed out.', hint: 'Sign in.' });
+    expect(error.message).toBe('Not signed in. The last sign-in attempt failed: It timed out. Sign in.');
+    expect(error.explanation).toBe('Not signed in. The last sign-in attempt failed: It timed out.');
+    expect(new NotAuthenticatedError('Not signed in.', { hint: 'Sign in.' }).explanation).toBe('Not signed in.');
+  });
+});

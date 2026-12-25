@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
-import { expandHome, isInside } from '../paths.js';
+import { expandHome, isInside, isNetworkPath } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
@@ -27,9 +27,10 @@ export interface MediaSourceOptions {
    */
   localFileDirs?: string[];
   allowPrivateNetwork?: boolean;
+  /** Stops a download when aborted. */
+  signal?: AbortSignal;
   cwd?: string;
   home?: string;
-  platform?: NodeJS.Platform;
 }
 
 /** How many files with similar names an error about a missing one lists. */
@@ -80,15 +81,6 @@ function fileUrlPath(url: string): string {
   } catch (error) {
     throw new UserInputError(`"${url}" is not a local file URL (${(error as Error).message}). Pass the file's path instead.`);
   }
-}
-
-/**
- * Whether Windows would look for `path` on another computer: \\server\share, also written with forward slashes, and the
- * \\?\, \\.\ and \??\ forms, which can name one too. Merely looking there signs in to that computer, sending it the
- * user's name and a hash of their password, so a page Claude reads could collect those by getting it to post such a "file".
- */
-function isNetworkPath(path: string, platform: NodeJS.Platform): boolean {
-  return platform === 'win32' && /^[\\/](?:[\\/]|\?\?)/.test(path);
 }
 
 /** Whether `path` (already resolved) lies in one of `dirs`, comparing real paths so symlinks can't lead outside. */
@@ -203,7 +195,12 @@ export async function readSource(
   }
 
   if (/^https?:\/\//i.test(trimmed)) {
-    const result = await safeFetch(trimmed, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork: options.allowPrivateNetwork });
+    const result = await safeFetch(trimmed, {
+      maxBytes,
+      timeoutMs: 60_000,
+      allowPrivateNetwork: options.allowPrivateNetwork,
+      signal: options.signal,
+    });
     const name = basename(new URL(result.url).pathname);
     // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download.
     return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? ((decodePercent(name) ?? name) || undefined) };
@@ -215,15 +212,14 @@ export async function readSource(
   }
   const path = trimmed.startsWith('file://') ? fileUrlPath(trimmed) : expandHome(trimmed);
   const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
-  // Before anything looks at the path.
-  if (isNetworkPath(path, options.platform ?? process.platform) && !dirs.some((dir) => isInside(resolve(dir), path))) {
-    throw new UserInputError(`${path} is on another computer, outside ${folders}. Copy the file into one of them.`);
-  }
   const home = options.home ?? homedir();
-  const absolute = isAbsolute(path)
-    ? await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path)
-    : await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
-  const lexicallyInside = dirs.some((dir) => isInside(resolve(dir), absolute));
+  const inside = (file: string) => dirs.some((dir) => isInside(resolve(dir), file));
+  // Not even looked at: whoever wrote what Claude reads could make the computer connect to theirs.
+  const unreachable = isNetworkPath(path) && !inside(path);
+  let absolute = path;
+  if (!isAbsolute(path)) absolute = await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
+  else if (!unreachable) absolute = await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path);
+  const lexicallyInside = inside(absolute);
   const folder = dirname(absolute);
   /** `link`: the path lies in an allowed folder but leads out of it, so allowing its folder wouldn't help. */
   const outside = (link: boolean) => {
@@ -240,6 +236,7 @@ export async function readSource(
         'the setting replaces the folders allowed now rather than adding to them, so this keeps them.',
     );
   };
+  if (unreachable) throw outside(false);
   let real: string;
   let size: number;
   try {

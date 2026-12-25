@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -28,6 +28,19 @@ describe('TokenStore', () => {
     expect(await store.clear()).toBe(false);
   });
 
+  it('replaces or removes only the token it is told to', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
+    const store = new TokenStore(join(dir, 'token.json'));
+    await store.write(token({ accessToken: 'one' }));
+    expect(await store.replace('other', undefined)).toBe(false);
+    expect(await store.replace('one', token({ accessToken: 'two' }))).toBe(true);
+    expect(await store.replace('one', undefined)).toBe(false);
+    expect((await store.read())?.accessToken).toBe('two');
+    expect(await store.replace('two', undefined)).toBe(true);
+    expect(await readdir(dir)).toEqual([]);
+    expect(await store.replace('two', token())).toBe(false);
+  });
+
   it('ignores corrupt files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
     const store = new TokenStore(join(dir, 'token.json'));
@@ -42,7 +55,7 @@ describe('TokenStore', () => {
   });
 
   it('defaults to the per-user config directory', () => {
-    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe('/cfg/claude-linkedin-connector/token.json');
+    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe(join('/cfg', 'claude-linkedin-connector', 'token.json'));
     expect(defaultTokenFile({ APPDATA: 'C:\\Users\\ada\\AppData\\Roaming' }, 'win32')).toContain('claude-linkedin-connector');
   });
 });
@@ -111,6 +124,46 @@ describe('LocalAuth', () => {
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed', memberId: 'abc123' });
     const saved = JSON.parse(await readFile(config.tokenFile, 'utf8')) as StoredToken;
     expect(saved).toMatchObject({ accessToken: 'li-token-refreshed', refreshToken: 'li-refresh-2' });
+  });
+
+  describe('when something happens during a refresh', () => {
+    /** An expired sign-in whose refresh does `meanwhile` before LinkedIn answers. */
+    async function refreshing(meanwhile: (store: TokenStore) => Promise<unknown>, answer?: () => Response) {
+      const local = auth();
+      await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+      linkedin.override(async ({ url }) => {
+        if (url.pathname !== '/oauth/v2/accessToken') return undefined;
+        await meanwhile(local.store);
+        return answer?.();
+      });
+      return local;
+    }
+
+    it('refreshes once for calls made at the same time, and again later', async () => {
+      const local = await refreshing(async () => {});
+      const sessions = await Promise.all([local.getSession(), local.getSession(), local.getSession()]);
+      expect(sessions.map(({ accessToken }) => accessToken)).toEqual(Array(3).fill('li-token-refreshed'));
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+      await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+      await local.getSession();
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(2);
+    });
+
+    it('stays signed out after signing out', async () => {
+      const local = await refreshing((store) => store.clear());
+      await expect(local.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: SIGN_IN_HINT }));
+      expect(await local.store.read()).toBeUndefined();
+    });
+
+    it('keeps a sign-in finished meanwhile, also when the refresh fails', async () => {
+      const newer = token({ accessToken: 'newer' });
+      const refused = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+      for (const answer of [undefined, refused]) {
+        const local = await refreshing((store) => store.write(newer), answer);
+        expect((await local.getSession()).accessToken).toBe('newer');
+        expect(await local.store.read()).toEqual(newer);
+      }
+    });
   });
 
   it('treats an expired sign-in as over when its refresh fails or cannot be tried', async () => {
@@ -218,7 +271,7 @@ describe('LocalAuth', () => {
 
   it('says to set the app credentials, not to sign in, while signing in could only fail', async () => {
     const unconfigured = auth({ clientId: undefined, clientSecret: undefined });
-    await expect(unconfigured.getSession()).rejects.toThrow(new NotAuthenticatedError(`You are not signed in to LinkedIn. ${CREDENTIALS_HINT}`));
+    await expect(unconfigured.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: CREDENTIALS_HINT }));
     expect(await unconfigured.status()).toEqual({
       authenticated: false,
       source: 'none',
@@ -228,9 +281,9 @@ describe('LocalAuth', () => {
     // An expired sign-in can't be renewed without them either.
     await new TokenStore(config.tokenFile).write(token({ expiresAt: Date.now() - DAY }));
     await expect(auth({ clientSecret: undefined }).getSession()).rejects.toThrow(
-      new NotAuthenticatedError(`Your LinkedIn sign-in has expired. ${CREDENTIALS_HINT}`),
+      new NotAuthenticatedError('Your LinkedIn sign-in has expired.', { hint: CREDENTIALS_HINT }),
     );
-    await expect(auth().getSession()).rejects.toThrow(new NotAuthenticatedError(`Your LinkedIn sign-in has expired. ${SIGN_IN_HINT}`));
+    await expect(auth().getSession()).rejects.toThrow(new NotAuthenticatedError('Your LinkedIn sign-in has expired.', { hint: SIGN_IN_HINT }));
   });
 
   it('only accepts loopback redirect URIs with a fixed port', async () => {

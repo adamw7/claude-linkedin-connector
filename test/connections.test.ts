@@ -43,16 +43,6 @@ describe('parseCsv', () => {
     expect([...parseCsv('a,"b,""c""\nd')]).toEqual([['a', 'b,"c"\nd']]);
     expect([...parseCsv('"a,b')]).toEqual([['a,b']]);
   });
-
-  it.each([
-    ['quotes in an unquoted cell', `x${'"'.repeat(2_000_000)}`],
-    ['quoted blanks', '" " '.repeat(500_000)],
-  ])('takes linear time for a cell of %s', (_, text) => {
-    // Quadratic time would be many minutes.
-    const start = performance.now();
-    expect([...parseCsv(text)]).toHaveLength(1);
-    expect(performance.now() - start).toBeLessThan(5_000);
-  });
 });
 
 describe('parseConnectedOn', () => {
@@ -239,5 +229,20 @@ describe('countCompanies', () => {
     ]);
     // Equally common spellings: the first one seen.
     expect(countCompanies([at('Łódź Labs'), at('Lodz Labs')])).toEqual([{ company: 'Łódź Labs', count: 2 }]);
+  });
+});
+
+describe('parseCsv on hostile input', () => {
+  it('takes time in proportion to the text, however many quotes a cell holds', () => {
+    const text = 'a"'.repeat(500_000);
+    const start = performance.now();
+    expect([...parseCsv(text)]).toEqual([[text]]);
+    expect([...parseCsv('" " '.repeat(500_000))]).toHaveLength(1);
+    // Well under a second; looking through the cell at each quote took minutes.
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
+  it('starts quoting after spaces, and again in a cell left empty', () => {
+    expect([...parseCsv('  "a,b", "" "c,d",x "y"\n"e"" ""f"')]).toEqual([['  a,b', '  c,d', 'x "y"'], ['e" "f']]);
   });
 });

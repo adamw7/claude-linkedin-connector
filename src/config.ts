@@ -144,6 +144,16 @@ function trustProxy(raw: string | undefined): boolean | number | string {
   return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
+/** Which redirect URIs clients may register. A prefix must reach into the path: `https://host*` would also allow `https://host.evil.example`. */
+function redirectUris(env: Env): string[] | undefined {
+  const entries = list(env, 'OAUTH_ALLOWED_REDIRECT_URIS');
+  const open = entries?.find((entry) => entry !== '*' && entry.endsWith('*') && !/^https?:\/\/[^/?#]+\//i.test(entry));
+  if (open !== undefined) {
+    throw new ConfigError(`OAUTH_ALLOWED_REDIRECT_URIS: "${open}" would also allow other hosts. End the host with a slash, as in https://host/*.`);
+  }
+  return entries;
+}
+
 /**
  * The folders local files may come from unless LINKEDIN_FILE_DIRS says otherwise: where downloads (such as
  * LinkedIn's data export), screenshots and photos usually land, plus the working directory (Claude Code
@@ -221,7 +231,7 @@ export function loadRemoteConfig(env: Env = process.env, warn: (message: string)
     port,
     secret,
     previousSecret,
-    allowedRedirectUris: list(env, 'OAUTH_ALLOWED_REDIRECT_URIS') ?? [...CLAUDE_REDIRECT_URIS, 'loopback'],
+    allowedRedirectUris: redirectUris(env) ?? [...CLAUDE_REDIRECT_URIS, 'loopback'],
     allowedMembers: allowedMembers.map((member) => member.toLowerCase()),
     allowedHosts: list(env, 'ALLOWED_HOSTS'),
     trustProxy: trustProxy(value(env, 'TRUST_PROXY')),

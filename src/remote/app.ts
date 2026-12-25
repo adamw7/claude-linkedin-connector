@@ -14,8 +14,8 @@ import { escapeHtml } from '../html.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
 import { createConnectorServer } from '../mcp/server.js';
+import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
-import { networkOf } from '../net/safe-fetch.js';
 import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
 import { ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
@@ -50,7 +50,7 @@ const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
 /** MCP request bodies above this are rejected; base64 inflates media by a third, so data: URIs top out around 20 MB. */
 const MAX_BODY = '30mb';
 
-/** Endpoints a browser or OAuth client calls before it has a token; limited per client IP (per /64 network for IPv6). */
+/** Endpoints a browser or OAuth client calls before it has a token; limited per client IP. */
 const OAUTH_PATHS = ['/authorize', '/oauth/callback', '/token', '/register'];
 
 function sendJsonError(req: Request, res: Response, status: number, message: string): void {
@@ -132,7 +132,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
 
   app.use(
     OAUTH_PATHS,
-    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.method === 'OPTIONS' || !req.ip ? undefined : networkOf(req.ip)), reject: tooMany }),
+    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.method === 'OPTIONS' || req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
     // OAuth clients don't compress these small bodies. Refusing compressed ones keeps decompression, and its bugs
     // (such as GHSA-27r3-jxmh-p828), out of reach of anyone who hasn't signed in.
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),

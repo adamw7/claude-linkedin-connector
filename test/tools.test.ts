@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ACCESS_TOKEN_HINT, LAST_FAILURE, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
-import { ConfigError, NotAuthenticatedError } from '../src/errors.js';
+import { CancelledError, ConfigError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
-import { createConnectorServer } from '../src/mcp/server.js';
+import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn } from './helpers/fake-linkedin.js';
 import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
@@ -26,6 +26,7 @@ class StubAuth implements LinkedInAuth {
   signedIn = true;
   /** Why getSession fails while signed out. */
   signedOutMessage = 'You are not signed in to LinkedIn.';
+  signedOutDetails: NotAuthenticatedError['details'] = {};
   source: AuthStatus['source'] = 'token-file';
   /** What the sign-in granted; the harness grants what the connector is configured with. */
   scopes = DEFAULT_SCOPES;
@@ -33,7 +34,7 @@ class StubAuth implements LinkedInAuth {
   logins = 0;
 
   async getSession(): Promise<LinkedInSession> {
-    if (!this.signedIn) throw new NotAuthenticatedError(this.signedOutMessage);
+    if (!this.signedIn) throw new NotAuthenticatedError(this.signedOutMessage, this.signedOutDetails);
     return { accessToken: 'li-token', scopes: this.scopes, ...(this.member ? { memberId: this.member.id } : {}) };
   }
   async rememberMember(member: MemberInfo): Promise<void> {
@@ -106,7 +107,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[] } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; onToolCall?: (event: ToolCallEvent) => void } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const mode = options.mode ?? 'local';
@@ -118,7 +119,8 @@ async function harness(
     version: new ApiVersion('202609'),
     scopes: options.scopes ?? DEFAULT_SCOPES,
     apiBaseUrl: API_BASE,
-    fetch: linkedin.fetch,
+    fetch: options.fetch ?? linkedin.fetch,
+    onToolCall: options.onToolCall,
     allowPrivateNetwork: true,
     localFileDirs: options.localFileDirs ?? [files],
     history: options.history,
@@ -1882,12 +1884,12 @@ describe('authentication tools', () => {
       text: 'You are not signed in to LinkedIn. LinkedIn sign-in was not completed: The user cancelled.',
     });
     // Signed out since, the reason names that failure: a sign-in that fails again says why only once.
-    auth.signedOutMessage = `You are not signed in to LinkedIn. ${LAST_FAILURE} LinkedIn sign-in was not completed: The user cancelled. ${SIGN_IN_HINT}`;
+    auth.signedOutDetails = { lastFailure: 'LinkedIn sign-in was not completed: The user cancelled.', hint: SIGN_IN_HINT };
     expect((await call(h, 'linkedin_get_profile')).text).toBe('You are not signed in to LinkedIn. LinkedIn sign-in was not completed: The user cancelled.');
     // While a new sign-in waits for the user, why the last one failed is still news.
     auth.completion = new Promise(() => {});
     expect((await call(h, 'linkedin_get_profile')).text).toBe(
-      `You are not signed in to LinkedIn. ${LAST_FAILURE} LinkedIn sign-in was not completed: The user cancelled. ` +
+      'You are not signed in to LinkedIn. The last sign-in attempt failed: LinkedIn sign-in was not completed: The user cancelled. ' +
         "The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for 10 minutes): " +
         `https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} Once you have approved access, try again.`,
     );
@@ -1905,5 +1907,80 @@ describe('authentication tools', () => {
     const h = await harness();
     expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: true });
     expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: false });
+  });
+});
+
+describe('cancelled calls', () => {
+  /** Calls the tool and cancels it when LinkedIn gets the first request `during` picks, which is then answered. */
+  async function cancelDuring(name: string, args: Record<string, unknown>, during: (method: string, path: string) => boolean) {
+    const events: ToolCallEvent[] = [];
+    const h = await harness({ onToolCall: (event) => events.push(event) });
+    const controller = new AbortController();
+    h.linkedin.override(async ({ method, url }) => {
+      if (controller.signal.aborted || !during(method, url.pathname)) return undefined;
+      controller.abort();
+      // Lets the cancellation reach the server before LinkedIn answers.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return undefined;
+    });
+    await expect(h.client.callTool({ name, arguments: args }, { signal: controller.signal })).rejects.toThrow();
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    return { h, event: events[0]! };
+  }
+
+  it('publishes nothing once cancelled while an image uploads', async () => {
+    const args = { text: 'Hello', images: [{ source: join(files, 'photo.png') }] };
+    const { h, event } = await cancelDuring('linkedin_create_post', args, (method) => method === 'PUT');
+    expect(h.linkedin.find('POST', '/rest/posts')).toEqual([]);
+    expect(event).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new CancelledError() });
+  });
+
+  it.each([
+    ['linkedin_create_post', { text: 'Hello' }, '/rest/posts'],
+    ['linkedin_create_post', { text: 'Hello', article: { url: 'https://example.com/', title: 'T', description: 'D', thumbnail: `data:image/png;base64,${PNG.toString('base64')}` } }, '/rest/'],
+  ])('sends nothing after looking up the member when cancelled then (%s)', async (name, args, path) => {
+    const { h, event } = await cancelDuring(name, args, (_method, requested) => requested === '/v2/userinfo');
+    expect(h.linkedin.find('POST', path)).toEqual([]);
+    expect(event.error).toEqual(new CancelledError());
+  });
+
+  it('lets a post already sent finish, and remembers it', async () => {
+    const history = new PostHistory(join(await mkdtemp(join(tmpdir(), 'linkedin-cancel-')), 'posts.json'));
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const linkedin = new FakeLinkedIn();
+    const h = await harness({ history, fetch: async (input, init) => {
+      if (new URL(String(input)).pathname === '/rest/posts') signals.push(init?.signal);
+      return linkedin.fetch(input, init);
+    } });
+    const controller = new AbortController();
+    linkedin.override(async ({ url }) => {
+      if (url.pathname !== '/rest/posts') return undefined;
+      controller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return undefined;
+    });
+    await expect(h.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Sent' } }, { signal: controller.signal })).rejects.toThrow();
+    await vi.waitFor(async () => expect((await history.list()).map(({ text }) => text)).toEqual(['Sent']));
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false]);
+  });
+});
+
+describe('the size of a post’s images', () => {
+  const big = async () => {
+    const image = Buffer.alloc(19 * 1024 * 1024);
+    PNG.copy(image);
+    const server = await startServer((_req, res) => res.end(image));
+    return { server, images: Array.from({ length: 6 }, () => ({ source: `${server.url}/big.png` })) };
+  };
+
+  it('is limited on a remote server, but not on the user’s own computer', async () => {
+    const { server, images } = await big();
+    try {
+      const remote = await call(await harness({ mode: 'remote' }), 'linkedin_preview_post', { text: 'Hi', images });
+      expect(remote).toEqual({ isError: true, data: undefined, text: 'The images are larger than 100 MB together. Use fewer or smaller ones.' });
+      expect((await call(await harness(), 'linkedin_preview_post', { text: 'Hi', images })).data).toMatchObject({ images: 6 });
+    } finally {
+      await server.close();
+    }
   });
 });
