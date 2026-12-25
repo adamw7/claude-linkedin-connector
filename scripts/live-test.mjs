@@ -448,12 +448,14 @@ async function main() {
     });
 
     if (options.comments) {
+      let commentId;
       await step('Commenting on and reacting to a test post', async () => {
         check(first, 'there is no post to comment on');
         const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
         const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT });
         check(!comment.isError, 'linkedin_comment_on_post failed', comment.text);
-        note(`Comment ${comment.structuredContent.commentId ?? '(LinkedIn returned no ID)'}`);
+        commentId = comment.structuredContent.commentId;
+        note(`Comment ${commentId ?? '(LinkedIn returned no ID)'}`);
         // LinkedIn documents the escaping for posts, not for comments, and apps can't read a comment back.
         note(
           options.keep
@@ -463,6 +465,15 @@ async function main() {
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
       });
+      if (!options.keep) {
+        await step('Taking back the reaction and the comment', async () => {
+          const removed = await connector.call('linkedin_remove_reaction', { post: first.postUrn });
+          check(!removed.isError, 'linkedin_remove_reaction failed', removed.text);
+          if (!commentId) return note('LinkedIn returned no comment ID, so the comment goes with the post.');
+          const deleted = await connector.call('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
+          check(!deleted.isError, 'linkedin_delete_comment failed', deleted.text);
+        });
+      }
     }
 
     if (options.page) {

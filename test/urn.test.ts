@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { isOrganizationUrn, organizationUrn, parsePostReference, personUrn, postUrl } from '../src/linkedin/urn.js';
+import { isOrganizationUrn, organizationUrn, parseCommentId, parsePostReference, personUrn, postUrl } from '../src/linkedin/urn.js';
 
 describe('parsePostReference', () => {
   it.each([
@@ -57,6 +57,23 @@ describe('URN helpers', () => {
         new UserInputError(
           `"${address}" is not a LinkedIn organization ID. Open the Page's admin view on linkedin.com: its address, linkedin.com/company/<ID>/admin/, ` +
             'holds the ID. Pass that number, that address, or urn:li:organization:<ID>.',
+        ),
+      );
+    }
+  });
+
+  it('finds the number of a comment in what creating it returned, or in a link to it', () => {
+    for (const comment of [
+      ' 7123 ',
+      'urn:li:comment:(urn:li:activity:9,7123)',
+      'https://www.linkedin.com/feed/update/urn:li:activity:9?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&dashCommentUrn=x',
+    ]) {
+      expect(parseCommentId(comment), comment).toBe('7123');
+    }
+    for (const comment of ['', 'my comment', 'urn:li:share:7123', '7123/../8', 'https://www.linkedin.com/feed/update/urn:li:activity:9/']) {
+      expect(() => parseCommentId(comment), comment).toThrow(
+        new UserInputError(
+          `Could not find a LinkedIn comment in "${comment}". Pass the commentId linkedin_comment_on_post returned, or the link from "Copy link to comment" in the comment's menu on linkedin.com.`,
         ),
       );
     }

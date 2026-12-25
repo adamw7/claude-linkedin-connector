@@ -3,7 +3,7 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText } from '../../linkedin/text.js';
-import { parsePostReference, postUrl } from '../../linkedin/urn.js';
+import { isOrganizationUrn, parseCommentId, parsePostReference, postUrl } from '../../linkedin/urn.js';
 import { limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Connect, Toolkit } from '../toolkit.js';
@@ -66,7 +66,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         url: z.string(),
         commentId: z.string().optional(),
         actor: z.string(),
-        warnings: publishedWarnings('they can edit the comment on linkedin.com.'),
+        warnings: publishedWarnings('they can edit the comment on linkedin.com, or linkedin_delete_comment can delete it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -86,7 +86,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_react_to_post',
     {
       title: 'React to a LinkedIn post',
-      description: 'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post.',
+      description:
+        'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately. ' +
+        'Only call this after the user has asked for or approved this reaction to this post.',
       inputSchema: withOrganization({
         post: z.string().describe('Post URN or URL.'),
         reaction: z.enum(Object.keys(REACTIONS) as Array<keyof typeof REACTIONS>).default('like').describe('Reaction type.'),
@@ -98,6 +100,43 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       const { client, target, actor, act } = await engage(connect, args, 'react to');
       await act(() => client.createReaction(target, actor, REACTIONS[args.reaction]));
       return { postUrn: target, url: postUrl(target), reaction: args.reaction, actor };
+    },
+  );
+
+  tool(
+    'linkedin_delete_comment',
+    {
+      title: 'Delete a LinkedIn comment',
+      description:
+        "Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post. Confirm with the user first.",
+      inputSchema: withOrganization({
+        post: z.string().describe('URN or URL of the post the comment is on.'),
+        comment: z.string().describe('The commentId linkedin_comment_on_post returned, or a link to the comment.'),
+      }),
+      outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    async (args, connect) => {
+      const commentId = parseCommentId(args.comment);
+      const { client, target, actor, act } = await engage(connect, args, 'delete a comment on');
+      await act(() => client.deleteComment(target, commentId, isOrganizationUrn(actor) ? actor : undefined));
+      return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor };
+    },
+  );
+
+  tool(
+    'linkedin_remove_reaction',
+    {
+      title: 'Remove a LinkedIn reaction',
+      description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post. Only call this when the user asks for it.",
+      inputSchema: withOrganization({ post: z.string().describe('Post URN or URL.') }),
+      outputSchema: z.object({ removed: z.boolean(), postUrn: z.string(), url: z.string(), actor: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    async (args, connect) => {
+      const { client, target, actor, act } = await engage(connect, args, 'remove a reaction from');
+      await act(() => client.deleteReaction(target, actor));
+      return { removed: true, postUrn: target, url: postUrl(target), actor };
     },
   );
 }

@@ -27,6 +27,9 @@ const PARALLEL_IMAGES = 4;
 /** The most a post's images may add up to on a remote server, which holds them in memory for everyone it serves. */
 const MAX_REMOTE_IMAGES_BYTES = 100 * 1024 * 1024;
 
+/** On the user's own connection, a larger video may take longer to upload than the 60 seconds many MCP clients wait. */
+const LARGE_VIDEO_MB = 50;
+
 const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 'poll', 'repost'] as const;
 
 /** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
@@ -153,7 +156,14 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { attachment: 'document', document: { media, title }, warnings };
     }
     if (args.video) {
-      return { attachment: 'video', video: { media: await load(args.video.source, 'video', signal), title: given(args.video.title) }, warnings };
+      const media = await load(args.video.source, 'video', signal);
+      const megabytes = Math.ceil(media.data.length / 1024 / 1024);
+      if (mode === 'local' && megabytes > LARGE_VIDEO_MB) {
+        warnings.push(
+          `The video has ${megabytes} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,
+        );
+      }
+      return { attachment: 'video', video: { media, title: given(args.video.title) }, warnings };
     }
     if (args.poll) {
       const options = args.poll.options.map((option) => option.trim());
@@ -321,9 +331,10 @@ export function registerPostTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args, connect, signal) => {
+    async (args, connect, signal, report) => {
       // From the start, like the client's timeout: loading and uploading the media take time too.
       const deadline = now() + PROCESSING_DEADLINE_MS;
+      report('Checking the post');
       const post = await preparePost(args, signal);
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
@@ -332,15 +343,17 @@ export function registerPostTools(toolkit: Toolkit): void {
         let stillProcessing = false;
         let preview: { title: string; description?: string; thumbnail: boolean } | undefined;
         if (post.images) {
+          report('Uploading the images');
           const images = await mapParallel(post.images, PARALLEL_IMAGES, async ({ media, altText }) => ({
             id: await upload(client, 'images', author, media, deadline),
             altText,
           }));
           content = images.length === 1 ? { media: images[0]! } : { multiImage: { images } };
         } else if (post.document) {
+          report('Uploading the document');
           content = { media: { id: await upload(client, 'documents', author, post.document.media, deadline), title: post.document.title } };
         } else if (post.video) {
-          const { urn, ready } = await uploadVideo(client, author, post.video.media, deadline);
+          const { urn, ready } = await uploadVideo(client, author, post.video.media, deadline, report);
           stillProcessing = !ready;
           content = { media: { id: urn, title: post.video.title } };
         } else if (post.poll) {
@@ -354,6 +367,7 @@ export function registerPostTools(toolkit: Toolkit): void {
           content = { article: { source: url, title, description, thumbnail: thumbnailUrn } };
           preview = { title, description, thumbnail: thumbnailUrn !== undefined };
         }
+        report('Publishing the post');
         const where = isOrganizationUrn(author) ? "the Page's posts" : 'your recent activity';
         const urn = await publishing(
           () =>

@@ -65,6 +65,17 @@ export function textWarnings(written: string, kind: 'post' | 'comment'): string[
   if (/\*\*(?=\S)[^*\n]+(?<=\S)\*\*/.test(text)) {
     warnings.push('The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.');
   }
+  // A lowercase name between the underscores is more likely code, such as Python's __init__.
+  if (/(?<![\p{L}\p{N}_/@#])__(?![a-z0-9]+__)(?=\S)[^_\n]+(?<=\S)__(?![\p{L}\p{N}_])/u.test(text)) {
+    warnings.push('The text uses Markdown bold (__like this__), which LinkedIn shows literally, underscores and all.');
+  }
+  // Around whole words only: "Prices* and terms*" has footnotes, and "snake_case_name" is a name.
+  if (/(?<![\p{L}\p{N}*_/@#])([*_])(?=\S)[^*_\n]+(?<=\S)\1(?![\p{L}\p{N}*_])/u.test(text)) {
+    warnings.push('The text uses Markdown italics (*like this* or _like this_), which LinkedIn shows literally, asterisks or underscores and all.');
+  }
+  if (/~~(?=\S)[^~\n]+(?<=\S)~~/.test(text)) {
+    warnings.push('The text uses Markdown strikethrough (~~like this~~), which LinkedIn shows literally, tildes and all.');
+  }
   if (/\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/.test(text)) {
     warnings.push('The text has a Markdown link ([text](url)), which LinkedIn shows literally. Write the URL out instead: LinkedIn makes it clickable.');
   }
@@ -72,6 +83,14 @@ export function textWarnings(written: string, kind: 'post' | 'comment'): string[
     warnings.push('The text uses Markdown code (`like this`), which LinkedIn shows literally, backticks and all.');
   }
   if (/^#{1,6} /m.test(text)) warnings.push('A line starts with "# ", a Markdown heading, which LinkedIn shows literally.');
+  // The line under a table's header, such as |---|:--:|.
+  if (/^(?=.*\|)(?=.*--)[|:\- \t]+$/m.test(text)) {
+    warnings.push('The text has a Markdown table, which LinkedIn shows literally, bars and dashes and all. Use short lines or an image instead.');
+  }
+  // Exactly three: a longer line of dashes is one people draw in plain text.
+  if (/^(?:---|\*\*\*|___)[ \t]*$/m.test(text)) {
+    warnings.push('A line is just "---", a Markdown divider, which LinkedIn shows literally. An empty line separates parts too.');
+  }
   // Not e-mail addresses or URLs: the @ must not follow a letter, digit, dot, underscore or slash.
   if (/(?<![\p{L}\p{N}._/])@[\p{L}\p{N}_]/u.test(text)) {
     warnings.push(

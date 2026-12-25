@@ -11,6 +11,7 @@ import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.j
 import type { ApiVersion } from '../linkedin/versions.js';
 import { mapParallel } from './parallel.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
+import { type Report, startProgress } from './progress.js';
 import { signInFor, startSignIn } from './sign-in.js';
 
 export interface ConnectorOptions {
@@ -87,16 +88,17 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
    * The handler gets the LinkedIn client from `connect`, which notes the session the call used. `signal` is aborted when
-   * the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop.
+   * the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop. `report` tells
+   * the client what a call that can take long is doing.
    */
   const tool = <In extends z.ZodType, Out extends z.ZodType>(
     name: string,
     config: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations },
-    handler: (args: z.output<In>, connect: Connect, signal: AbortSignal) => Promise<z.input<Out>>,
+    handler: (args: z.output<In>, connect: Connect, signal: AbortSignal, report: Report) => Promise<z.input<Out>>,
   ): void => {
     const callback = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult> => {
       const start = performance.now();
-      const report = (error?: unknown) =>
+      const finished = (error?: unknown) =>
         options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error });
       const used: { session?: LinkedInSession } = {};
       // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
@@ -105,17 +107,19 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       if (ctx.mcpReq.signal.aborted) cancel();
       else ctx.mcpReq.signal.addEventListener('abort', cancel, { once: true });
       const { signal } = cancellation;
+      const progress = startProgress(ctx);
       const connect: Connect = async (feature) => {
         const connected = await openClient(feature, signal);
         used.session = connected.session;
         return connected;
       };
       try {
-        const structured = (await handler(args, connect, signal)) as Record<string, unknown>;
-        report();
-        return { content: [{ type: 'text', text: JSON.stringify(structured, null, 2) }], structuredContent: structured };
+        const structured = (await handler(args, connect, signal, progress.report)) as Record<string, unknown>;
+        finished();
+        // Not indented: Claude pays for every space, a quarter of a long list of connections.
+        return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured };
       } catch (error) {
-        report(error);
+        finished(error);
         if (signIn && error instanceof NotAuthenticatedError) return signInFor(name, error, signIn);
         if (signIn && used.session && error instanceof LinkedInApiError && error.status === 401) {
           // A token LinkedIn no longer accepts is as good as none once it is forgotten: sign in now, as above, rather
@@ -132,6 +136,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
           }
         }
         return errorResult(error, mode);
+      } finally {
+        progress.stop();
       }
     };
     server.registerTool(name, config, callback as ToolCallback<In>);
@@ -209,11 +215,25 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   };
 
   /** Uploads a video part by part, then waits like {@link upload}. `ready` is false when LinkedIn was still processing it. */
-  const uploadVideo = async (client: LinkedInClient, owner: string, media: LoadedMedia, deadline: number): Promise<{ urn: string; ready: boolean }> => {
+  const uploadVideo = async (
+    client: LinkedInClient,
+    owner: string,
+    media: LoadedMedia,
+    deadline: number,
+    report: Report,
+  ): Promise<{ urn: string; ready: boolean }> => {
+    const megabytes = (bytes: number) => Math.ceil(bytes / 1024 / 1024);
+    let uploaded = 0;
+    const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(media.data.length)} MB`);
+    uploading();
     const video = await client.initializeVideoUpload(owner, media.data.length);
-    const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, ({ uploadUrl, firstByte, lastByte }) =>
-      client.uploadVideoPart(uploadUrl, media.data.subarray(firstByte, lastByte + 1)),
-    );
+    const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, async ({ uploadUrl, firstByte, lastByte }) => {
+      const partId = await client.uploadVideoPart(uploadUrl, media.data.subarray(firstByte, lastByte + 1));
+      uploaded += lastByte + 1 - firstByte;
+      uploading();
+      return partId;
+    });
+    report('Waiting for LinkedIn to process the video');
     await client.finalizeVideoUpload(video, partIds);
     return { urn: video.urn, ready: await processed(client, 'videos', video.urn, deadline) };
   };

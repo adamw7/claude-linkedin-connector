@@ -217,6 +217,31 @@ export function matchesWords(text: string, term: string): boolean {
   return term.split(' ').every((word) => matchesWordStart(text, word));
 }
 
+/** Words that carry no meaning in a job title, so "VP of Engineering" finds "VP Engineering". */
+const FILLER_WORDS = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'the', 'to']);
+
+/** Job titles written in more than one way (folded), and the one spelling searches compare. */
+const TITLE_SPELLINGS: Array<[RegExp, string]> = [
+  [/\bvice presidents?\b|\bv\.p\b\.?/g, 'vp '],
+  [/\bsr\b\.?/g, 'senior '],
+  [/\bjr\b\.?/g, 'junior '],
+];
+
+const commonSpelling = (title: string) => TITLE_SPELLINGS.reduce((text, [spelling, common]) => text.replace(spelling, common), title);
+
+/** A position to look for {@link positionWords} in: as written and, so that either spelling finds the other, in its common one. */
+export function foldPosition(position: string): string {
+  const folded = foldText(position);
+  const common = commonSpelling(folded);
+  return common === folded ? folded : `${folded} ${common}`;
+}
+
+/** The words of a job title (folded) that count when searching for it; the title itself when none does. */
+export function positionWords(title: string): string[] {
+  const words = commonSpelling(title).split(/[\s,;|()/]+/).filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
+  return words.length > 0 ? words : [title];
+}
+
 export interface CompanyCount {
   company: string;
   count: number;

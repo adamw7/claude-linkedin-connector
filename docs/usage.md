@@ -6,14 +6,16 @@ Desktop and Claude on the web.
 
 ## 1. Install it
 
-In a clone of this repository, `npm run setup` asks for your app's Client ID and Client Secret, builds the
-connector and registers it with Claude Code; `claude mcp list` then shows it as connected:
+For Claude Code, `npx claude-linkedin-connector@latest setup` asks for your app's Client ID and Client Secret and
+registers the connector; `claude mcp list` then shows it as connected. It looks like this, here run in a clone of the
+repository, which it also builds:
 
 ![Output of npm run setup, then claude mcp list showing the linkedin server connected](images/setup.png)
 
 In Claude Desktop, install the `.mcpb` extension from the
 [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest) instead. For Claude on the web
-or mobile, see [Remote server](../README.md#remote-server).
+or mobile, see [Remote server](../README.md#remote-server). To update or remove it later, see
+[Updating and uninstalling](../README.md#updating-and-uninstalling).
 
 ## 2. Sign in to LinkedIn
 
@@ -65,12 +67,13 @@ More things to try:
 | "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
 | "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'." (local mode, any conversation) | `linkedin_list_posts`, then `linkedin_edit_post` |
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
+| "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
 ## What to expect when posting
 
 - **You approve every post.** Claude shows you the exact text, and any attachment, and waits for your
-  OK before publishing, editing, commenting or deleting. Claude also asks you to allow each tool call unless you've
+  OK before publishing, editing, commenting, reacting or deleting. Claude also asks you to allow each tool call unless you've
   allowed it permanently.
 - **Claude checks the post first**, without publishing it: it loads the images, document or video, so a wrong path or
   format shows up before you approve, and tells you what the link preview card will show. If the page has no
@@ -82,7 +85,8 @@ More things to try:
 - **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF), one PDF or Office document,
   one MP4 video, a poll, or a post to repost. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and
   export Keynote or Pages files as PDF.
-- **Videos** can have up to 200 MB (100 MB with a remote server); convert MOV and other formats to MP4 first. LinkedIn
+- **Videos** can have up to 200 MB (100 MB with a remote server); convert MOV and other formats to MP4 first. Above 50 MB,
+  Claude may stop waiting for the upload on a slow connection, and the post may then not go out. LinkedIn
   may still be processing the video when Claude says the post is published.
 - **Polls** have a question of up to 140 characters and 2 to 4 options of up to 30, and stay open for 1, 3, 7 or 14
   days (a week unless you say otherwise). LinkedIn doesn't let anyone change a poll once it is published.
@@ -97,7 +101,7 @@ More things to try:
 - **Local files are only read from** your Downloads, Desktop and Pictures folders (also the ones OneDrive keeps on
   Windows) and the folder the connector runs in, so a page or document Claude reads can't get it to post other files
   from your computer. To allow other folders, set **Folders for local files** in the Claude Desktop extension's
-  settings, or run `npm run setup -- --yes --file-dirs <folders>` again for Claude Code (`LINKEDIN_FILE_DIRS`); for
+  settings, or run `npx claude-linkedin-connector@latest setup --yes --file-dirs <folders>` for Claude Code (`LINKEDIN_FILE_DIRS`); for
   a file outside them, the error message gives the value to use. On Windows, files on a network share
   (`\\server\share`) need their folder allowed this way too.
 - **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards.
@@ -125,7 +129,8 @@ connection in the file and can tell you when it's time for a new export.
 Claude can search it by name, company (one or several), position or connection date, and count your connections at
 each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"
 finds ING Bank but not Boeing). A name or position matches when it has every word you give, in any order ("Ann Smith"
-finds Ann Marie Smith, "marketing director" finds Director of Marketing). Email addresses appear only for connections
+finds Ann Marie Smith, "marketing director" finds Director of Marketing), and in positions VP and Vice President, or Sr and
+Senior, are the same. Email addresses appear only for connections
 who allow it.
 
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).

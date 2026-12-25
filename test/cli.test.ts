@@ -18,7 +18,7 @@ let ENTRY: string;
 beforeAll(async () => {
   bundleDir = mkdtempSync(join(tmpdir(), 'cli-bundle-'));
   ENTRY = join(bundleDir, 'cli.cjs');
-  await build({ entryPoints: ['src/index.ts'], outfile: ENTRY, bundle: true, platform: 'node', format: 'cjs', target: 'node24', logLevel: 'silent' });
+  await build({ entryPoints: ['src/index.ts'], outfile: ENTRY, bundle: true, platform: 'node', format: 'cjs', target: 'node24', define: { 'import.meta.dirname': '__dirname' }, logLevel: 'silent' });
 }, 30_000);
 afterAll(() => rmSync(bundleDir, { recursive: true, force: true }));
 
@@ -59,7 +59,7 @@ describe('command line', () => {
   it('prints help', () => {
     const { status, stdout } = cli(['help']);
     expect(status).toBe(0);
-    for (const command of ['stdio', 'http', 'login', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
+    for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
     expect(stdout).toContain('To switch\n            accounts, sign out of linkedin.com in the browser first.');
   });
 
@@ -72,8 +72,16 @@ describe('command line', () => {
     expect(cli(['hepl']).stderr).toContain('Did you mean "help"?');
     expect(cli(['verison']).stderr).toContain('Did you mean "version"?');
     expect(cli(['logot']).stderr).toContain('Did you mean "logout"?');
+    expect(cli(['stup']).stderr).toContain('Did you mean "setup"?');
     // Three edits from every command is not a typo of one.
     expect(cli(['lxyzn']).stderr).not.toContain('Did you mean');
+  });
+
+  it('says where setup is when it has none, as in the Claude Desktop extension and the Docker image', () => {
+    expect(cli(['setup', '--no-login'])).toMatchObject({
+      status: 1,
+      stderr: '[claude-linkedin-connector] This copy of the connector can\'t set up Claude Code. Run "npx claude-linkedin-connector setup" instead.\n',
+    });
   });
 
   it('shows help for --help after a command instead of running it', () => {

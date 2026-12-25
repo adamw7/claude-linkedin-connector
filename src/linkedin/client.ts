@@ -198,6 +198,16 @@ export class LinkedInClient {
     await this.callAndDiscard('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
 
+  /** Takes back a comment, by its number; LinkedIn wants the actor only when it is a Page. */
+  async deleteComment(target: string, commentId: string, organization?: string): Promise<void> {
+    const actor = organization ? `?actor=${encodeURIComponent(organization)}` : '';
+    await this.callAndDiscard('DELETE', `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${actor}`);
+  }
+
+  async deleteReaction(target: string, actor: string): Promise<void> {
+    await this.callAndDiscard('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+  }
+
   /** Like {@link call}, for responses whose body is not needed. */
   private async callAndDiscard(...args: Parameters<LinkedInClient['call']>): Promise<Response> {
     const response = await this.call(...args);
