@@ -13,6 +13,7 @@ import type { RemoteConfig } from '../config.js';
 import { escapeHtml } from '../html.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
+import { MediaBudget } from '../mcp/media-budget.js';
 import { createConnectorServer } from '../mcp/server.js';
 import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
@@ -51,7 +52,7 @@ const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY = '30mb';
 
 /** Endpoints a browser or OAuth client calls before it has a token; limited per client IP. */
-const OAUTH_PATHS = ['/authorize', '/oauth/callback', '/token', '/register'];
+const OAUTH_PATHS = ['/authorize', '/oauth/callback', '/token', '/revoke', '/register'];
 
 function sendJsonError(req: Request, res: Response, status: number, message: string): void {
   if (pathOf(req) === '/mcp') {
@@ -138,7 +139,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
 
   // Ahead of the limit and the body parser, so that browsers let clients read what those refuse too. It answers
   // preflights, which therefore don't count towards the limit.
-  app.all(['/token', '/register'], oauthCors);
+  app.all(['/token', '/revoke', '/register'], oauthCors);
   app.use(
     OAUTH_PATHS,
     rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
@@ -148,6 +149,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   );
   app.use(oauth.router);
 
+  const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
   const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
   /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
@@ -155,14 +157,22 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const handler = createMcpHandler(
     (ctx) => {
       const grant = grantFromAuthInfo(ctx.authInfo);
+      const clientId = ctx.authInfo?.clientId;
+      const requestId = ctx.requestInfo?.headers.get('x-request-id') ?? undefined;
+      const rejected = () => {
+        oauth.revoke(ctx.authInfo!.token);
+        logger('warn', 'linkedin_token_rejected', { member: grant?.sub, clientId, requestId });
+      };
       const server = createConnectorServer({
         mode: 'remote',
-        auth: new ConnectorAuth(grant),
+        auth: new ConnectorAuth(grant, undefined, rejected),
         version,
         scopes: config.scopes,
         apiBaseUrl: config.apiBaseUrl,
         fetch,
         allowPrivateNetwork,
+        askApproval: config.askApproval,
+        mediaBudget,
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
         onToolCall: ({ tool, ok, durationMs, error }) =>
@@ -171,8 +181,8 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
             ok,
             durationMs,
             member: grant?.sub,
-            clientId: ctx.authInfo?.clientId,
-            requestId: ctx.requestInfo?.headers.get('x-request-id') ?? undefined,
+            clientId,
+            requestId,
             error: ok ? undefined : errorKind(error),
           }),
       });

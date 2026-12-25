@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { LocalAuth, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
@@ -75,12 +76,20 @@ function localSetup(browser = true) {
   return { config, version, auth: new LocalAuth({ config, version, ...(browser ? { openBrowser } : {}) }) };
 }
 
+/** How long a post on its way may keep the process from quitting: a little over the 30 seconds LinkedIn gets to answer. */
+const QUIT_WITHIN_MS = 35_000;
+
 function runStdio(): void {
   const { config, version, auth } = localSetup();
   if (process.stdin.isTTY) {
     log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
   }
-  serveStdio(
+  const calls = new Set<Promise<unknown>>();
+  const track = (call: Promise<unknown>) => {
+    calls.add(call);
+    void call.catch(() => {}).finally(() => calls.delete(call));
+  };
+  const connection = serveStdio(
     () =>
       createConnectorServer({
         mode: 'local',
@@ -90,11 +99,25 @@ function runStdio(): void {
         apiBaseUrl: config.apiBaseUrl,
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
+        askApproval: config.askApproval,
+        track,
       }),
     { onerror: (error) => log(`MCP error: ${error.message}`) },
   );
-  // Exit with the client even if a sign-in listener is still waiting for the browser.
-  process.stdin.once('close', () => setTimeout(() => process.exit(0), 100).unref());
+  // Exit with the client even if a sign-in listener is still waiting for the browser, but not before a post LinkedIn is
+  // publishing: it would come out, and be missing from the post history. Closing the connection cancels everything else.
+  let quitting = false;
+  const quit = async () => {
+    if (quitting) return;
+    quitting = true;
+    await connection.close().catch(() => {});
+    await Promise.race([Promise.allSettled(calls), delay(QUIT_WITHIN_MS, undefined, { ref: false })]);
+    setTimeout(() => process.exit(0), 100).unref();
+  };
+  process.stdin.once('close', quit);
+  // Clients send one soon after closing the connection, and Ctrl+C reaches the servers Claude Code started too.
+  process.on('SIGTERM', quit);
+  process.on('SIGINT', quit);
 }
 
 /** The HTTP server logs JSON lines to stderr, for log collectors. */

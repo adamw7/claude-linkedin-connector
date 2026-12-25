@@ -3,10 +3,10 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText } from '../../linkedin/text.js';
-import { isOrganizationUrn, parseCommentId, parsePostReference, postUrl } from '../../linkedin/urn.js';
+import { isOrganizationUrn, parseCommentId, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
-import type { Connect, Toolkit } from '../toolkit.js';
+import type { Call, Toolkit } from '../toolkit.js';
 
 /** The reactions as LinkedIn's UI names them, which the tool takes, and as its API does. */
 const REACTIONS = {
@@ -23,21 +23,22 @@ const MAX_COMMENT_CHARACTERS = 1250;
 
 /** Comments and reactions, which need the Community Management API. */
 export function registerEngagementTools(toolkit: Toolkit): void {
-  const { organizations, memberEngagement, settingName, tool, actorUrn, actingAs, withOrganization } = toolkit;
+  const { organizations, memberEngagement, settingName, tool, actorUrn, actorName, actingAs, withOrganization } = toolkit;
 
   if (!memberEngagement && !organizations) return;
 
   /**
-   * The post to act on, who acts (the member, or the Page given as `organization`), and `act`, which runs the
-   * action (e.g. "comment on") for them. The sign-in has the action's scope, so a 403 is the post refusing it.
+   * The post to act on, who acts (the member, or the Page given as `organization`; `as` is their name), and `act`, which
+   * runs the action (e.g. "comment on") for them. The sign-in has the action's scope, so a 403 is the post refusing it.
+   * `comments` is why the action can't be done to a comment, whose link is then refused; without it, the post it is on is meant.
    */
-  const engage = async (connect: Connect, { post, organization }: { post: string; organization?: string }, action: string) => {
+  const engage = async ({ connect }: Call, { post, organization }: { post: string; organization?: string }, action: string, comments?: string) => {
     if (!organization && !memberEngagement) {
       throw new UserInputError(
         `Commenting and reacting as yourself needs ${settingName(COMMENTS)} turned on for this connector (Community Management API). Pass "organization" to act as a Page instead.`,
       );
     }
-    const target = parsePostReference(post);
+    const target = comments === undefined ? parsePostReference(post) : parseWholePost(post, comments);
     const { client, session } = await connect(organization ? PAGES : COMMENTS);
     const actor = await actorUrn(client, session, organization);
     const act = <T>(operation: () => Promise<T>) =>
@@ -48,7 +49,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
           `LinkedIn didn't let you ${action} ${target}: ${detail} Check on linkedin.com that you can see the post and ${action} it. ` +
           "Your sign-in has the permission for this, so signing in again won't help.",
       );
-    return { client, target, actor, act };
+    return { client, target, actor, as: actorName(actor, session), act };
   };
 
   tool(
@@ -70,8 +71,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args, connect) => {
-      const { client, target, actor, act } = await engage(connect, args, 'comment on');
+    async (args, call) => {
+      const { client, target, actor, as, act } = await engage(call, args, 'comment on', "The connector can't reply to comments.");
+      await call.approve(`Comment on this LinkedIn post now, as ${as}?\n${postUrl(target)}\n\n${args.text}`);
       const commentId = await act(() =>
         publishing(
           () => client.createComment(target, actor, escapeLittleText(args.text)),
@@ -96,8 +98,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       outputSchema: z.object({ postUrn: z.string(), url: z.string(), reaction: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args, connect) => {
-      const { client, target, actor, act } = await engage(connect, args, 'react to');
+    async (args, call) => {
+      const { client, target, actor, as, act } = await engage(call, args, 'react to', "The connector can't react to comments.");
+      await call.approve(`React to this LinkedIn post with "${args.reaction}" now, as ${as}?\n${postUrl(target)}`);
       await act(() => client.createReaction(target, actor, REACTIONS[args.reaction]));
       return { postUrn: target, url: postUrl(target), reaction: args.reaction, actor };
     },
@@ -116,9 +119,10 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args, connect) => {
+    async (args, call) => {
       const commentId = parseCommentId(args.comment);
-      const { client, target, actor, act } = await engage(connect, args, 'delete a comment on');
+      const { client, target, actor, as, act } = await engage(call, args, 'delete a comment on');
+      await call.approve(`Delete comment ${commentId} by ${as} on this LinkedIn post for good?\n${postUrl(target)}`);
       await act(() => client.deleteComment(target, commentId, isOrganizationUrn(actor) ? actor : undefined));
       return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor };
     },
@@ -133,8 +137,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       outputSchema: z.object({ removed: z.boolean(), postUrn: z.string(), url: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args, connect) => {
-      const { client, target, actor, act } = await engage(connect, args, 'remove a reaction from');
+    async (args, call) => {
+      const { client, target, actor, as, act } = await engage(call, args, 'remove a reaction from', "The connector can't take back reactions to comments.");
+      await call.approve(`Take back the reaction by ${as} to this LinkedIn post?\n${postUrl(target)}`);
       await act(() => client.deleteReaction(target, actor));
       return { removed: true, postUrn: target, url: postUrl(target), actor };
     },

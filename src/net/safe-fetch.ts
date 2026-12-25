@@ -150,11 +150,16 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
     response.destroy();
     throw tooLarge();
   }
+  // A body whose length is known is put together as it comes: joining the chunks of a 100 MB video at the end would take
+  // 200 MB. Node's parser never hands on more than the length says.
+  const length = Number(headers['content-length']);
+  const whole = length > 0 && length <= maxBytes ? Buffer.allocUnsafe(length) : undefined;
   const chunks: Buffer[] = [];
   let size = 0;
   // Leaving the loop early closes the connection.
   for await (const chunk of response as AsyncIterable<Buffer>) {
-    chunks.push(chunk);
+    if (whole) chunk.copy(whole, size);
+    else chunks.push(chunk);
     size += chunk.length;
     if (size <= maxBytes) continue;
     if (!truncate) throw tooLarge();
@@ -162,7 +167,7 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
   }
   const disposition = headers['content-disposition'];
   return {
-    data: Buffer.concat(chunks).subarray(0, maxBytes),
+    data: whole ? whole.subarray(0, size) : Buffer.concat(chunks).subarray(0, maxBytes),
     contentType: headers['content-type'],
     contentDisposition: disposition && headerText(disposition),
   };

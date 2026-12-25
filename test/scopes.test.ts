@@ -33,6 +33,7 @@ describe('refusedScope', () => {
     const labels = {
       ...Object.fromEntries([COMMENTS, PAGES].map((feature) => [feature.variable, feature.setting])),
       LINKEDIN_FILE_DIRS: 'Folders for local files',
+      LINKEDIN_ASK_APPROVAL: 'Ask before publishing',
       LINKEDIN_REDIRECT_URI: 'Redirect URL',
     };
     for (const [variable, label] of Object.entries(labels)) {

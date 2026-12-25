@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { isOrganizationUrn, organizationUrn, parseCommentId, parsePostReference, personUrn, postUrl } from '../src/linkedin/urn.js';
+import { isOrganizationUrn, organizationUrn, parseCommentId, parsePostReference, parseWholePost, personUrn, postUrl } from '../src/linkedin/urn.js';
 
 describe('parsePostReference', () => {
   it.each([
@@ -123,6 +123,25 @@ describe('URN helpers', () => {
         ),
       );
     }
+  });
+
+  it('takes a link to a comment or a reply for the post it is on only when asked to', () => {
+    const post = 'https://www.linkedin.com/feed/update/urn:li:activity:9';
+    for (const plain of ['urn:li:share:9', `${post}/`, `${post}?utm_source=share&utm_medium=member_desktop`, 'https://www.linkedin.com/posts/ada_comment-activity-7123456789012345678-AbCd']) {
+      expect(parseWholePost(plain, 'No comments.'), plain).toBe(parsePostReference(plain));
+    }
+    for (const comment of [
+      'urn:li:comment:(urn:li:activity:9,7123)',
+      `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+      `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29`,
+      `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+    ]) {
+      expect(parsePostReference(comment), comment).toBe('urn:li:activity:9');
+      expect(() => parseWholePost(comment, 'No comments.'), comment).toThrow(
+        new UserInputError(`That is a link to a comment, not to the post it is on. No comments. If the user means the post itself, pass its own address: ${post}/`),
+      );
+    }
+    expect(() => parseWholePost('my post', 'No comments.')).toThrow(/^Could not find a LinkedIn post/);
   });
 
   it('links to a post', () => {

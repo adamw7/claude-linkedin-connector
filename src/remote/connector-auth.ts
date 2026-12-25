@@ -13,7 +13,12 @@ export function grantFromAuthInfo(authInfo: AuthInfo | undefined): LinkedInGrant
 
 /** Tokens for HTTP mode: the LinkedIn grant carried inside the caller's verified access token. */
 export class ConnectorAuth implements LinkedInAuth {
-  constructor(private grant: LinkedInGrant | undefined, private readonly now: () => number = Date.now) {}
+  /** `onRejected` is called when LinkedIn no longer accepts the grant's token. */
+  constructor(
+    private grant: LinkedInGrant | undefined,
+    private readonly now: () => number = Date.now,
+    private readonly onRejected: () => void = () => {},
+  ) {}
 
   async getSession(): Promise<LinkedInSession> {
     const grant = this.grant;
@@ -26,6 +31,12 @@ export class ConnectorAuth implements LinkedInAuth {
 
   async rememberMember(member: MemberInfo): Promise<void> {
     if (this.grant) this.grant = { ...this.grant, sub: member.id, name: member.name ?? this.grant.name };
+  }
+
+  /** From the next request on, the client is told to have the user reconnect. */
+  async rejected(): Promise<boolean> {
+    this.onRejected();
+    return true;
   }
 
   status(): Promise<AuthStatus> {

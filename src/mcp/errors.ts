@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { REAUTH_HINT } from '../auth/local-auth.js';
-import { CancelledError, ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
+import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
 import { FetchError } from '../net/safe-fetch.js';
 
 export type Mode = 'local' | 'remote';
@@ -40,7 +40,7 @@ export function isFetchFailure(error: unknown): error is TypeError {
 }
 
 /** Errors whose message already says what went wrong and what to do. */
-const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, UnconfirmedError, CancelledError];
+const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, UnconfirmedError, CancelledError, DeclinedError];
 
 /** Turns any failure into a message that tells the user (via Claude) what went wrong and what to do. */
 export function describeError(error: unknown, mode: Mode): string {

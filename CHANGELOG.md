@@ -10,9 +10,22 @@ All notable changes to this project are documented here. The format follows
 
 - Deleting a post you published from Claude on this computer gives back its text, so you can post it again if you change
   your mind.
+- Before anything is published, edited or deleted, the connector itself asks for your OK, with the exact text, in apps that
+  can show its question. Until now, only Claude's instructions said to ask. To leave it to Claude, turn off
+  **Ask before publishing** in the Claude Desktop extension's settings, or set `LINKEDIN_ASK_APPROVAL=false`.
+- When LinkedIn doesn't confirm a post, as after a timeout, Claude can still tell you later which one it was, so it isn't
+  published twice.
+- Before you approve a post, Claude warns you of images with more than 36 megapixels, which LinkedIn may refuse.
+- Remote server: apps can end a connection at `/revoke`. The
+  [deployment guide](docs/deployment.md#how-sign-in-works) says what that does and doesn't cover.
 
 ### Changed
 
+- Remote server: the images, documents and videos of all requests together take up to 100 MB of memory, or `MEDIA_MEMORY`,
+  and more wait their turn, so several large posts at once no longer make the server run out of memory. The
+  [deployment guide](docs/deployment.md#memory) now recommends 768 MB for the container.
+- Images, documents and videos that fail to upload because of a brief problem at LinkedIn or on the network are tried
+  again, up to twice, before the post is given up.
 - `setup --file-dirs` refuses folders that don't exist, before it changes anything, so a typo no longer goes unnoticed.
 - When you ask for a post to go out later, Claude knows that LinkedIn's API can't schedule posts or save drafts. It can
   tell you so before you approve the post, and give you the text to schedule in LinkedIn's own post editor.
@@ -22,6 +35,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Given a link to a comment, Claude would delete, edit, comment on, react to or repost the whole post the comment is on. It
+  now says that it can't do that to a comment.
+- Closing Claude while a post was being published made the connector forget it. It now waits for LinkedIn's answer first.
+- One newer file in your Downloads that isn't a LinkedIn export, or is too large, no longer keeps Claude from searching your
+  connections. It tells you which files it passed over and why.
+- MP4 videos from some cameras, such as Sony's, were refused as not being MP4.
+- On a computer whose Downloads, Desktop and Pictures folders have other names, such as Pobrane, or are somewhere else,
+  Claude couldn't read files from them unless you allowed them yourself.
+- Remote server: when LinkedIn stops accepting a connection, Claude now asks you to reconnect, instead of failing with every
+  request until you do so yourself.
+- Emoji that a web page writes as two numeric codes showed as broken characters in link previews.
 - When your computer didn't let the connector look in a folder, as macOS does after **Don't Allow** for Downloads or
   Desktop, Claude said there was no such file, or no LinkedIn data export, and to request a new one. It now says which
   folder it couldn't look in and where to allow it. The same goes for a file it may not open, which gave an "Unexpected
@@ -49,6 +73,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- `LINKEDIN_API_BASE_URL` and `LINKEDIN_OAUTH_BASE_URL`, meant for tests, must be `https` addresses, or `http` on this
+  computer: your LinkedIn token and the Client Secret are sent there.
+- Deleting a post with an argument the connector doesn't know, such as a dry run, is refused instead of deleting it anyway.
 - When a link given to the connector answered with a redirect or an error, the rest of the answer was still downloaded
   until the time limit, whatever its size. On a remote server, anyone could cause this without signing in. The connector
   now hangs up at once.

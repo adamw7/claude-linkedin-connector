@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { defaultTokenFile } from './auth/token-store.js';
@@ -9,7 +9,8 @@ import { LINKEDIN_OAUTH_BASE, parseScopes } from './linkedin/oauth.js';
 import { FEATURES } from './linkedin/scopes.js';
 import { isValidApiVersion } from './linkedin/versions.js';
 import { isLoopbackHostname } from './net/loopback.js';
-import { expandHome, isInside } from './paths.js';
+import { expandHome, isInside, isNetworkPath } from './paths.js';
+import { USER_FOLDERS, userFolders, type UserFolders } from './user-folders.js';
 
 /** Scopes granted by the self-serve "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn" products. */
 export const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
@@ -24,6 +25,8 @@ export interface CommonConfig {
   apiVersion: string | undefined;
   apiBaseUrl: string;
   oauthBaseUrl: string;
+  /** Whether to have the user approve what is published, changed or deleted in Claude's app, when it can ask them. */
+  askApproval: boolean;
 }
 
 export interface LocalConfig extends CommonConfig {
@@ -64,6 +67,8 @@ export interface RemoteConfig extends CommonConfig {
   shutdownTimeoutMs: number;
   /** How long idle keep-alive connections stay open, in milliseconds; above a load balancer's idle timeout. */
   keepAliveTimeoutMs: number;
+  /** How much media all requests together may hold in memory; more wait their turn. */
+  mediaMemoryBytes: number;
 }
 
 type Env = NodeJS.ProcessEnv;
@@ -94,11 +99,24 @@ function list(env: Env, name: string): string[] | undefined {
 }
 
 /** A yes/no setting; the Claude Desktop extension passes its checkboxes as "true" or "false". */
-function flag(env: Env, name: string): boolean {
+function flag(env: Env, name: string, fallback = false): boolean {
   const raw = value(env, name)?.toLowerCase();
-  if (raw === undefined || ['false', '0', 'no', 'off'].includes(raw)) return false;
+  if (raw === undefined) return fallback;
+  if (['false', '0', 'no', 'off'].includes(raw)) return false;
   if (['true', '1', 'yes', 'on'].includes(raw)) return true;
   throw new ConfigError(`${name} must be true or false, got "${value(env, name)}".`);
+}
+
+/** Where LinkedIn is, or a stand-in for tests. Tokens and the client secret go there, so only encrypted, except on this computer. */
+function baseUrl(env: Env, name: string, fallback: string): string {
+  const raw = value(env, name);
+  if (raw === undefined) return fallback;
+  const url = URL.parse(raw);
+  const safe = url?.protocol === 'https:' || (url?.protocol === 'http:' && isLoopbackHostname(url.hostname));
+  if (!safe || url.search || url.hash) {
+    throw new ConfigError(`${name} must be an https address (plain http is only allowed for localhost), got "${raw}".`);
+  }
+  return raw;
 }
 
 function common(env: Env): CommonConfig {
@@ -115,8 +133,9 @@ function common(env: Env): CommonConfig {
     clientSecret: secretValue(env, 'LINKEDIN_CLIENT_SECRET'),
     scopes: [...scopes],
     apiVersion,
-    apiBaseUrl: value(env, 'LINKEDIN_API_BASE_URL') ?? LINKEDIN_API_BASE,
-    oauthBaseUrl: value(env, 'LINKEDIN_OAUTH_BASE_URL') ?? LINKEDIN_OAUTH_BASE,
+    apiBaseUrl: baseUrl(env, 'LINKEDIN_API_BASE_URL', LINKEDIN_API_BASE),
+    oauthBaseUrl: baseUrl(env, 'LINKEDIN_OAUTH_BASE_URL', LINKEDIN_OAUTH_BASE),
+    askApproval: flag(env, 'LINKEDIN_ASK_APPROVAL', true),
   };
 }
 
@@ -160,19 +179,27 @@ function redirectUris(env: Env): string[] | undefined {
  * LinkedIn's data export), screenshots and photos usually land, plus the working directory (Claude Code
  * starts the server in the project), unless that contains the home directory (Claude Desktop starts it in /).
  * On Windows, OneDrive's folder backup (on by default on many PCs) moves Desktop and Pictures into OneDrive.
+ * `folders` are where the system says they are, as many have other names in other languages. The usual ones count as
+ * well if they are there; the home folder itself never does, which is what Linux calls a folder that was turned off.
  */
 export function defaultFileDirs(
   cwd: string = process.cwd(),
   home: string = homedir(),
   env: Env = process.env,
   platform: NodeJS.Platform = process.platform,
+  folders: UserFolders = userFolders(home, env, platform),
 ): string[] {
-  const dirs = ['Downloads', 'Desktop', 'Pictures'].map((name) => join(home, name));
+  const dirs = USER_FOLDERS.flatMap((name) => {
+    const usual = join(home, name);
+    const actual = folders[name];
+    if (actual === undefined || isInside(actual, home) || isNetworkPath(actual, platform)) return [usual];
+    return existsSync(usual) ? [actual, usual] : [actual];
+  });
   if (platform === 'win32') {
     const oneDrives = new Set([env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial].filter((dir): dir is string => !!dir));
     for (const oneDrive of oneDrives) dirs.push(join(oneDrive, 'Desktop'), join(oneDrive, 'Pictures'));
   }
-  return isInside(cwd, home) ? dirs : [...dirs, cwd];
+  return [...new Set(isInside(cwd, home) ? dirs : [...dirs, cwd])];
 }
 
 export function loadLocalConfig(env: Env = process.env, cwd: string = process.cwd()): LocalConfig {
@@ -240,5 +267,6 @@ export function loadRemoteConfig(env: Env = process.env, warn: (message: string)
     mcpRateLimit: count(env, 'RATE_LIMIT_MCP', 120),
     shutdownTimeoutMs: count(env, 'SHUTDOWN_TIMEOUT', 8) * 1000,
     keepAliveTimeoutMs: count(env, 'KEEP_ALIVE_TIMEOUT', 65, 1) * 1000,
+    mediaMemoryBytes: count(env, 'MEDIA_MEMORY', 100, 1) * 1024 * 1024,
   };
 }

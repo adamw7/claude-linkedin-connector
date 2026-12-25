@@ -4,7 +4,7 @@ import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
+import { imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
 import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
 
 const DENIED_HINT =
@@ -140,6 +140,33 @@ describe('loadMedia', () => {
   it.each(['isom', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4VH', 'mmp4', 'dash', 'MSNV'])('takes an MP4 of the %s brand', async (brand) => {
     const uri = `data:;base64,${Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0`).toString('base64')}`;
     expect((await loadMedia(uri, 'video', {})).mimeType).toBe('video/mp4');
+  });
+
+  const ftyp = (...brands: string[]) => {
+    const box = Buffer.from(`\0\0\0\0ftyp${brands[0]}\0\0\0\0${brands.slice(1).join('')}`, 'latin1');
+    box.writeUInt32BE(box.length);
+    return box;
+  };
+  const video = (data: Buffer) => loadMedia(`data:;base64,${data.toString('base64')}`, 'video', {});
+
+  it('takes a video of a camera maker’s own brand that says it can be read as MP4', async () => {
+    expect((await video(ftyp('XAVC', 'XAVC', 'mp42', 'iso2'))).mimeType).toBe('video/mp4');
+    expect((await video(ftyp('f4v ', 'isom'))).mimeType).toBe('video/mp4');
+    await expect(video(ftyp('XAVC', 'XAVC', 'xxxx'))).rejects.toThrow('" is not an MP4 video.');
+    // What follows the box says nothing about the format.
+    await expect(video(Buffer.concat([ftyp('XAVC', 'XAVC'), Buffer.from('mp42')]))).rejects.toThrow('" is not an MP4 video.');
+  });
+
+  it.each([
+    ['M4A ', '" is not an MP4 video.'],
+    ['M4B ', '" is not an MP4 video.'],
+    ['crx ', '" is not an MP4 video.'],
+    ['qt  ', 'is a QuickTime (MOV) video'],
+    ['3gp4', 'is a 3GP video'],
+    ['heic', 'is a HEIC image'],
+    ['avif', 'is an AVIF image'],
+  ])('refuses a file of the %s brand although it says it can be read as MP4', async (brand, message) => {
+    await expect(video(ftyp(brand, 'isom', 'mp42'))).rejects.toThrow(message);
   });
 
   it('takes videos of up to 200 MB, and 100 MB on a remote server', async () => {
@@ -532,5 +559,39 @@ describe('loadMedia', () => {
   it('keeps file names that are not valid percent-encoding', async () => {
     const media = await loadMedia(`${server.url}/100%.pdf`, 'document', { allowPrivateNetwork: true });
     expect(media).toMatchObject({ mimeType: 'application/pdf', filename: '100%.pdf' });
+  });
+});
+
+describe('imagePixels', () => {
+  const png = (width: number, height: number) => {
+    const data = Buffer.from(PNG);
+    data.writeUInt32BE(width, 16);
+    data.writeUInt32BE(height, 20);
+    return data;
+  };
+  /** A JPEG with these segments (their marker and data), up to where its picture starts. */
+  const jpeg = (...segments: Array<[marker: number, data: Buffer]>) =>
+    Buffer.concat([Buffer.from([0xff, 0xd8]), ...segments.flatMap(([marker, data]) => [Buffer.from([0xff, marker, (data.length + 2) >> 8, (data.length + 2) & 0xff]), data])]);
+  const frame = (width: number, height: number) => Buffer.from([8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3]);
+
+  it('finds how many pixels a PNG or GIF has', () => {
+    expect(imagePixels(png(9000, 6000))).toBe(54_000_000);
+    expect(imagePixels(Buffer.from('GIF89a\x10\x27\x02\x00\0', 'latin1'))).toBe(20_000);
+  });
+
+  it('finds the size of a JPEG behind its other segments, a thumbnail in them included', () => {
+    const thumbnail = jpeg([0xc0, frame(160, 120)]);
+    expect(imagePixels(jpeg([0xe1, thumbnail], [0xc4, frame(1, 1)], [0xdb, Buffer.alloc(64)], [0xc2, frame(8256, 5504)]))).toBe(45_441_024);
+    const padded = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xff]), jpeg([0xc0, frame(300, 200)]).subarray(2)]);
+    expect(imagePixels(padded)).toBe(60_000);
+  });
+
+  it('does not guess when the size is missing', () => {
+    expect(imagePixels(png(1, 1).subarray(0, 23))).toBeUndefined();
+    expect(imagePixels(Buffer.from('GIF89a\x10\x27\x02', 'latin1'))).toBeUndefined();
+    expect(imagePixels(jpeg([0xe0, Buffer.alloc(20)]))).toBeUndefined();
+    expect(imagePixels(Buffer.concat([jpeg([0xe0, Buffer.alloc(4)]), Buffer.alloc(20)]))).toBeUndefined();
+    expect(imagePixels(jpeg([0xc0, frame(300, 200)]).subarray(0, 10))).toBeUndefined();
+    expect(imagePixels(PDF)).toBeUndefined();
   });
 });

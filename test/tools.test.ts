@@ -1,13 +1,14 @@
-import { mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
-import { CancelledError, ConfigError, NotAuthenticatedError } from '../src/errors.js';
+import { CancelledError, ConfigError, DeclinedError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
@@ -259,7 +260,7 @@ describe('tool list', () => {
     });
     const outputs = (name: string) => Object.keys(tools.find((t) => t.name === name)!.outputSchema?.properties ?? {});
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
-    expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched']);
+    expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
   });
 
@@ -600,9 +601,37 @@ describe('linkedin_read_connections', () => {
     expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: older, total: 3, latestConnectedOn: '2026-10-15', matched: 3, offset: 0, connections: [] });
     // Given by name, the archive without the connections is still refused.
     expect((await call(h, 'linkedin_read_connections', { file: newer })).text).toMatch(/^This zip archive has no Connections\.csv\./);
-    // Only an archive without the connections is passed over: a newer Connections.csv that isn't one says so.
-    await writeFile(join(downloads, 'Connections.csv'), 'Date,Amount\n2026-10-01,12.50\n');
-    expect((await call(h, 'linkedin_read_connections')).text).toMatch(/^This is not a LinkedIn Connections\.csv/);
+  });
+
+  it('passes over newer files that only look like an export, and says which and why', async () => {
+    const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
+    const paths = ['Basic_LinkedInDataExport_10-18-2026.zip', 'connections (1).csv', 'Basic_LinkedInDataExport_10-20-2026.zip'].map((name) => join(downloads, name));
+    const [good, unrelated, large] = paths as [string, string, string];
+    await writeFile(good, zipArchive({ 'Connections.csv': CONNECTIONS_CSV }));
+    await writeFile(unrelated, 'Date,Amount\n2026-10-01,12.50\n');
+    await writeFile(large, '');
+    await truncate(large, 100 * 1024 * 1024 + 1);
+    for (const [index, path] of paths.entries()) await utimes(path, new Date(Date.now() + index * 1000), new Date(Date.now() + index * 1000));
+    const h = await harness({ localFileDirs: [downloads] });
+    const skippedFiles = [
+      { file: large, reason: `${large} is larger than 100 MB.` },
+      { file: unrelated, reason: expect.stringMatching(/^This is not a LinkedIn Connections\.csv: /) },
+    ];
+    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toMatchObject({ file: good, total: 3, skippedFiles });
+
+    // Without one to read, it says what is wrong with each, so that the user can tell which they meant.
+    const refusal = async () => (await call(h, 'linkedin_read_connections')).text;
+    const reasons =
+      `No LinkedIn data export that could be read was found in ${downloads}. ${large}: ${large} is larger than 100 MB. ${unrelated}: This is not a LinkedIn Connections.csv: ` +
+      'no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data. ';
+    const hint = "If the user has another export, pass its path; otherwise request one at https://www.linkedin.com/mypreferences/d/download-my-data (choose Connections).";
+    await writeFile(good, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }));
+    expect(await refusal()).toBe(`${reasons}The other export there is damaged or without a Connections.csv. ${hint}`);
+    await writeFile(join(downloads, 'Basic_LinkedInDataExport_10-01-2026.zip'), 'PK\x03\x04');
+    expect(await refusal()).toBe(`${reasons}The other 2 exports there are damaged or without a Connections.csv. ${hint}`);
+    await rm(good);
+    await rm(join(downloads, 'Basic_LinkedInDataExport_10-01-2026.zip'));
+    expect(await refusal()).toBe(`${reasons}${hint}`);
   });
 
   it('passes over a newer export that is damaged, and says so', async () => {
@@ -902,7 +931,8 @@ describe('linkedin_create_post', () => {
       request.method === 'GET' && request.url.pathname.startsWith('/rest/images/') ? Response.json({ message: 'Unavailable' }, { status: 503 }) : undefined,
     );
     expect((await call(h, 'linkedin_create_post', { text: 'Pic', images: [{ source: join(files, 'photo.png') }] })).isError).toBe(false);
-    expect(h.linkedin.find('GET', '/rest/images/')).toHaveLength(1);
+    // Asked again twice, as it may only be so for the moment.
+    expect(h.linkedin.find('GET', '/rest/images/')).toHaveLength(3);
     expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
   });
 
@@ -968,6 +998,15 @@ describe('linkedin_create_post', () => {
     expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).toMatchObject({
       content: { multiImage: { images: images.map(({ altText }, i) => ({ id: `urn:li:image:D${i + 1}`, altText })) } },
     });
+  });
+
+  it('publishes although an upload fails for the moment', async () => {
+    const h = await harness();
+    let failures = 1;
+    h.linkedin.override(({ method }) => (method === 'PUT' && failures-- > 0 ? Response.json({ message: 'Upload unavailable' }, { status: 503 }) : undefined));
+    expect((await call(h, 'linkedin_create_post', { text: 'Pic', images: [{ source: join(files, 'photo.png') }] })).isError).toBe(false);
+    expect(h.linkedin.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+    expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
   });
 
   it('starts no more uploads once one fails, and publishes nothing', async () => {
@@ -1392,6 +1431,40 @@ describe('reposts', () => {
   });
 });
 
+describe('links to comments', () => {
+  const post = 'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678';
+  const comment = `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7123456789012345678%2C42%29`;
+  const refusal = (comments: string) =>
+    `That is a link to a comment, not to the post it is on. ${comments} If the user means the post itself, pass its own address: ${post}/`;
+
+  it.each([
+    ['linkedin_delete_post', {}, "The connector can't delete comments this way; linkedin_delete_comment deletes the user's own."],
+    ['linkedin_edit_post', { text: 'New' }, "The connector can't edit comments this way; linkedin_delete_comment deletes the user's own."],
+    ['linkedin_comment_on_post', { text: 'Me too' }, "The connector can't reply to comments."],
+    ['linkedin_react_to_post', { reaction: 'like' }, "The connector can't react to comments."],
+    ['linkedin_remove_reaction', {}, "The connector can't take back reactions to comments."],
+  ])('are refused by %s, which would act on the whole post', async (name, args, comments) => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    expect(await call(h, name, { post: comment, ...args })).toEqual({ isError: true, data: undefined, text: refusal(comments) });
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('are refused for a repost, and name no tool that is off', async () => {
+    const h = await harness();
+    expect((await call(h, 'linkedin_create_post', { text: 'Look', repost: comment })).text).toBe(refusal("LinkedIn can't repost comments."));
+    expect((await call(h, 'linkedin_delete_post', { post: comment })).text).toBe(refusal("The connector can't delete comments this way."));
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('still name both the comment to delete and its post', async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    expect((await call(h, 'linkedin_delete_comment', { post: comment, comment })).isError).toBe(false);
+    expect(h.linkedin.requests.filter(({ method }) => method === 'DELETE').map(({ url }) => url.pathname)).toEqual([
+      '/rest/socialActions/urn%3Ali%3Aactivity%3A7123456789012345678/comments/42',
+    ]);
+  });
+});
+
 describe('company tags', () => {
   const text = 'Thanks @[Acme (UK)](urn:li:organization:42)!';
 
@@ -1627,6 +1700,25 @@ describe('linkedin_preview_post', () => {
     expect(data!.document).toEqual({ title });
   });
 
+  it('warns of images with more pixels than LinkedIn is known to take', async () => {
+    const sized = async (name: string, width: number, height: number) => {
+      const png = Buffer.from(PNG);
+      png.writeUInt32BE(width, 16);
+      png.writeUInt32BE(height, 20);
+      await writeFile(join(files, name), png);
+      return { source: name };
+    };
+    const [huge, limit, fine] = [await sized('huge.png', 9000, 6000), await sized('limit.png', 36_152_320, 1), await sized('fine.png', 36_152_319, 1)];
+    const h = await harness();
+    const warnings = async (args: object) => (await call(h, 'linkedin_preview_post', { text: 'Pic', ...args })).data!.warnings;
+    const advice = 'LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.';
+    expect(await warnings({ images: [huge] })).toEqual([`The image has 54 megapixels. ${advice}`]);
+    expect(await warnings({ images: [fine, huge, limit] })).toEqual([`Image 2 has 54 megapixels. ${advice}`, `Image 3 has 36 megapixels. ${advice}`]);
+    expect(await warnings({ images: [fine] })).toEqual([]);
+    const article = { url: 'https://example.com/', title: 'T', description: 'D', thumbnail: huge.source };
+    expect(await warnings({ article })).toEqual([`The link preview's image has 54 megapixels. ${advice}`]);
+  });
+
   it('is what Claude is told to check posts with', async () => {
     const h = await harness();
     expect(h.client.getInstructions()).toContain('Before asking for approval of a post, check it with linkedin_preview_post');
@@ -1663,7 +1755,7 @@ describe('post history', () => {
   it('is where Claude checks whether a post that timed out went out, before posting again', async () => {
     const timedOut = 'If linkedin_create_post times out, the post may have been published anyway: ';
     expect((await withHistory()).client.getInstructions()).toContain(
-      `${timedOut}check linkedin_list_posts before trying again, so it isn't published twice.`,
+      `${timedOut}check linkedin_list_posts, and if it is among the unconfirmed ones there, ask the user to look on LinkedIn before trying again, so it isn't published twice.`,
     );
     expect((await harness({ mode: 'remote' })).client.getInstructions()).toContain(
       `${timedOut}ask the user to look on LinkedIn before trying again, so it isn't published twice.`,
@@ -1795,6 +1887,54 @@ describe('post history', () => {
       posts: [expect.objectContaining({ postUrn, text: 'Original', publishedAt: '2026-10-01T09:00:00.000Z' })],
     });
     expect((await call(h, 'linkedin_list_posts')).data!.posts[0].editedAt).toBeUndefined();
+  });
+
+  it('lists a post LinkedIn never confirmed, until it is published after all', async () => {
+    const h = await withHistory();
+    let answer: (() => Response) | undefined;
+    h.linkedin.override((r) => (r.method === 'POST' && r.url.pathname === '/rest/posts' ? answer?.() : undefined));
+    const post = { author: 'urn:li:person:abc123', visibility: 'CONNECTIONS', attachment: 'none' };
+    const publish = async (text: string) => (await call(h, 'linkedin_create_post', { text, visibility: 'CONNECTIONS' })).isError;
+    const list = async (args = {}) => (await call(h, 'linkedin_list_posts', args)).data;
+
+    at('2026-10-01T09:00:00Z');
+    answer = () => Response.json({ message: 'Gateway Timeout' }, { status: 504 });
+    expect(await publish('Launch day')).toBe(true);
+    at('2026-10-02T09:00:00Z');
+    // Accepted, without saying as what.
+    answer = () => new Response(null, { status: 201 });
+    expect(await publish('Slides')).toBe(true);
+    const [launch, slides] = [
+      { ...post, text: 'Launch day', attemptedAt: '2026-10-01T09:00:00.000Z' },
+      { ...post, text: 'Slides', attemptedAt: '2026-10-02T09:00:00.000Z' },
+    ];
+    expect(await list()).toEqual({ matched: 0, posts: [], unconfirmed: [slides, launch] });
+    expect(await list({ query: 'launch' })).toEqual({ matched: 0, posts: [], unconfirmed: [launch] });
+    expect(await list({ publishedAfter: '2026-10-02' })).toEqual({ matched: 0, posts: [], unconfirmed: [slides] });
+
+    // Refusals say that nothing was published, this time.
+    for (const status of [422, 503]) {
+      answer = () => Response.json({ message: 'No' }, { status });
+      expect(await publish('Refused')).toBe(true);
+    }
+    expect((await list())!.unconfirmed).toEqual([slides, launch]);
+
+    answer = undefined;
+    expect(await publish('Launch day')).toBe(false);
+    expect(await list()).toEqual({ matched: 1, posts: [expect.objectContaining({ text: 'Launch day' })], unconfirmed: [slides] });
+  });
+
+  it('notes a post before sending it, as the connector may be stopped before LinkedIn answers', async () => {
+    const h = await withHistory();
+    at('2026-10-01T09:00:00Z');
+    let noted: unknown;
+    h.linkedin.override(async (r) => {
+      if (r.method === 'POST' && r.url.pathname === '/rest/posts') noted = JSON.parse(await readFile(historyFile, 'utf8'));
+      return undefined;
+    });
+    await call(h, 'linkedin_create_post', { text: 'Launch day' });
+    const attempt = { author: 'urn:li:person:abc123', text: 'Launch day', visibility: 'PUBLIC', attachment: 'none', attemptedAt: '2026-10-01T09:00:00.000Z' };
+    expect(noted).toEqual({ version: 1, posts: [], unconfirmed: [{ id: expect.any(String), ...attempt }] });
   });
 
   it('returns the 10 newest posts unless asked for more', async () => {
@@ -1947,6 +2087,14 @@ describe('editing and deleting errors', () => {
 });
 
 describe('linkedin_delete_post', () => {
+  it('refuses arguments it does not know, such as a dry run, rather than delete the post', async () => {
+    const h = await harness();
+    const { isError, text } = await call(h, 'linkedin_delete_post', { post: 'urn:li:share:42', dryRun: true });
+    expect(isError).toBe(true);
+    expect(text).toContain('Unrecognized key: "dryRun"');
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
   it('deletes by URL', async () => {
     const h = await harness();
     const result = await call(h, 'linkedin_delete_post', { post: 'https://www.linkedin.com/feed/update/urn:li:share:42/' });
@@ -2537,6 +2685,158 @@ describe('progress', () => {
     h.linkedin.override(() => void timers.push(vi.getTimerCount()));
     expect((await call(h, 'linkedin_create_post', { text: 'Hi' })).isError).toBe(false);
     expect(new Set(timers)).toEqual(new Set([0]));
+  });
+});
+
+describe('approval in the app', () => {
+  const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social'];
+  type Answer = { action: 'accept' | 'decline' | 'cancel' };
+
+  /** A client that can ask its user, whose `answer` it gives; notes the questions. */
+  async function asking(options: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean } = {}) {
+    const linkedin = new FakeLinkedIn();
+    const events: ToolCallEvent[] = [];
+    const history = new PostHistory(join(await mkdtemp(join(tmpdir(), 'linkedin-approval-')), 'posts.json'));
+    const auth = new StubLocalAuth();
+    auth.getSession = async () => ({ accessToken: 'li-token', scopes, memberId: 'abc123', name: 'Ada Lovelace' });
+    const server = () => createConnectorServer({
+      mode: 'local',
+      auth,
+      version: new ApiVersion('202609'),
+      scopes,
+      apiBaseUrl: API_BASE,
+      fetch: linkedin.fetch,
+      allowPrivateNetwork: true,
+      localFileDirs: [files],
+      sleep: async () => {},
+      history,
+      askApproval: options.askApproval,
+      onToolCall: (event) => events.push(event),
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    if (options.modern) serveStdio(server, { transport: serverTransport });
+    else await server().connect(serverTransport);
+    const client = new Client(
+      { name: 'test-client', version: '1.0.0' },
+      { capabilities: { elicitation: options.elicitation ?? { form: {} } }, ...(options.modern ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {}) },
+    );
+    const questions: string[] = [];
+    if (options.elicitation === undefined || 'form' in options.elicitation || Object.keys(options.elicitation).length === 0) {
+      client.setRequestHandler('elicitation/create', ({ params }) => {
+        questions.push(params.message);
+        return options.answer?.() ?? { action: 'accept', content: {} };
+      });
+    }
+    await client.connect(clientTransport);
+    await client.listTools();
+    return { h: { client, linkedin, auth } satisfies Harness, questions, events };
+  }
+  const writes = ({ linkedin }: Harness) => linkedin.requests.filter(({ method }) => method !== 'GET').map(({ method, url }) => `${method} ${decodeURIComponent(url.pathname)}`);
+  const DECLINED = "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.";
+
+  it.each([['2025', false], ['2026', true]])('is asked for before anything is published (%s protocol)', async (_era, modern) => {
+    const { h, questions, events } = await asking({ modern });
+    const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
+    expect(result).toMatchObject({ isError: false, data: { attachment: 'image' } });
+    expect(questions).toEqual(['Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day\n\nWith the image "photo.png".']);
+    expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
+    // One call for the user, and for the audit trail.
+    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: true }]);
+  });
+
+  it.each([['2025', false], ['2026', true]])('is honoured when the user says no or closes the question (%s protocol)', async (_era, modern) => {
+    for (const action of ['decline', 'cancel'] as const) {
+      const { h, questions, events } = await asking({ modern, answer: () => ({ action }) });
+      const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
+      expect(result).toEqual({ isError: true, data: undefined, text: DECLINED });
+      expect(questions).toHaveLength(1);
+      expect(writes(h)).toEqual([]);
+      expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
+      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError() });
+    }
+  });
+
+  it.each<[string, Record<string, unknown>, string, string]>([
+    ['linkedin_edit_post', { post: 'urn:li:share:42', text: 'New text' }, 'Replace the text of this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nNew text', 'POST /rest/posts/urn:li:share:42'],
+    ['linkedin_delete_post', { post: 'urn:li:share:42' }, 'Delete this LinkedIn post for good, with its comments and reactions?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/posts/urn:li:share:42'],
+    ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done', 'POST /rest/socialActions/urn:li:share:42/comments'],
+    ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate', organization: '7' }, 'React to this LinkedIn post with "celebrate" now, as the Page urn:li:organization:7?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/reactions'],
+    ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/socialActions/urn:li:share:42/comments/9'],
+    ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by Ada Lovelace to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/reactions/'],
+  ])('is asked for by %s', async (name, args, question, request) => {
+    const no = await asking({ answer: () => ({ action: 'decline' }) });
+    expect(await call(no.h, name, args)).toEqual({ isError: true, data: undefined, text: DECLINED });
+    expect(no.questions).toEqual([question]);
+    expect(writes(no.h)).toEqual([]);
+    const yes = await asking();
+    await call(yes.h, name, args);
+    expect(yes.questions).toEqual([question]);
+    expect(writes(yes.h)).toEqual([expect.stringContaining(request)]);
+  });
+
+  it('shows what a post it remembers says before deleting it', async () => {
+    const { h, questions } = await asking();
+    const { postUrn, url } = (await call(h, 'linkedin_create_post', { text: 'Launch day', visibility: 'CONNECTIONS' })).data!;
+    expect((await call(h, 'linkedin_delete_post', { post: postUrn })).data).toEqual({ deleted: true, postUrn, text: 'Launch day' });
+    expect(questions).toEqual([
+      'Publish this on LinkedIn now, as Ada Lovelace? Only your connections can see it.\n\nLaunch day',
+      `Delete this LinkedIn post for good, with its comments and reactions?\n${url}\n\nLaunch day`,
+    ]);
+  });
+
+  it('says what a post has besides its text', async () => {
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    const image = { source: 'photo.png' };
+    const asked = async (args: object) => {
+      await call(h, 'linkedin_create_post', { text: 'Hi', ...args });
+      return questions.pop()!.replace('Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nHi\n\n', '');
+    };
+    expect(await asked({ images: [{ source: `data:;base64,${PNG.toString('base64')}` }] })).toBe('With the image.');
+    expect(await asked({ images: [image, image] })).toBe('With 2 images.');
+    expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe('With the document "talk".');
+    expect(await asked({ video: { source: 'clip.mp4' } })).toBe('With the video "clip.mp4".');
+    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe('With the video "Demo".');
+    expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'], days: 1 } })).toBe('With a poll for 1 day: Tabs? (Yes / No)');
+    expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'] } })).toBe('With a poll for 7 days: Tabs? (Yes / No)');
+    expect(await asked({ repost: 'urn:li:share:5' })).toBe('Reposting https://www.linkedin.com/feed/update/urn:li:share:5/');
+    expect(await asked({ article: { url: `${web.url}/article` } })).toBe(`With a link to ${web.url}/article, titled "Engines & Ideas".`);
+  });
+
+  it('is asked for again when what would be published changed meanwhile', async () => {
+    const titles = ['First', 'Second', 'Second'];
+    const site = await startServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`<title>${titles.shift()}</title>`);
+    });
+    try {
+      const { h, questions } = await asking();
+      const { data } = await call(h, 'linkedin_create_post', { text: 'Look', article: { url: `${site.url}/` } });
+      expect(questions.map((question) => /titled "(.*)"/.exec(question)![1])).toEqual(['First', 'Second']);
+      expect(data!.linkPreview.title).toBe('Second');
+    } finally {
+      await site.close();
+    }
+  });
+
+  it('is left to Claude when the app cannot ask with a form, or when it is turned off', async () => {
+    for (const options of [{ elicitation: { url: {} } }, { askApproval: false }]) {
+      const { h, questions } = await asking(options);
+      expect((await call(h, 'linkedin_create_post', { text: 'Hello' })).isError).toBe(false);
+      expect(questions).toEqual([]);
+    }
+    // One that doesn't say how it can ask means a form.
+    const { h, questions } = await asking({ elicitation: {} });
+    await call(h, 'linkedin_create_post', { text: 'Hello' });
+    expect(questions).toHaveLength(1);
+  });
+
+  it('is not asked for what only reads, nor before the user is signed in', async () => {
+    const { h, questions } = await asking();
+    await call(h, 'linkedin_preview_post', { text: 'Hello' });
+    await call(h, 'linkedin_list_posts');
+    await call(h, 'linkedin_auth_status');
+    expect((await call(h, 'linkedin_delete_post', { post: 'my post' })).isError).toBe(true);
+    expect(questions).toEqual([]);
   });
 });
 

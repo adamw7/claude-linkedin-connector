@@ -46,6 +46,15 @@ export class CancelledError extends Error {
   }
 }
 
+/** The user was asked whether to go ahead, and didn't say yes. */
+export class DeclinedError extends Error {
+  override readonly name = 'DeclinedError';
+
+  constructor() {
+    super("The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.");
+  }
+}
+
 /** Starts the note, in "not signed in" messages, on why the last browser sign-in failed. */
 const LAST_FAILURE = 'The last sign-in attempt failed:';
 

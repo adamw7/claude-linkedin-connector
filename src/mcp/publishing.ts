@@ -28,6 +28,11 @@ function unconfirmedReason(error: unknown): string | undefined {
   return `The connection to LinkedIn broke${code ? ` (${code})` : ''}.`;
 }
 
+/** Whether what a failed {@link publishing} sent may be on LinkedIn all the same; a success without an ID (below 400) surely is. */
+export function mayBePublished(error: unknown): boolean {
+  return error instanceof UnconfirmedError || (error instanceof LinkedInApiError && error.status < 400);
+}
+
 /**
  * Runs a request that publishes something. A failure that doesn't show that nothing was published says so, and
  * where to look (`unconfirmed`), rather than to try again, which could publish it twice.

@@ -5,15 +5,15 @@ import { LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import { LinkedInClient, type PollDuration, type PostContent } from '../../linkedin/client.js';
 import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import { type LoadedMedia, maxVideoMegabytes } from '../../linkedin/media.js';
+import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
-import { isOrganizationUrn, organizationUrn, parsePostReference, postUrl } from '../../linkedin/urn.js';
+import { isOrganizationUrn, organizationUrn, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
-import { publishing } from '../publishing.js';
-import type { Connect, Toolkit } from '../toolkit.js';
+import { mayBePublished, publishing } from '../publishing.js';
+import type { Call, Toolkit } from '../toolkit.js';
 
 /**
  * Stop waiting for uploads to finish processing this long after the post was asked for, and publish anyway.
@@ -26,6 +26,8 @@ const PROCESSING_DEADLINE_MS = 45_000;
 const PARALLEL_IMAGES = 4;
 /** The most a post's images may add up to on a remote server, which holds them in memory for everyone it serves. */
 const MAX_REMOTE_IMAGES_BYTES = 100 * 1024 * 1024;
+/** Node.js copies what it sends, so a file uploaded in one piece takes twice its size in memory. A video goes in small parts. */
+const COPIES = { image: 1, document: 1, video: 0 } as const;
 
 /** On the user's own connection, a larger video may take longer to upload than the 60 seconds many MCP clients wait. */
 const LARGE_VIDEO_MB = 50;
@@ -89,9 +91,28 @@ interface PreparedPost {
   warnings: string[];
 }
 
+/** Warns of an image with more pixels than LinkedIn is known to take, although it is small enough as a file. */
+function pixelWarning({ data }: LoadedMedia, name: string): string[] {
+  const pixels = imagePixels(data) ?? 0;
+  if (pixels < MAX_IMAGE_PIXELS) return [];
+  return [`${name} has ${Math.round(pixels / 1e6)} megapixels. LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.`];
+}
+
+/** What a post has besides its text, for the question whether to publish it. */
+function describeAttachment({ images, document, video, poll, repostOf, article }: PreparedPost): string {
+  const named = ({ filename }: LoadedMedia, title?: string) => (title ?? filename ? ` "${title ?? filename}"` : '');
+  if (images) return images.length === 1 ? `With the image${named(images[0]!.media)}.` : `With ${images.length} images.`;
+  if (document) return `With the document${named(document.media, document.title)}.`;
+  if (video) return `With the video${named(video.media, video.title)}.`;
+  if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
+  if (repostOf) return `Reposting ${postUrl(repostOf)}`;
+  if (article) return `With a link to ${article.url}, titled "${article.title}".`;
+  return '';
+}
+
 /** Previewing, publishing, editing, deleting and finding posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, organizations, now, mediaSources, settingName, tool, actorUrn, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
+  const { mode, history, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
 
   const tagging =
     `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
@@ -136,7 +157,7 @@ export function registerPostTools(toolkit: Toolkit): void {
   });
 
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
-  const preparePost = async (args: z.output<typeof createPostInput>, signal: AbortSignal): Promise<PreparedPost> => {
+  const preparePost = async (args: z.output<typeof createPostInput>, { signal, reserve }: Call): Promise<PreparedPost> => {
     if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
       throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
     }
@@ -149,6 +170,9 @@ export function registerPostTools(toolkit: Toolkit): void {
     const warnings = textWarnings(args.text, 'post');
     if (args.images) {
       let size = 0;
+      const largest = maxMediaBytes('image', sources);
+      // Together they may exceed what they can add up to by those loading when it is noticed.
+      const loaded = await reserve(Math.min(args.images.length * largest * (1 + COPIES.image), MAX_REMOTE_IMAGES_BYTES + (PARALLEL_IMAGES - 1) * largest));
       const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
         const media = await load(source, 'image', signal);
         size += media.data.length;
@@ -157,16 +181,22 @@ export function registerPostTools(toolkit: Toolkit): void {
         }
         return { media, altText: given(altText) };
       });
+      loaded(images.map(({ media }) => media.data), COPIES.image);
+      images.forEach(({ media }, index) => warnings.push(...pixelWarning(media, images.length === 1 ? 'The image' : `Image ${index + 1}`)));
       return { attachment: images.length === 1 ? 'image' : 'images', images, warnings };
     }
     if (args.document) {
+      const loaded = await reserve(maxMediaBytes('document', sources) * (1 + COPIES.document));
       const media = await load(args.document.source, 'document', signal);
+      loaded([media.data], COPIES.document);
       // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
       const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
       return { attachment: 'document', document: { media, title }, warnings };
     }
     if (args.video) {
+      const loaded = await reserve(maxMediaBytes('video', sources));
       const media = await load(args.video.source, 'video', signal);
+      loaded([media.data], COPIES.video);
       const megabytes = Math.ceil(media.data.length / 1024 / 1024);
       if (mode === 'local' && megabytes > LARGE_VIDEO_MB) {
         warnings.push(
@@ -181,7 +211,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
     }
     if (args.repost !== undefined) {
-      const repostOf = parsePostReference(args.repost);
+      const repostOf = parseWholePost(args.repost, "LinkedIn can't repost comments.");
       if (repostOf.startsWith('urn:li:activity:')) {
         warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
       }
@@ -207,6 +237,7 @@ export function registerPostTools(toolkit: Toolkit): void {
             unreadable = error instanceof FetchError ? ` ${sentence(error.message)}` : '';
             return undefined;
           });
+    const loaded = await reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
     // The page's own preview image is a nice-to-have; post without it if it can't be used.
     let unreachable = '';
     const pageImage =
@@ -217,6 +248,8 @@ export function registerPostTools(toolkit: Toolkit): void {
           })
         : undefined;
     const image = thumbnail ? await load(thumbnail, 'image', signal) : pageImage;
+    loaded(image ? [image.data] : [], COPIES.image);
+    if (image) warnings.push(...pixelWarning(image, "The link preview's image"));
     // Whatever the card shows, the post would send people to a page that may not be there.
     if (!page) {
       warnings.push(`${url} could not be read.${unreadable} Some sites only refuse apps: have the user open the link to check that it works before it is published.`);
@@ -244,9 +277,8 @@ export function registerPostTools(toolkit: Toolkit): void {
   };
 
   /** Keeps the post history up to date. A post that was published must never be reported as failed because it couldn't be remembered. */
-  const remember = async (update: (history: PostHistory) => Promise<void>): Promise<void> => {
-    if (history) await update(history).catch(() => {});
-  };
+  const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> =>
+    history && (await update(history).catch(() => undefined));
 
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
@@ -304,8 +336,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args, _connect, signal) => {
-      const { attachment, images, document, video, poll, repostOf, article, warnings } = await preparePost(args, signal);
+    async (args, call) => {
+      const { attachment, images, document, video, poll, repostOf, article, warnings } = await preparePost(args, call);
       const tags = companyTags(args.text);
       return {
         characters: characters(args.text),
@@ -351,13 +383,19 @@ export function registerPostTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args, connect, signal, report) => {
+    async (args, call) => {
+      const { connect, report } = call;
       // From the start, like the client's timeout: loading and uploading the media take time too.
       const deadline = now() + PROCESSING_DEADLINE_MS;
       report('Checking the post');
-      const post = await preparePost(args, signal);
+      const post = await preparePost(args, call);
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
+      const { attachment } = post;
+      const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
+      const extra = describeAttachment(post);
+      await call.approve(`Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`);
+      const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         let content: PostContent | undefined;
         let stillProcessing = false;
@@ -389,6 +427,8 @@ export function registerPostTools(toolkit: Toolkit): void {
         }
         report('Publishing the post');
         const where = isOrganizationUrn(author) ? "the Page's posts" : 'your recent activity';
+        // Noted before it is sent, so that it isn't lost if LinkedIn doesn't answer, or Claude is closed before it does.
+        const attempt = await remember((history) => history.attempt(details));
         const urn = await publishing(
           () =>
             client.createPost({
@@ -399,14 +439,14 @@ export function registerPostTools(toolkit: Toolkit): void {
               reshareContext: post.repostOf ? { parent: post.repostOf } : undefined,
             }),
           (reason) => `${reason} The post may have been published anyway: look for it among ${where} on LinkedIn before trying again, so it is not published twice.`,
-        ).catch((error: unknown) => {
+        ).catch(async (error: unknown) => {
+          if (attempt !== undefined && !mayBePublished(error)) await remember((history) => history.refused(attempt));
           throw explainRefusal(error, { repostOf: post.repostOf, stillProcessing, session, organization: args.organization });
         });
         return { postUrn: urn, linkPreview: preview };
       });
       const url = postUrl(postUrn);
-      const { attachment } = post;
-      await remember((history) => history.add({ postUrn, url, author, text: args.text, visibility: args.visibility, attachment }));
+      await remember((history) => history.add({ postUrn, url, ...details }));
       return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text, 'post') };
     },
   );
@@ -414,11 +454,18 @@ export function registerPostTools(toolkit: Toolkit): void {
   /**
    * Runs an operation on an authored post, explaining why LinkedIn may reject it: the common activity-URN mix-up, or,
    * for a 403 when the sign-in has the scope for the member's posts, that the post isn't theirs. The generic 403
-   * message suggests signing in again, which won't fix that.
+   * message suggests signing in again, which won't fix that. `question` asks the user whether to go ahead.
    */
-  const onOwnPost = async (connect: Connect, post: string, verb: string, operation: (client: LinkedInClient, urn: string) => Promise<void>) => {
-    const urn = parsePostReference(post);
+  const onOwnPost = async (
+    { connect, approve }: Call,
+    post: string,
+    verb: string,
+    question: (urn: string) => string | Promise<string>,
+    operation: (client: LinkedInClient, urn: string) => Promise<void>,
+  ) => {
+    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? '; linkedin_delete_comment deletes the user\'s own' : ''}.`);
     const { client, session } = await connect();
+    await approve(await question(urn));
     try {
       await operation(client, urn);
     } catch (error) {
@@ -467,8 +514,14 @@ export function registerPostTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args, connect) => {
-      const urn = await onOwnPost(connect, args.post, 'edit', (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
+    async (args, call) => {
+      const urn = await onOwnPost(
+        call,
+        args.post,
+        'edit',
+        (urn) => `Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${args.text}`,
+        (client, urn) => client.updatePostText(urn, escapePostText(args.text)),
+      );
       await remember((history) => history.edited(urn, args.text));
       return { updated: true, postUrn: urn, url: postUrl(urn), ...shownLiterally(args.text, 'post') };
     },
@@ -479,7 +532,8 @@ export function registerPostTools(toolkit: Toolkit): void {
     {
       title: 'Delete a LinkedIn post',
       description: `Permanently deletes a post the signed-in member (or their Page) authored. ${findPost} Confirm with the user first.`,
-      inputSchema: z.object({ post: ownPostField }),
+      // Strict: with something like a dry run dropped, the post would really be deleted.
+      inputSchema: z.strictObject({ post: ownPostField }),
       outputSchema: z.object({
         deleted: z.boolean(),
         postUrn: z.string(),
@@ -487,14 +541,15 @@ export function registerPostTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args, connect) => {
-      const urn = await onOwnPost(connect, args.post, 'delete', (client, urn) => client.deletePost(urn));
+    async (args, call) => {
+      // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.
       let text: string | undefined;
-      await remember(async (history) => {
-        // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.
-        text = (await history.list()).find((post) => post.postUrn === urn)?.text;
-        await history.deleted(urn);
-      });
+      const question = async (urn: string) => {
+        text = (await remember((history) => history.list()))?.find((post) => post.postUrn === urn)?.text;
+        return `Delete this LinkedIn post for good, with its comments and reactions?\n${postUrl(urn)}${text === undefined ? '' : `\n\n${text}`}`;
+      };
+      const urn = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));
+      await remember((history) => history.deleted(urn));
       return { deleted: true, postUrn: urn, text };
     },
   );
@@ -528,17 +583,24 @@ export function registerPostTools(toolkit: Toolkit): void {
             }),
           ),
           matched: z.number().describe('Remembered posts matching the filters.'),
+          unconfirmed: z.array(
+            z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }),
+          ).optional().describe(
+            "Posts that may or may not be on LinkedIn, as it never answered or the connector was stopped first. Have the user look for them there before publishing one again; a link they copy there can be used to edit or delete it.",
+          ),
         }),
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async (args) => {
         checkPeriod(args, 'publishedAfter', 'publishedBefore');
         const words = foldText(args.query ?? '').split(' ');
-        const matches = (await history.list()).filter((post) => {
+        const wanted = (post: { text: string }, time: string) => {
           const text = foldText(post.text);
-          return words.every((word) => text.includes(word)) && inPeriod(localDay(post.publishedAt), args.publishedAfter, args.publishedBefore);
-        });
-        return { posts: matches.slice(0, args.limit), matched: matches.length };
+          return words.every((word) => text.includes(word)) && inPeriod(localDay(time), args.publishedAfter, args.publishedBefore);
+        };
+        const matches = (await history.list()).filter((post) => wanted(post, post.publishedAt));
+        const unconfirmed = (await history.unconfirmed()).filter((post) => wanted(post, post.attemptedAt)).map(({ id: _id, ...post }) => post);
+        return { posts: matches.slice(0, args.limit), matched: matches.length, unconfirmed: unconfirmed.length > 0 ? unconfirmed : undefined };
       },
     );
   }

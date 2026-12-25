@@ -22,6 +22,11 @@ describe('decodeHtmlEntities', () => {
     expect(decodeHtmlEntities('It&#146;s &#x80;5 &#150; &#159;&#127;&#160;')).toBe('It\u2019s \u20ac5 \u2013 \u0178\u007f\u00a0');
   });
 
+  it('puts the halves of an emoji together, and never leaves one alone, which would break the request to LinkedIn', () => {
+    expect(decodeHtmlEntities('We launched &#55357;&#56960; &#xD83D;&#xDE80;')).toBe('We launched 🚀 🚀');
+    expect(decodeHtmlEntities('Cut off &#xD83D; &#xDE80;')).toBe('Cut off \ufffd \ufffd');
+  });
+
   it('decodes the named entities pages use for typography, symbols and accented letters', () => {
     expect(decodeHtmlEntities('We launched 2.0 &mdash; it&rsquo;s here&hellip; &ldquo;Caf&eacute;&rdquo; &AMP; Gr&Uuml;&szlig;e &copy;&nbsp;2026')).toBe(
       'We launched 2.0 — it’s here… “Café” & GrÜße © 2026',

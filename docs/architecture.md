@@ -84,7 +84,7 @@ C4Component
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
     Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
-    Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts published from this computer, as LinkedIn doesn't let apps read them")
+    Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts published from this computer, and those LinkedIn never confirmed, as LinkedIn doesn't let apps read them")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API version fallback, text escaping, URNs, media, link previews and the Connections.csv export")
     Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses")
   }
@@ -123,7 +123,7 @@ C4Component
   Container_Boundary(http, "Remote MCP server") {
     Component(app, "Remote app", "src/remote/app.ts, Express", "Host validation, CORS, OAuth metadata, bearer auth and rate limits (src/remote/rate-limit.ts) on /mcp and OAuth endpoints, /healthz")
     Component(logger, "Logger", "src/remote/logger.ts", "Request IDs; JSON-lines request, sign-in, tool-call audit and error logs on stderr")
-    Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token; PKCE, single-use codes, token verifier")
+    Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token, /revoke; PKCE, single-use codes, token verifier; ended connections, remembered in memory")
     Component(clients, "ClientRegistry + RedirectPolicy", "src/remote/clients.ts", "Dynamic client registration and client ID metadata documents; redirect URI allow-list")
     Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM)")
     Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages")
@@ -161,10 +161,10 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 
 | Layer | Modules | Notes |
 |---|---|---|
-| Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `json.ts` | No project imports |
+| Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts` | No project imports |
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, link previews, API versions, `Connections.csv`; the only code allowed to call the global `fetch` |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
-| MCP | `mcp/` | Tools (`server.ts`); transport agnostic |
+| MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`), memory for media (`media-budget.ts`); transport agnostic |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits; the only code allowed to use Express; never uses local token storage |
 | Composition root | `index.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`); imported by nothing |

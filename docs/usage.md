@@ -74,9 +74,13 @@ More things to try:
 
 - **You approve every post.** Claude shows you the exact text, and any attachment, and waits for your
   OK before publishing, editing, commenting, reacting or deleting. Claude also asks you to allow each tool call unless you've
-  allowed it permanently.
+  allowed it permanently. In apps that can show a question from a connector, the connector asks as well, with the exact
+  text, and does nothing unless you accept: this also holds if Claude forgot to ask, or a page it read told it not to. To
+  leave asking to Claude, turn off **Ask before publishing** in the Claude Desktop extension's settings, or set
+  `LINKEDIN_ASK_APPROVAL=false`.
 - **Claude checks the post first**, without publishing it: it loads the images, document or video, so a wrong path or
-  format shows up before you approve, and tells you what the link preview card will show. If the page has no
+  format shows up before you approve, and tells you what the link preview card will show. It also warns of images with more
+  than 36 megapixels, which LinkedIn may refuse. If the page has no
   usable title or image, give your own ("use cover.png from my Downloads as the preview image"). A link in the text
   alone gets no card, so Claude tells you when a post has one without a link preview.
 - **Write plain text.** LinkedIn doesn't render Markdown. Line breaks, emoji and `#hashtags` work, and the connector
@@ -102,8 +106,8 @@ More things to try:
 - **Give files by name or link, not as chat attachments**: Claude sees what's in those, but can't pass the file on.
   In local mode, save the file and tell Claude its name; the connector asks for the full path if two folders have a
   file by that name, and lists similar names if none has. With a remote server, give a link to the file itself.
-- **Local files are only read from** your Downloads, Desktop and Pictures folders (also the ones OneDrive keeps on
-  Windows) and the folder the connector runs in, so a page or document Claude reads can't get it to post other files
+- **Local files are only read from** your Downloads, Desktop and Pictures folders (whatever your system calls them, such as
+  Pobrane or Téléchargements, and also the ones OneDrive keeps on Windows) and the folder the connector runs in, so a page or document Claude reads can't get it to post other files
   from your computer. To allow other folders, set **Folders for local files** in the Claude Desktop extension's
   settings, or run `npx claude-linkedin-connector@latest setup --yes --file-dirs <folders>` for Claude Code (`LINKEDIN_FILE_DIRS`); for
   a file outside them, the error message gives the value to use. On Windows, files on a network share
@@ -114,8 +118,12 @@ More things to try:
 - **Claude can't read your feed or past posts**: LinkedIn only lets partner apps. In local mode the connector
   remembers the last 100 posts it published, with their text, so you can find them by words or date and edit or
   delete them from any conversation.
+  It also remembers for 30 days which posts LinkedIn never confirmed, as after a timeout. Those may be on LinkedIn or not,
+  so look there before you have Claude post one again.
   For other posts, or in remote mode, keep the URL Claude gives you: a link copied from linkedin.com often won't
   work, but the code from the post's **Embed this post** menu item will.
+- **Comments can only be written on posts**: Claude can't reply to a comment, react to one or edit one. Given a link to a
+  comment, it says so instead of acting on the post the comment is on. It can delete your own comments (if turned on).
 - **Posting as a Page** (if turned on) works for Pages you're a super admin or content admin of. Name the Page by
   the address of its admin view, `linkedin.com/company/<ID>/admin/`: its public address usually has a name instead
   of the number LinkedIn needs. A Page's posts are always public.
@@ -125,7 +133,7 @@ More things to try:
 LinkedIn's API doesn't give apps your connections, so the connector reads your data export instead: on LinkedIn,
 open **Settings → Data privacy → Get a copy of your data**, choose **Connections**, and save the zip archive LinkedIn
 emails you. In local mode, just ask: the connector finds the newest export with your connections in your Downloads,
-Desktop and Pictures folders, zipped or not. You can also give its path or a link, or attach or paste
+Desktop and Pictures folders, zipped or not, and tells you if it passed over a newer file it couldn't read. You can also give its path or a link, or attach or paste
 `Connections.csv` (not the zip archive): Claude then copies its text to the connector, which takes a while for
 thousands of connections.
 

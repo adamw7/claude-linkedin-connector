@@ -3,6 +3,8 @@ import { decodePercent } from '../html.js';
 
 const POST_URN = /urn:li:(share|ugcPost|activity):(\d+)/;
 const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/g;
+/** What only a link to a comment, or a reply, has; its parameters hold the comment's URN. */
+const COMMENT_LINK = /(?:comment|reply)Urn=|urn:li:(?:fsd_)?comment:/i;
 /** An address of LinkedIn's link shortener. */
 const SHORT_LINK = /^(?:https?:\/\/)?lnkd\.in\//i;
 /** The address of a Page's admin view, the one place linkedin.com shows its organization ID: linkedin.com/company/<ID>/admin/. */
@@ -52,6 +54,20 @@ export function parsePostReference(input: string): string {
   throw new UserInputError(
     `Could not find a LinkedIn post in "${input}". Pass a post URN (urn:li:share:…, urn:li:ugcPost:… or urn:li:activity:…) or the post's URL.`,
   );
+}
+
+/**
+ * Like {@link parsePostReference}, for an action on the whole post: a link to a comment also names the post it is on, and
+ * acting on that instead, such as deleting it, would be a nasty surprise. `comments` says what can be done about the comment.
+ */
+export function parseWholePost(input: string, comments: string): string {
+  const urn = parsePostReference(input);
+  if (COMMENT_LINK.test(decodePercent(input) ?? input)) {
+    throw new UserInputError(
+      `That is a link to a comment, not to the post it is on. ${comments} If the user means the post itself, pass its own address: ${postUrl(urn)}`,
+    );
+  }
+  return urn;
 }
 
 /**

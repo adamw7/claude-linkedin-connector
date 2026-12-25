@@ -25,7 +25,7 @@ export function registerProfileTools(toolkit: Toolkit): void {
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async (_args, connect) => {
+    async (_args, { connect }) => {
       const { client, session } = await connect();
       const info = await client.getUserInfo();
       await auth.rememberMember({ id: info.sub, name: info.name, email: info.email }, session);

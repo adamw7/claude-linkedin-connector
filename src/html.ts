@@ -21,9 +21,12 @@ const ACCENTS = new Map(
 /** Numeric references to these control codes mean the Windows-1252 character (&#146; is ’), as in browsers. */
 const WINDOWS_1252 = new TextDecoder('windows-1252');
 
-/** Decodes the character references in text taken from HTML, keeping any it does not know as written. */
+/**
+ * Decodes the character references in text taken from HTML, keeping any it does not know as written. Some sites write an
+ * emoji as its two UTF-16 halves (&#55357;&#56832;), which make one character again; half of one alone becomes �, as in browsers.
+ */
 export function decodeHtmlEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+  const decoded = text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
     if (entity[0] === '#') {
       const code = entity[1] === 'x' || entity[1] === 'X' ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
       if (code >= 0x80 && code <= 0x9f) return WINDOWS_1252.decode(Uint8Array.of(code));
@@ -35,6 +38,7 @@ export function decodeHtmlEntities(text: string): string {
     const mark = accented && ACCENTS.get(accented[2]!);
     return mark ? `${accented[1]}${mark}`.normalize('NFC') : match;
   });
+  return decoded.toWellFormed();
 }
 
 /** Decodes percent-encoding; undefined when the text isn't valid percent-encoded UTF-8. */

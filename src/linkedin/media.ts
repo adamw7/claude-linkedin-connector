@@ -22,9 +22,14 @@ const KINDS: Record<MediaKind, { maxBytes: number; sniff: (data: Uint8Array) => 
 /** On a remote server, which holds the media of everyone it serves. */
 const MAX_REMOTE_VIDEO_BYTES = 100 * MB;
 
-/** The largest video taken, in MB; `localFileDirs` is undefined on a remote server. */
+/** The largest file of a kind taken, in bytes; `localFileDirs` is undefined on a remote server. */
+export function maxMediaBytes(kind: MediaKind, { localFileDirs }: Pick<MediaSourceOptions, 'localFileDirs'>): number {
+  return kind === 'video' && localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : KINDS[kind].maxBytes;
+}
+
+/** The largest video taken, in MB. */
 export function maxVideoMegabytes({ localFileDirs }: Pick<MediaSourceOptions, 'localFileDirs'>): number {
-  return (localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : KINDS.video.maxBytes) / MB;
+  return maxMediaBytes('video', { localFileDirs }) / MB;
 }
 
 export interface LoadedMedia {
@@ -73,15 +78,54 @@ export function sniffDocument(data: Uint8Array): string | undefined {
   return undefined;
 }
 
-/** The format an ISO media file (MP4, MOV, HEIC, AVIF) names in the `ftyp` box it starts with; empty for other files. */
-function isoBrand(data: Uint8Array): string {
-  const head = Buffer.from(data.subarray(4, 12)).toString('latin1');
-  return head.startsWith('ftyp') ? head.slice(4) : '';
+/** More than any file lists formats in. */
+const MAX_FTYP_BYTES = 1024;
+
+/**
+ * The formats an ISO media file (MP4, MOV, HEIC, AVIF) names in the `ftyp` box it starts with: its own first, then those
+ * it can also be read as. Empty for other files.
+ */
+function isoBrands(data: Uint8Array): string[] {
+  const head = Buffer.from(data.subarray(0, MAX_FTYP_BYTES));
+  if (head.length < 12 || head.toString('latin1', 4, 8) !== 'ftyp') return [];
+  const brands = [head.toString('latin1', 8, 12)];
+  // After the format's version, up to the end of the box.
+  const end = Math.min(head.readUInt32BE(0), head.length);
+  for (let at = 16; at + 4 <= end; at += 4) brands.push(head.toString('latin1', at, at + 4));
+  return brands;
 }
 
-/** Identifies MP4, the video format LinkedIn accepts, from its magic bytes. */
+const MP4_BRAND = /^(isom|iso\d|mp4[12]|avc1|M4V.|mmp4|dash|MSNV)$/;
+/** Audio, and Canon's RAW photos. */
+const NO_VIDEO_BRAND = /^(M4[ABP] |crx )$/;
+
+/**
+ * Identifies MP4, the video format LinkedIn accepts, from its magic bytes. Cameras name formats of their own (Sony's XAVC)
+ * and list MP4 among those the file can be read as; so do some files that are no such video, which their own format tells.
+ */
 export function sniffVideo(data: Uint8Array): string | undefined {
-  return /^(isom|iso\d|mp4[12]|avc1|M4V.|mmp4|dash|MSNV)$/.test(isoBrand(data)) ? 'video/mp4' : undefined;
+  const [brand, ...compatible] = isoBrands(data);
+  if (brand === undefined || NO_VIDEO_BRAND.test(brand) || otherIsoFormat(brand)) return undefined;
+  return [brand, ...compatible].some((name) => MP4_BRAND.test(name)) ? 'video/mp4' : undefined;
+}
+
+/** LinkedIn takes images with fewer pixels than this. */
+export const MAX_IMAGE_PIXELS = 36_152_320;
+
+/** How many pixels a JPEG, PNG or GIF says it has; undefined when that can't be found. */
+export function imagePixels(data: Buffer): number | undefined {
+  const type = sniffImage(data);
+  if (type === 'image/png') return data.length >= 24 ? data.readUInt32BE(16) * data.readUInt32BE(20) : undefined;
+  if (type === 'image/gif') return data.length >= 10 ? data.readUInt16LE(6) * data.readUInt16LE(8) : undefined;
+  if (type !== 'image/jpeg') return undefined;
+  // A JPEG is a row of segments, one of which, the "start of frame", has the size.
+  for (let at = 2; at + 9 <= data.length && data[at] === 0xff; ) {
+    const marker = data[at + 1]!;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return data.readUInt16BE(at + 5) * data.readUInt16BE(at + 7);
+    // Any number of 0xff may come before a marker.
+    at += marker === 0xff ? 1 : 2 + data.readUInt16BE(at + 2);
+  }
+  return undefined;
 }
 
 /**
@@ -287,8 +331,7 @@ export async function readSource(
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const maxBytes = kind === 'video' ? maxVideoMegabytes(options) * MB : KINDS[kind].maxBytes;
-  const { data, filename } = await readSource(source, maxBytes, kind, options);
+  const { data, filename } = await readSource(source, maxMediaBytes(kind, options), kind, options);
   const mimeType = KINDS[kind].sniff(data);
   if (!mimeType) {
     const actual = identifyUnsupported(data);
@@ -300,6 +343,16 @@ export async function loadMedia(source: string, kind: MediaKind, options: MediaS
 const CONVERT = 'Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).';
 const CONVERT_VIDEO = 'Convert or export it to MP4 first.';
 const EXPORT_PDF = 'Export it as PDF first.';
+
+/** ISO media files that aren't MP4 videos, by the format they name as their own. */
+const OTHER_ISO_FORMATS: Array<{ brand: RegExp; what: string; fix: string }> = [
+  { brand: /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/, what: 'a HEIC image', fix: CONVERT },
+  { brand: /^avi[fs]$/, what: 'an AVIF image', fix: CONVERT },
+  { brand: /^qt {2}$/, what: 'a QuickTime (MOV) video', fix: CONVERT_VIDEO },
+  { brand: /^3g[p2]/, what: 'a 3GP video', fix: CONVERT_VIDEO },
+];
+const otherIsoFormat = (brand: string) => OTHER_ISO_FORMATS.find((format) => format.brand.test(brand));
+
 const NAMES: Record<string, string> = {
   'image/jpeg': 'a JPEG image',
   'image/png': 'a PNG image',
@@ -320,17 +373,15 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
     if (type) return { what: NAMES[type]!, fix: `Attach it ${place} instead.` };
   }
   const head = data.subarray(0, 1024).toString('latin1');
-  const brand = isoBrand(data);
   if (/<!doctype html|<html[\s>]/i.test(head)) {
     return {
       what: 'a web page',
       fix: 'Pass a link to the file itself: for a picture on a web page, right-click it and copy the image address. Share links from cloud drives usually lead to a page.',
     };
   }
-  if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return { what: 'a HEIC image', fix: CONVERT };
-  if (/^avi[fs]$/.test(brand)) return { what: 'an AVIF image', fix: CONVERT };
-  if (brand === 'qt  ') return { what: 'a QuickTime (MOV) video', fix: CONVERT_VIDEO };
-  if (/^3g[p2]/.test(brand)) return { what: 'a 3GP video', fix: CONVERT_VIDEO };
+  const [brand] = isoBrands(data);
+  const isoFormat = brand && otherIsoFormat(brand);
+  if (isoFormat) return isoFormat;
   if (head.startsWith('\x1a\x45\xdf\xa3')) return { what: 'a WebM or MKV video', fix: CONVERT_VIDEO };
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'AVI ') return { what: 'an AVI video', fix: CONVERT_VIDEO };
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return { what: 'a WebP image', fix: CONVERT };

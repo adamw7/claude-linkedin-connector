@@ -79,6 +79,60 @@ describe('PostHistory', () => {
     ]);
   });
 
+  it('keeps a post LinkedIn never confirmed apart, until it is published or refused after all', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => clock);
+    const { postUrn: _urn, url: _url, ...first } = post(1);
+    const { postUrn: _urn2, url: _url2, ...second } = post(2);
+    const id = await history.attempt(first);
+    clock += 1000;
+    const other = await history.attempt(second);
+    expect(other).not.toBe(id);
+    expect(await history.list()).toEqual([]);
+    expect(await history.unconfirmed()).toEqual([
+      { id: other, ...second, attemptedAt: '2026-10-01T09:00:01.000Z' },
+      { id, ...first, attemptedAt: '2026-10-01T09:00:00.000Z' },
+    ]);
+    // Changes to other posts leave them alone.
+    await history.add(post(3));
+    await history.edited('urn:li:share:3', 'Edited');
+    await history.deleted('urn:li:share:3');
+    expect((await new PostHistory(path, () => clock).unconfirmed()).map(({ text }) => text)).toEqual(['Post 2', 'Post 1']);
+
+    await history.refused(other);
+    expect((await history.unconfirmed()).map(({ text }) => text)).toEqual(['Post 1']);
+    // The same text by someone else says nothing about it.
+    await history.add({ ...post(4), text: 'Post 1', author: 'urn:li:organization:7' });
+    expect(await history.unconfirmed()).toHaveLength(1);
+    await history.add(post(1));
+    expect(await history.unconfirmed()).toEqual([]);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list() });
+  });
+
+  it('forgets unconfirmed posts after 30 days, and beyond 20', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => clock);
+    const { postUrn: _urn, url: _url, ...details } = post(1);
+    for (let n = 1; n <= 21; n++) await history.attempt({ ...details, text: `Post ${n}` });
+    const texts = async () => (await history.unconfirmed()).map(({ text }) => text);
+    expect(await texts()).toEqual(Array.from({ length: 20 }, (_, index) => `Post ${21 - index}`));
+    clock += 30 * 24 * 60 * 60 * 1000;
+    expect(await texts()).toHaveLength(20);
+    clock += 1;
+    expect(await texts()).toEqual([]);
+  });
+
+  it('ignores unconfirmed posts it cannot read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'linkedin-history-'));
+    const history = new PostHistory(join(dir, 'posts.json'));
+    const valid = { id: 'a', author: 'urn:li:person:1', text: 'Hi', visibility: 'PUBLIC', attachment: 'none', attemptedAt: new Date().toISOString() };
+    const unconfirmed = [valid, null, { ...valid, id: 7 }, { ...valid, text: undefined }, { ...valid, attemptedAt: 1 }, { ...valid, attemptedAt: 'soon' }];
+    await writeFile(history.path, JSON.stringify({ version: 1, posts: [], unconfirmed }));
+    expect(await history.unconfirmed()).toEqual([valid]);
+    await writeFile(history.path, JSON.stringify({ version: 1, posts: [], unconfirmed: 'none' }));
+    expect(await history.unconfirmed()).toEqual([]);
+  });
+
   it('leaves the file alone when an edited or deleted post is not in it', async () => {
     const history = new PostHistory(path);
     await history.edited('urn:li:share:9', 'New text');

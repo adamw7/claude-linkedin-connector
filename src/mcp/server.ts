@@ -22,7 +22,7 @@ function instructions(mode: Mode, engagement: boolean, history: boolean, folders
     ...(history
       ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer."]
       : []),
-    `If linkedin_create_post times out, the post may have been published anyway: ${history ? 'check linkedin_list_posts' : 'ask the user to look on LinkedIn'} before trying again, so it isn't published twice.`,
+    `If linkedin_create_post times out, the post may have been published anyway: ${history ? 'check linkedin_list_posts, and if it is among the unconfirmed ones there, ask the user to look on LinkedIn' : 'ask the user to look on LinkedIn'} before trying again, so it isn't published twice.`,
     // An image attached to the chat reaches Claude as a picture, not as bytes it could pass on as a data: URI.
     "Images, documents and videos the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. " +
       (folders !== undefined

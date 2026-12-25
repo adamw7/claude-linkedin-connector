@@ -12,6 +12,7 @@ import { redirectUriMatches, type ClientRegistry, type OAuthClient } from './cli
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
 import { pathOf, silentLogger, type Logger } from './logger.js';
 import { sendConsentPage, sendErrorPage } from './pages.js';
+import { Revocations } from './revocations.js';
 
 /** The LinkedIn credentials an access token carries (encrypted inside it). */
 export interface LinkedInGrant {
@@ -40,6 +41,8 @@ type PendingPayload = Step<{ ls: string }>;
 type CodePayload = Step<{ li: LinkedInGrant; jti: string }>;
 
 interface AccessTokenPayload {
+  /** Tells it from others; tokens issued by earlier versions have none. */
+  jti?: string;
   cid: string;
   res: string;
   li: LinkedInGrant;
@@ -49,6 +52,8 @@ interface AccessTokenPayload {
 
 /** Request bodies above this are rejected on the OAuth endpoints, which anyone can call before signing in. */
 export const MAX_OAUTH_BODY = '64kb';
+
+const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'];
 
 const CONSENT_TTL_S = 10 * 60;
 const CODE_TTL_S = 5 * 60;
@@ -71,6 +76,8 @@ export interface OAuthServer {
   router: Router;
   metadata: OAuthMetadata;
   verifier: OAuthTokenVerifier;
+  /** Makes an access token count no longer, so that the client has the user connect again. */
+  revoke: (token: string) => void;
 }
 
 function str(value: unknown): string | undefined {
@@ -156,6 +163,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     return true;
   };
 
+  const revocations = new Revocations(nowSeconds);
+  /** What tells an access token from others: LinkedIn may give the same token of its own again when someone reconnects. */
+  const identity = ({ jti, cid, iat, li }: AccessTokenPayload) => [jti, cid, iat, li.at] as const;
+
   const setCookie = (res: Response, name: string, value: string, sameSite: 'strict' | 'lax') =>
     res.cookie(cookieName(name), value, { httpOnly: true, secure: secureCookies, sameSite, path: '/', maxAge: CONSENT_TTL_S * 1000 });
   const clearCookie = (res: Response, name: string) =>
@@ -177,6 +188,22 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   const clientAccepts = (client: OAuthClient | undefined, redirectUri: string): client is OAuthClient =>
     client !== undefined && client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri));
+
+  /** The client that sends a request to /token or /revoke; undefined once `fail` has answered that it isn't known. */
+  const authenticated = async (req: Request, fail: (error: string, description: string, status?: number) => void): Promise<OAuthClient | undefined> => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const basic = parseBasicAuth(req.headers.authorization);
+    const bodyClientId = str(body.client_id);
+    if (basic && bodyClientId && bodyClientId !== basic.id) {
+      fail('invalid_request', 'client_id does not match the Authorization header.');
+      return undefined;
+    }
+    const clientId = basic?.id ?? bodyClientId;
+    const client = clientId ? await clients.resolve(clientId) : undefined;
+    if (client && clients.authenticate(client, basic?.secret ?? str(body.client_secret))) return client;
+    fail('invalid_client', 'Client authentication failed.', 401);
+    return undefined;
+  };
 
   const router = express.Router();
   // Browsers and OAuth clients don't compress these forms; see the JSON parser in app.ts.
@@ -326,16 +353,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       res.status(status).set(NO_STORE).json({ error, error_description: description });
     };
     if (body.grant_type !== 'authorization_code') return fail('unsupported_grant_type', 'Only the authorization_code grant is supported.');
-    const basic = parseBasicAuth(req.headers.authorization);
-    const bodyClientId = str(body.client_id);
-    if (basic && bodyClientId && bodyClientId !== basic.id) {
-      return fail('invalid_request', 'client_id does not match the Authorization header.');
-    }
-    const clientId = basic?.id ?? bodyClientId;
-    client = clientId ? await clients.resolve(clientId) : undefined;
-    if (!client || !clients.authenticate(client, basic?.secret ?? str(body.client_secret))) {
-      return fail('invalid_client', 'Client authentication failed.', 401);
-    }
+    client = await authenticated(req, fail);
+    if (!client) return;
     const code = str(body.code);
     const payload = code ? sealer.unseal<CodePayload>('code', code) : undefined;
     if (!payload || payload.exp < nowSeconds() || payload.req.cid !== client.clientId) {
@@ -359,8 +378,29 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const linkedInExpiry = payload.li.exp !== undefined ? Math.floor(payload.li.exp / 1000) : issuedAt + MAX_TOKEN_TTL_S;
     const expiresAt = Math.min(linkedInExpiry, issuedAt + MAX_TOKEN_TTL_S);
     if (expiresAt <= issuedAt) return fail('invalid_grant', 'The LinkedIn authorization has already expired.');
-    const token: AccessTokenPayload = { cid: client.clientId, res: payload.req.res, li: payload.li, iat: issuedAt, exp: expiresAt };
+    const token: AccessTokenPayload = { jti: payload.jti, cid: client.clientId, res: payload.req.res, li: payload.li, iat: issuedAt, exp: expiresAt };
     res.set(NO_STORE).json({ access_token: sealer.seal('access', token), token_type: 'Bearer', expires_in: expiresAt - issuedAt });
+  });
+
+  // RFC 7009. LinkedIn has no such endpoint of its own for its tokens, which users withdraw in their LinkedIn settings.
+  router.post('/revoke', formBody, async (req, res) => {
+    const fail = (error: string, description: string, status = 400, clientId?: string) => {
+      refused(req, error, description, clientId);
+      res.status(status).set(NO_STORE).json({ error, error_description: description });
+    };
+    const client = await authenticated(req, fail);
+    if (!client) return;
+    const { clientId } = client;
+    const token = str((req.body as Record<string, unknown>).token);
+    if (!token) return fail('invalid_request', 'token is missing.', 400, clientId);
+    const payload = sealer.unseal<AccessTokenPayload>('access', token);
+    if (payload && payload.cid !== clientId) return fail('invalid_grant', 'The token was issued to another client.', 400, clientId);
+    // One that isn't valid needs no revoking, which the client is told is done.
+    if (payload) {
+      revocations.add(identity(payload), payload.exp);
+      logger('info', 'member_disconnected', { member: payload.li.sub, clientId, requestId: req.get('x-request-id') });
+    }
+    res.status(200).set(NO_STORE).end();
   });
 
   router.post('/register', (req, res) => {
@@ -376,11 +416,13 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     authorization_endpoint: new URL('/authorize', config.publicUrl).href,
     token_endpoint: new URL('/token', config.publicUrl).href,
     registration_endpoint: new URL('/register', config.publicUrl).href,
+    revocation_endpoint: new URL('/revoke', config.publicUrl).href,
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    token_endpoint_auth_methods_supported: AUTH_METHODS,
+    revocation_endpoint_auth_methods_supported: AUTH_METHODS,
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     service_documentation: HOMEPAGE,
@@ -392,10 +434,16 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       if (!payload) throw new OAuthError(OAuthErrorCode.InvalidToken, 'Invalid access token');
       // Re-checked on every request, so removing someone from LINKEDIN_ALLOWED_MEMBERS cuts off their tokens too.
       if (!memberAllowed(payload.li)) throw new OAuthError(OAuthErrorCode.InvalidToken, 'This LinkedIn account is no longer allowed');
+      if (revocations.has(identity(payload))) throw new OAuthError(OAuthErrorCode.InvalidToken, 'This connection to LinkedIn has ended. Connect again');
       const { cid: clientId, exp: expiresAt, li: linkedin } = payload;
       return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin } };
     },
   };
 
-  return { router, metadata, verifier };
+  const revoke = (token: string) => {
+    const payload = sealer.unseal<AccessTokenPayload>('access', token);
+    if (payload) revocations.add(identity(payload), payload.exp);
+  };
+
+  return { router, metadata, verifier, revoke };
 }

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { LinkedInApiError } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
@@ -60,14 +61,37 @@ export interface LinkedInClientOptions {
    * that changes something on LinkedIn runs to its end once sent, as stopping it wouldn't tell whether it took effect.
    */
   signal?: AbortSignal;
+  /** Waits before a request is sent again (tests). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 interface CallOptions {
   body?: unknown;
   versioned?: boolean;
   restliMethod?: string;
-  /** Whether the request may stop halfway when the caller gives up, as it changes nothing the user would see. */
+  /**
+   * Whether the request changes nothing the user would see: it may then stop halfway when the caller gives up, and be
+   * sent again when it fails for the moment.
+   */
   interruptible?: boolean;
+}
+
+/** Waits before a request that failed for the moment is sent again; after the last, it has failed. */
+const RETRY_DELAYS_MS = [500, 2_000];
+/** When LinkedIn asks for a longer wait than this (Retry-After), trying again is left to the user. */
+const MAX_RETRY_DELAY_MS = 5_000;
+/** Connections that broke or weren't made in time. The next may well work, unlike after a refused one or an unknown name. */
+const BROKEN_CONNECTION = new Set<string | undefined>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/** How long to wait before sending a request that failed with `error` again; undefined when that wouldn't help. */
+function retryDelay(error: unknown, usual: number): number | undefined {
+  if (error instanceof LinkedInApiError) {
+    if (![500, 502, 503, 504].includes(error.status)) return undefined;
+    const wait = Math.max(usual, Number(error.details.retryAfter ?? 0) * 1000);
+    return wait <= MAX_RETRY_DELAY_MS ? wait : undefined;
+  }
+  const { code } = ((error as Error).cause ?? {}) as NodeJS.ErrnoException;
+  return error instanceof TypeError && BROKEN_CONNECTION.has(code) ? usual : undefined;
 }
 
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
@@ -167,17 +191,33 @@ export class LinkedInClient {
     });
   }
 
-  private async put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
-    this.options.signal?.throwIfAborted();
-    const response = await this.fetchImpl(uploadUrl, {
-      method: 'PUT',
-      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-      body: data,
-      signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
+  private put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
+    return this.retrying(async () => {
+      this.options.signal?.throwIfAborted();
+      const response = await this.fetchImpl(uploadUrl, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        body: data,
+        signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
+      });
+      await this.check(response);
+      await response.body?.cancel();
+      return response;
     });
-    await this.check(response);
-    await response.body?.cancel();
-    return response;
+  }
+
+  /** Runs a request that is safe to repeat, again if it fails for the moment: one of a video's many parts shouldn't fail the post. */
+  private async retrying(request: () => Promise<Response>): Promise<Response> {
+    for (const usual of RETRY_DELAYS_MS) {
+      try {
+        return await request();
+      } catch (error) {
+        const wait = retryDelay(error, usual);
+        if (wait === undefined) throw error;
+        await (this.options.sleep ?? delay)(wait);
+      }
+    }
+    return request();
   }
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
@@ -225,7 +265,12 @@ export class LinkedInClient {
     return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
   }
 
-  private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+  private call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+    const request = () => this.callOnce(method, path, options);
+    return options.interruptible ? this.retrying(request) : request();
+  }
+
+  private async callOnce(method: string, path: string, options: CallOptions): Promise<Response> {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
     const send = async (version: string | undefined) => {
       this.options.signal?.throwIfAborted();

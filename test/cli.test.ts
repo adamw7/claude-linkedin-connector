@@ -373,6 +373,44 @@ describe('stdio command', () => {
     }
   });
 
+  // Windows ends a process at once instead of sending it a signal.
+  it.each(process.platform === 'win32' ? ['close'] : ['close', 'SIGTERM', 'SIGINT'])('finishes publishing a post before it quits (%s)', async (how) => {
+    let answer = () => {};
+    let received!: () => void;
+    const sent = new Promise<void>((resolve) => (received = resolve));
+    const linkedin = await startServer((req, res) => {
+      if (req.method !== 'POST' || req.url !== '/rest/posts') return void res.writeHead(404).end();
+      answer = () => res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+      received();
+    });
+    storeToken();
+    const child = spawn(process.execPath, [ENTRY, 'stdio'], { env: environment({ LINKEDIN_API_BASE_URL: linkedin.url }) });
+    const exited = once(child, 'exit');
+    const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    try {
+      send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cli-test', version: '1.0.0' } } });
+      await once(child.stdout, 'data');
+      send({ method: 'notifications/initialized' });
+      send({ id: 2, method: 'tools/call', params: { name: 'linkedin_create_post', arguments: { text: 'Last words' } } });
+      await sent;
+      const stored = () => JSON.parse(readFileSync(join(home, 'posts.json'), 'utf8'));
+      expect(stored()).toMatchObject({ posts: [], unconfirmed: [{ text: 'Last words' }] });
+      if (how === 'close') child.stdin.end();
+      else child.kill(how as NodeJS.Signals);
+      // As clients do when the server doesn't quit at once.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      if (process.platform !== 'win32') child.kill('SIGTERM');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(child.exitCode).toBeNull();
+      answer();
+      expect(await exited).toEqual([0, null]);
+      expect(stored()).toEqual({ version: 1, posts: [expect.objectContaining({ postUrn: 'urn:li:share:7001', text: 'Last words' })] });
+    } finally {
+      child.kill('SIGKILL');
+      await linkedin.close();
+    }
+  });
+
   // Without an opener on the PATH, linkedin_login answers with the link at once, and its listener waits for the browser.
   it.skipIf(process.platform === 'win32')('quits with its client, also while a sign-in is waiting for the browser', async () => {
     const port = await freePort();

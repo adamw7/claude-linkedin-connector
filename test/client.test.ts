@@ -209,6 +209,112 @@ describe('LinkedInClient', () => {
     });
   });
 
+  describe('a request that fails for the moment', () => {
+    const video = { urn: 'urn:li:video:1', uploadToken: '', parts: [] };
+    const broken = (code: string) => () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+    };
+    const unavailable = (headers: Record<string, string> = {}) => () => Response.json({ message: 'Unavailable' }, { status: 503, headers });
+
+    /** A client whose requests are answered by `answers` in turn, and then well; notes how often it asked and how long it waited. */
+    function flaky(...answers: Array<() => Response>) {
+      const waits: number[] = [];
+      const bodies: unknown[] = [];
+      const controller = new AbortController();
+      const flakyClient = new LinkedInClient({
+        accessToken: 'li-token',
+        version: new ApiVersion('202609'),
+        apiBaseUrl: API_BASE,
+        signal: controller.signal,
+        sleep: async (ms) => void waits.push(ms),
+        fetch: async (_input, init) => {
+          bodies.push(init?.body);
+          return answers.shift()?.() ?? Response.json({ ...MEMBER, status: 'AVAILABLE' }, { headers: { etag: '1' } });
+        },
+      });
+      return { flakyClient, waits, bodies, controller };
+    }
+
+    it('is sent again up to twice when it changes nothing the user would see', async () => {
+      const { flakyClient, waits, bodies } = flaky(unavailable(), broken('ECONNRESET'));
+      expect(await flakyClient.uploadVideoPart('https://upload.example/', PNG)).toBe('1');
+      expect(waits).toEqual([500, 2000]);
+      expect(bodies).toEqual([PNG, PNG, PNG]);
+
+      const failing = flaky(unavailable(), unavailable(), unavailable(), unavailable());
+      await expect(failing.flakyClient.upload('https://upload.example/', PNG)).rejects.toThrow(new LinkedInApiError(503, 'Unavailable'));
+      expect(failing.waits).toEqual([500, 2000]);
+      expect(failing.bodies).toHaveLength(3);
+    });
+
+    it.each<[string, (client: LinkedInClient) => Promise<unknown>]>([
+      ['the member', (c) => c.getUserInfo()],
+      ['the status of an upload', (c) => c.getAssetStatus('images', 'urn:li:image:1')],
+      ['a video being put together', (c) => c.finalizeVideoUpload(video, ['1'])],
+    ])('is sent again for %s', async (_label, run) => {
+      const { flakyClient, bodies } = flaky(unavailable());
+      await run(flakyClient);
+      expect(bodies).toHaveLength(2);
+    });
+
+    it.each([500, 502, 503, 504])('is sent again after HTTP %i', async (status) => {
+      const { flakyClient, bodies } = flaky(() => Response.json({}, { status }));
+      await flakyClient.getUserInfo();
+      expect(bodies).toHaveLength(2);
+    });
+
+    it.each(['EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'])('is sent again after %s', async (code) => {
+      const { flakyClient, bodies } = flaky(broken(code));
+      await flakyClient.getUserInfo();
+      expect(bodies).toHaveLength(2);
+    });
+
+    it.each<[string, () => Response]>([
+      ['LinkedIn refuses it', () => Response.json({ message: 'Bad' }, { status: 400 })],
+      ['the rate limit is reached', () => Response.json({ message: 'Slow down' }, { status: 429 })],
+      ['LinkedIn asks for a long wait', unavailable({ 'Retry-After': '6' })],
+      ['there is no such server', broken('ENOTFOUND')],
+      ['the server refuses the connection', broken('ECONNREFUSED')],
+      ['the connector has a bug', () => { throw new TypeError('x is undefined'); }],
+      ['it took too long', () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); }],
+    ])('is not sent again when %s', async (_label, answer) => {
+      const { flakyClient, waits, bodies } = flaky(answer);
+      await expect(flakyClient.getUserInfo()).rejects.toThrow();
+      expect(bodies).toHaveLength(1);
+      expect(waits).toEqual([]);
+    });
+
+    it('waits as long as LinkedIn asks, up to 5 seconds', async () => {
+      const { flakyClient, waits } = flaky(unavailable({ 'Retry-After': '5' }), unavailable({ 'Retry-After': '1' }));
+      await flakyClient.getUserInfo();
+      expect(waits).toEqual([5000, 2000]);
+    });
+
+    it('is not sent again once the caller gave up', async () => {
+      const { flakyClient, bodies, controller } = flaky(() => {
+        controller.abort(new Error('Given up'));
+        return Response.json({}, { status: 503 });
+      });
+      await expect(flakyClient.upload('https://upload.example/', PNG)).rejects.toThrow('Given up');
+      expect(bodies).toHaveLength(1);
+    });
+
+    it('is never sent again when the user could see it twice', async () => {
+      const post = { author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' } as const;
+      for (const answer of [unavailable(), broken('ECONNRESET')]) {
+        for (const run of [
+          (c: LinkedInClient) => c.createPost(post),
+          (c: LinkedInClient) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi'),
+          (c: LinkedInClient) => c.deletePost('urn:li:share:1'),
+        ]) {
+          const { flakyClient, bodies } = flaky(answer);
+          await expect(run(flakyClient)).rejects.toThrow();
+          expect(bodies).toHaveLength(1);
+        }
+      }
+    });
+  });
+
   it('turns error responses into LinkedInApiError', async () => {
     const revoked = new LinkedInClient({ accessToken: 'nope', version: new ApiVersion(), apiBaseUrl: API_BASE, fetch: linkedin.fetch });
     const error = await revoked.getUserInfo().catch((e: unknown) => e);
