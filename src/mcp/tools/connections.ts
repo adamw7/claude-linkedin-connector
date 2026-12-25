@@ -16,7 +16,7 @@ import {
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
 import { unsearchedFolders } from '../../paths.js';
-import { given, inPeriod, isoDate } from '../inputs.js';
+import { checkPeriod, given, inPeriod, isoDate } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
 /** The most connections one call returns: a client such as Claude Code warns above 10,000 tokens, about 200 of them. */
@@ -97,6 +97,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args, _connect, signal) => {
+      checkPeriod(args, 'connectedAfter', 'connectedBefore');
       const [file, csv] = [args.file, args.csv].map(given);
       if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
       // A remote server doesn't hold whole export archives in memory for anyone who asks.

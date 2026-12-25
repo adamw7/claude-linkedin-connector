@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UserInputError } from '../errors.js';
 import { textWarnings } from '../linkedin/text.js';
 
 /** The most characters LinkedIn allows in a post. */
@@ -10,6 +11,12 @@ export const given = (text: string | undefined) => (text?.trim() ? text : undefi
 /** Whether `day` (YYYY-MM-DD) lies between two optional days, both included; an unknown day does only when neither is given. */
 export const inPeriod = (day: string | undefined, after: string | undefined, before: string | undefined) =>
   (!after || (day !== undefined && day >= after)) && (!before || (day !== undefined && day <= before));
+
+/** Refuses a period that ends before it starts: finding nothing in it would read as if there were nothing to find. */
+export function checkPeriod<Key extends string>(args: { [key in Key]?: string }, after: Key, before: Key): void {
+  const [start, end] = [args[after], args[before]];
+  if (start && end && start > end) throw new UserInputError(`${after} (${start}) is later than ${before} (${end}), so nothing can match. Swap the dates.`);
+}
 
 /** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
 export const characters = (text: string) => [...text].length;

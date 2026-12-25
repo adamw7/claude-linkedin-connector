@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - `setup --file-dirs` refuses folders that don't exist, before it changes anything, so a typo no longer goes unnoticed.
+- When you ask for a post to go out later, Claude knows that LinkedIn's API can't schedule posts or save drafts. It can
+  tell you so before you approve the post, and give you the text to schedule in LinkedIn's own post editor.
+- Before you change who can see a post or what is attached to it, Claude can tell you that the post has to be deleted and
+  published again, which loses its comments and reactions.
+- Opening a remote server's `/mcp` address in a browser shows how to add it to Claude, instead of an `invalid_token` error.
 
 ### Fixed
 
@@ -25,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   that it can't find the file.
 - Signing out with `LINKEDIN_ACCESS_TOKEN` set only said that there was no stored token, although the connector stayed
   connected. It now says so, and how to sign out.
+- A short `lnkd.in` link to a post gets a message saying which link or code to use instead, rather than being asked for
+  the post's URL.
+- Searching connections or posts between two dates given the wrong way round says so, instead of finding nothing.
 
 ## [0.4.0] - 2026-12-25
 

@@ -487,6 +487,20 @@ describe('remote connector discovery', () => {
     expect(await (await fetch(`${remote.base}/healthz`)).json()).toEqual({ status: 'ok' });
   });
 
+  it('shows the landing page to people who open the MCP address in a browser, and only to them', async () => {
+    const remote = await startRemote();
+    const get = (accept: string) => fetch(remote.mcpUrl, { headers: { Accept: accept } });
+    const page = await get('text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe(await (await fetch(remote.base)).text());
+    // MCP clients ask for these, and learn from the 401 where to sign in.
+    for (const accept of ['text/event-stream', 'application/json, text/event-stream', '*/*']) {
+      const response = await get(accept);
+      expect(response.status, accept).toBe(401);
+      expect(response.headers.get('www-authenticate')).toContain('resource_metadata=');
+    }
+  });
+
   it('answers health checks whatever the Host header, which every other endpoint checks', async () => {
     const remote = await startRemote({ allowedHosts: ['linkedin-mcp.example.com'] });
     // Kubernetes probes and load balancers send the container's address.

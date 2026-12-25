@@ -10,7 +10,7 @@ import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parsePostReference, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
-import { characters, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
+import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { publishing } from '../publishing.js';
 import type { Connect, Toolkit } from '../toolkit.js';
@@ -336,7 +336,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       description:
         'Publishes a post to LinkedIn immediately, as the signed-in member' +
         (organizations ? ' or a LinkedIn Page they administer' : '') +
-        '. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Check it with linkedin_preview_post first, and only call this after the user has approved the exact text and attachments. Returns the post URN and URL.',
+        ". It can't be scheduled or saved as a draft. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Check it with linkedin_preview_post first, and only call this after the user has approved the exact text and attachments. Returns the post URN and URL.",
       inputSchema: createPostInput,
       outputSchema: z.object({
         postUrn: z.string(),
@@ -453,7 +453,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     'linkedin_edit_post',
     {
       title: 'Edit a LinkedIn post',
-      description: `Replaces the text of a post the signed-in member (or their Page) authored; attachments stay as they are. ${findPost} Only call this after the user has approved the new text.`,
+      description: `Replaces the text of a post the signed-in member (or their Page) authored. LinkedIn only lets the text change: for another visibility or attachment, the post has to be deleted and published again, which loses its comments and reactions. ${findPost} Only call this after the user has approved the new text.`,
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
@@ -532,6 +532,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async (args) => {
+        checkPeriod(args, 'publishedAfter', 'publishedBefore');
         const words = foldText(args.query ?? '').split(' ');
         const matches = (await history.list()).filter((post) => {
           const text = foldText(post.text);

@@ -194,16 +194,18 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers
   // within their rate limit: buffering 30 MB for anyone who asks would let strangers exhaust memory.
   const mcpBody = express.json({ limit: MAX_BODY });
+  const landingPage = (res: Response) =>
+    sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
+<p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>
+<p><code class="address">${escapeHtml(mcpUrl.href)}</code></p>
+<p><a href="${escapeHtml(HOMEPAGE)}">Documentation</a></p>`);
+  app.get('/', (_req, res) => landingPage(res));
+  // People open the address they were given for Claude, to see whether it works. MCP clients never ask for a web page.
+  app.get('/mcp', (req, res, next) => (req.get('accept')?.includes('text/html') ? landingPage(res) : next()));
   app.all('/mcp', mcpCors, bearer, mcpLimit, mcpBody, (req, res) =>
     mcpRequestId.run(req.get('x-request-id'), () => void mcp(req, res, req.body)),
   );
 
-  app.get('/', (_req, res) =>
-    sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
-<p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>
-<p><code class="address">${escapeHtml(mcpUrl.href)}</code></p>
-<p><a href="${escapeHtml(HOMEPAGE)}">Documentation</a></p>`),
-  );
   app.use(jsonErrors(logger));
 
   return { app, mcpUrl, close: () => handler.close() };

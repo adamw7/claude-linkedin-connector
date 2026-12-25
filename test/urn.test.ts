@@ -23,6 +23,21 @@ describe('parsePostReference', () => {
     expect(() => parsePostReference('https://www.linkedin.com/in/ada')).toThrow(UserInputError);
     expect(() => parsePostReference('12345')).toThrow(UserInputError);
   });
+
+  it.each(['https://lnkd.in/eXAmPLe', 'http://LNKD.in/p/eXAmPLe', ' lnkd.in/eXAmPLe '])('says why the short link %s is not enough', (link) => {
+    expect(() => parsePostReference(link)).toThrow(
+      new UserInputError(
+        `"${link}" is a short link, which doesn't say which post it leads to. Open it in a browser and pass the address of the post it opens, ` +
+          'or the embed code from "Embed this post" in the post\'s menu.',
+      ),
+    );
+  });
+
+  it('takes only lnkd.in for a short link', () => {
+    for (const input of ['https://example.com/lnkd.in/x', 'https://lnkd.in.example/x', 'https://lnkdxin/x']) {
+      expect(() => parsePostReference(input)).toThrow(`Could not find a LinkedIn post in "${input}".`);
+    }
+  });
 });
 
 describe('URN helpers', () => {
