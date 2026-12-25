@@ -174,7 +174,7 @@ export function parseConnections(data: Buffer | string): Connection[] {
 }
 
 // Letters that Unicode does not decompose into a base letter plus an accent.
-const UNDECOMPOSED: Record<string, string> = { ł: 'l', đ: 'd', ø: 'o', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', þ: 'th' };
+const UNDECOMPOSED: Record<string, string> = { ł: 'l', đ: 'd', ø: 'o', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', þ: 'th', ð: 'd', ħ: 'h', ŧ: 't' };
 
 /** A hyphen or dash that joins two words. */
 const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
@@ -198,7 +198,7 @@ function withoutAccents(text: string): string {
     .normalize('NFKD')
     .toLowerCase()
     .replace(/\p{M}/gu, '')
-    .replace(/[łđøßæœıþ]/g, (char) => UNDECOMPOSED[char]!);
+    .replace(/[łđøßæœıþðħŧ]/g, (char) => UNDECOMPOSED[char]!);
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;

@@ -67,10 +67,13 @@ describe('URN helpers', () => {
       ' 7123 ',
       'urn:li:comment:(urn:li:activity:9,7123)',
       'https://www.linkedin.com/feed/update/urn:li:activity:9?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&dashCommentUrn=x',
+      // A link to a reply names the comment it answers too, which must not be the one deleted.
+      'https://www.linkedin.com/feed/update/urn:li:activity:9?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29&dashReplyUrn=x&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29',
+      'https://www.linkedin.com/feed/update/urn:li:activity:9?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29',
     ]) {
       expect(parseCommentId(comment), comment).toBe('7123');
     }
-    for (const comment of ['', 'my comment', 'urn:li:share:7123', '7123/../8', 'https://www.linkedin.com/feed/update/urn:li:activity:9/']) {
+    for (const comment of ['', 'my comment', 'urn:li:share:7123', '7123/../8', 'https://www.linkedin.com/feed/update/urn:li:activity:9/', 'https://www.linkedin.com/feed/update/urn:li:activity:9?replyUrn=&commentUrn=urn:li:comment:(activity:9,5)']) {
       expect(() => parseCommentId(comment), comment).toThrow(
         new UserInputError(
           `Could not find a LinkedIn comment in "${comment}". Pass the commentId linkedin_comment_on_post returned, or the link from "Copy link to comment" in the comment's menu on linkedin.com.`,

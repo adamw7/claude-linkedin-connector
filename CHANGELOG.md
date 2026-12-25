@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows
   [usage guide](docs/usage.md#what-to-expect-when-posting) says where to find the ID.
 - `npx claude-linkedin-connector@latest setup` sets the connector up in Claude Code, without cloning the repository. Run
   it again with `--yes` to update.
-- With comments and reactions turned on, Claude can delete a comment you made and take back a reaction.
+- With comments and reactions turned on, Claude can delete a comment or reply you made and take back a
+  reaction.
 - Claude shows how far a post with images, a document or a video has got, where the app you use Claude in shows
   progress, and warns you before you post a video of more than 50 MB from your computer.
 - Setup for Claude Code shows how to create the LinkedIn app, step by step, when it has to ask for the Client ID.
@@ -50,6 +51,8 @@ All notable changes to this project are documented here. The format follows
   of your own, the page isn't loaded.)
 - If you closed LinkedIn's sign-in page before approving access, asking Claude to connect your account opens it again
   after a minute. Before, Claude said that it was open until the link expired.
+- Searching your connections finds names with the letters ð, ħ and ŧ however you type them, such as "Guðmundur" for
+  "gudmundur".
 - Pressing Ctrl+C during setup for Claude Code no longer prints a stack trace, but says that nothing was changed.
 - When several requests find your sign-in expired at the same time, the connector always renews it with LinkedIn once,
   never a second time with the refresh token it has just used.
