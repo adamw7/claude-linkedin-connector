@@ -93,6 +93,9 @@ describe('describeError', () => {
     const offline = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) });
     expect(describeError(offline, 'local')).toBe('Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.');
     expect(describeError(new TypeError('fetch failed'), 'local')).toBe('Could not reach LinkedIn. Check the internet connection and try again.');
+    const brokenOff = new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    expect(describeError(brokenOff, 'local')).toBe('Could not reach LinkedIn (UND_ERR_SOCKET). Check the internet connection and try again.');
+    expect(describeError(new Error('terminated'), 'local')).toBe('Unexpected error: terminated');
     expect(describeError(new Error('boom'), 'local')).toBe('Unexpected error: boom');
     expect(describeError('plain string', 'local')).toBe('Unexpected error: plain string');
   });
@@ -116,6 +119,8 @@ describe('errorKind', () => {
     const offline = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.linkedin.com'), { code: 'ENOTFOUND' }) });
     expect(errorKind(offline)).toBe('TypeError: fetch failed (ENOTFOUND)');
     expect(errorKind(new TypeError('fetch failed'))).toBe('TypeError: fetch failed');
+    const brokenOff = new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    expect(errorKind(brokenOff)).toBe('TypeError: terminated (UND_ERR_SOCKET)');
   });
 
   it('names what LinkedIn answered when it may have published something anyway', () => {

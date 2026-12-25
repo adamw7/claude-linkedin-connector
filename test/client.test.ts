@@ -214,6 +214,16 @@ describe('LinkedInClient', () => {
     const broken = (code: string) => () => {
       throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
     };
+    /** What undici gives when the connection breaks after the headers and half the body. */
+    const brokenOff = () =>
+      new Response(
+        new ReadableStream({
+          pull(stream) {
+            stream.enqueue(new TextEncoder().encode('{"sub":'));
+            stream.error(new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) }));
+          },
+        }),
+      );
     const unavailable = (headers: Record<string, string> = {}) => () => Response.json({ message: 'Unavailable' }, { status: 503, headers });
 
     /** A client whose requests are answered by `answers` in turn, and then well; notes how often it asked and how long it waited. */
@@ -288,6 +298,25 @@ describe('LinkedInClient', () => {
       const { flakyClient, waits } = flaky(unavailable({ 'Retry-After': '5' }), unavailable({ 'Retry-After': '1' }));
       await flakyClient.getUserInfo();
       expect(waits).toEqual([5000, 2000]);
+    });
+
+    it.each<[string, (client: LinkedInClient) => Promise<unknown>, unknown]>([
+      ['the member', (c) => c.getUserInfo(), { ...MEMBER, status: 'AVAILABLE' }],
+      ['the status of an upload', (c) => c.getAssetStatus('images', 'urn:li:image:1'), 'AVAILABLE'],
+    ])('is sent again when the answer about %s breaks off', async (_label, run, expected) => {
+      const { flakyClient, waits } = flaky(brokenOff);
+      expect(await run(flakyClient)).toEqual(expected);
+      expect(waits).toEqual([500]);
+    });
+
+    it.each<[string, (client: LinkedInClient) => Promise<unknown>]>([
+      ['an image', (c) => c.initializeUpload('images', 'urn:li:person:1')],
+      ['a video', (c) => c.initializeVideoUpload('urn:li:person:1', 1)],
+    ])('is sent again when the answer to registering %s breaks off, up to twice', async (_label, run) => {
+      const { flakyClient, waits, bodies } = flaky(brokenOff, brokenOff, brokenOff, brokenOff);
+      await expect(run(flakyClient)).rejects.toThrow('terminated');
+      expect(waits).toEqual([500, 2000]);
+      expect(bodies).toHaveLength(3);
     });
 
     it('is not sent again once the caller gave up', async () => {
@@ -365,6 +394,28 @@ describe('LinkedInClient', () => {
     await expect(client.initializeUpload('documents', 'urn:li:person:abc123')).rejects.toThrow('LinkedIn returned an unexpected documents upload response.');
     expect(linkedin.find('POST', '/rest/')).toHaveLength(4);
   });
+
+  it.each([['a web page', '<html>Sign in to the Wi-Fi</html>'], ['nothing', ''], ['no object', 'null'], ['text', '"ok"']])(
+    'says so, without asking again, when the answer is %s instead of data',
+    async (_label, body) => {
+      linkedin.override(() => new Response(body));
+      for (const run of [
+        () => client.getUserInfo(),
+        () => client.getAssetStatus('images', 'urn:li:image:1'),
+        () => client.initializeUpload('images', 'urn:li:person:abc123'),
+        () => client.initializeVideoUpload('urn:li:person:abc123', 1),
+      ]) {
+        const before = linkedin.requests.length;
+        const error = await run().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(LinkedInApiError);
+        expect(error).toMatchObject({
+          status: 200,
+          message: "LinkedIn's answer could not be read. Something between the connector and LinkedIn, such as a proxy or a Wi-Fi sign-in page, may have answered instead: check the internet connection and try again.",
+        });
+        expect(linkedin.requests).toHaveLength(before + 1);
+      }
+    },
+  );
 
   it('returns no comment ID when LinkedIn sends none', async () => {
     linkedin.override(({ url }) => (url.pathname.endsWith('/comments') ? new Response(null, { status: 201 }) : undefined));

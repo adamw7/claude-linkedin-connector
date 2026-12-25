@@ -34,9 +34,12 @@ export function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
-/** Whether this is undici's report of a network failure: a bare "fetch failed" with the reason in `cause`. */
+/**
+ * Whether this is undici's report of a network failure, with the reason in `cause`: a bare "fetch failed", or
+ * "terminated" when the connection broke while the answer was being read.
+ */
 export function isFetchFailure(error: unknown): error is TypeError {
-  return error instanceof TypeError && error.message === 'fetch failed';
+  return error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated');
 }
 
 /** Errors whose message already says what went wrong and what to do. */
@@ -96,7 +99,7 @@ export function errorKind(error: unknown): string {
   if (error instanceof UnconfirmedError) return `${error.name}: ${errorKind(error.cause)}`;
   if (isFetchFailure(error)) {
     const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
-    return `${error.name}: fetch failed${code ? ` (${code})` : ''}`;
+    return `${error.name}: ${error.message}${code ? ` (${code})` : ''}`;
   }
   return error instanceof Error ? error.name : typeof error;
 }

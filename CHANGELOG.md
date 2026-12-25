@@ -68,6 +68,11 @@ All notable changes to this project are documented here. The format follows
   now "Q3 results".
 - When Claude Code refused the new settings, running `setup` again lost the old ones, the Client Secret included. They are
   now put back, and if that fails, setup says what to do.
+- When the connection broke halfway through LinkedIn's answer, or a proxy or Wi-Fi sign-in page answered instead, Claude
+  only showed an "Unexpected error". The connector now asks LinkedIn again when the connection breaks, and otherwise says
+  what may be wrong.
+- Given some links to a reply, Claude would have deleted the comment it answers instead of the reply.
+- Remote server: `/revoke` answers a request without a form with `invalid_request` instead of an internal server error.
 - Remote server: MCP clients that run in a browser can read why `/register` or `/token` turned them down when they sent
   too many requests or invalid JSON.
 

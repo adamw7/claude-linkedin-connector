@@ -74,11 +74,12 @@ export function parseWholePost(input: string, comments: string): string {
  * The number of a comment, from what creating it returned (the number or a URN such as
  * `urn:li:comment:(urn:li:activity:1,2)`) or a link to it, whose `commentUrn` parameter holds the URN. In a link to a
  * reply, that is the comment it answers, and `replyUrn` holds the reply's own: deleting must never take the former.
+ * `dashCommentUrn` and `dashReplyUrn` hold the same in another form, `urn:li:fsd_comment:(2,urn:li:activity:1)`.
  */
 export function parseCommentId(input: string): string {
   const text = decodePercent(input.trim()) ?? input.trim();
-  const urn = /\breplyUrn=([^&]*)/.exec(text)?.[1] ?? text;
-  const id = /^\d+$/.exec(urn)?.[0] ?? /urn:li:comment:\([^(),]+,(\d+)\)/.exec(urn)?.[1];
+  const urn = (/\breplyUrn=([^&]*)/.exec(text) ?? /\bdashReplyUrn=([^&]*)/.exec(text))?.[1] ?? text;
+  const id = /^\d+$/.exec(urn)?.[0] ?? (/urn:li:comment:\([^(),]+,(\d+)\)/.exec(urn) ?? /urn:li:fsd_comment:\((\d+),/.exec(urn))?.[1];
   if (id) return id;
   throw new UserInputError(
     `Could not find a LinkedIn comment in "${input}". Pass the commentId linkedin_comment_on_post returned, or the link from "Copy link to comment" in the comment's menu on linkedin.com.`,
