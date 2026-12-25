@@ -21,6 +21,9 @@ export const MAX_CONNECTIONS_BYTES = 20 * 1024 * 1024;
 /** The largest export archive read whole, to take Connections.csv out of it; the complete export holds much more. */
 export const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
 
+/** More connections than any export lists, as LinkedIn allows 30,000: a small file can hold millions, which would fill the memory. */
+const MAX_CONNECTIONS = 100_000;
+
 const isConnectionsCsv = (path: string) => /(^|\/)connections\.csv$/i.test(path);
 /** Connections.csv as browsers save it when the folder already has one: "Connections (1).csv", "Connections(1).csv" or "Connections-1.csv". */
 const SAVED_CONNECTIONS_CSV = /^connections(?: ?\(\d+\)|[ -]\d+)?\.csv$/i;
@@ -39,45 +42,51 @@ const COLUMNS = {
   connectedOn: ['connected on'],
 } satisfies Record<keyof Omit<Connection, 'name'>, string[]>;
 
-/** Splits CSV text into rows of cells (RFC 4180: quoted fields may hold commas, quotes and line breaks). A quote within an unquoted cell is just text. */
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
+/** What ends the text at hand in a cell: a quote too, but only while the cell is blank. */
+const CELL_END = /[,\r\n]/g;
+const CELL_END_OR_QUOTE = /[",\r\n]/g;
+
+/**
+ * Splits CSV text into rows of cells (RFC 4180: quoted fields may hold commas, quotes and line breaks), leaving out empty
+ * lines. A quote within an unquoted cell is just text. The file may come from any link, and a small zip archive can hold
+ * megabytes of anything: so the time this takes must stay linear, and the rows come one by one, not in an array.
+ */
+export function* parseCsv(text: string): Generator<string[]> {
   let row: string[] = [];
   let cell = '';
-  /** Whether the cell holds only spaces so far; looking through the cell at each quote would take quadratic time. */
+  /** Whether the cell holds nothing but whitespace so far, so that a quote would open a quoted field. */
   let blank = true;
-  let quoted = false;
-  const append = (char: string) => {
-    cell += char;
-    blank &&= char.trim() === '';
+  let at = 0;
+  const append = (part: string) => {
+    cell += part;
+    blank &&= part.trim() === '';
   };
-  const endCell = () => {
-    row.push(cell);
-    cell = '';
-    blank = true;
-  };
-  const endRow = () => {
-    endCell();
-    rows.push(row);
-    row = [];
-  };
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]!;
-    if (quoted) {
-      if (char !== '"') append(char);
-      else if (text[i + 1] === '"') {
-        append('"');
-        i++;
-      } else quoted = false;
-    } else if (char === '"' && blank) quoted = true;
-    else if (char === ',') endCell();
-    else if (char === '\n' || char === '\r') {
-      if (char === '\r' && text[i + 1] === '\n') i++;
-      endRow();
-    } else append(char);
+  while (at < text.length) {
+    const next = blank ? CELL_END_OR_QUOTE : CELL_END;
+    next.lastIndex = at;
+    const end = next.exec(text)?.index ?? text.length;
+    append(text.slice(at, end));
+    const char = text[end];
+    at = end + 1;
+    if (char === '"' && !blank) append(char);
+    else if (char === '"') {
+      let close = text.indexOf('"', at);
+      while (close >= 0 && text[close + 1] === '"') close = text.indexOf('"', close + 2);
+      if (close < 0) close = text.length;
+      append(text.slice(at, close).replaceAll('""', '"'));
+      at = close + 1;
+    } else if (char === ',') {
+      row.push(cell);
+      cell = '';
+      blank = true;
+    } else if (char !== undefined && (cell !== '' || row.length > 0)) {
+      yield [...row, cell];
+      row = [];
+      cell = '';
+      blank = true;
+    }
   }
-  if (cell !== '' || row.length > 0) endRow();
-  return rows;
+  if (cell !== '' || row.length > 0) yield [...row, cell];
 }
 
 /** Converts the export's dates ("15 Oct 2026", or "15-Oct-26" in older exports) to YYYY-MM-DD. */
@@ -119,30 +128,29 @@ export function parseConnections(data: Buffer | string): Connection[] {
     throw new UserInputError(`The file is larger than ${MAX_CONNECTIONS_BYTES / 1024 / 1024} MB.`);
   }
   const text = (Buffer.isBuffer(data) ? data.toString('utf8') : data).replace(/^﻿/, '');
-  const rows = parseCsv(text);
-  const headerIndex = rows.findIndex((row) => {
-    const cells = row.map(normalize);
-    return cells.includes('first name') && cells.includes('last name');
-  });
-  if (headerIndex < 0) {
-    // Never echo the content: in local mode this may be any file on the user's disk.
-    throw new UserInputError(
-      'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
-    );
-  }
-  const header = rows[headerIndex]!.map(normalize);
-  const column = (names: string[]) => header.findIndex((cell) => names.includes(cell));
   type Column = keyof typeof COLUMNS;
-  const indexes = Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, column(names)])) as Record<Column, number>;
-
+  let indexes: Record<Column, number> | undefined;
   const connections: Connection[] = [];
-  for (const row of rows.slice(headerIndex + 1)) {
+  for (const row of parseCsv(text)) {
+    if (!indexes) {
+      const header = row.map(normalize);
+      if (!header.includes('first name') || !header.includes('last name')) continue;
+      const column = (names: string[]) => header.findIndex((cell) => names.includes(cell));
+      indexes = Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, column(names)])) as Record<Column, number>;
+      continue;
+    }
+    const columns = indexes;
     // A missing column's index is -1, which no row has.
-    const get = (key: Column) => row[indexes[key]]?.trim() || undefined;
+    const get = (key: Column) => row[columns[key]]?.trim() || undefined;
     const firstName = get('firstName') ?? '';
     const lastName = get('lastName') ?? '';
     const profileUrl = get('profileUrl');
     if (!firstName && !lastName && !profileUrl) continue;
+    if (connections.length === MAX_CONNECTIONS) {
+      throw new UserInputError(
+        `The file lists more than ${MAX_CONNECTIONS.toLocaleString('en-US')} connections, far more than LinkedIn allows, so it is not a LinkedIn Connections.csv.`,
+      );
+    }
     const connectedOn = get('connectedOn');
     connections.push({
       firstName,
@@ -154,6 +162,12 @@ export function parseConnections(data: Buffer | string): Connection[] {
       position: get('position'),
       connectedOn: connectedOn && (parseConnectedOn(connectedOn) ?? connectedOn),
     });
+  }
+  if (!indexes) {
+    // Never echo the content: in local mode this may be any file on the user's disk.
+    throw new UserInputError(
+      'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
+    );
   }
   return connections;
 }

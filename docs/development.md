@@ -129,4 +129,9 @@ in the npm package, the `.mcpb` or the Docker image has a known high or critical
 ship in none of them, so their advisories wait for their own releases. A failure usually needs only a lockfile
 update (`npm audit fix`), then a new release so the npm package and the image carry the fix.
 
+The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities
+that the tools don't allow yet: `qs` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each once `npm audit`
+no longer reports it without the override. `minimatch` can't be moved: ArchUnitTS doesn't work with version 11, the only
+one with the fixes. It matches only this repository's own patterns, so the advisories don't matter here.
+
 Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).

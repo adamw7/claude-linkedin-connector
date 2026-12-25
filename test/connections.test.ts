@@ -19,17 +19,29 @@ import { zipArchive } from './helpers/zip.js';
 
 describe('parseCsv', () => {
   it('handles quotes, escaped quotes, embedded line breaks and a missing final newline', () => {
-    expect(parseCsv('a,"b,c","d ""e""\nf"\r\n1,2,3')).toEqual([
+    expect([...parseCsv('a,"b,c","d ""e""\nf"\r\n1,2,3')]).toEqual([
       ['a', 'b,c', 'd "e"\nf'],
       ['1', '2', '3'],
     ]);
   });
 
   it('keeps a quote within an unquoted cell as text, rather than reading the rows after it as one cell', () => {
-    expect(parseCsv('Ada,5" screens,x\nBob, "a, b","",y')).toEqual([
+    expect([...parseCsv('Ada,5" screens,x\nBob, "a, b","",y')]).toEqual([
       ['Ada', '5" screens', 'x'],
       ['Bob', ' a, b', '', 'y'],
     ]);
+    expect([...parseCsv('"a" "b",\ta"\n"c"')]).toEqual([['a "b"', '\ta"'], ['c']]);
+  });
+
+  it('leaves out empty lines but keeps empty cells, and ends lines at any line break', () => {
+    expect([...parseCsv('\n\r\na\r\rb,\n,\n""\n \n')]).toEqual([['a'], ['b', ''], ['', ''], [' ']]);
+    expect([...parseCsv('')]).toEqual([]);
+    expect([...parseCsv('a,')]).toEqual([['a', '']]);
+  });
+
+  it('reads a quoted field that is never closed to the end', () => {
+    expect([...parseCsv('a,"b,""c""\nd')]).toEqual([['a', 'b,"c"\nd']]);
+    expect([...parseCsv('"a,b')]).toEqual([['a,b']]);
   });
 });
 
@@ -87,6 +99,14 @@ describe('parseConnections', () => {
       'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
     );
     expect(() => parseConnections(zipArchive({ 'Profile.csv': 'x' }))).toThrow(NoConnectionsCsvError);
+  });
+
+  it('refuses a file with far more connections than LinkedIn allows, which would fill the memory', () => {
+    const csv = (count: number) => `First Name,Last Name\n${'a,b\n'.repeat(count)}`;
+    expect(parseConnections(csv(100_000))).toHaveLength(100_000);
+    expect(() => parseConnections(csv(100_001))).toThrow(
+      new UserInputError('The file lists more than 100,000 connections, far more than LinkedIn allows, so it is not a LinkedIn Connections.csv.'),
+    );
   });
 
   it('refuses files larger than 20 MB', () => {
@@ -216,12 +236,13 @@ describe('parseCsv on hostile input', () => {
   it('takes time in proportion to the text, however many quotes a cell holds', () => {
     const text = 'a"'.repeat(500_000);
     const start = performance.now();
-    expect(parseCsv(text)).toEqual([[text]]);
+    expect([...parseCsv(text)]).toEqual([[text]]);
+    expect([...parseCsv('" " '.repeat(500_000))]).toHaveLength(1);
     // Well under a second; looking through the cell at each quote took minutes.
     expect(performance.now() - start).toBeLessThan(5_000);
   });
 
   it('starts quoting after spaces, and again in a cell left empty', () => {
-    expect(parseCsv('  "a,b", "" "c,d",x "y"\n"e"" ""f"')).toEqual([['  a,b', '  c,d', 'x "y"'], ['e" "f']]);
+    expect([...parseCsv('  "a,b", "" "c,d",x "y"\n"e"" ""f"')]).toEqual([['  a,b', '  c,d', 'x "y"'], ['e" "f']]);
   });
 });

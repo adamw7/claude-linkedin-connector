@@ -45,6 +45,9 @@ All notable changes to this project are documented here. The format follows
 - On Windows, asking to post a file on a network share, such as `\\server\share\photo.png`, made the computer connect to
   that server before the connector refused it. Someone who got Claude to read such a path could have received your
   Windows sign-in in hashed form. Shares outside the folders you allow are now refused without contacting them.
+- A crafted `Connections.csv`, or a small zip archive holding one, such as one behind a link, could use up the
+  connector's memory, which stopped a remote server for everyone. It is now read line by line, and a file with more than
+  100,000 connections is refused.
 
 ### Fixed
 
