@@ -201,7 +201,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   app.get('/', (_req, res) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>
-<p><code>${escapeHtml(mcpUrl.href)}</code></p>
+<p><code class="address">${escapeHtml(mcpUrl.href)}</code></p>
 <p><a href="${escapeHtml(HOMEPAGE)}">Documentation</a></p>`),
   );
   app.use(jsonErrors(logger));

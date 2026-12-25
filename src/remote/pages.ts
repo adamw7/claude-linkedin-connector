@@ -1,5 +1,5 @@
 import type { Response } from 'express';
-import { escapeHtml, page } from '../html.js';
+import { escapeHtml, page, type PageOutcome } from '../html.js';
 import type { OAuthClient } from './clients.js';
 
 const SECURITY_HEADERS = {
@@ -11,12 +11,12 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-export function sendPage(res: Response, status: number, title: string, body: string): void {
-  res.status(status).set(SECURITY_HEADERS).type('html').send(page(title, body));
+export function sendPage(res: Response, status: number, title: string, body: string, outcome?: PageOutcome): void {
+  res.status(status).set(SECURITY_HEADERS).type('html').send(page(title, body, outcome));
 }
 
 export function sendErrorPage(res: Response, status: number, title: string, detail: string): void {
-  sendPage(res, status, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`);
+  sendPage(res, status, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`, 'problem');
 }
 
 export interface ConsentPageInput {
@@ -35,7 +35,7 @@ export function sendConsentPage(res: Response, input: ConsentPageInput): void {
   const body = `
 <h1>Connect LinkedIn to ${escapeHtml(name)}</h1>
 <p><strong>${escapeHtml(name)}</strong>${clientHost && input.client.clientName ? ` (${escapeHtml(clientHost)})` : ''} wants to use your LinkedIn account through this connector. It will be able to:</p>
-<ul>${input.capabilities.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
+<ul role="list">${input.capabilities.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
 <p>LinkedIn will ask you to sign in and approve access, then send you back to <strong>${escapeHtml(redirect.host)}</strong>.</p>
 ${
   loopback

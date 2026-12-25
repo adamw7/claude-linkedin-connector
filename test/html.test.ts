@@ -34,4 +34,11 @@ describe('page', () => {
     expect(html).toContain('<title>&#60;Sign in&#62;</title>');
     expect(html).toContain('<main><h1>Hello</h1></main>');
   });
+
+  it('shows how it went as an icon above the body, hidden from screen readers', () => {
+    const icon = (outcome: string, path: string) =>
+      `<main><svg class="outcome ${outcome}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="${path}"/></svg><h1>Hello</h1></main>`;
+    expect(page('Hello', '<h1>Hello</h1>', 'success')).toContain(icon('success', 'M7 12.5l3.5 3.5L17 9'));
+    expect(page('Hello', '<h1>Hello</h1>', 'problem')).toContain(icon('problem', 'M12 6.5v7M12 17v.01'));
+  });
 });

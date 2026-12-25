@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   stopping or failing only once you sign in. It says that the Client Secret stays hidden as you paste it, asks whether to
   replace an existing server before anything else, and says where to get Claude Code if it isn't installed.
 - When signing in is cancelled or fails, the page in your browser says how to try again.
+- The pages in your browser are clearer: an icon shows whether signing in worked, the page that asks for your consent
+  lists what Claude will be able to do more legibly, and the address of your LinkedIn apps is a link. On a remote server's
+  home page, one click selects the address to add to Claude.
 - Claude asks before reacting to a post, as it does before commenting.
 - Claude also warns about Markdown italics, `__bold__`, strikethrough, tables and dividers in a post or comment, which
   LinkedIn shows literally.
@@ -46,6 +49,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The consent and sign-in pages fit on a phone: long application names and addresses no longer run off the screen, and
+  the buttons keep their shape.
 - Checking a post before you approve it warns when the page it links to can't be read, as when the link is mistyped, also
   if Claude wrote the title of the link preview itself. Before, nothing said so then. (With a title, description and image
   of your own, the page isn't loaded.)

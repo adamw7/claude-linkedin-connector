@@ -102,12 +102,18 @@ describe('LoopbackLogin', () => {
     expect(notFound.status).toBe(404);
     const missing = await fetch(callback(flow, {}));
     expect(missing.status).toBe(400);
-    expect(await missing.text()).toContain('did not return an authorization code');
+    const missingPage = await missing.text();
+    expect(missingPage).toContain(
+      '<h1>LinkedIn did not return an authorization code</h1><p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>',
+    );
+    expect(missingPage).toContain('<svg class="outcome problem"');
 
     const response = await fetch(callback(flow, { code: 'li-code' }));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.text()).toContain('Connected to LinkedIn as <strong>Ada &#60;Lovelace&#62;</strong>');
+    const connected = await response.text();
+    expect(connected).toContain('Connected to LinkedIn as <strong>Ada &#60;Lovelace&#62;</strong>');
+    expect(connected).toContain('<svg class="outcome success"');
     expect(await flow.completion).toBe('Ada <Lovelace>');
     expect(received).toEqual([expect.objectContaining({ accessToken: 'li-token', scopes: ['email', 'openid', 'profile', 'w_member_social'] })]);
     expect(new URLSearchParams(String(linkedin.find('POST', '/oauth/v2/accessToken')[0]!.body)).get('redirect_uri')).toBe(
@@ -218,7 +224,9 @@ describe('LoopbackLogin', () => {
       expect(response.status).toBe(400);
       const error = await flow.completion.catch((reason: Error) => reason.message);
       const body = await response.text();
-      expect(body).toContain(escapeHtml(String(error).replace('LinkedIn sign-in was not completed: ', '')));
+      // The address of the apps is a link, in a new tab: this page can't be loaded again.
+      const link = `<a href="${apps}" target="_blank" rel="noreferrer">${apps}</a>`;
+      expect(body).toContain(`<p>${escapeHtml(String(error).replace('LinkedIn sign-in was not completed: ', '')).replace(apps, link)}</p>`);
       // Trying again before the app is changed would fail the same way.
       expect(body).not.toContain('To try again');
       return error;
