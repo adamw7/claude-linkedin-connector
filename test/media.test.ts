@@ -245,7 +245,7 @@ describe('loadMedia', () => {
     const deep = join(dir, 'a-folder-with-a-rather-long-name', 'and-another-folder-inside-it-that-is-long-too');
     await mkdir(deep, { recursive: true });
     const heic = Buffer.from('\0\0\0\x18ftypheic\0\0\0\0mif1heic');
-    const path = join(deep, 'IMG_0001.HEIC');
+    const path = join(deep, 'IMG_0001 😀.HEIC');
     await writeFile(path, heic);
     await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${path.slice(-77)}" is a HEIC image`);
     // The cut falls in the middle of the emoji.
