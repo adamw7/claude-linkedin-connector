@@ -194,6 +194,11 @@ describe('positions', () => {
 });
 
 describe('foldText', () => {
+  it('spells letters that are no letter plus an accent as people type them', () => {
+    expect(foldText('Guðmundur Þórsson, Ħamrun, Ŧŧ')).toBe('gudmundur thorsson, hamrun, tt');
+    expect(foldText('Łđøßæœı')).toBe('ldossaeoei');
+  });
+
   it('straightens apostrophes and takes hyphenated words apart, keeping other dashes', () => {
     expect(foldText('L’Oréal')).toBe("l'oreal");
     expect(foldText('O‘Brien Oʼbrien')).toBe("o'brien o'brien");
