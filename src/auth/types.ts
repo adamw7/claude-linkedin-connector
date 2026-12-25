@@ -53,8 +53,11 @@ export interface LinkedInAuth {
   /** Caches the member looked up via userinfo with the session's token, so later calls skip the lookup. */
   rememberMember(member: MemberInfo, session: LinkedInSession): Promise<void>;
   status(): Promise<AuthStatus>;
-  /** Starts an interactive browser sign-in, opening it in the browser when possible (stdio mode only). */
-  login?(): Promise<LoginStart>;
+  /**
+   * Starts an interactive browser sign-in, or joins the one waiting, opening it in the browser when possible (stdio
+   * mode only). `reopen`: the user asked to sign in, so open the page of one that has been waiting a while again.
+   */
+  login?(reopen?: boolean): Promise<LoginStart>;
   /** Forgets stored credentials (stdio mode only). Returns whether anything was removed. */
   logout?(): Promise<boolean>;
   /**

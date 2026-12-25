@@ -35,7 +35,7 @@ export function registerSignInTools(toolkit: Toolkit): void {
       {
         title: 'Sign in to LinkedIn',
         description:
-          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link because the sign-in isn't finished yet, show the link to the user; once they say they approved access, retry what they asked for. " +
+          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link because the sign-in isn't finished yet, show the link to the user; once they say they approved access, retry what they asked for. If they closed the page, call this again to reopen it. " +
           'LinkedIn signs in whoever is signed in to linkedin.com in that browser: to switch accounts, the user must sign out of linkedin.com there first.',
         inputSchema: z.object({
           force: z.boolean().default(false).describe(
@@ -61,7 +61,7 @@ export function registerSignInTools(toolkit: Toolkit): void {
         if (!args.force && before?.authenticated && !before.missingScopes) return { alreadySignedIn: true, signedIn: true, message: before.message };
         // The sign-in would succeed, and the tools would go on using LINKEDIN_ACCESS_TOKEN.
         if (before?.source === 'environment') throw new UserInputError(`The connector uses the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`);
-        const outcome = await signIn!();
+        const outcome = await signIn!(true);
         // Users force a sign-in to switch accounts, but LinkedIn keeps whoever is signed in to linkedin.com in the browser.
         if (args.force && outcome.signedIn && before?.memberUrn !== undefined && (await auth.status()).memberUrn === before.memberUrn) {
           outcome.message += ` That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`;

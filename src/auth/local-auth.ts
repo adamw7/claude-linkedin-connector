@@ -48,6 +48,12 @@ export const CREDENTIALS_HINT =
   'LinkedIn sign-in needs your LinkedIn app\'s Client ID and Client Secret: enter them as "LinkedIn Client ID" and "LinkedIn Client Secret" in the Claude Desktop extension\'s settings, ' +
   'or set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET where the connector is configured (see the README). Or provide LINKEDIN_ACCESS_TOKEN directly.';
 
+/**
+ * A user who asks to sign in this long after the page opened has probably closed it. Longer than a tool call waits for
+ * the sign-in, so that Claude asking again right after one doesn't open another tab while the user is still at it.
+ */
+const REOPEN_AFTER_MS = 60_000;
+
 export interface LocalAuthOptions {
   config: LocalConfig;
   version: ApiVersion;
@@ -66,8 +72,8 @@ export class LocalAuth implements LinkedInAuth {
   private loopback: LoopbackLogin | undefined;
   /** The refresh under way, which every call made meanwhile waits for instead of starting another. */
   private refreshing: Promise<StoredToken | undefined> | undefined;
-  /** The sign-in page last opened in the browser, and whether that worked. */
-  private opened: { url: string; result: Promise<boolean> } | undefined;
+  /** The sign-in page last opened in the browser, when, and whether that worked. */
+  private opened: { url: string; at: number; result: Promise<boolean> } | undefined;
 
   constructor(private readonly options: LocalAuthOptions) {
     this.store = options.store ?? new TokenStore(options.config.tokenFile);
@@ -186,9 +192,9 @@ export class LocalAuth implements LinkedInAuth {
     );
   }
 
-  async login(): Promise<LoginStart> {
+  async login(reopen = false): Promise<LoginStart> {
     const flow = await this.startLoopback();
-    const browserOpened = await this.open(flow.authorizationUrl);
+    const browserOpened = await this.open(flow.authorizationUrl, reopen);
     return {
       authorizationUrl: flow.authorizationUrl,
       expiresInSeconds: Math.max(0, Math.round((flow.expiresAt - this.now()) / 1000)),
@@ -202,18 +208,18 @@ export class LocalAuth implements LinkedInAuth {
   async loginAndWait(onUrl: (url: string) => void): Promise<string | undefined> {
     const flow = await this.startLoopback();
     onUrl(flow.authorizationUrl);
-    void this.open(flow.authorizationUrl);
+    void this.open(flow.authorizationUrl, false);
     return flow.completion;
   }
 
   /**
    * Opens a sign-in page once: every tool call made while signed out (parallel ones, retries) joins the sign-in
    * that is waiting, and would otherwise open another tab of it. Each sign-in has its own URL. Resolves with
-   * whether the page opened.
+   * whether the page opened. `reopen` opens it again once it has been open for a while: the user may have closed it.
    */
-  private open(authorizationUrl: string): Promise<boolean> {
-    if (this.opened?.url !== authorizationUrl) {
-      this.opened = { url: authorizationUrl, result: this.options.openBrowser?.(authorizationUrl) ?? Promise.resolve(false) };
+  private open(authorizationUrl: string, reopen: boolean): Promise<boolean> {
+    if (this.opened?.url !== authorizationUrl || (reopen && this.now() - this.opened.at >= REOPEN_AFTER_MS)) {
+      this.opened = { url: authorizationUrl, at: this.now(), result: this.options.openBrowser?.(authorizationUrl) ?? Promise.resolve(false) };
     }
     return this.opened.result;
   }

@@ -64,6 +64,16 @@ const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 14: 'FO
 /** Statuses with which LinkedIn refuses a post for what is in it. */
 const REFUSED_CONTENT = new Set([400, 404, 409, 422]);
 
+/** Refuses a post LinkedIn takes for one published before, which its message names: "Content is a duplicate of urn:li:share:…". */
+function duplicateRefusal({ status, message, details }: LinkedInApiError): UserInputError | undefined {
+  if (!REFUSED_CONTENT.has(status) || !/duplicate/i.test(`${details.code ?? ''} ${message}`)) return undefined;
+  const existing = /urn:li:(?:share|ugcPost|activity):\d+/.exec(message)?.[0];
+  return new UserInputError(
+    `LinkedIn didn't publish the post, because the same one was published before${existing ? `: ${postUrl(existing)}` : ''}. ` +
+      `If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: ${sentence(message)}`,
+  );
+}
+
 /** A post's attachments, loaded and checked, ready to upload. */
 interface PreparedPost {
   attachment: (typeof ATTACHMENTS)[number];
@@ -188,11 +198,15 @@ export function registerPostTools(toolkit: Toolkit): void {
     const { url } = args.article;
     const [title, description, thumbnail] = [args.article.title, args.article.description, args.article.thumbnail].map(given);
     const hostname = new URL(url).hostname;
-    // Undefined when the page can't be read.
+    // The page is undefined when it can't be read.
+    let unreadable = '';
     const page: LinkPreview | undefined =
       title && description && thumbnail
         ? {}
-        : await fetchLinkPreview(url, { allowPrivateNetwork: sources.allowPrivateNetwork, signal }).catch(() => undefined);
+        : await fetchLinkPreview(url, { allowPrivateNetwork: sources.allowPrivateNetwork, signal }).catch((error: unknown) => {
+            unreadable = error instanceof FetchError ? ` ${sentence(error.message)}` : '';
+            return undefined;
+          });
     // The page's own preview image is a nice-to-have; post without it if it can't be used.
     let unreachable = '';
     const pageImage =
@@ -203,9 +217,13 @@ export function registerPostTools(toolkit: Toolkit): void {
           })
         : undefined;
     const image = thumbnail ? await load(thumbnail, 'image', signal) : pageImage;
+    // Whatever the card shows, the post would send people to a page that may not be there.
+    if (!page) {
+      warnings.push(`${url} could not be read.${unreadable} Some sites only refuse apps: have the user open the link to check that it works before it is published.`);
+    }
     if (!title && !page?.title) {
       warnings.push(
-        `The link preview's title is just "${hostname}": ${page ? 'the page has none' : `${url} could not be read`}. Pass article.title (and description) to set it.`,
+        `The link preview's title is just "${hostname}": ${page ? 'the page has none' : 'the page could not be read'}. Pass article.title (and description) to set it.`,
       );
     }
     if (!image) {
@@ -236,6 +254,8 @@ export function registerPostTools(toolkit: Toolkit): void {
     { repostOf, stillProcessing, session, organization }: { repostOf?: string; stillProcessing: boolean; session: LinkedInSession; organization?: string },
   ): unknown => {
     if (!(error instanceof LinkedInApiError)) return error;
+    const duplicate = duplicateRefusal(error);
+    if (duplicate) return duplicate;
     if (stillProcessing && REFUSED_CONTENT.has(error.status)) {
       return new UserInputError(
         `LinkedIn didn't publish the post, perhaps because it was still processing the video: ${sentence(error.message)} Nothing was published. A shorter or smaller video is processed sooner.`,
@@ -405,6 +425,11 @@ export function registerPostTools(toolkit: Toolkit): void {
       if (!(error instanceof LinkedInApiError)) throw error;
       const mixUp = activityMixUp(verb, urn, error, ' (as returned by linkedin_create_post)');
       if (mixUp) throw mixUp;
+      if (error.status === 404) {
+        throw new UserInputError(
+          `LinkedIn can't find ${urn}: ${sentence(error.message)} It may have been deleted already: open ${postUrl(urn)} to check.`,
+        );
+      }
       if (error.status === 403 && session.scopes.includes('w_member_social')) {
         const page = session.scopes.includes(PAGES.scope)
           ? ' If a Page published it, you need to be a super admin or content admin of the Page.'

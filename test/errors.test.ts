@@ -43,13 +43,29 @@ describe('describeError', () => {
       'LinkedIn accepts none of the API versions the connector tried: Version not active. Check the clock of the computer the connector runs on ' +
         'and update the connector to its latest release, or set LINKEDIN_API_VERSION to a version LinkedIn supports (YYYYMM).',
     );
-    expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter: '30' }), 'local')).toBe(
-      "LinkedIn's rate limit was reached (retry after 30s). Try again later.",
-    );
     expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter: 'Fri, 25 Dec 2026 12:00:30 GMT' }), 'local')).toBe(
-      "LinkedIn's rate limit was reached (retry after Fri, 25 Dec 2026 12:00:30 GMT). Try again later.",
+      "LinkedIn's rate limit was reached. Try again after Fri, 25 Dec 2026 12:00:30 GMT.",
     );
-    expect(describeError(new LinkedInApiError(429, 'Slow down'), 'local')).toBe("LinkedIn's rate limit was reached. Try again later.");
+    // Starting and ending with digits doesn't make a date a number of seconds.
+    expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter: '2026-12-25 12:00:30' }), 'local')).toBe(
+      "LinkedIn's rate limit was reached. Try again after 2026-12-25 12:00:30.",
+    );
+    expect(describeError(new LinkedInApiError(429, 'Slow down'), 'local')).toBe(
+      "LinkedIn's rate limit was reached. Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC.",
+    );
+  });
+
+  it.each([
+    ['1', '1 second'],
+    ['30', '30 seconds'],
+    ['89', '89 seconds'],
+    ['90', 'about 2 minutes'],
+    ['300', 'about 5 minutes'],
+    ['5340', 'about 89 minutes'],
+    ['5341', 'about 2 hours'],
+    ['86400', 'about 24 hours'],
+  ])('says how long a rate limit of %s seconds lasts in words', (retryAfter, wait) => {
+    expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter }), 'local')).toBe(`LinkedIn's rate limit was reached. Try again in ${wait}.`);
   });
 
   it('never calls a request LinkedIn accepted rejected', () => {
