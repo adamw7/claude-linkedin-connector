@@ -160,6 +160,7 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
   partner access. In local mode the connector remembers the posts it published itself.
 - LinkedIn's API doesn't give apps your connections, so the connector reads the
   [data export](docs/usage.md#your-connections) you download from LinkedIn instead.
+- Posts go out right away: the connector can't schedule them for later.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
   video, a poll or a repost. A poll can't be changed once published.
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)

@@ -480,13 +480,22 @@ export function registerPostTools(toolkit: Toolkit): void {
       title: 'Delete a LinkedIn post',
       description: `Permanently deletes a post the signed-in member (or their Page) authored. ${findPost} Confirm with the user first.`,
       inputSchema: z.object({ post: ownPostField }),
-      outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string() }),
+      outputSchema: z.object({
+        deleted: z.boolean(),
+        postUrn: z.string(),
+        text: z.string().optional().describe('What the post said, if it was published from this computer, in case the user wants it back.'),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async (args, connect) => {
       const urn = await onOwnPost(connect, args.post, 'delete', (client, urn) => client.deletePost(urn));
-      await remember((history) => history.deleted(urn));
-      return { deleted: true, postUrn: urn };
+      let text: string | undefined;
+      await remember(async (history) => {
+        // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.
+        text = (await history.list()).find((post) => post.postUrn === urn)?.text;
+        await history.deleted(urn);
+      });
+      return { deleted: true, postUrn: urn, text };
     },
   );
 
