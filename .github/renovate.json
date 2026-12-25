@@ -1,7 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Weekly dependency updates. Minor and patch npm updates arrive as one PR; majors one by one.",
+  "description": [
+    "Weekly dependency updates. Minor and patch npm updates arrive as one PR; majors one by one.",
+    "enabledManagers and skipArtifactsUpdate are set because the self-hosted Renovate that runs here defaults to other managers and to leaving lock files alone; without them it proposes only GitHub Actions updates, and npm ones would fail npm ci."
+  ],
   "extends": ["config:recommended", "schedule:weekly"],
+  "enabledManagers": ["npm", "dockerfile", "docker-compose", "github-actions"],
+  "skipArtifactsUpdate": false,
   "minimumReleaseAge": "7 days",
   "packageRules": [
     {
