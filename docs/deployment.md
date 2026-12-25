@@ -47,11 +47,11 @@ docker compose up -d
 docker compose logs -f connector
 ```
 
-Then add `https://<DOMAIN>/mcp` to Claude. Only Caddy is published on the host, and it accepts TLS 1.3 only; the
-connector runs read-only, without capabilities, and Caddy waits for it to report healthy. To update, set
-`CONNECTOR_IMAGE` to the new version (or keep `latest`) and run `docker compose pull && docker compose up -d`. To run
-your own build instead, run `docker build -t claude-linkedin-connector ..` in `deploy/` and set
-`CONNECTOR_IMAGE=claude-linkedin-connector` in `.env`.
+Then add `https://<DOMAIN>/mcp` to Claude. Opened in a browser, that address shows how, so you can check there first that
+the server is reachable. Only Caddy is published on the host, and it accepts TLS 1.3 only; the connector runs read-only,
+without capabilities, and Caddy waits for it to report healthy. To update, set `CONNECTOR_IMAGE` to the new version (or
+keep `latest`) and run `docker compose pull && docker compose up -d`. To run your own build instead, run
+`docker build -t claude-linkedin-connector ..` in `deploy/` and set `CONNECTOR_IMAGE=claude-linkedin-connector` in `.env`.
 
 Behind a different proxy, pass the original `Host` header through, set `X-Forwarded-For`, accept TLS 1.3 only (as
 the connector's own outbound connections do), and keep the proxy's upstream keep-alive below `KEEP_ALIVE_TIMEOUT`
