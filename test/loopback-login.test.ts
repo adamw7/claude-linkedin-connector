@@ -154,7 +154,9 @@ describe('LoopbackLogin', () => {
     const flow = await loopback.start();
     const response = await fetch(callback(flow, { code: 'bad-code' }));
     expect(response.status).toBe(500);
-    expect(await response.text()).toContain('LinkedIn sign-in failed');
+    const body = await response.text();
+    expect(body).toContain('LinkedIn sign-in failed');
+    expect(body).toContain('</p><p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>');
     await expect(flow.completion).rejects.toThrow(/invalid_grant/);
   });
 
@@ -201,7 +203,7 @@ describe('LoopbackLogin', () => {
     const { loopback } = await login();
     const flow = await loopback.start();
     const response = await fetch(callback(flow, { error: 'access_denied', error_description: '<script>x</script>' }));
-    expect(await response.text()).toContain('&#60;script&#62;x&#60;/script&#62;');
+    expect(await response.text()).toContain('<p>&#60;script&#62;x&#60;/script&#62;</p><p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>');
     await expect(flow.completion).rejects.toThrow('LinkedIn sign-in was not completed: <script>x</script>');
   });
 
@@ -215,7 +217,10 @@ describe('LoopbackLogin', () => {
       const response = await fetch(callback(flow, { error: 'unauthorized_scope_error', error_description: description }));
       expect(response.status).toBe(400);
       const error = await flow.completion.catch((reason: Error) => reason.message);
-      expect(await response.text()).toContain(escapeHtml(String(error).replace('LinkedIn sign-in was not completed: ', '')));
+      const body = await response.text();
+      expect(body).toContain(escapeHtml(String(error).replace('LinkedIn sign-in was not completed: ', '')));
+      // Trying again before the app is changed would fail the same way.
+      expect(body).not.toContain('To try again');
       return error;
     };
     expect(await refused('w_member_social_feed')).toBe(

@@ -55,6 +55,9 @@ function refusedScopeHelp({ scope, product, feature }: RefusedScope): string {
     : `Your LinkedIn app doesn't have the product that grants ${scope}: add that product at ${APPS}, or remove ${scope} from LINKEDIN_SCOPES; then sign in again.`;
 }
 
+/** Ends a page about a failed sign-in: closing the tab isn't all there is to do. */
+const TRY_AGAIN = '<p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>';
+
 function respond(res: ServerResponse, status: number, title: string, body: string): void {
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' };
   res.writeHead(status, headers).end(page(title, body));
@@ -131,7 +134,7 @@ export class LoopbackLogin {
         const description = decodeHtmlEntities(url.searchParams.get('error_description') ?? error);
         const refused = refusedScope(error, description, this.options.app.scopes);
         const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
-        respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${escapeHtml(message)}</p>`);
+        respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${escapeHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
         return finish(new Error(`LinkedIn sign-in was not completed: ${message}`));
       }
       const code = url.searchParams.get('code');
@@ -139,7 +142,7 @@ export class LoopbackLogin {
       exchange ??= this.exchange(code);
       const outcome = await exchange;
       if ('error' in outcome) {
-        respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${escapeHtml(outcome.error.message)}</p>`);
+        respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${escapeHtml(outcome.error.message)}</p>${TRY_AGAIN}`);
         return finish(outcome.error);
       }
       const who = outcome.name ? ` as <strong>${escapeHtml(outcome.name)}</strong>` : '';

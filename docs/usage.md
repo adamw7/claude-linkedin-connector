@@ -6,8 +6,8 @@ Desktop and Claude on the web.
 
 ## 1. Install it
 
-For Claude Code, `npx claude-linkedin-connector@latest setup` asks for your app's Client ID and Client Secret and
-registers the connector; `claude mcp list` then shows it as connected. It looks like this, here run in a clone of the
+For Claude Code, `npx claude-linkedin-connector@latest setup` asks for your app's Client ID and Client Secret, with the
+steps to create the app if you haven't yet, and registers the connector; `claude mcp list` then shows it as connected. It looks like this, here run in a clone of the
 repository, which it also builds:
 
 ![Output of npm run setup, then claude mcp list showing the linkedin server connected](images/setup.png)
