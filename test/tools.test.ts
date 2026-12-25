@@ -139,6 +139,8 @@ async function harness(
   await server.connect(serverTransport);
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   await client.connect(clientTransport);
+  // As Claude does. The client then refuses an answer with a field its tool doesn't declare, which the server lets through.
+  await client.listTools();
   return { client, linkedin, auth };
 }
 
@@ -299,6 +301,48 @@ describe('tool list', () => {
     expect(connections.description).toContain(
       'Pass the text of Connections.csv as csv when the user attached or pasted it (an attached zip archive cannot be passed on), or a link to the file.',
     );
+  });
+
+  it('describes every tool and every argument, as that is all Claude knows about them', async () => {
+    const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social'];
+    const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')) });
+    interface Schema {
+      description?: string;
+      properties?: Record<string, Schema>;
+      items?: Schema;
+      anyOf?: Schema[];
+    }
+    const undescribed = (path: string, schema: Schema): string[] => [
+      ...Object.entries(schema.properties ?? {}).flatMap(([name, property]) => [
+        ...(property.description ? [] : [`${path}.${name}`]),
+        ...undescribed(`${path}.${name}`, property),
+      ]),
+      ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
+    ];
+    const { tools } = await h.client.listTools();
+    expect(tools).toHaveLength(14);
+    expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
+    expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
+  });
+
+  it('tells Claude what to do when the user is signed out, which differs on a remote server', async () => {
+    const signedOut = async (mode: 'local' | 'remote') => (await harness({ mode })).client.getInstructions()!.split('\n').at(-1);
+    expect(await signedOut('local')).toBe(
+      "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser and wait for it. If a tool says the user just signed in, call it again; " +
+        'if it gives a sign-in link instead, show the link and retry once they say they approved access.',
+    );
+    expect(await signedOut('remote')).toBe('If a tool says the LinkedIn authorization expired, ask the user to reconnect the connector in Claude.');
+  });
+
+  it('mentions comments and reactions only when they are turned on', async () => {
+    expect((await harness()).client.getInstructions()).toMatch(/ or a repost\), and edit or delete them\.\n/);
+  });
+
+  it('says that local files are disabled when no folder is allowed, and reads none', async () => {
+    const h = await harness({ localFileDirs: [] });
+    expect(h.client.getInstructions()).toContain('(no folder: local files are disabled)');
+    const source = join(files, 'photo.png');
+    expect(await call(h, 'linkedin_preview_post', { text: 'Hi', images: [{ source }] })).toMatchObject({ isError: true, text: expect.stringContaining('LINKEDIN_FILE_DIRS') });
   });
 
   it('has no login/logout tools in remote mode', async () => {
@@ -2093,6 +2137,17 @@ describe('errors', () => {
     expect(auth.logins).toBe(1);
   });
 
+  it.each([403, 404, 429, 500])('keeps the stored sign-in when LinkedIn answers HTTP %i, which says nothing about the token', async (status) => {
+    const auth = new StubLocalAuth();
+    const rejected = vi.fn(async () => true);
+    auth.rejected = rejected;
+    const h = await harness({ auth });
+    h.linkedin.override(() => Response.json({ message: 'No' }, { status }));
+    expect((await call(h, 'linkedin_get_profile')).isError).toBe(true);
+    expect(rejected).not.toHaveBeenCalled();
+    expect(auth.logins).toBe(0);
+  });
+
   it('only says how to sign in again when it cannot forget the rejected token', async () => {
     const auth = new StubLocalAuth();
     auth.rejected = async () => false;
@@ -2166,7 +2221,8 @@ describe('errors', () => {
   it.each([
     [401, 'local', /expired or been revoked.*linkedin_login/],
     [401, 'remote', /reconnect the LinkedIn connector/],
-    [403, 'local', /denied permission for this action: Not enough permissions/],
+    [403, 'local', /denied permission for this action: Not enough permissions.* Check that your LinkedIn app has the product this feature needs.*linkedin_login/],
+    [403, 'remote', /denied permission for this action: Not enough permissions.* reconnect the LinkedIn connector/],
     [422, 'local', /rejected the request \(HTTP 422\): Not enough permissions/],
     [429, 'local', /rate limit was reached\. Try again in 60 seconds\.$/],
     [503, 'local', /internal problem \(HTTP 503\)/],
@@ -2419,6 +2475,26 @@ describe('progress', () => {
     h.linkedin.override(() => void timers.push(vi.getTimerCount()));
     expect((await call(h, 'linkedin_create_post', { text: 'Hi' })).isError).toBe(false);
     expect(new Set(timers)).toEqual(new Set([0]));
+  });
+});
+
+describe('what is reported about a call', () => {
+  it('is which tool, how it went and how long it took', async () => {
+    const events: ToolCallEvent[] = [];
+    const h = await harness({ onToolCall: (event) => events.push(event) });
+    h.linkedin.override(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return undefined;
+    });
+    await call(h, 'linkedin_get_profile');
+    await call(h, 'linkedin_delete_post', { post: 'nonsense' });
+    expect(events).toEqual([
+      { tool: 'linkedin_get_profile', ok: true, durationMs: expect.any(Number) },
+      { tool: 'linkedin_delete_post', ok: false, durationMs: expect.any(Number), error: expect.objectContaining({ name: 'UserInputError' }) },
+    ]);
+    // Timers may fire a moment early.
+    expect(events[0]!.durationMs).toBeGreaterThanOrEqual(45);
+    expect(events[0]!.durationMs).toBeLessThan(10_000);
   });
 });
 

@@ -31,6 +31,13 @@ describe('configuration', () => {
     const config = loadLocalConfig({ LINKEDIN_SCOPES: 'openid,w_member_social', LINKEDIN_ACCESS_TOKEN: '  ', LINKEDIN_API_VERSION: '202608' });
     expect(config).toMatchObject({ scopes: ['openid', 'w_member_social'], accessToken: undefined, apiVersion: '202608' });
     expect(() => loadLocalConfig({ LINKEDIN_API_VERSION: '2026-08' })).toThrow(ConfigError);
+    expect(loadLocalConfig({ LINKEDIN_REDIRECT_URI: 'http://localhost:9000/cb' }).redirectUri).toBe('http://localhost:9000/cb');
+  });
+
+  it('talks to LinkedIn itself unless told to use a stand-in', () => {
+    expect(loadLocalConfig({})).toMatchObject({ apiBaseUrl: 'https://api.linkedin.com', oauthBaseUrl: 'https://www.linkedin.com' });
+    const standIn = { LINKEDIN_API_BASE_URL: 'http://localhost:1/api', LINKEDIN_OAUTH_BASE_URL: 'http://localhost:1/oauth' };
+    expect(loadLocalConfig(standIn)).toMatchObject({ apiBaseUrl: 'http://localhost:1/api', oauthBaseUrl: 'http://localhost:1/oauth' });
   });
 
   it('adds the scopes for comments and Page posting when those switches are on', () => {
@@ -40,6 +47,7 @@ describe('configuration', () => {
       'openid',
       'w_member_social_feed',
     ]);
+    for (const off of ['false', 'FALSE', '0', 'no', 'off', ' ']) expect(loadLocalConfig({ LINKEDIN_PAGES: off }).scopes, off).toEqual(DEFAULT_SCOPES);
     expect(() => loadLocalConfig({ LINKEDIN_PAGES: 'maybe' })).toThrow(new ConfigError('LINKEDIN_PAGES must be true or false, got "maybe".'));
   });
 
@@ -62,6 +70,8 @@ describe('configuration', () => {
       join(env.OneDriveCommercial, 'Desktop'),
       join(env.OneDriveCommercial, 'Pictures'),
     ]);
+    // Most have one OneDrive at most.
+    expect(defaultFileDirs(home, home, { OneDrive: env.OneDrive }, 'win32').slice(3)).toEqual([join(env.OneDrive, 'Desktop'), join(env.OneDrive, 'Pictures')]);
     expect(defaultFileDirs('/home/ada', '/home/ada', env, 'linux')).toEqual(['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize));
   });
 
@@ -95,7 +105,11 @@ describe('configuration', () => {
       keepAliveTimeoutMs: 65_000,
       previousSecret: undefined,
     });
-    expect(config.allowedRedirectUris).toContain('https://claude.ai/api/mcp/auth_callback');
+    expect(config.allowedRedirectUris).toEqual(['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', 'loopback']);
+    expect(loadRemoteConfig({ ...remoteEnv, HOST: '0.0.0.0', ALLOWED_HOSTS: 'a.example, b.example' })).toMatchObject({
+      host: '0.0.0.0',
+      allowedHosts: ['a.example', 'b.example'],
+    });
     const redirects = (entries: string) => loadRemoteConfig({ ...remoteEnv, OAUTH_ALLOWED_REDIRECT_URIS: entries }).allowedRedirectUris;
     const allowed = ['*', 'loopback', 'https://app.example/*', 'http://localhost:3000/oauth/*', 'https://app.example/callback'];
     expect(redirects(allowed.join(','))).toEqual(allowed);
@@ -105,7 +119,11 @@ describe('configuration', () => {
       );
     }
     expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_CLIENT_ID: '' })).toThrow(/LINKEDIN_CLIENT_ID/);
-    expect(() => loadRemoteConfig({ ...remoteEnv, PUBLIC_URL: 'http://example.com' })).toThrow(/https/);
+    for (const insecure of ['http://example.com', 'ftp://localhost']) {
+      expect(() => loadRemoteConfig({ ...remoteEnv, PUBLIC_URL: insecure }), insecure).toThrow(
+        new ConfigError('PUBLIC_URL must use https (plain http is only allowed for localhost testing).'),
+      );
+    }
     expect(() => loadRemoteConfig({ ...remoteEnv, PUBLIC_URL: 'https://example.com/linkedin' })).toThrow(/without a path/);
     expect(() => loadRemoteConfig({ ...remoteEnv, SERVER_SECRET: 'short' })).toThrow(
       'SERVER_SECRET must be at least 32 characters (try: openssl rand -base64 32).',
@@ -143,8 +161,13 @@ describe('configuration', () => {
       KEEP_ALIVE_TIMEOUT: '620',
     });
     expect(config).toMatchObject({ trustProxy: 1, oauthRateLimit: 0, mcpRateLimit: 30, shutdownTimeoutMs: 20_000, keepAliveTimeoutMs: 620_000 });
-    expect(loadRemoteConfig({ ...remoteEnv, TRUST_PROXY: 'true' }).trustProxy).toBe(true);
-    expect(loadRemoteConfig({ ...remoteEnv, TRUST_PROXY: 'loopback, 10.0.0.0/8' }).trustProxy).toBe('loopback, 10.0.0.0/8');
+    // Trusting more than was meant would let clients choose the address their requests are counted under.
+    const trusted = (TRUST_PROXY: string) => loadRemoteConfig({ ...remoteEnv, TRUST_PROXY }).trustProxy;
+    expect(trusted('true')).toBe(true);
+    expect(trusted('false')).toBe(false);
+    expect(trusted('12')).toBe(12);
+    expect(trusted('10.0.0.0/8')).toBe('10.0.0.0/8');
+    expect(trusted('loopback, 10.0.0.0/8')).toBe('loopback, 10.0.0.0/8');
     expect(() => loadRemoteConfig({ ...remoteEnv, RATE_LIMIT_MCP: '-1' })).toThrow(/RATE_LIMIT_MCP/);
     expect(() => loadRemoteConfig({ ...remoteEnv, SHUTDOWN_TIMEOUT: '1.5' })).toThrow('SHUTDOWN_TIMEOUT must be a whole number, got "1.5".');
     // 0 would keep idle connections open forever.

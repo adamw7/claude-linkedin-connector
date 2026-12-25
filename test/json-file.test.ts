@@ -1,8 +1,14 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
+
+/** The real file system, with `rename` observable: what a crash would leave is decided before it. */
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
 
 describe('JSON files', () => {
   let dir: string;
@@ -27,6 +33,18 @@ describe('JSON files', () => {
     await chmod(path, 0o644);
     await writePrivateJsonFile(path, 2);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === 'win32')('writes to a file that was private from the start, as it can hold a token', async () => {
+    const path = join(dir, 'value.json');
+    const seen: Array<[string, number]> = [];
+    const { rename: real } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+      seen.push([await readFile(from, 'utf8'), (await stat(from)).mode & 0o777]);
+      await real(from, to);
+    });
+    await writePrivateJsonFile(path, 'token');
+    expect(seen).toEqual([['"token"\n', 0o600]]);
   });
 
   it('reads files that are not JSON as missing', async () => {
@@ -84,7 +102,17 @@ describe('withFileLock', () => {
     expect(done).toBe(false);
     const old = new Date(Date.now() - 6_000);
     await utimes(`${path}.lock`, old, old);
+    const start = performance.now();
     expect(await waiting).toBe(true);
+    // At once, rather than after waiting out the time a process may hold a lock.
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it('fails when the lock cannot be made, rather than waiting for one nobody holds', async () => {
+    const operation = vi.fn(async () => 'done');
+    const unlockable = join(path, '..', 'x'.repeat(300));
+    await expect(withFileLock(unlockable, operation)).rejects.toMatchObject({ syscall: 'open' });
+    expect(operation).not.toHaveBeenCalled();
   });
 
   it('takes over a lock that seems to be from the future, after waiting as long', async () => {

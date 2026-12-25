@@ -1,3 +1,4 @@
+import { Server } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoopbackLogin, validateLoopbackRedirect, type LoopbackLoginHandle } from '../src/auth/loopback-login.js';
 import { ConfigError } from '../src/errors.js';
@@ -111,8 +112,10 @@ describe('LoopbackLogin', () => {
     const response = await fetch(callback(flow, { code: 'li-code' }));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
     const connected = await response.text();
     expect(connected).toContain('Connected to LinkedIn as <strong>Ada &#60;Lovelace&#62;</strong>');
+    expect(connected).toContain('<title>Connected to LinkedIn</title>');
     expect(connected).toContain('<svg class="outcome success"');
     expect(await flow.completion).toBe('Ada <Lovelace>');
     expect(received).toEqual([expect.objectContaining({ accessToken: 'li-token', scopes: ['email', 'openid', 'profile', 'w_member_social'] })]);
@@ -264,6 +267,68 @@ describe('LoopbackLogin', () => {
     expect(loopback.lastError).toBeUndefined();
     vi.restoreAllMocks();
     expect(await loopback.start()).toBe(second);
+  });
+
+  describe('the addresses it listens on', () => {
+    /**
+     * Notes the addresses listened on from now on, and answers for ::1 on 127.0.0.1, as many containers have no IPv6.
+     * Listening on `refused` fails with `code`.
+     */
+    function listeners(refused?: string, code?: string): string[] {
+      const addresses: string[] = [];
+      const listen = Server.prototype.listen as (this: Server, port: number, host: string) => Server;
+      vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, port: number, host: string) {
+        addresses.push(host);
+        if (host !== refused) return host === '::1' ? listen.call(this, 0, '127.0.0.1') : listen.call(this, port, host);
+        process.nextTick(() => this.emit('error', Object.assign(new Error(`listen ${code}`), { code })));
+        return this;
+      } as never);
+      return addresses;
+    }
+
+    it.each([
+      ['localhost', ['127.0.0.1', '::1']],
+      ['127.0.0.1', ['127.0.0.1']],
+      ['[::1]', ['::1']],
+    ])('are those a browser may take %s for', async (host, expected) => {
+      const { loopback } = await login({ host, timeoutMs: 20 });
+      const addresses = listeners();
+      const flow = await loopback.start();
+      expect(addresses).toEqual(expected);
+      // Which stops listening.
+      await expect(flow.completion).rejects.toThrow('timed out');
+    });
+
+    it.each(['EADDRNOTAVAIL', 'EAFNOSUPPORT'])('leave out ::1 for localhost where there is no IPv6 (%s)', async (code) => {
+      const { loopback } = await login({ host: 'localhost' });
+      listeners('::1', code);
+      const flow = await loopback.start();
+      expect(await (await fetch(callback(flow, { code: 'li-code' }))).text()).toContain('Connected to LinkedIn');
+      expect(await flow.completion).toBe('Ada <Lovelace>');
+    });
+
+    it('are all needed otherwise: a program on one of them could get the code', async () => {
+      const { loopback, port } = await login({ host: 'localhost' });
+      listeners('::1', 'EADDRINUSE');
+      await expect(loopback.start()).rejects.toThrow(
+        new ConfigError(
+          `Port ${port} is already in use, so the sign-in callback cannot listen on http://localhost:${port}. ` +
+            'Another LinkedIn sign-in may be waiting (for example in another Claude window or terminal): finish it or close it and try again. ' +
+            'Otherwise free the port, or set "Redirect URL" (LINKEDIN_REDIRECT_URI) to another localhost port and add it to your LinkedIn app\'s authorized redirect URLs.',
+        ),
+      );
+      // It lets go of the one it had.
+      await expect(fetch(`http://127.0.0.1:${port}/callback`)).rejects.toThrow('fetch failed');
+    });
+
+    it.each([
+      ['127.0.0.1', 'EADDRNOTAVAIL'],
+      ['::1', 'EACCES'],
+    ])('are reported as they fail for any other reason (%s: %s)', async (address, code) => {
+      const { loopback } = await login({ host: 'localhost' });
+      listeners(address, code);
+      await expect(loopback.start()).rejects.toThrow(expect.objectContaining({ message: `listen ${code}`, code }));
+    });
   });
 
   it('explains when the callback port is taken', async () => {

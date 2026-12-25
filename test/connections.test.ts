@@ -89,6 +89,17 @@ describe('parseConnections', () => {
     expect(connection).toMatchObject({ name: 'Jane Doe', connectedOn: 'sometime', company: undefined });
   });
 
+  it('reads a file saved by another program, with padded cells and a byte order mark, and no notes', () => {
+    const [connection, ...others] = parseConnections(Buffer.from('\ufeffFirst Name , Last Name , Company \n Ada , Lovelace , Acme '));
+    expect(connection).toMatchObject({ firstName: 'Ada', lastName: 'Lovelace', name: 'Ada Lovelace', company: 'Acme' });
+    expect(others).toEqual([]);
+  });
+
+  it('names people who have only one name without a stray space, and takes a header only with both columns', () => {
+    const csv = 'First Name,Company\nLast Name,Company\nFirst Name,Last Name\nCher,\n,Plato';
+    expect(parseConnections(csv).map(({ name }) => name)).toEqual(['Cher', 'Plato']);
+  });
+
   it('rejects other files without revealing their content', () => {
     expect(() => parseConnections('secret=hunter2\n')).toThrow(UserInputError);
     expect(() => parseConnections('secret=hunter2\n')).not.toThrow(/hunter2/);
@@ -100,7 +111,9 @@ describe('parseConnections', () => {
     expect(() => parseConnections(zipArchive({ 'Profile.csv': 'x' }))).toThrow(
       'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
     );
-    expect(() => parseConnections(zipArchive({ 'Profile.csv': 'x' }))).toThrow(NoConnectionsCsvError);
+    for (const name of ['Profile.csv', 'Connections.csv.bak', 'MyConnections.csv']) {
+      expect(() => parseConnections(zipArchive({ [name]: CONNECTIONS_CSV })), name).toThrow(NoConnectionsCsvError);
+    }
   });
 
   it('refuses a file with far more connections than LinkedIn allows, which would fill the memory', () => {
@@ -129,6 +142,10 @@ describe('findConnectionsExports', () => {
     expect(await findConnectionsExports([downloads, desktop, join(downloads, 'missing')])).toEqual([]);
 
     await at(join(downloads, 'report.zip'), 0);
+    // A download under way, and a folder that has nothing to do with LinkedIn.
+    await at(join(downloads, 'Basic_LinkedInDataExport_05-06-2026.zip.crdownload'), 0);
+    await mkdir(join(downloads, 'CRM'));
+    await at(join(downloads, 'CRM', 'Connections.csv'), 0);
     await at(join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip'), 30);
     expect(await findConnectionsExports([downloads, desktop])).toEqual([join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip')]);
 

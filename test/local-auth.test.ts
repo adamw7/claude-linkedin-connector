@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
@@ -41,11 +41,23 @@ describe('TokenStore', () => {
     expect(await store.replace('two', token())).toBe(false);
   });
 
-  it('ignores corrupt files', async () => {
+  it.each([
+    ['is not JSON', '{not json'],
+    ['is null', 'null'],
+    ['has no access token', JSON.stringify({ ...token(), accessToken: undefined })],
+    ['has no scopes', JSON.stringify({ ...token(), scopes: undefined })],
+    ['is from a version with another format', JSON.stringify({ ...token(), version: 2 })],
+  ])('takes a file as no token when it %s', async (_label, contents) => {
     const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
     const store = new TokenStore(join(dir, 'token.json'));
-    await writeFile(store.path, '{not json');
+    await writeFile(store.path, contents);
     expect(await store.read()).toBeUndefined();
+  });
+
+  it('leaves no folder behind when there is no token to remove', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
+    expect(await new TokenStore(join(dir, 'never', 'token.json')).clear()).toBe(false);
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it('reports a token file it cannot remove, rather than saying there was none', async () => {
@@ -55,8 +67,16 @@ describe('TokenStore', () => {
   });
 
   it('defaults to the per-user config directory', () => {
-    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe(join('/cfg', 'claude-linkedin-connector', 'token.json'));
-    expect(defaultTokenFile({ APPDATA: 'C:\\Users\\ada\\AppData\\Roaming' }, 'win32')).toContain('claude-linkedin-connector');
+    // Moving it would sign everyone out.
+    const APPDATA = 'C:\\Users\\ada\\AppData\\Roaming';
+    const within = (...folder: string[]) => join(...folder, 'claude-linkedin-connector', 'token.json');
+    expect(defaultTokenFile({ XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe(within('/cfg'));
+    expect(defaultTokenFile({}, 'linux')).toBe(within(homedir(), '.config'));
+    expect(defaultTokenFile({}, 'darwin')).toBe(within(homedir(), '.config'));
+    expect(defaultTokenFile({ APPDATA }, 'win32')).toBe(within(APPDATA));
+    expect(defaultTokenFile({}, 'win32')).toBe(within(homedir(), '.config'));
+    // As in WSL, which passes Windows variables on.
+    expect(defaultTokenFile({ APPDATA }, 'linux')).toBe(within(homedir(), '.config'));
   });
 });
 
@@ -91,17 +111,31 @@ describe('LocalAuth', () => {
     expect(await local.getSession()).toMatchObject({ accessToken: 'env-token' });
     await local.rememberMember({ id: 'abc123', name: 'Ada' }, await local.getSession());
     expect(await local.getSession()).toMatchObject({ memberId: 'abc123', name: 'Ada' });
-    expect(await local.status()).toMatchObject({ authenticated: true, source: 'environment', memberUrn: 'urn:li:person:abc123' });
+    expect(await local.status()).toMatchObject({
+      authenticated: true,
+      source: 'environment',
+      memberUrn: 'urn:li:person:abc123',
+      message: 'Using the access token from LINKEDIN_ACCESS_TOKEN.',
+    });
   });
 
   it('uses the stored token and remembers the member in it', async () => {
     const local = auth();
-    await local.store.write(token());
+    await local.store.write(token({ expiresAt: Date.UTC(2099, 11, 31, 12) }));
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token' });
     await local.rememberMember({ id: 'abc123', name: 'Ada Lovelace' }, await local.getSession());
-    const status = await local.status();
-    expect(status).toMatchObject({ authenticated: true, source: 'token-file', name: 'Ada Lovelace' });
-    expect(status.message).toContain('Signed in as Ada Lovelace');
+    expect(await local.status()).toEqual({
+      authenticated: true,
+      source: 'token-file',
+      scopes: ['openid', 'w_member_social'],
+      name: 'Ada Lovelace',
+      memberUrn: 'urn:li:person:abc123',
+      expiresAt: '2099-12-31T12:00:00.000Z',
+      missingScopes: ['profile', 'email'],
+      message:
+        `Signed in as Ada Lovelace until 2099-12-31 (token stored in ${config.tokenFile}). ` +
+        'That sign-in predates the profile, email permissions now configured: sign in again to grant them.',
+    });
   });
 
   it('does not name the member of the previous account in the token of the one signed in to meanwhile', async () => {
@@ -463,7 +497,8 @@ describe('LocalAuth', () => {
     const signIn = auth({ redirectUri: `http://localhost:${port}/callback` });
     const start = await signIn.login();
     const state = new URL(start.authorizationUrl).searchParams.get('state')!;
-    expect(start.expiresInSeconds).toBeGreaterThan(500);
+    expect(start.expiresInSeconds).toBeGreaterThan(590);
+    expect(start.expiresInSeconds).toBeLessThanOrEqual(600);
     expect(start.redirectUri).toBe(`http://localhost:${port}/callback`);
     expect(start.browserOpened).toBe(false);
     const cancelled = expect(signIn.loginAndWait(() => {})).rejects.toThrow(/not completed: The user cancelled/);

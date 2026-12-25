@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rateLimit } from '../src/remote/rate-limit.js';
 
 function harness(limit: number, windowMs = 1000) {
@@ -17,6 +17,8 @@ function harness(limit: number, windowMs = 1000) {
 }
 
 describe('rateLimit', () => {
+  afterEach(() => void vi.restoreAllMocks());
+
   it('allows up to the limit per key and window, then rejects with Retry-After', () => {
     const { clock, rejected, headers, hit } = harness(2);
     expect([hit('a'), hit('a'), hit('a')]).toEqual([true, true, false]);
@@ -49,11 +51,25 @@ describe('rateLimit', () => {
     expect(hit('a')).toBe(false);
   });
 
-  it('forgets expired windows', () => {
+  it('starts a new window for a key once its last one is over', () => {
     const { clock, hit } = harness(1, 1000);
     hit('a');
     clock.t = 120_000;
     expect(hit('a')).toBe(true);
     expect(hit('a')).toBe(false);
+  });
+
+  it('forgets keys not seen for a while, so an attacker changing addresses cannot fill the memory', () => {
+    const set = vi.spyOn(Map.prototype, 'set');
+    const { clock, hit } = harness(1, 1000);
+    for (let i = 0; i < 100; i++) hit(`stranger-${i}`);
+    const windows = set.mock.contexts.find((map) => (map as Map<string, unknown>).has('stranger-0')) as Map<string, unknown>;
+    // Not on every request: looking through all of them takes time too.
+    clock.t = 59_999;
+    hit('a');
+    expect(windows.size).toBe(101);
+    clock.t = 60_000;
+    hit('b');
+    expect([...windows.keys()]).toEqual(['a', 'b']);
   });
 });
