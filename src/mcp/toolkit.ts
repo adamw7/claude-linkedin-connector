@@ -9,6 +9,7 @@ import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.j
 import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { mapParallel } from './parallel.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
 import { signInFor, startSignIn } from './sign-in.js';
 
@@ -45,8 +46,13 @@ export type Connect = (feature?: Feature) => Promise<{ client: LinkedInClient; s
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const ASSET_NOUNS = { images: 'image', documents: 'document', videos: 'video' } as const;
+
 /** The longest wait for LinkedIn to process one image, so a slow one leaves time for the rest. */
 const IMAGE_WAIT_MS = 15_000;
+
+/** How many parts of a video are uploaded at once. */
+const PARALLEL_VIDEO_PARTS = 4;
 
 /** Where local files may come from; undefined on a remote server, which must never read its own disk. */
 const localFolderPaths = ({ mode, localFileDirs }: ConnectorOptions) => (mode === 'local' ? (localFileDirs ?? []) : undefined);
@@ -198,15 +204,30 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
     const { uploadUrl, urn } = await client.initializeUpload(kind, owner);
     await client.upload(uploadUrl, media.data);
-    const until = kind === 'images' ? Math.min(deadline, now() + IMAGE_WAIT_MS) : deadline;
+    await processed(client, kind, urn, kind === 'images' ? Math.min(deadline, now() + IMAGE_WAIT_MS) : deadline);
+    return urn;
+  };
+
+  /** Uploads a video part by part, then waits like {@link upload}. `ready` is false when LinkedIn was still processing it. */
+  const uploadVideo = async (client: LinkedInClient, owner: string, media: LoadedMedia, deadline: number): Promise<{ urn: string; ready: boolean }> => {
+    const video = await client.initializeVideoUpload(owner, media.data.length);
+    const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, ({ uploadUrl, firstByte, lastByte }) =>
+      client.uploadVideoPart(uploadUrl, media.data.subarray(firstByte, lastByte + 1)),
+    );
+    await client.finalizeVideoUpload(video, partIds);
+    return { urn: video.urn, ready: await processed(client, 'videos', video.urn, deadline) };
+  };
+
+  /** Waits until LinkedIn has processed an upload, or can't say; false when it was still at it at `until`. */
+  const processed = async (client: LinkedInClient, kind: keyof typeof ASSET_NOUNS, urn: string, until: number): Promise<boolean> => {
     for (let delay = 500; ; delay = Math.min(delay * 2, 4_000)) {
       // Status lookups are best effort; LinkedIn validates the asset when posting.
       const status = await client.getAssetStatus(kind, urn).catch(() => undefined);
-      if (status === undefined || status === 'AVAILABLE') return urn;
+      if (status === undefined || status === 'AVAILABLE') return true;
       if (status === 'PROCESSING_FAILED') {
-        throw new UserInputError(`LinkedIn could not process the uploaded ${kind === 'images' ? 'image' : 'document'}.`);
+        throw new UserInputError(`LinkedIn could not process the uploaded ${ASSET_NOUNS[kind]}.`);
       }
-      if (now() + delay > until) return urn;
+      if (now() + delay > until) return false;
       await sleep(delay);
     }
   };
@@ -244,6 +265,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     sources,
     load,
     upload,
+    uploadVideo,
     withOrganization,
   };
 }

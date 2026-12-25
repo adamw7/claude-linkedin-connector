@@ -15,7 +15,7 @@ C4Context
   System_Ext(claude, "Claude", "Claude Desktop, Claude Code, or Claude on the web and mobile; an MCP client")
   System(connector, "LinkedIn connector", "MCP server that exposes LinkedIn profile, posting, commenting and reaction tools")
   System_Ext(linkedin, "LinkedIn", "OAuth 2.0 / OpenID Connect (www.linkedin.com) and REST API (api.linkedin.com)")
-  System_Ext(web, "Public web", "Pages linked from posts, and images or documents given by URL")
+  System_Ext(web, "Public web", "Pages linked from posts, and images, documents or videos given by URL")
 
   Rel(member, claude, "Asks to read profile, publish, edit, comment, react")
   Rel(member, linkedin, "Signs in and grants access", "Browser")

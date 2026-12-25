@@ -78,7 +78,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
           (reason) => `${reason} The comment may have been posted anyway: look for it on ${postUrl(target)} before trying again, so it is not posted twice.`,
         ),
       );
-      return { postUrn: target, url: postUrl(target), actor, commentId, ...shownLiterally(args.text) };
+      return { postUrn: target, url: postUrl(target), actor, commentId, ...shownLiterally(args.text, 'comment') };
     },
   );
 

@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude can post videos: MP4 files of up to 200 MB, or 100 MB on a remote server.
+- Claude can post polls with 2 to 4 options, open for 1, 3, 7 or 14 days.
+- Claude can repost someone's post with your own comment above it, as in "Repost this with a line about why it matters".
+- Posts can tag companies, when you tell Claude the exact name and the ID of their LinkedIn Page. LinkedIn doesn't let
+  apps look those up, and shows the name as plain text if it doesn't match. The
+  [usage guide](docs/usage.md#what-to-expect-when-posting) says where to find the ID.
+
+### Changed
+
+- A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

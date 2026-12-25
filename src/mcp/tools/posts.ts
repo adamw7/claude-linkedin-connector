@@ -1,15 +1,17 @@
 import { z } from 'zod';
 import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
+import type { LinkedInSession } from '../../auth/types.js';
 import { LinkedInApiError, sentence, UserInputError } from '../../errors.js';
-import { LinkedInClient, type PostContent } from '../../linkedin/client.js';
+import { LinkedInClient, type PollDuration, type PostContent } from '../../linkedin/client.js';
 import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import type { LoadedMedia } from '../../linkedin/media.js';
+import { type LoadedMedia, maxVideoMegabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
+import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parsePostReference, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { characters, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
+import { mapParallel } from '../parallel.js';
 import { publishing } from '../publishing.js';
 import type { Connect, Toolkit } from '../toolkit.js';
 
@@ -25,7 +27,7 @@ const PARALLEL_IMAGES = 4;
 /** The most a post's images may add up to on a remote server, which holds them in memory for everyone it serves. */
 const MAX_REMOTE_IMAGES_BYTES = 100 * 1024 * 1024;
 
-const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document'] as const;
+const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 'poll', 'repost'] as const;
 
 /** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
 function localDay(time: string): string {
@@ -39,30 +41,31 @@ function localDay(time: string): string {
  */
 const NOT_ABOUT_THE_POST = new Set([401, 426, 429]);
 
-/** Runs `run` for each item, at most `limit` at once, and returns the results in the items' order. A failure starts no more. */
-async function mapParallel<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      try {
-        results[index] = await run(items[index]!);
-      } catch (error) {
-        next = items.length;
-        throw error;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: limit }, worker));
-  return results;
-}
+/** Where to get the URN of a post known only by its activity URN. */
+const EMBED_HINT =
+  'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
+
+/** Whether LinkedIn's refusal of a request that names a post may be because it was named by its activity URN. */
+const mayBeActivityMixUp = (urn: string, error: LinkedInApiError) =>
+  urn.startsWith('urn:li:activity:') && error.status < 500 && !NOT_ABOUT_THE_POST.has(error.status);
+
+const MAX_QUESTION_CHARACTERS = 140;
+const MAX_OPTION_CHARACTERS = 30;
+/** How long a poll can stay open, in days, and LinkedIn's names for it. */
+const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 14: 'FOURTEEN_DAYS' } as const satisfies Record<number, PollDuration>;
+
+/** Statuses with which LinkedIn refuses a post for what is in it. */
+const REFUSED_CONTENT = new Set([400, 404, 409, 422]);
 
 /** A post's attachments, loaded and checked, ready to upload. */
 interface PreparedPost {
   attachment: (typeof ATTACHMENTS)[number];
   images?: Array<{ media: LoadedMedia; altText?: string }>;
   document?: { media: LoadedMedia; title: string };
+  video?: { media: LoadedMedia; title?: string };
+  poll?: { question: string; options: string[]; days: keyof typeof POLL_DURATIONS };
+  /** URN of the post it reposts. */
+  repostOf?: string;
   /** `pageImageUrl` is where `thumbnail` came from when the page provided it. */
   article?: { url: string; title: string; description?: string; thumbnail?: LoadedMedia; pageImageUrl?: string };
   /** What would come out differently than the user may expect. */
@@ -71,11 +74,15 @@ interface PreparedPost {
 
 /** Previewing, publishing, editing, deleting and finding posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, organizations, now, mediaSources, settingName, tool, actorUrn, actingAs, sources, load, upload, withOrganization } = toolkit;
+  const { mode, history, organizations, now, mediaSources, settingName, tool, actorUrn, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
+
+  const tagging =
+    `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
+    'and shows plain text otherwise, so never guess the name or the ID: ask the user. People can\'t be tagged: "@Name" shows as plain text.';
 
   const createPostInput = withOrganization({
     text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(
-      `The post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); line breaks are kept and #hashtags become links. @mentions can't tag anyone: "@Name" shows as plain text. Special characters are escaped automatically.`,
+      `The post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); line breaks are kept and #hashtags become links. ${tagging} Special characters are escaped automatically.`,
     ),
     visibility: z.enum(['PUBLIC', 'CONNECTIONS']).default('PUBLIC').describe(
       "PUBLIC: anyone on or off LinkedIn. CONNECTIONS: 1st-degree connections only (not for a Page's posts, which are public).",
@@ -97,12 +104,24 @@ export function registerPostTools(toolkit: Toolkit): void {
       source: z.string().describe(`A PDF, PPT, PPTX, DOC or DOCX (max 100 MB, 300 pages) as ${mediaSources}.`),
       title: z.string().max(300).optional().describe('Title shown on the document. Defaults to the file name without its extension.'),
     }).optional().describe('Attach a document, shown as a swipeable carousel.'),
+    video: z.strictObject({
+      source: z.string().describe(`An MP4 (max ${maxVideoMegabytes(sources)} MB) as ${mediaSources}.`),
+      title: z.string().max(300).optional().describe('Title of the video.'),
+    }).optional().describe('Attach a video.'),
+    poll: z.strictObject({
+      question: limitedText(MAX_QUESTION_CHARACTERS, 'poll question').describe(`What to ask, max ${MAX_QUESTION_CHARACTERS} characters.`),
+      options: z.array(limitedText(MAX_OPTION_CHARACTERS, 'poll option')).min(2).max(4).describe(`2 to 4 answers to choose from, max ${MAX_OPTION_CHARACTERS} characters each.`),
+      days: z.literal([1, 3, 7, 14]).default(7).describe('How many days people can vote.'),
+    }).optional().describe("Add a poll. It can't be changed once published."),
+    repost: z.string().optional().describe(
+      "Repost this post, with `text` as the user's own comment above it: its URN (urn:li:share:… or urn:li:ugcPost:…), its URL, or its embed code.",
+    ),
   });
 
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
   const preparePost = async (args: z.output<typeof createPostInput>, signal: AbortSignal): Promise<PreparedPost> => {
-    if ([args.article, args.images, args.document].filter((value) => value !== undefined).length > 1) {
-      throw new UserInputError('A post can have only one of: article, images or document.');
+    if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
+      throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
     }
     if (args.organization) {
       organizationUrn(args.organization);
@@ -110,7 +129,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         throw new UserInputError('A Page has followers, not connections, so its posts are public. Leave out visibility, or set it to PUBLIC.');
       }
     }
-    const warnings = textWarnings(args.text);
+    const warnings = textWarnings(args.text, 'post');
     if (args.images) {
       let size = 0;
       const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
@@ -128,6 +147,21 @@ export function registerPostTools(toolkit: Toolkit): void {
       // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
       const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
       return { attachment: 'document', document: { media, title }, warnings };
+    }
+    if (args.video) {
+      return { attachment: 'video', video: { media: await load(args.video.source, 'video', signal), title: given(args.video.title) }, warnings };
+    }
+    if (args.poll) {
+      const options = args.poll.options.map((option) => option.trim());
+      if (new Set(options).size < options.length) throw new UserInputError('Two of the poll options are the same.');
+      return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
+    }
+    if (args.repost !== undefined) {
+      const repostOf = parsePostReference(args.repost);
+      if (repostOf.startsWith('urn:li:activity:')) {
+        warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
+      }
+      return { attachment: 'repost', repostOf, warnings };
     }
     if (!args.article) {
       // LinkedIn's own editor turns a pasted link into the post's article; through the API, a link in the text gets no card.
@@ -182,12 +216,38 @@ export function registerPostTools(toolkit: Toolkit): void {
     if (history) await update(history).catch(() => {});
   };
 
+  /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
+  const explainRefusal = (
+    error: unknown,
+    { repostOf, stillProcessing, session, organization }: { repostOf?: string; stillProcessing: boolean; session: LinkedInSession; organization?: string },
+  ): unknown => {
+    if (!(error instanceof LinkedInApiError)) return error;
+    if (stillProcessing && REFUSED_CONTENT.has(error.status)) {
+      return new UserInputError(
+        `LinkedIn didn't publish the post, perhaps because it was still processing the video: ${sentence(error.message)} Nothing was published. A shorter or smaller video is processed sooner.`,
+      );
+    }
+    if (repostOf === undefined) return error;
+    if (mayBeActivityMixUp(repostOf, error)) {
+      return new UserInputError(
+        `LinkedIn could not repost ${repostOf}. This needs the post's share or ugcPost URN, not the activity URN that links copied from linkedin.com often contain. ${EMBED_HINT} LinkedIn said: ${error.message}`,
+      );
+    }
+    if (error.status === 403 && (organization || session.scopes.includes('w_member_social'))) {
+      const role = organization ? " Posting as a Page also needs you to be one of the Page's super admins or content admins." : '';
+      return new UserInputError(
+        `LinkedIn didn't let you repost ${repostOf}: ${sentence(error.message)} Its author may have turned off reposts, or not everyone can see it: check on linkedin.com that you can repost it.${role} Signing in again won't help with that.`,
+      );
+    }
+    return error;
+  };
+
   tool(
     'linkedin_preview_post',
     {
       title: 'Preview a LinkedIn post',
       description:
-        'Checks a post without publishing it or signing in: loads and verifies its images or document, builds the link preview card LinkedIn will show for an article, and warns about text LinkedIn would show literally, such as Markdown. ' +
+        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, and warns about text LinkedIn would show literally, such as Markdown. ' +
         'Takes the same arguments as linkedin_create_post. Call it before asking the user to approve a post, and tell them about the preview card and any warnings.',
       inputSchema: createPostInput,
       outputSchema: z.object({
@@ -196,6 +256,12 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment: z.enum(ATTACHMENTS),
         images: z.number().optional().describe('Number of images, all checked.'),
         document: z.object({ title: z.string() }).optional(),
+        video: z.object({ megabytes: z.number(), title: z.string().optional() }).optional(),
+        poll: z.object({ question: z.string(), options: z.array(z.string()), days: z.number() }).optional(),
+        repostOf: z.object({ postUrn: z.string(), url: z.string() }).optional().describe("The post it reposts. The connector can't read it: give the user the URL to check."),
+        companyTags: z.array(z.object({ name: z.string(), organization: z.string() })).optional().describe(
+          "The companies the text tags. The connector can't look them up: have the user confirm that each name is exactly the Page's, or it shows as plain text, and that the ID is right.",
+        ),
         linkPreview: z.object({
           url: z.string(),
           title: z.string(),
@@ -208,13 +274,18 @@ export function registerPostTools(toolkit: Toolkit): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args, _connect, signal) => {
-      const { attachment, images, document, article, warnings } = await preparePost(args, signal);
+      const { attachment, images, document, video, poll, repostOf, article, warnings } = await preparePost(args, signal);
+      const tags = companyTags(args.text);
       return {
         characters: characters(args.text),
         visibility: args.visibility,
         attachment,
         images: images?.length,
         document: document && { title: document.title },
+        video: video && { megabytes: Math.ceil(video.media.data.length / 1024 / 1024), title: video.title },
+        poll,
+        repostOf: repostOf ? { postUrn: repostOf, url: postUrl(repostOf) } : undefined,
+        companyTags: tags.length > 0 ? tags : undefined,
         linkPreview: article && {
           url: article.url,
           title: article.title,
@@ -234,7 +305,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       description:
         'Publishes a post to LinkedIn immediately, as the signed-in member' +
         (organizations ? ' or a LinkedIn Page they administer' : '') +
-        '. Optionally attach ONE of: a link preview (article), images, or a document. Check it with linkedin_preview_post first, and only call this after the user has approved the exact text and attachments. Returns the post URN and URL.',
+        '. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Check it with linkedin_preview_post first, and only call this after the user has approved the exact text and attachments. Returns the post URN and URL.',
       inputSchema: createPostInput,
       outputSchema: z.object({
         postUrn: z.string(),
@@ -257,6 +328,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const author = await actorUrn(client, session, args.organization);
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         let content: PostContent | undefined;
+        let stillProcessing = false;
         let preview: { title: string; description?: string; thumbnail: boolean } | undefined;
         if (post.images) {
           const images = await mapParallel(post.images, PARALLEL_IMAGES, async ({ media, altText }) => ({
@@ -266,6 +338,13 @@ export function registerPostTools(toolkit: Toolkit): void {
           content = images.length === 1 ? { media: images[0]! } : { multiImage: { images } };
         } else if (post.document) {
           content = { media: { id: await upload(client, 'documents', author, post.document.media, deadline), title: post.document.title } };
+        } else if (post.video) {
+          const { urn, ready } = await uploadVideo(client, author, post.video.media, deadline);
+          stillProcessing = !ready;
+          content = { media: { id: urn, title: post.video.title } };
+        } else if (post.poll) {
+          const { question, options, days } = post.poll;
+          content = { poll: { question, options: options.map((text) => ({ text })), settings: { duration: POLL_DURATIONS[days] } } };
         } else if (post.article) {
           const { url, title, description, thumbnail, pageImageUrl } = post.article;
           const uploading = thumbnail && upload(client, 'images', author, thumbnail, deadline);
@@ -276,15 +355,24 @@ export function registerPostTools(toolkit: Toolkit): void {
         }
         const where = isOrganizationUrn(author) ? "the Page's posts" : 'your recent activity';
         const urn = await publishing(
-          () => client.createPost({ author, commentary: escapeLittleText(args.text), visibility: args.visibility, content }),
+          () =>
+            client.createPost({
+              author,
+              commentary: escapePostText(args.text),
+              visibility: args.visibility,
+              content,
+              reshareContext: post.repostOf ? { parent: post.repostOf } : undefined,
+            }),
           (reason) => `${reason} The post may have been published anyway: look for it among ${where} on LinkedIn before trying again, so it is not published twice.`,
-        );
+        ).catch((error: unknown) => {
+          throw explainRefusal(error, { repostOf: post.repostOf, stillProcessing, session, organization: args.organization });
+        });
         return { postUrn: urn, linkPreview: preview };
       });
       const url = postUrl(postUrn);
       const { attachment } = post;
       await remember((history) => history.add({ postUrn, url, author, text: args.text, visibility: args.visibility, attachment }));
-      return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text) };
+      return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text, 'post') };
     },
   );
 
@@ -300,10 +388,10 @@ export function registerPostTools(toolkit: Toolkit): void {
       await operation(client, urn);
     } catch (error) {
       if (!(error instanceof LinkedInApiError)) throw error;
-      if (urn.startsWith('urn:li:activity:') && error.status < 500 && !NOT_ABOUT_THE_POST.has(error.status)) {
+      if (mayBeActivityMixUp(urn, error)) {
         throw new UserInputError(
           `LinkedIn could not ${verb} ${urn}. This needs the post's share or ugcPost URN (as returned by linkedin_create_post), not the activity URN that links copied from linkedin.com often contain. ` +
-            `To find it, choose "Embed this post" in the post's menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:…. LinkedIn said: ${error.message}`,
+            `${EMBED_HINT} LinkedIn said: ${error.message}`,
         );
       }
       if (error.status === 403 && session.scopes.includes('w_member_social')) {
@@ -333,7 +421,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
-        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
+        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown). Keep the company tags the post has, or the edit removes them. ${tagging}`),
       }),
       outputSchema: z.object({
         updated: z.boolean(),
@@ -344,9 +432,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async (args, connect) => {
-      const urn = await onOwnPost(connect, args.post, 'edit', (client, urn) => client.updatePostText(urn, escapeLittleText(args.text)));
+      const urn = await onOwnPost(connect, args.post, 'edit', (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
       await remember((history) => history.edited(urn, args.text));
-      return { updated: true, postUrn: urn, url: postUrl(urn), ...shownLiterally(args.text) };
+      return { updated: true, postUrn: urn, url: postUrl(urn), ...shownLiterally(args.text, 'post') };
     },
   );
 

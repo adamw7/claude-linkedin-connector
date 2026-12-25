@@ -4,7 +4,7 @@
 // retired it, uploads and their processing, publishing, editing and deleting posts through the MCP tools, and the
 // remote server's sign-in. Without options it changes nothing on LinkedIn; see HELP below for the options that do.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -28,10 +28,13 @@ Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
   --upload     also upload an image and a document without posting them, which nobody sees
-  --publish    also publish test posts visible to your connections (text, images, a document, a link), edit and
-               delete them
+  --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
+               and delete them
   --comments   with --publish: comment on and react to a test post (needs the Community Management API)
   --page <id>  with --publish: also post as the Page with this organization ID (needs the Community Management API)
+  --video <file>  with --publish: also post this MP4
+  --repost <post> with --publish: also repost this public post (its URN or embed code)
+  --tag <tag>  with --publish: also tag a company, written as "@[Page name](<organization ID>)"; it is notified
   --keep       with --publish: leave the test posts on LinkedIn to see how they came out; delete them yourself
   --remote     also connect to the remote server (\`http\`) the way Claude does, through its consent screen and
                LinkedIn's, in your browser (needs LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET and
@@ -48,6 +51,9 @@ try {
       publish: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: false },
       page: { type: 'string' },
+      video: { type: 'string' },
+      repost: { type: 'string' },
+      tag: { type: 'string' },
       keep: { type: 'boolean', default: false },
       remote: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -61,8 +67,8 @@ if (options.help) {
   console.log(HELP);
   process.exit(0);
 }
-if ((options.comments || options.page || options.keep) && !options.publish) {
-  console.error('--comments, --page and --keep are about test posts: add --publish.');
+if ((options.comments || options.page || options.video || options.repost || options.tag || options.keep) && !options.publish) {
+  console.error('--comments, --page, --video, --repost, --tag and --keep are about test posts: add --publish.');
   process.exit(2);
 }
 if (!existsSync(ENTRY)) {
@@ -405,6 +411,35 @@ async function main() {
       });
       check(post.linkPreview?.thumbnail === true, 'the card has no image', post.linkPreview);
     });
+
+    await step('A poll', async () => {
+      const poll = { question: 'Does the live test work?', options: ['Yes', 'No'], days: 1 };
+      const post = await publish({ text: `${intro} A poll.`, visibility: 'CONNECTIONS', poll });
+      check(post.attachment === 'poll', 'unexpected attachment', post.attachment);
+    });
+    if (options.video) {
+      await step('A video', async () => {
+        // Into the one folder the connector may read here.
+        const clip = join(work, 'clip.mp4');
+        copyFileSync(options.video, clip);
+        const started = Date.now();
+        await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test' } });
+        note(`Published after ${Math.round((Date.now() - started) / 1000)} s; the connector waits up to 45 s for LinkedIn to process it`);
+      });
+    }
+    if (options.repost) {
+      await step('A repost with a comment', () => publish({ text: `${intro} A repost.`, visibility: 'CONNECTIONS', repost: options.repost }));
+    }
+    if (options.tag) {
+      await step('Tagging a company', async () => {
+        const args = { text: `${intro} A tag: ${options.tag}`, visibility: 'CONNECTIONS' };
+        const preview = await connector.call('linkedin_preview_post', args);
+        check(preview.structuredContent?.companyTags?.length === 1, '--tag is not written as "@[Page name](<organization ID>)"', options.tag);
+        const { url } = await publish(args);
+        // LinkedIn shows plain text, without an error, when the name isn't exactly the Page's.
+        note(options.keep ? `Check on ${url} that the name links to the Page.` : 'Add --keep to check on LinkedIn that the name links to the Page.');
+      });
+    }
 
     await step('linkedin_list_posts remembers them', async () => {
       const list = await connector.call('linkedin_list_posts', { limit: 100 });

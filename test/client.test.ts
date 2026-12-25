@@ -78,6 +78,48 @@ describe('LinkedInClient', () => {
     expect(await client.getAssetStatus('images', urn)).toBe('AVAILABLE');
   });
 
+  it('uploads a video in the parts LinkedIn asks for', async () => {
+    linkedin.videoPartSize = 4;
+    const upload = await client.initializeVideoUpload('urn:li:person:abc123', 6);
+    expect(linkedin.find('POST', '/rest/videos')[0]!.json).toEqual({
+      initializeUploadRequest: { owner: 'urn:li:person:abc123', fileSizeBytes: 6, uploadCaptions: false, uploadThumbnail: false },
+    });
+    expect(upload).toEqual({
+      urn: 'urn:li:video:D1',
+      uploadToken: 'token1',
+      parts: [
+        { uploadUrl: 'https://upload.linkedin.test/videos/1/0', firstByte: 0, lastByte: 3 },
+        { uploadUrl: 'https://upload.linkedin.test/videos/1/1', firstByte: 4, lastByte: 5 },
+      ],
+    });
+    expect(await client.uploadVideoPart(upload.parts[1]!.uploadUrl, Buffer.from('yz'))).toBe('etag/videos/1/1');
+    const put = linkedin.requests.at(-1)!;
+    expect(put.method).toBe('PUT');
+    expect(put.headers.get('authorization')).toBeNull();
+    expect(put.headers.get('user-agent')).toMatch(/^claude-linkedin-connector\//);
+    expect(put.headers.get('content-type')).toBe('application/octet-stream');
+    await client.finalizeVideoUpload(upload, ['a', 'b']);
+    const finalize = linkedin.requests.at(-1)!;
+    expect(finalize.url.search).toBe('?action=finalizeUpload');
+    expect(finalize.json).toEqual({ finalizeUploadRequest: { video: 'urn:li:video:D1', uploadToken: 'token1', uploadedPartIds: ['a', 'b'] } });
+    expect(await client.getAssetStatus('videos', upload.urn)).toBe('AVAILABLE');
+  });
+
+  it('refuses a video upload LinkedIn did not describe, and a part it gave no ID', async () => {
+    let value: unknown;
+    linkedin.override(({ url }) => (url.pathname === '/rest/videos' ? Response.json({ value }) : undefined));
+    const parts = [{ uploadUrl: 'https://upload.linkedin.test/videos/1/0', firstByte: 0, lastByte: 3 }];
+    for (value of [undefined, { uploadInstructions: parts }, { video: 'urn:li:video:1' }, { video: 'urn:li:video:1', uploadInstructions: [] }]) {
+      await expect(client.initializeVideoUpload('urn:li:person:abc123', 4)).rejects.toThrow('LinkedIn returned an unexpected videos upload response.');
+    }
+    value = { video: 'urn:li:video:1', uploadInstructions: parts };
+    expect(await client.initializeVideoUpload('urn:li:person:abc123', 4)).toEqual({ urn: 'urn:li:video:1', uploadToken: '', parts });
+    linkedin.override(({ method }) => (method === 'PUT' ? new Response(null, { status: 200 }) : undefined));
+    await expect(client.uploadVideoPart(parts[0]!.uploadUrl, Buffer.from('abcd'))).rejects.toThrow(
+      'LinkedIn accepted a part of the video but did not return its ID.',
+    );
+  });
+
   it('sends comments and reactions in the documented shapes', async () => {
     const id = await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice');
     expect(id).toMatch(/^urn:li:comment:/);

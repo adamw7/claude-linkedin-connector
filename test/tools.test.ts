@@ -12,7 +12,7 @@ import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn } from './helpers/fake-linkedin.js';
-import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
+import { MP4, PDF, PNG, startServer, type TestServer } from './helpers/http.js';
 import { zipArchive } from './helpers/zip.js';
 
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
@@ -20,6 +20,11 @@ const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
 const CHECK_APP = signInPageHint('http://localhost:8723/callback');
 const PAGES_OFF =
   'Acting as a Page needs "Post as LinkedIn Pages" (LINKEDIN_PAGES) turned on for this connector (Community Management API). Leave out "organization" to act as yourself.';
+
+/** What warnings about tags in a post end with. */
+const TAG_FORMAT = 'Only companies can be tagged, written as @[Page name](urn:li:organization:<ID>).';
+const EMBED_HINT =
+  'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
 
 class StubAuth implements LinkedInAuth {
   member: MemberInfo | undefined;
@@ -156,6 +161,7 @@ let pageFetches = 0;
 beforeAll(async () => {
   files = await mkdtemp(join(tmpdir(), 'linkedin-tools-'));
   await writeFile(join(files, 'photo.png'), PNG);
+  await writeFile(join(files, 'clip.mp4'), MP4);
   await writeFile(join(files, 'Connections.csv'), CONNECTIONS_CSV);
   web = await startServer((req, res) => {
     if (req.url === '/article') {
@@ -209,7 +215,7 @@ describe('tool list', () => {
     ]);
     expect(tools.find((t) => t.name === 'linkedin_preview_post')!.annotations).toMatchObject({ readOnlyHint: true });
     const create = tools.find((t) => t.name === 'linkedin_create_post')!;
-    expect(Object.keys(create.inputSchema.properties ?? {})).toEqual(['text', 'visibility', 'article', 'images', 'document']);
+    expect(Object.keys(create.inputSchema.properties ?? {})).toEqual(['text', 'visibility', 'article', 'images', 'document', 'video', 'poll', 'repost']);
     expect(create.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
     expect(tools.find((t) => t.name === 'linkedin_delete_post')!.annotations).toMatchObject({ destructiveHint: true });
   });
@@ -245,13 +251,13 @@ describe('tool list', () => {
       linkedin_logout: ['Sign out of LinkedIn', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
     });
     const outputs = (name: string) => Object.keys(tools.find((t) => t.name === name)!.outputSchema?.properties ?? {});
-    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'linkPreview', 'warnings']);
+    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn']);
   });
 
   it('tells Claude how to get files that were attached to the chat', async () => {
-    const attached = "Images and documents the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. ";
+    const attached = "Images, documents and videos the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. ";
     expect((await harness({ localFileDirs: ['/home/ada/Downloads', '/home/ada/Desktop'] })).client.getInstructions()).toContain(
       `${attached}Ask the user to save the file in one of the folders local files may come from (/home/ada/Downloads, /home/ada/Desktop) and pass its name or path.`,
     );
@@ -658,7 +664,7 @@ describe('linkedin_create_post', () => {
       article: { url: 'https://example.com' },
       images: [{ source: join(files, 'photo.png') }],
     });
-    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('only one of') });
+    expect(result).toMatchObject({ isError: true, text: 'A post can have only one of: article, images, document, video, poll or repost.' });
     expect(h.linkedin.requests).toHaveLength(0);
   });
 
@@ -715,7 +721,7 @@ describe('linkedin_create_post', () => {
     h.linkedin.override((request) => {
       if (request.method === 'PUT') clock.time += uploadMs;
       if (request.method === 'POST' && request.url.pathname === '/rest/posts') postedAt = clock.time;
-      if (request.method !== 'GET' || !/^\/rest\/(images|documents)\//.test(request.url.pathname)) return undefined;
+      if (request.method !== 'GET' || !/^\/rest\/(images|documents|videos)\//.test(request.url.pathname)) return undefined;
       polls.push(clock.time);
       return new Response(JSON.stringify({ status: 'PROCESSING' }), { status: 200 });
     });
@@ -724,6 +730,7 @@ describe('linkedin_create_post', () => {
 
   it.each([
     ['a document', 'document', () => ({ document: { source: `${web.url}/talk.pdf` } })],
+    ['a video', 'video', () => ({ video: { source: join(files, 'clip.mp4') } })],
     ['an image', 'image', () => ({ images: [{ source: join(files, 'photo.png') }] })],
   ])('stops waiting for %s to process 45 seconds after the post was asked for, upload included, and publishes', async (_, attachment, media) => {
     const clock = new FakeClock();
@@ -974,6 +981,211 @@ describe('linkedin_create_post', () => {
   });
 });
 
+describe('video posts', () => {
+  const video = () => ({ source: join(files, 'clip.mp4') });
+
+  it('uploads the parts, puts them together in order and publishes', async () => {
+    const h = await harness();
+    h.linkedin.videoPartSize = 16;
+    const result = await call(h, 'linkedin_create_post', { text: 'Watch', video: { ...video(), title: 'Demo' } });
+    expect(result.data).toMatchObject({ attachment: 'video', author: 'urn:li:person:abc123' });
+    expect(h.linkedin.requests.filter((r) => r.method === 'PUT').map((r) => [r.url.pathname, Buffer.from(r.body as Uint8Array).toString('latin1')])).toEqual([
+      ['/videos/1/0', MP4.subarray(0, 16).toString('latin1')],
+      ['/videos/1/1', MP4.subarray(16, 32).toString('latin1')],
+      ['/videos/1/2', MP4.subarray(32).toString('latin1')],
+    ]);
+    const [initialize, finalize] = h.linkedin.find('POST', '/rest/videos');
+    expect(initialize!.json).toMatchObject({ initializeUploadRequest: { owner: 'urn:li:person:abc123', fileSizeBytes: MP4.length } });
+    expect(finalize!.json).toEqual({
+      finalizeUploadRequest: { video: 'urn:li:video:D1', uploadToken: 'token1', uploadedPartIds: ['etag/videos/1/0', 'etag/videos/1/1', 'etag/videos/1/2'] },
+    });
+    expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).toMatchObject({ content: { media: { id: 'urn:li:video:D1', title: 'Demo' } } });
+  });
+
+  it('is checked before anything is published', async () => {
+    const h = await harness();
+    expect((await call(h, 'linkedin_preview_post', { text: 'Watch', video: { ...video(), title: ' ' } })).data).toEqual({
+      characters: 5,
+      visibility: 'PUBLIC',
+      attachment: 'video',
+      video: { megabytes: 1 },
+      warnings: [],
+    });
+    expect((await call(h, 'linkedin_create_post', { text: 'Watch', video: { source: join(files, 'photo.png') } })).text).toMatch(
+      /is a PNG image, not an MP4 video\. Attach it under images instead\.$/,
+    );
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('says how large a video may be, less on a remote server', async () => {
+    const describedIn = async (h: Harness) => JSON.stringify((await h.client.listTools()).tools.find((t) => t.name === 'linkedin_create_post')!.inputSchema);
+    expect(await describedIn(await harness())).toContain('An MP4 (max 200 MB) as a local file in');
+    expect(await describedIn(await harness({ mode: 'remote' }))).toContain('An MP4 (max 100 MB) as an http(s) URL');
+  });
+
+  it('publishes nothing when LinkedIn cannot process it', async () => {
+    const h = await harness();
+    h.linkedin.assetStatus = 'PROCESSING_FAILED';
+    expect(await call(h, 'linkedin_create_post', { text: 'Watch', video: video() })).toMatchObject({
+      isError: true,
+      text: 'LinkedIn could not process the uploaded video.',
+    });
+    expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
+  });
+
+  it('says that processing may be why LinkedIn refused the post, only when it was still at it', async () => {
+    const refusing = async (assetStatus: string, status: number) => {
+      const h = await harness({ clock: new FakeClock() });
+      h.linkedin.assetStatus = assetStatus;
+      h.linkedin.override((r) => (r.url.pathname === '/rest/posts' ? Response.json({ message: 'Media not ready' }, { status }) : undefined));
+      return (await call(h, 'linkedin_create_post', { text: 'Watch', video: video() })).text;
+    };
+    expect(await refusing('PROCESSING', 400)).toBe(
+      "LinkedIn didn't publish the post, perhaps because it was still processing the video: Media not ready. Nothing was published. A shorter or smaller video is processed sooner.",
+    );
+    expect(await refusing('AVAILABLE', 400)).toBe('LinkedIn rejected the request (HTTP 400): Media not ready.');
+    expect(await refusing('PROCESSING', 403)).toMatch(/^LinkedIn denied permission for this action: Media not ready\./);
+    expect(await refusing('PROCESSING', 500)).toMatch(/The post may have been published anyway/);
+  });
+});
+
+describe('polls', () => {
+  it.each([
+    [1, 'ONE_DAY'],
+    [3, 'THREE_DAYS'],
+    [7, 'SEVEN_DAYS'],
+    [14, 'FOURTEEN_DAYS'],
+  ])('publishes a poll open for %i days', async (days, duration) => {
+    const h = await harness();
+    const poll = { question: 'Tabs (or) spaces?', options: ['Tabs ', 'Spaces'], days };
+    expect((await call(h, 'linkedin_create_post', { text: 'Vote!', poll })).data).toMatchObject({ attachment: 'poll' });
+    expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).toMatchObject({
+      commentary: 'Vote!',
+      content: { poll: { question: 'Tabs (or) spaces?', options: [{ text: 'Tabs' }, { text: 'Spaces' }], settings: { duration } } },
+    });
+  });
+
+  it('is open for a week unless told otherwise, and shown before publishing', async () => {
+    const h = await harness();
+    expect((await call(h, 'linkedin_preview_post', { text: 'Vote!', poll: { question: 'Which?', options: ['A', 'B'] } })).data).toEqual({
+      characters: 5,
+      visibility: 'PUBLIC',
+      attachment: 'poll',
+      poll: { question: 'Which?', options: ['A', 'B'], days: 7 },
+      warnings: [],
+    });
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it("refuses what LinkedIn doesn't take", async () => {
+    const h = await harness();
+    const refusal = async (poll: Record<string, unknown>) => (await call(h, 'linkedin_create_post', { text: 'Vote!', poll: { question: 'Which?', options: ['A', 'B'], ...poll } })).text;
+    expect(await refusal({ question: 'x'.repeat(141) })).toContain('poll.question: The poll question is 141 characters long; LinkedIn allows 140. Shorten it by at least 1 character.');
+    expect(await refusal({ options: ['A', 'x'.repeat(32)] })).toContain('poll.options.1: The poll option is 32 characters long; LinkedIn allows 30. Shorten it by at least 2 characters.');
+    expect(await refusal({ options: ['A', ' '] })).toContain('poll.options.1: The poll option is empty.');
+    expect(await refusal({ options: ['A'] })).toContain('poll.options: ');
+    expect(await refusal({ options: ['A', 'B', 'C', 'D', 'E'] })).toContain('poll.options: ');
+    expect(await refusal({ days: 2 })).toContain('poll.days: ');
+    expect(await refusal({ duration: 'ONE_DAY' })).toContain('poll: Unrecognized key: "duration"');
+    expect(await refusal({ options: ['A', 'A '] })).toBe('Two of the poll options are the same.');
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+});
+
+describe('reposts', () => {
+  const refuse = (h: Harness, status: number) =>
+    h.linkedin.override((r) => (r.url.pathname === '/rest/posts' ? Response.json({ message: 'Cannot reshare' }, { status }) : undefined));
+
+  it("reposts a post with the user's comment", async () => {
+    const h = await harness();
+    const repost = 'https://www.linkedin.com/feed/update/urn:li:ugcPost:7123456789/';
+    expect((await call(h, 'linkedin_preview_post', { text: 'So true', repost })).data).toEqual({
+      characters: 7,
+      visibility: 'PUBLIC',
+      attachment: 'repost',
+      repostOf: { postUrn: 'urn:li:ugcPost:7123456789', url: repost },
+      warnings: [],
+    });
+    expect((await call(h, 'linkedin_create_post', { text: 'So true', repost })).data).toMatchObject({ attachment: 'repost' });
+    const body = h.linkedin.find('POST', '/rest/posts')[0]!.json;
+    expect(body).toMatchObject({ commentary: 'So true', reshareContext: { parent: 'urn:li:ugcPost:7123456789' } });
+    expect(body).not.toHaveProperty('content');
+    await call(h, 'linkedin_create_post', { text: 'My own' });
+    expect(h.linkedin.find('POST', '/rest/posts')[1]!.json).not.toHaveProperty('reshareContext');
+  });
+
+  it('refuses something that names no post', async () => {
+    const h = await harness();
+    for (const repost of ['', 'that post']) {
+      expect((await call(h, 'linkedin_create_post', { text: 'So true', repost })).text).toMatch(/^Could not find a LinkedIn post in "/);
+    }
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('explains activity URNs, before publishing and when LinkedIn refuses one', async () => {
+    const h = await harness();
+    refuse(h, 400);
+    const args = { text: 'So true', repost: 'urn:li:activity:7' };
+    expect((await call(h, 'linkedin_preview_post', args)).data!.warnings).toEqual([
+      `LinkedIn may refuse to repost urn:li:activity:7, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`,
+    ]);
+    expect((await call(h, 'linkedin_create_post', args)).text).toBe(
+      "LinkedIn could not repost urn:li:activity:7. This needs the post's share or ugcPost URN, not the activity URN that links copied from linkedin.com often contain. " +
+        `${EMBED_HINT} LinkedIn said: Cannot reshare`,
+    );
+    expect((await call(h, 'linkedin_create_post', { ...args, repost: 'urn:li:share:7' })).text).toBe('LinkedIn rejected the request (HTTP 400): Cannot reshare.');
+  });
+
+  it("says why LinkedIn may not let someone repost, as signing in again won't help", async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_organization_social'] });
+    refuse(h, 403);
+    const args = { text: 'So true', repost: 'urn:li:share:7' };
+    const reason =
+      "LinkedIn didn't let you repost urn:li:share:7: Cannot reshare. Its author may have turned off reposts, or not everyone can see it: check on linkedin.com that you can repost it.";
+    expect((await call(h, 'linkedin_create_post', args)).text).toBe(`${reason} Signing in again won't help with that.`);
+    expect((await call(h, 'linkedin_create_post', { ...args, organization: '2414183' })).text).toBe(
+      `${reason} Posting as a Page also needs you to be one of the Page's super admins or content admins. Signing in again won't help with that.`,
+    );
+    // Without the scope to post, the sign-in is the problem after all.
+    const unscoped = await harness({ scopes: ['openid', 'profile'] });
+    refuse(unscoped, 403);
+    expect((await call(unscoped, 'linkedin_create_post', args)).text).toMatch(/^LinkedIn denied permission for this action: Cannot reshare\./);
+  });
+});
+
+describe('company tags', () => {
+  const text = 'Thanks @[Acme (UK)](urn:li:organization:42)!';
+
+  it('are tags in new and edited posts, and stay as written in the post history', async () => {
+    const h = await harness({ history: new PostHistory(join(await mkdtemp(join(tmpdir(), 'linkedin-tags-')), 'posts.json')) });
+    const { data } = await call(h, 'linkedin_create_post', { text });
+    expect(data).not.toHaveProperty('warnings');
+    const commentary = 'Thanks @[Acme \\(UK\\)](urn:li:organization:42)!';
+    expect(h.linkedin.find('POST', '/rest/posts')[0]!.json).toMatchObject({ commentary });
+    expect((await call(h, 'linkedin_list_posts')).data!.posts[0].text).toBe(text);
+    await call(h, 'linkedin_edit_post', { post: data!.postUrn, text });
+    expect(h.linkedin.find('POST', '/rest/posts/')[0]!.json).toEqual({ patch: { $set: { commentary } } });
+  });
+
+  it('are listed for the user to check before publishing', async () => {
+    const h = await harness();
+    expect((await call(h, 'linkedin_preview_post', { text })).data).toMatchObject({
+      companyTags: [{ name: 'Acme (UK)', organization: 'urn:li:organization:42' }],
+      warnings: [],
+    });
+    expect((await call(h, 'linkedin_preview_post', { text: 'Thanks' })).data!.companyTags).toBeUndefined();
+  });
+
+  it('are plain text in comments, with a warning', async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    const { data } = await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:1', text });
+    expect(data!.warnings).toEqual(["Comments can't tag anyone: a tag such as @[Name](…) shows literally, brackets and all. Write just the name."]);
+    expect(h.linkedin.find('POST', '/rest/socialActions/')[0]!.json).toMatchObject({
+      message: { text: 'Thanks \\@\\[Acme \\(UK\\)\\]\\(urn:li:organization:42\\)!' },
+    });
+  });
+});
+
 describe('linkedin_preview_post', () => {
   it('says how to write a link it cannot use', async () => {
     const h = await harness();
@@ -996,7 +1208,7 @@ describe('linkedin_preview_post', () => {
       attachment: 'none',
       warnings: [
         'The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
-        '@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.',
+        `@mentions don't tag anyone: "@Name" shows as plain text and nobody is notified. ${TAG_FORMAT}`,
       ],
     });
     expect(h.linkedin.requests).toHaveLength(0);
@@ -1385,16 +1597,16 @@ describe('linkedin_edit_post', () => {
 
   it('says what LinkedIn shows differently than meant after publishing too, in case the text was not checked before', async () => {
     const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
-    const warnings = [
-      'The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
-      '@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.',
-    ];
-    for (const [name, args] of [
-      ['linkedin_create_post', {}],
-      ['linkedin_edit_post', { post: 'urn:li:share:42' }],
-      ['linkedin_comment_on_post', { post: 'urn:li:share:42' }],
+    const mention = '@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.';
+    for (const [name, args, warning] of [
+      ['linkedin_create_post', {}, `${mention} ${TAG_FORMAT}`],
+      ['linkedin_edit_post', { post: 'urn:li:share:42' }, `${mention} ${TAG_FORMAT}`],
+      ['linkedin_comment_on_post', { post: 'urn:li:share:42' }, mention],
     ] as const) {
-      expect((await call(h, name, { ...args, text: '**Thanks** @Grace' })).data!.warnings).toEqual(warnings);
+      expect((await call(h, name, { ...args, text: '**Thanks** @Grace' })).data!.warnings).toEqual([
+        'The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
+        warning,
+      ]);
       expect((await call(h, name, { ...args, text: 'Thanks, Grace' })).data).not.toHaveProperty('warnings');
     }
   });

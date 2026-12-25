@@ -22,16 +22,29 @@ export type PostVisibility = 'PUBLIC' | 'CONNECTIONS';
 export type PostContent =
   | { article: { source: string; title: string; description?: string; thumbnail?: string } }
   | { media: { id: string; title?: string; altText?: string } }
-  | { multiImage: { images: Array<{ id: string; altText?: string }> } };
+  | { multiImage: { images: Array<{ id: string; altText?: string }> } }
+  | { poll: { question: string; options: Array<{ text: string }>; settings: { duration: PollDuration } } };
+
+export type PollDuration = 'ONE_DAY' | 'THREE_DAYS' | 'SEVEN_DAYS' | 'FOURTEEN_DAYS';
 
 export interface PostRequest {
   author: string;
   commentary: string;
   visibility: PostVisibility;
   content?: PostContent;
+  /** The post this one reposts (urn:li:share:… or urn:li:ugcPost:…). */
+  reshareContext?: { parent: string };
 }
 
+/** Assets uploaded in one request; videos go up in parts. */
 export type AssetKind = 'images' | 'documents';
+
+/** A video upload LinkedIn is ready to receive: each part's bytes (both ends included) and where to send them. */
+export interface VideoUpload {
+  urn: string;
+  uploadToken: string;
+  parts: Array<{ uploadUrl: string; firstByte: number; lastByte: number }>;
+}
 
 /** Reaction types as named by the API (the UI labels differ, see tools). */
 export type ReactionType = 'LIKE' | 'PRAISE' | 'APPRECIATION' | 'EMPATHY' | 'INTEREST' | 'ENTERTAINMENT';
@@ -121,19 +134,54 @@ export class LinkedInClient {
   }
 
   async upload(uploadUrl: string, data: Uint8Array): Promise<void> {
+    await this.put(uploadUrl, data, this.authHeaders());
+  }
+
+  /** Registers a video of `size` bytes; LinkedIn decides how to split it. */
+  async initializeVideoUpload(owner: string, size: number): Promise<VideoUpload> {
+    const response = await this.call('POST', '/rest/videos?action=initializeUpload', {
+      body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } },
+      interruptible: true,
+    });
+    const { value } = (await response.json()) as { value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } };
+    if (!value?.video || !value.uploadInstructions?.length) {
+      throw new LinkedInApiError(response.status, 'LinkedIn returned an unexpected videos upload response.');
+    }
+    return { urn: value.video, uploadToken: value.uploadToken ?? '', parts: value.uploadInstructions };
+  }
+
+  /** Uploads one part of a video and returns its ID, which finishing the upload needs. */
+  async uploadVideoPart(uploadUrl: string, data: Uint8Array): Promise<string> {
+    // Unlike the other uploads, LinkedIn wants no access token here: the URL is signed.
+    const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT });
+    const id = response.headers.get('etag');
+    if (!id) throw new LinkedInApiError(response.status, 'LinkedIn accepted a part of the video but did not return its ID.');
+    return id;
+  }
+
+  /** Puts a video's parts together; `partIds` are in the order of the upload's parts. */
+  async finalizeVideoUpload({ urn, uploadToken }: VideoUpload, partIds: string[]): Promise<void> {
+    await this.callAndDiscard('POST', '/rest/videos?action=finalizeUpload', {
+      body: { finalizeUploadRequest: { video: urn, uploadToken, uploadedPartIds: partIds } },
+      interruptible: true,
+    });
+  }
+
+  private async put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
     this.options.signal?.throwIfAborted();
     const response = await this.fetchImpl(uploadUrl, {
       method: 'PUT',
-      headers: { ...this.authHeaders(), 'Content-Type': 'application/octet-stream' },
+      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
       body: data,
       signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
     });
     await this.check(response);
     await response.body?.cancel();
+    return response;
   }
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
-  async getAssetStatus(kind: AssetKind, urn: string): Promise<string | undefined> {
+  async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
     const response = await this.call('GET', `/rest/${kind}/${encodeURIComponent(urn)}`, { interruptible: true });
     return ((await response.json()) as { status?: string }).status;
   }
