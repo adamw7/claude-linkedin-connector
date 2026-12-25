@@ -669,7 +669,9 @@ describe('authorization endpoint', () => {
     ]) {
       const response = await fetch(authorizeUrl(remote, { response_type: 'code', ...params }), { redirect: 'manual' });
       expect(response.status).toBe(400);
-      expect(await response.text()).toContain('Unknown application');
+      const html = await response.text();
+      expect(html).toContain('<h1>Unknown application</h1>');
+      expect(html).toContain('<svg class="outcome problem"');
     }
     const unknown = { path: '/authorize', error: 'invalid_client', reason: 'The client is unknown, or none of its redirect addresses are allowed.' };
     expect(refusals(remote)).toEqual([
@@ -689,6 +691,15 @@ describe('authorization endpoint', () => {
       expect(await response.text()).toContain('The authorization request is missing client_id or redirect_uri.');
     }
     expect(refusals(remote)).toEqual(Array(3).fill({ path: '/authorize', error: 'invalid_request', reason: 'client_id or redirect_uri is missing.' }));
+  });
+
+  it('shows the address to add to Claude on its home page', async () => {
+    const remote = await startRemote();
+    const response = await fetch(`${remote.base}/`);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain(`<p><code class="address">${remote.base}/mcp</code></p>`);
+    expect(html).not.toContain('<svg');
   });
 
   it('lists what connecting allows, including comments and Pages when they are turned on', async () => {

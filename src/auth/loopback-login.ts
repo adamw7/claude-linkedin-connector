@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ConfigError, sentence } from '../errors.js';
-import { decodeHtmlEntities, escapeHtml, page } from '../html.js';
+import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { refusedScope, type RefusedScope } from '../linkedin/scopes.js';
 import { isLoopbackHostname } from '../net/loopback.js';
@@ -58,9 +58,14 @@ function refusedScopeHelp({ scope, product, feature }: RefusedScope): string {
 /** Ends a page about a failed sign-in: closing the tab isn't all there is to do. */
 const TRY_AGAIN = '<p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>';
 
-function respond(res: ServerResponse, status: number, title: string, body: string): void {
+function respond(res: ServerResponse, status: number, title: string, body: string, outcome: PageOutcome = 'problem'): void {
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' };
-  res.writeHead(status, headers).end(page(title, body));
+  res.writeHead(status, headers).end(page(title, body, outcome));
+}
+
+/** The message as HTML, with the address of the LinkedIn apps as a link: in a new tab, as this page can't be loaded again. */
+function messageHtml(message: string): string {
+  return escapeHtml(message).replaceAll(APPS, `<a href="${APPS}" target="_blank" rel="noreferrer">${APPS}</a>`);
 }
 
 /**
@@ -134,19 +139,19 @@ export class LoopbackLogin {
         const description = decodeHtmlEntities(url.searchParams.get('error_description') ?? error);
         const refused = refusedScope(error, description, this.options.app.scopes);
         const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
-        respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${escapeHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
+        respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${messageHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
         return finish(new Error(`LinkedIn sign-in was not completed: ${message}`));
       }
       const code = url.searchParams.get('code');
-      if (!code) return respond(res, 400, 'Missing code', '<h1>LinkedIn did not return an authorization code</h1>');
+      if (!code) return respond(res, 400, 'Missing code', `<h1>LinkedIn did not return an authorization code</h1>${TRY_AGAIN}`);
       exchange ??= this.exchange(code);
       const outcome = await exchange;
       if ('error' in outcome) {
-        respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${escapeHtml(outcome.error.message)}</p>${TRY_AGAIN}`);
+        respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${messageHtml(outcome.error.message)}</p>${TRY_AGAIN}`);
         return finish(outcome.error);
       }
       const who = outcome.name ? ` as <strong>${escapeHtml(outcome.name)}</strong>` : '';
-      respond(res, 200, 'Connected to LinkedIn', `<h1>Connected to LinkedIn${who}</h1><p>You can close this tab and return to Claude.</p>`);
+      respond(res, 200, 'Connected to LinkedIn', `<h1>Connected to LinkedIn${who}</h1><p>You can close this tab and return to Claude.</p>`, 'success');
       finish(undefined, outcome.name);
     };
 
