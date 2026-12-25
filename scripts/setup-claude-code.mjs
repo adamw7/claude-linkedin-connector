@@ -27,6 +27,7 @@ const FEATURES = {
   comments: { scope: 'w_member_social_feed', variable: 'LINKEDIN_COMMENTS' },
   pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
 };
+const APPS = 'https://www.linkedin.com/developers/apps';
 const IS_WINDOWS = process.platform === 'win32';
 /** How to run this script again with options, for messages. */
 const SETUP = !IS_CLONE
@@ -62,11 +63,15 @@ ${IS_CLONE ? '  --skip-build             Use the existing dist/ instead of runni
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
 
-Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL; see the README.
+Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL. Without a
+Client ID, setup shows how, step by step.
 To change a setting later, run it again with --yes and that option, e.g. --yes --comments: the other settings,
 the Client ID and Client Secret included, stay as they are.`;
 
 class SetupError extends Error {}
+
+/** The user chose to stop. Setup asks everything before it changes anything. */
+class Cancelled extends Error {}
 
 function step(message) {
   console.log(`\n==> ${message}`);
@@ -129,7 +134,11 @@ function runOrFail(command, args, options) {
 async function ask(question) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return (await rl.question(question)).trim();
+    // Ctrl+C rejects the question, but Ctrl+D only closes the interface, leaving the question open for good.
+    const closed = new Promise((_, reject) => rl.once('close', () => reject(new Cancelled())));
+    return (await Promise.race([rl.question(question), closed])).trim();
+  } catch {
+    throw new Cancelled();
   } finally {
     rl.close();
   }
@@ -155,7 +164,7 @@ function askSecret(question) {
     const onData = (chunk) => {
       for (const char of chunk) {
         if (char === '\r' || char === '\n') return done();
-        if (char === '\u0003' || char === '\u0004') return done(new SetupError('Cancelled.'));
+        if (char === '\u0003' || char === '\u0004') return done(new Cancelled());
         if (char === '\u007f' || char === '\b') answer = answer.slice(0, -1);
         else if (char >= ' ') answer += char;
       }
@@ -234,6 +243,41 @@ function checkRedirectUri(uri, source) {
   }
 }
 
+/** How to get the credentials setup is about to ask for, for someone who may not have a LinkedIn app yet. */
+function appGuide(redirectUri, communityManagement) {
+  const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
+  const extra = communityManagement
+    ? '\n     --comments and --pages also need "Community Management API", which LinkedIn grants on application:\n     until you have it, run setup without them, or signing in fails.'
+    : '';
+  return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
+
+  1. Open ${APPS} and choose "Create app".
+     LinkedIn asks for a Page: pick one you administer, or create one (type "Company") at
+     https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as
+     yourself, not as the Page.
+  2. On the app's Products tab, add ${products.map((product) => `"${product}"`).join(' and ')}.${extra}
+  3. On its Auth tab, add this redirect URL, exactly as written:
+     ${redirectUri}
+  4. Copy the Client ID and the Primary Client Secret from the Auth tab, and paste them here.
+
+Press Ctrl+C to stop; nothing is changed until you have entered both.
+`;
+}
+
+/**
+ * What is wrong with a credential, if it surely is: LinkedIn only says so once the user signs in, and for the Client ID
+ * only on its own page. Never quotes the value, which may be the secret.
+ */
+function credentialProblem(option, value, clientId) {
+  if (option === 'client-id') {
+    if (value.startsWith('WPL_')) return 'That is the Client Secret. The Client ID is the shorter code above it on the Auth tab.';
+    if (/[\s@:/]/.test(value)) return 'That is not a Client ID, which is a short code of letters and digits on the Auth tab.';
+  } else if (value === clientId) {
+    return 'That is the Client ID again. The Client Secret is below it on the Auth tab.';
+  }
+  return undefined;
+}
+
 /**
  * The config scope and environment variables a server is registered with, so that changing one setting keeps the
  * others. Read from Claude Code's own file, as `claude mcp get` hides the Client Secret. If there is no such server,
@@ -261,6 +305,20 @@ function startCommand() {
   return { command, args };
 }
 
+function checkClaudeCode() {
+  let problem = '`claude --version` failed.';
+  try {
+    if (run('claude', ['--version'], { quiet: true }).status === 0) return;
+  } catch (error) {
+    if (!(error instanceof SetupError)) throw error;
+    problem = error.message;
+  }
+  throw new SetupError(
+    `${problem} This sets up Claude Code: install it from https://code.claude.com/docs/en/setup, open a new terminal and run this again. ` +
+      'If you use Claude Desktop, install the extension (.mcpb) from https://github.com/adamw7/claude-linkedin-connector/releases/latest instead.',
+  );
+}
+
 async function main() {
   checkOptionsReachedSetup(process.env);
   const options = parseOptions();
@@ -283,9 +341,7 @@ async function main() {
         'Install the LTS release from https://nodejs.org (or run `nvm install 24` if you use nvm), then run this again.',
     );
   }
-  if (run('claude', ['--version'], { quiet: true }).status !== 0) {
-    throw new SetupError('`claude --version` failed. Is Claude Code installed?');
-  }
+  checkClaudeCode();
 
   const { scope: currentScope, env: current } = registered(options.name);
   const configScope = options.scope ?? currentScope;
@@ -296,22 +352,45 @@ async function main() {
   const fileDirs = (options['file-dirs'] ?? (process.env.LINKEDIN_FILE_DIRS || current.LINKEDIN_FILE_DIRS))?.trim();
 
   const interactive = Boolean(process.stdin.isTTY);
+  const exists = run('claude', ['mcp', 'get', options.name], { quiet: true }).status === 0;
+  if (exists && !options.yes) {
+    if (!interactive) {
+      throw new SetupError(`"${options.name}" already exists. Run "${SETUP} --yes" to replace it, or pick another name with --name.`);
+    }
+    if (!(await confirm(`A server named "${options.name}" already exists. Replace it?`))) {
+      throw new Cancelled(`To set up a second server next to "${options.name}", pick another name with --name.`);
+    }
+  }
+
   /** `kept` is the value registered now: --yes takes it without asking, and otherwise Enter does. */
-  const value = async (option, envName, name, secret, kept) => {
+  const value = async (option, envName, name, secret, kept, clientId) => {
     const given = options[option] ?? process.env[envName];
-    if (given) return given;
+    if (given) {
+      const problem = credentialProblem(option, given.trim(), clientId);
+      if (problem) throw new SetupError(`${options[option] === undefined ? envName : `--${option}`}: ${problem}`);
+      return given;
+    }
     if (kept && (options.yes || !interactive)) return kept;
     if (!interactive) throw new SetupError(`Pass --${option} or set ${envName}.`);
-    const question = `${name}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
-    const answer = (secret ? await askSecret(question) : await ask(question)) || kept;
-    if (!answer) throw new SetupError(`A ${name} is required.`);
-    return answer;
+    const question = `${name}${secret ? ' (stays hidden as you paste it)' : ''}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
+    for (;;) {
+      const answer = secret ? await askSecret(question) : await ask(question);
+      if (!answer && kept) return kept;
+      const problem = answer ? credentialProblem(option, answer, clientId) : `The ${name} is needed to go on: paste it from the Auth tab.`;
+      if (!problem) return answer;
+      console.log(`${problem}\n`);
+    }
   };
-  console.log('LinkedIn app credentials are on the Auth tab of https://www.linkedin.com/developers/apps');
+  const knownId = options['client-id'] || process.env.LINKEDIN_CLIENT_ID || current.LINKEDIN_CLIENT_ID;
+  console.log(
+    interactive && !knownId
+      ? appGuide(redirectUri || DEFAULT_REDIRECT_URI, options.comments || options.pages)
+      : `LinkedIn app credentials are on the Auth tab of ${APPS}`,
+  );
   const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', 'LinkedIn Client ID', false, current.LINKEDIN_CLIENT_ID);
   // The secret belongs to the app: another app's Client ID needs its own.
   const currentSecret = clientId === current.LINKEDIN_CLIENT_ID ? current.LINKEDIN_CLIENT_SECRET : undefined;
-  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', 'LinkedIn Client Secret', true, currentSecret);
+  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', 'LinkedIn Client Secret', true, currentSecret, clientId);
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
@@ -347,11 +426,7 @@ async function main() {
   }
 
   step(`Registering "${options.name}" with Claude Code (${configScope} scope)`);
-  if (run('claude', ['mcp', 'get', options.name], { quiet: true }).status === 0) {
-    const replace = options.yes || (interactive && (await confirm(`A server named "${options.name}" already exists. Replace it?`)));
-    if (!replace) {
-      throw new SetupError(`"${options.name}" already exists. Run "${SETUP} --yes" to replace it, or pick another name with --name.`);
-    }
+  if (exists) {
     // Remove it from both scopes, so Claude Code doesn't end up with two servers of the same name.
     for (const scope of ['user', 'local']) run('claude', ['mcp', 'remove', options.name, '--scope', scope], { quiet: true });
   }
@@ -373,10 +448,14 @@ async function main() {
         '--no-comments and --no-pages turn those off).',
     );
   }
-  console.log('\nDone. Start `claude` and ask it to, for example, "show my LinkedIn profile".');
+  console.log('\nDone. Start `claude` (if it is open, restart it) and ask it to, for example, "show my LinkedIn profile".');
 }
 
 main().catch((error) => {
-  console.error(`\nSetup failed: ${error instanceof SetupError ? error.message : (error?.stack ?? error)}`);
   process.exitCode = 1;
+  if (error instanceof Cancelled) {
+    console.error(`\nCancelled: nothing was changed.${error.message ? ` ${error.message}` : ''}`);
+    return;
+  }
+  console.error(`\nSetup failed: ${error instanceof SetupError ? error.message : (error?.stack ?? error)}`);
 });

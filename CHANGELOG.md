@@ -19,11 +19,16 @@ All notable changes to this project are documented here. The format follows
 - With comments and reactions turned on, Claude can delete a comment you made and take back a reaction.
 - Claude shows how far a post with images, a document or a video has got, where the app you use Claude in shows
   progress, and warns you before you post a video of more than 50 MB from your computer.
+- Setup for Claude Code shows how to create the LinkedIn app, step by step, when it has to ask for the Client ID.
 - The README says how to [update and uninstall](README.md#updating-and-uninstalling) the connector, and what to do if you
   have no LinkedIn Page to create the LinkedIn app with.
 
 ### Changed
 
+- Setup for Claude Code asks again after an empty answer, and when the Client ID and Client Secret are mixed up, instead of
+  stopping or failing only once you sign in. It says that the Client Secret stays hidden as you paste it, asks whether to
+  replace an existing server before anything else, and says where to get Claude Code if it isn't installed.
+- When signing in is cancelled or fails, the page in your browser says how to try again.
 - Claude asks before reacting to a post, as it does before commenting.
 - Claude also warns about Markdown italics, `__bold__`, strikethrough, tables and dividers in a post or comment, which
   LinkedIn shows literally.
@@ -35,6 +40,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Pressing Ctrl+C during setup for Claude Code no longer prints a stack trace, but says that nothing was changed.
 - When several requests find your sign-in expired at the same time, the connector always renews it with LinkedIn once,
   never a second time with the refresh token it has just used.
 - Searching your connections by position finds "VP Engineering" and "Vice President, Engineering" for "VP of Engineering",

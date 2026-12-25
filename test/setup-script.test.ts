@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -16,6 +16,9 @@ printf '%s\\n' "$*" >> "$FAKE_LOG"
 if [ "$1 $2" = "mcp get" ]; then [ -n "$FAKE_EXISTS" ]; exit $?; fi
 exit 0
 `;
+
+/** Makes the script take its piped stdin for a terminal, so that it asks. */
+const FAKE_TERMINAL = `data:text/javascript,${encodeURIComponent('process.stdin.isTTY = true; process.stdin.setRawMode = () => process.stdin;')}`;
 
 describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-code script', () => {
   let dir: string;
@@ -297,6 +300,102 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(stdout).toContain('Usage: claude-linkedin-connector setup [options]\n\nSteps: registers the MCP server');
       expect(stdout).toContain('"" restores the\n                           defaults\n  --scope <user|local>');
       expect(stdout).toContain('without asking\n  --no-login');
+    });
+  });
+
+  it('says where to get Claude Code when it is not installed', () => {
+    const { status, stderr } = setup([], { PATH: join(dir, 'empty') });
+    expect(status).toBe(1);
+    expect(stderr).toContain('`claude` was not found on your PATH. This sets up Claude Code: install it from https://code.claude.com/docs/en/setup');
+    expect(stderr).toContain('If you use Claude Desktop, install the extension (.mcpb) from');
+  });
+
+  it('refuses swapped credentials without repeating them', () => {
+    const swapped = setup([], { LINKEDIN_CLIENT_ID: 'WPL_AP1.hidden' });
+    expect(swapped.status).toBe(1);
+    expect(swapped.stderr).toContain('LINKEDIN_CLIENT_ID: That is the Client Secret.');
+    expect(swapped.stderr).not.toContain('hidden');
+    expect(setup(['--client-id', 'me@example.com']).stderr).toContain('--client-id: That is not a Client ID');
+    const twice = setup(['--client-secret', 'id-123']);
+    expect(twice.stderr).toContain('--client-secret: That is the Client ID again.');
+    expect(twice.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+  });
+
+  describe('in a terminal', () => {
+    const ID = 'LinkedIn Client ID: ';
+    const SECRET = 'LinkedIn Client Secret (stays hidden as you paste it): ';
+
+    /** Runs setup without credentials, typing each answer once its question appears; undefined ends the input (Ctrl+D). */
+    async function talk(answers: [question: string, answer: string | undefined][], args: string[] = [], env: Record<string, string> = {}) {
+      const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', '--no-login', ...args], {
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env },
+      });
+      let stdout = '';
+      let stderr = '';
+      let answered = 0;
+      const left = [...answers];
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+        const next = left[0];
+        if (!next || !stdout.slice(answered).endsWith(next[0])) return;
+        left.shift();
+        answered = stdout.length;
+        if (next[1] !== undefined) child.stdin.write(next[1]);
+        // An open pipe, unlike a terminal, would keep the script running after the last answer.
+        if (left.length === 0) child.stdin.end();
+      });
+      const status = await new Promise((resolve) => child.once('close', resolve));
+      expect(left).toEqual([]);
+      const add = existsSync(log) ? readFileSync(log, 'utf8').split('\n').find((call) => call.startsWith('mcp add-json')) : undefined;
+      return { status, stdout, stderr, env: add && JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env };
+    }
+
+    it('shows how to create the LinkedIn app, and asks again after an answer that cannot be right', async () => {
+      const { status, stdout, env } = await talk([
+        [ID, '\n'],
+        [ID, 'WPL_AP1.secret\n'],
+        [ID, 'id-123\n'],
+        [SECRET, 'id-123\r'],
+        [SECRET, 'WPL_AP1.secret\r'],
+      ]);
+      expect(status).toBe(0);
+      expect(stdout).toContain('1. Open https://www.linkedin.com/developers/apps and choose "Create app".');
+      expect(stdout).toContain('exactly as written:\n     http://localhost:8723/callback\n');
+      expect(stdout).not.toContain('Community Management API');
+      expect(stdout).toContain('The LinkedIn Client ID is needed to go on');
+      expect(stdout).toContain('That is the Client Secret.');
+      expect(stdout).toContain('That is the Client ID again.');
+      expect(env).toMatchObject({ LINKEDIN_CLIENT_ID: 'id-123', LINKEDIN_CLIENT_SECRET: 'WPL_AP1.secret' });
+    });
+
+    it('names the redirect URL and the product the options need', async () => {
+      const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
+      expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
+      expect(stdout).toContain('--comments and --pages also need "Community Management API"');
+    });
+
+    it('leaves out how to create an app for someone who has one', async () => {
+      const { status, stdout } = await talk([[SECRET, 'secret-456\r']], ['--client-id', 'id-123']);
+      expect(status).toBe(0);
+      expect(stdout).toContain('LinkedIn app credentials are on the Auth tab of https://www.linkedin.com/developers/apps\n');
+      expect(stdout).not.toContain('Create app');
+    });
+
+    it('says that nothing was changed when stopped', async () => {
+      const stopped = { status: 1, stderr: '\nCancelled: nothing was changed.\n', env: undefined };
+      expect(await talk([[ID, undefined]])).toMatchObject(stopped);
+      expect(await talk([[SECRET, '\u0003']], ['--client-id', 'id-123'])).toMatchObject(stopped);
+    });
+
+    it('asks whether to replace a server before asking for anything else', async () => {
+      const question = 'A server named "linkedin" already exists. Replace it? [y/N] ';
+      const declined = await talk([[question, '\n']], [], { FAKE_EXISTS: '1' });
+      expect(declined).toMatchObject({ status: 1, env: undefined });
+      expect(declined.stdout).toBe(question);
+      expect(declined.stderr).toContain('Cancelled: nothing was changed. To set up a second server next to "linkedin", pick another name with --name.');
+      const accepted = await talk([[question, 'y\n'], [ID, 'id-123\n'], [SECRET, 'secret-456\r']], [], { FAKE_EXISTS: '1' });
+      expect(accepted).toMatchObject({ status: 0, env: { LINKEDIN_CLIENT_ID: 'id-123' } });
     });
   });
 
