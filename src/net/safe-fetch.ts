@@ -118,11 +118,20 @@ type SingleResponse = { redirect: string } | Omit<SafeFetchResult, 'url'>;
  * Why a request failed, in words. OpenSSL reports a site that only offers TLS versions older than the connector's
  * minimum as a line of error codes ("…:tlsv1 alert protocol version:…" or "…:unsupported protocol:…").
  */
-function reason(error: Error): string {
+function reason(error: Error, { hostname }: URL): string {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `there is no site at ${hostname}, or it can't be looked up now. Check the link for typos.`;
   if (/alert protocol version|unsupported protocol/i.test(error.message)) {
     return `the site doesn't support ${MIN_TLS_VERSION.replace('v', ' ')}, which the connector requires.`;
   }
   return error.message;
+}
+
+/** What an HTTP status other than success means for whoever gave the link, where that isn't plain from "failed". */
+function statusMeaning(status: number): string {
+  if (status === 404 || status === 410) return ': there is nothing at that address. Check the link.';
+  if (status === 401 || status === 403) return ": the site doesn't let the connector read it, perhaps because it needs a sign-in.";
+  return status >= 500 ? ': the site has a problem. Try again later.' : '.';
 }
 
 async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes, truncate }: SafeFetchOptions): Promise<SingleResponse> {
@@ -133,9 +142,9 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
   }
   if (status < 200 || status >= 300) {
     response.resume();
-    throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}.`);
+    throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}${statusMeaning(status)}`);
   }
-  const tooLarge = () => new FetchError(`${url.toString()} is larger than the ${maxBytes} byte limit.`);
+  const tooLarge = () => new FetchError(`${url.toString()} is larger than ${maxBytes / 1024 / 1024} MB.`);
   if (!truncate && Number(headers['content-length']) > maxBytes) {
     response.destroy();
     throw tooLarge();
@@ -166,7 +175,7 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
   }
   const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`);
   const asFetchError = (error: Error) =>
-    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error)}`);
+    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, url)}`);
   const { signal } = options;
   if (signal?.aborted) return Promise.reject(signal.reason as Error);
   const remaining = deadline - Date.now();

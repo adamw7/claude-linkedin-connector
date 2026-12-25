@@ -14,9 +14,19 @@ function reauthHint(mode: Mode): string {
   return mode === 'local' ? REAUTH_HINT : `${RECONNECT} to sign in again.`;
 }
 
-/** When a Retry-After header says to try again, which it gives in seconds or as a date. */
-function retryTime(retryAfter: string | undefined): string {
-  return retryAfter ? ` (retry after ${retryAfter}${/^\d+$/.test(retryAfter) ? 's' : ''})` : '';
+/** A wait in words, rounded up to a unit people think in: "30 seconds", "about 5 minutes", "about 3 hours". */
+function duration(seconds: number): string {
+  if (seconds < 90) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 90 ? `about ${minutes} minutes` : `about ${Math.ceil(minutes / 60)} hours`;
+}
+
+/** When to try again after a rate limit: when the Retry-After header says, which it gives in seconds or as a date. */
+function retryAdvice(retryAfter: string | undefined): string {
+  if (!retryAfter) {
+    return "Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC.";
+  }
+  return /^\d+$/.test(retryAfter) ? `Try again in ${duration(Number(retryAfter))}.` : `Try again after ${retryAfter}.`;
 }
 
 /** Whether a request was given up on for taking too long (`AbortSignal.timeout`) or aborted. */
@@ -56,7 +66,7 @@ export function describeError(error: unknown, mode: Mode): string {
           'Check the clock of the computer the connector runs on and update the connector to its latest release, or set LINKEDIN_API_VERSION to a version LinkedIn supports (YYYYMM).'
         );
       case 429:
-        return `LinkedIn's rate limit was reached${retryTime(error.details.retryAfter)}. Try again later.`;
+        return `LinkedIn's rate limit was reached. ${retryAdvice(error.details.retryAfter)}`;
       default:
         return error.status >= 500
           ? `LinkedIn had an internal problem (HTTP ${error.status}): ${detail} Try again in a moment.`
