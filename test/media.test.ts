@@ -1,11 +1,26 @@
-import { mkdir, mkdtemp, open, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
 import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
+
+const DENIED_HINT =
+  'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
+
+/** Files and folders the system refuses to open, and its error code. File permissions wouldn't do: root ignores them. */
+const refused = vi.hoisted(() => new Map<string, string>());
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  const unlessRefused = (open: (...args: never[]) => Promise<unknown>) => async (...args: unknown[]) => {
+    const code = refused.get(String(args[0]));
+    if (code) throw Object.assign(new Error(`${code}: refused`), { code });
+    return open(...(args as never[]));
+  };
+  return { ...fs, readdir: unlessRefused(fs.readdir), readFile: unlessRefused(fs.readFile) };
+});
 
 const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
 
@@ -313,6 +328,47 @@ describe('loadMedia', () => {
     expect((await loadMedia('a b.png', 'image', options)).mimeType).toBe('image/png');
     await expect(loadMedia('a\u2009b.png', 'image', options)).rejects.toThrow(/^Cannot find/);
     await expect(loadMedia(join(shots, 'a\u2009b.png'), 'image', options)).rejects.toThrow(/the file does not exist\. Files with similar names: /);
+  });
+
+  it.each(['EPERM', 'EACCES'])('says when a file may be in a folder the system does not let it look in (%s)', async (code) => {
+    const [downloads, desktop] = [await mkdtemp(join(root, 'downloads-')), await mkdtemp(join(root, 'desktop-'))];
+    const load = (...dirs: string[]) => loadMedia('cover.png', 'image', { localFileDirs: dirs, cwd: '/', home: root });
+    const notFound = (dirs: string[], why: string) =>
+      new UserInputError(`Cannot find "cover.png" in the folders this connector may read files from (${dirs.join(', ')}).${why} If it is somewhere else, pass its full path.`);
+    refused.set(downloads, code);
+    await expect(load(downloads, dir)).rejects.toThrow(
+      notFound([downloads, dir], ` The connector isn't allowed to look in ${downloads}, so it can't tell what is there. ${DENIED_HINT}`),
+    );
+    refused.set(desktop, code);
+    await expect(load(downloads, desktop)).rejects.toThrow(
+      notFound([downloads, desktop], ` The connector isn't allowed to look in ${downloads} or ${desktop}, so it can't tell what is there. ${DENIED_HINT}`),
+    );
+    refused.clear();
+    await expect(load(downloads, desktop)).rejects.toThrow(notFound([downloads, desktop], ''));
+  });
+
+  it('says when a folder it was to look in is not there, as after a typo in the setting', async () => {
+    const [typo, file] = [join(root, 'Dowloads'), join(dir, 'pixel.png')];
+    const load = (...dirs: string[]) => loadMedia('cover.png', 'image', { localFileDirs: dirs, cwd: '/', home: root });
+    const setting = '"Folders for local files" (LINKEDIN_FILE_DIRS) sets where to look. If it is somewhere else, pass its full path.';
+    await expect(load(typo, dir)).rejects.toThrow(`(${typo}, ${dir}). There is no folder ${typo}: ${setting}`);
+    await expect(load(typo, file)).rejects.toThrow(`(${typo}, ${file}). There is no folder ${typo} or ${file}: ${setting}`);
+    // Any other trouble with a folder says nothing about what to do.
+    refused.set(dir, 'EIO');
+    await expect(load(dir)).rejects.toThrow(`(${dir}). If it is somewhere else, pass its full path.`);
+    refused.clear();
+  });
+
+  it('says why a file that is there could not be read', async () => {
+    const path = join(dir, 'pixel.png');
+    const load = () => loadMedia(path, 'image', { localFileDirs: [dir] });
+    for (const code of ['EPERM', 'EACCES']) {
+      refused.set(await realpath(path), code);
+      await expect(load()).rejects.toThrow(new UserInputError(`Cannot read ${path}: permission denied. ${DENIED_HINT}`));
+    }
+    refused.set(await realpath(path), 'EIO');
+    await expect(load()).rejects.toThrow(new UserInputError(`Cannot read ${path}: EIO: refused.`));
+    refused.clear();
   });
 
   it('lists files with similar names when there is none by that name, newest first', async () => {

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { LocalAuth, signInPageHint, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { LocalAuth, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
@@ -155,9 +155,10 @@ async function runLogin(browser: boolean): Promise<void> {
 }
 
 async function runLogout(): Promise<void> {
-  const { auth } = localSetup();
+  const { config, auth } = localSetup();
   const removed = await auth.logout();
   console.log(removed ? `Deleted ${auth.store.path}.` : 'No stored LinkedIn token found.');
+  if (config.accessToken) console.log(STILL_CONNECTED_HINT);
 }
 
 async function runStatus(): Promise<void> {

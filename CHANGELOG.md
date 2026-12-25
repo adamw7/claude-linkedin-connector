@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Deleting a post you published from Claude on this computer gives back its text, so you can post it again if you change
+  your mind.
+
+### Changed
+
+- `setup --file-dirs` refuses folders that don't exist, before it changes anything, so a typo no longer goes unnoticed.
+
+### Fixed
+
+- When your computer didn't let the connector look in a folder, as macOS does after **Don't Allow** for Downloads or
+  Desktop, Claude said there was no such file, or no LinkedIn data export, and to request a new one. It now says which
+  folder it couldn't look in and where to allow it. The same goes for a file it may not open, which gave an "Unexpected
+  error".
+- When a folder set for local files doesn't exist, for example because of a typo, Claude now says so instead of only
+  that it can't find the file.
+- Signing out with `LINKEDIN_ACCESS_TOKEN` set only said that there was no stored token, although the connector stayed
+  connected. It now says so, and how to sign out.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

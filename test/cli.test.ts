@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CREDENTIALS_HINT } from '../src/auth/local-auth.js';
+import { CREDENTIALS_HINT, STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
 import { VERSION } from '../src/version.js';
 import { freePort, startServer, type TestServer } from './helpers/http.js';
 
@@ -145,7 +145,8 @@ describe('command line', () => {
     storeToken();
     expect(cli(['logout'])).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
     expect(existsSync(tokenFile)).toBe(false);
-    expect(cli(['logout']).stdout).toContain('No stored LinkedIn token found.');
+    expect(cli(['logout']).stdout).toBe('No stored LinkedIn token found.\n');
+    expect(cli(['logout'], { LINKEDIN_ACCESS_TOKEN: 'env-token' }).stdout).toBe(`No stored LinkedIn token found.\n${STILL_CONNECTED_HINT}\n`);
   });
 
   it('explains missing configuration instead of crashing', () => {

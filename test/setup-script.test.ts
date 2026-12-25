@@ -92,6 +92,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       const add = setup(args, env).calls.find((call) => call.startsWith('mcp add-json'))!;
       return JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env;
     };
+    for (const folder of ['Documents', 'Downloads']) mkdirSync(join(dir, folder));
     expect(registered(['--redirect-uri', 'http://localhost:9000/cb', '--file-dirs', '~/Documents,~/Downloads'])).toEqual({
       LINKEDIN_CLIENT_ID: 'id-123',
       LINKEDIN_CLIENT_SECRET: 'secret-456',
@@ -119,6 +120,23 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     expect(setup([], { LINKEDIN_REDIRECT_URI: 'localhost:8723/callback' }).stderr).toContain(
       'LINKEDIN_REDIRECT_URI must look like http://localhost:<port>/<path> (got "localhost:8723/callback").',
     );
+  });
+
+  it('refuses folders that are not there before registering anything', () => {
+    mkdirSync(join(dir, 'Documents'));
+    const refusal = (dirs: string) => {
+      rmSync(log, { force: true });
+      const { status, stderr, calls } = setup(['--file-dirs', dirs]);
+      expect(calls.some((call) => call.startsWith('mcp add-json'))).toBe(status === 0);
+      return stderr;
+    };
+    expect(refusal(`~/Documnts, ~/Documents,${dir}/claude`)).toBe(
+      `\nSetup failed: --file-dirs: there is no folder ${dir}/Documnts or ${dir}/claude. Check the spelling, or create it first.\n`,
+    );
+    // The home folder itself, and one that depends on where Claude Code runs.
+    expect(refusal('~,~/Documents,media')).toBe('');
+    // Folders registered before may be gone by now, which mustn't stop an update.
+    expect(setup([], { LINKEDIN_FILE_DIRS: '/none/such' }).status).toBe(0);
   });
 
   it('adds the scopes for --comments and --pages', () => {
@@ -160,7 +178,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
 
     it('keeps the settings that are not given', () => {
       expect(change(inUserScope(CURRENT), ['--yes'])).toMatchObject({ status: 0, env: CURRENT, scope: 'user' });
-      expect(change(inUserScope(CURRENT), ['--yes', '--file-dirs', '/data']).env).toEqual({ ...CURRENT, LINKEDIN_FILE_DIRS: '/data' });
+      expect(change(inUserScope(CURRENT), ['--yes', '--file-dirs', dir]).env).toEqual({ ...CURRENT, LINKEDIN_FILE_DIRS: dir });
       expect(change(inUserScope(CURRENT), ['--yes', '--pages']).env).toEqual({
         ...CURRENT,
         LINKEDIN_SCOPES: `${CURRENT.LINKEDIN_SCOPES} w_organization_social`,

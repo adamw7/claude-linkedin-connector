@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
 import { CancelledError, ConfigError, NotAuthenticatedError } from '../src/errors.js';
@@ -258,7 +258,7 @@ describe('tool list', () => {
     const outputs = (name: string) => Object.keys(tools.find((t) => t.name === name)!.outputSchema?.properties ?? {});
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched']);
-    expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn']);
+    expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
   });
 
   it('has Claude ask before anything others see, reactions included', async () => {
@@ -563,6 +563,13 @@ describe('linkedin_read_connections', () => {
         `No LinkedIn data export was found in ${empty}. Request one at https://www.linkedin.com/mypreferences/d/download-my-data (choose Connections) ` +
         'and save the zip archive LinkedIn emails you in one of those folders, or pass its path.',
     });
+    // The export may be there already, in a folder the setting misspells: LinkedIn takes a while to make another.
+    const typo = join(empty, 'Dowloads');
+    expect((await call(await harness({ localFileDirs: [typo] }), 'linkedin_read_connections')).text).toBe(
+      `No LinkedIn data export was found in ${typo}. There is no folder ${typo}: "Folders for local files" (LINKEDIN_FILE_DIRS) sets where to look. ` +
+        'If you have none yet, request one at https://www.linkedin.com/mypreferences/d/download-my-data (choose Connections) ' +
+        'and save the zip archive LinkedIn emails you in one of those folders, or pass its path.',
+    );
   });
 
   it('needs file or csv in remote mode, not both, and rejects other files', async () => {
@@ -1572,6 +1579,14 @@ describe('post history', () => {
     expect(JSON.parse(await readFile(historyFile, 'utf8'))).toMatchObject({ version: 1, posts: [{ postUrn: first.postUrn }] });
   });
 
+  it('gives back the text of a deleted post it remembers, which nobody could look up any more', async () => {
+    const h = await withHistory();
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: 'Launch day' })).data!;
+    await call(h, 'linkedin_create_post', { text: 'Slides' });
+    expect((await call(h, 'linkedin_delete_post', { post: postUrn })).data).toEqual({ deleted: true, postUrn, text: 'Launch day' });
+    expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:share:42' })).data).toEqual({ deleted: true, postUrn: 'urn:li:share:42' });
+  });
+
   it('finds posts by their text and limits how many it returns', async () => {
     const h = await withHistory();
     at('2026-10-01T09:00:00Z');
@@ -2276,8 +2291,26 @@ describe('authentication tools', () => {
 
   it('signs out', async () => {
     const h = await harness();
-    expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: true });
-    expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: false });
+    expect((await call(h, 'linkedin_logout')).data).toEqual({
+      removed: true,
+      message:
+        'Signed out: the stored LinkedIn token was deleted. To also revoke the app, visit https://www.linkedin.com/mypreferences/d/data-sharing-for-permitted-services',
+    });
+    expect((await call(h, 'linkedin_logout')).data).toEqual({ removed: false, message: 'There was no stored LinkedIn token.' });
+  });
+
+  it('says that signing out leaves it connected while LINKEDIN_ACCESS_TOKEN is set', async () => {
+    const auth = new StubLocalAuth();
+    auth.source = 'environment';
+    let stored = true;
+    auth.logout = async () => {
+      const was = stored;
+      stored = false;
+      return was;
+    };
+    const h = await harness({ auth });
+    expect((await call(h, 'linkedin_logout')).data).toEqual({ removed: true, message: `The stored LinkedIn token was deleted. ${STILL_CONNECTED_HINT}` });
+    expect((await call(h, 'linkedin_logout')).data).toEqual({ removed: false, message: STILL_CONNECTED_HINT });
   });
 });
 
