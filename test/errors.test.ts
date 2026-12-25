@@ -46,6 +46,9 @@ describe('describeError', () => {
     expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter: '30' }), 'local')).toBe(
       "LinkedIn's rate limit was reached (retry after 30s). Try again later.",
     );
+    expect(describeError(new LinkedInApiError(429, 'Slow down', { retryAfter: 'Fri, 25 Dec 2026 12:00:30 GMT' }), 'local')).toBe(
+      "LinkedIn's rate limit was reached (retry after Fri, 25 Dec 2026 12:00:30 GMT). Try again later.",
+    );
     expect(describeError(new LinkedInApiError(429, 'Slow down'), 'local')).toBe("LinkedIn's rate limit was reached. Try again later.");
   });
 

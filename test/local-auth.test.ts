@@ -89,7 +89,7 @@ describe('LocalAuth', () => {
   it('uses LINKEDIN_ACCESS_TOKEN when set', async () => {
     const local = auth({ accessToken: 'env-token' });
     expect(await local.getSession()).toMatchObject({ accessToken: 'env-token' });
-    await local.rememberMember({ id: 'abc123', name: 'Ada' });
+    await local.rememberMember({ id: 'abc123', name: 'Ada' }, await local.getSession());
     expect(await local.getSession()).toMatchObject({ memberId: 'abc123', name: 'Ada' });
     expect(await local.status()).toMatchObject({ authenticated: true, source: 'environment', memberUrn: 'urn:li:person:abc123' });
   });
@@ -98,10 +98,23 @@ describe('LocalAuth', () => {
     const local = auth();
     await local.store.write(token());
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token' });
-    await local.rememberMember({ id: 'abc123', name: 'Ada Lovelace' });
+    await local.rememberMember({ id: 'abc123', name: 'Ada Lovelace' }, await local.getSession());
     const status = await local.status();
     expect(status).toMatchObject({ authenticated: true, source: 'token-file', name: 'Ada Lovelace' });
     expect(status.message).toContain('Signed in as Ada Lovelace');
+  });
+
+  it('does not name the member of the previous account in the token of the one signed in to meanwhile', async () => {
+    const local = auth();
+    await local.store.write(token({ accessToken: 'ada-token' }));
+    const session = await local.getSession();
+    const grace = token({ accessToken: 'grace-token', member: { id: 'grace' } });
+    await local.store.write(grace);
+    await local.rememberMember({ id: 'ada' }, session);
+    expect(await local.store.read()).toEqual(grace);
+    await local.logout();
+    await local.rememberMember({ id: 'ada' }, session);
+    expect(await local.store.read()).toBeUndefined();
   });
 
   it('reports configured scopes the stored token predates', async () => {
@@ -256,7 +269,7 @@ describe('LocalAuth', () => {
     expect(await local.logout()).toBe(false);
 
     const environment = auth({ accessToken: 'env-token' });
-    await environment.rememberMember({ id: 'abc123', name: 'Ada' });
+    await environment.rememberMember({ id: 'abc123', name: 'Ada' }, await environment.getSession());
     expect(await environment.logout()).toBe(false);
     expect(await environment.getSession()).toEqual({ accessToken: 'env-token', scopes: config.scopes });
   });

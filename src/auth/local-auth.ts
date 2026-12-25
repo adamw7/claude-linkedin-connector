@@ -153,13 +153,16 @@ export class LocalAuth implements LinkedInAuth {
     return isExpired(current.expiresAt, this.now()) ? undefined : current;
   }
 
-  async rememberMember(member: MemberInfo): Promise<void> {
+  async rememberMember(member: MemberInfo, session: LinkedInSession): Promise<void> {
     if (this.config.accessToken) {
       this.envMember = member;
       return;
     }
     const token = await this.store.read();
-    if (token && token.member?.id !== member.id) await this.store.replace(token.accessToken, { ...token, member });
+    // Not in a token stored since: the user may have signed in to another account while this member was looked up, and
+    // everything they post would then name the wrong author.
+    if (token?.accessToken !== session.accessToken || token.member?.id === member.id) return;
+    await this.store.replace(token.accessToken, { ...token, member });
   }
 
   status(): Promise<AuthStatus> {

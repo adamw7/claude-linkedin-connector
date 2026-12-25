@@ -19,6 +19,17 @@ All notable changes to this project are documented here. The format follows
 
 - A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
 
+### Fixed
+
+- Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
+  ID with the new sign-in, so that every post failed until you signed in again.
+- Searching your connections finds people whose name or job is written in styled letters, such as "𝐉𝐨𝐡𝐧 𝐒𝐦𝐢𝐭𝐡".
+- `LINKEDIN_TOKEN_FILE`, `LINKEDIN_CLIENT_SECRET_FILE` and the server's other `_FILE` settings may start with `~` for
+  your home folder, as `LINKEDIN_FILE_DIRS` could. Before, a folder named `~` was created or looked for. If your token
+  file was in such a folder, sign in again.
+- When LinkedIn's rate limit is reached and it names a time to try again, the message gives that time as it is, not
+  with an "s" for seconds after it.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

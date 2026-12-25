@@ -167,6 +167,12 @@ describe('foldText', () => {
     expect(foldText('Øresund Straße Æther Œuvre')).toBe('oresund strasse aether oeuvre');
     expect(foldText('Société Générale')).toBe('societe generale');
   });
+
+  it('reads letters styled with Unicode, as some members write their name, as ordinary ones', () => {
+    expect(foldText('𝐉𝐨𝐡𝐧 𝓢𝓶𝓲𝓽𝓱')).toBe('john smith');
+    expect(foldText('ＡＣＭＥ')).toBe('acme');
+    expect(foldText('İstanbul')).toBe('istanbul');
+  });
 });
 
 describe('matchesWordStart', () => {

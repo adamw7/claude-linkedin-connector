@@ -188,8 +188,9 @@ const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
  */
 export function foldText(text: string): string {
   return straightApostrophes(text)
-    .toLowerCase()
+    // Before lowercasing: letters styled with Unicode's mathematical alphabets ("𝐉𝐨𝐡𝐧") have no lowercase of their own.
     .normalize('NFKD')
+    .toLowerCase()
     .replace(/\p{M}/gu, '')
     .replace(/[łđøßæœıþ]/g, (char) => UNDECOMPOSED[char]!)
     .replace(JOINING_DASH, ' ')
