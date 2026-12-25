@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -56,8 +57,8 @@ describe('command line', () => {
     expect(cli([flag])).toMatchObject({ status: 0, stdout: `${VERSION}\n` });
   });
 
-  it('prints help', () => {
-    const { status, stdout } = cli(['help']);
+  it.each(['help', '--help', '-h'])('prints help for %s', (flag) => {
+    const { status, stdout } = cli([flag]);
     expect(status).toBe(0);
     for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
     expect(stdout).toContain('To switch\n            accounts, sign out of linkedin.com in the browser first.');
@@ -82,6 +83,19 @@ describe('command line', () => {
       status: 1,
       stderr: '[claude-linkedin-connector] This copy of the connector can\'t set up Claude Code. Run "npx claude-linkedin-connector setup" instead.\n',
     });
+  });
+
+  it('hands setup and its options to the setup script, and exits as it does', () => {
+    // As installed: the script is in the folder next to the one the CLI is in.
+    const installed = join(home, 'dist', 'cli.cjs');
+    mkdirSync(join(home, 'dist'));
+    mkdirSync(join(home, 'scripts'));
+    copyFileSync(ENTRY, installed);
+    writeFileSync(join(home, 'scripts', 'setup-claude-code.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 3;\n');
+    // Its own --help too, which the CLI's must not replace.
+    const args = ['--no-login', '--client-id', 'my app', '--help'];
+    const { status, stdout } = spawnSync(process.execPath, [installed, 'setup', ...args], { encoding: 'utf8', env: environment(), timeout: 10_000 });
+    expect({ status, args: JSON.parse(stdout) }).toEqual({ status: 3, args });
   });
 
   it('shows help for --help after a command instead of running it', () => {
@@ -187,7 +201,7 @@ describe('login command', () => {
   });
 
   /** Starts `login` and waits until it is listening for the callback. */
-  async function startLogin(args: string[]) {
+  async function startLogin(args: string[], env: Record<string, string> = {}) {
     const port = await freePort();
     const child = spawn(process.execPath, [ENTRY, 'login', ...args], {
       env: environment({
@@ -197,10 +211,13 @@ describe('login command', () => {
         LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${port}/callback`,
         LINKEDIN_OAUTH_BASE_URL: linkedin.url,
         LINKEDIN_API_BASE_URL: linkedin.url,
+        ...env,
       }),
     });
-    const login = { child, port, output: '', exited: once(child, 'exit'), authorization: undefined as unknown as URL };
+    // 'close' rather than 'exit', after which there may be output still to come.
+    const login = { child, port, output: '', errors: '', exited: once(child, 'close'), authorization: undefined as unknown as URL };
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (login.output += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (login.errors += chunk));
     // The link and what to check are printed first; the CLI is listening by the time it says it is waiting.
     while (!login.output.includes('Waiting for LinkedIn')) await once(child.stdout, 'data');
     login.authorization = new URL(/https?:\/\/\S+authorization\S*/.exec(login.output)![0]);
@@ -227,6 +244,36 @@ describe('login command', () => {
       expect(JSON.parse(readFileSync(tokenFile, 'utf8'))).toMatchObject({ accessToken: 'li-token', member: { id: 'abc123', name: 'Ada Lovelace' } });
       expect(existsSync(browserLog)).toBe(false);
       expect(login.output).not.toContain('already signed in with');
+      expect(login.errors).toBe('');
+    } finally {
+      login.child.kill();
+    }
+  });
+
+  it('exits with the reason, storing nothing, when the user declines', async () => {
+    const login = await startLogin(['--no-browser']);
+    try {
+      const declined = new URLSearchParams({
+        error: 'user_cancelled_authorize',
+        error_description: 'The user cancelled the authorization',
+        state: login.authorization.searchParams.get('state')!,
+      });
+      expect((await fetch(`http://127.0.0.1:${login.port}/callback?${declined}`)).status).toBe(400);
+      expect(await login.exited).toEqual([1, null]);
+      expect(login.errors).toBe('[claude-linkedin-connector] Error: LinkedIn sign-in was not completed: The user cancelled the authorization\n');
+      expect(existsSync(tokenFile)).toBe(false);
+    } finally {
+      login.child.kill();
+    }
+  });
+
+  it('warns that the token it will store is not the one used while LINKEDIN_ACCESS_TOKEN is set', async () => {
+    const login = await startLogin(['--no-browser'], { LINKEDIN_ACCESS_TOKEN: 'env-token' });
+    try {
+      // Polled, as stdout and stderr arrive in no set order.
+      await expect
+        .poll(() => login.errors)
+        .toBe('[claude-linkedin-connector] Note: LINKEDIN_ACCESS_TOKEN is set and takes precedence over the token stored by this login.\n');
     } finally {
       login.child.kill();
     }
@@ -326,6 +373,37 @@ describe('stdio command', () => {
     }
   });
 
+  // Without an opener on the PATH, linkedin_login answers with the link at once, and its listener waits for the browser.
+  it.skipIf(process.platform === 'win32')('quits with its client, also while a sign-in is waiting for the browser', async () => {
+    const port = await freePort();
+    const child = spawn(process.execPath, [ENTRY, 'stdio'], {
+      env: environment({
+        PATH: home,
+        LINKEDIN_CLIENT_ID: 'test-client',
+        LINKEDIN_CLIENT_SECRET: 'test-secret',
+        LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${port}/callback`,
+      }),
+    });
+    const exited = once(child, 'exit');
+    const messages = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const request = async (id: number, method: string, params: object) => {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      return JSON.parse((await messages.next()).value!) as { id: number; result: Record<string, any> };
+    };
+    try {
+      await request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cli-test', version: '1.0.0' } });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+      const login = await request(2, 'tools/call', { name: 'linkedin_login', arguments: {} });
+      expect(login.result.structuredContent).toMatchObject({ signedIn: false, authorizationUrl: expect.stringContaining('/oauth/v2/authorization?') });
+      expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(404); // listening, though not at that path
+
+      child.stdin.end();
+      expect(await exited).toEqual([0, null]);
+    } finally {
+      child.kill();
+    }
+  });
+
   // `script` (util-linux) runs the CLI with a terminal as stdin, as when someone starts it by hand.
   const hasScript = process.platform === 'linux' && spawnSync('script', ['--version']).status === 0;
   it.runIf(hasScript)('says what it is waiting for when started from a terminal', async () => {
@@ -340,42 +418,104 @@ describe('stdio command', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('http command', () => {
-  it('serves until SIGTERM, then shuts down cleanly', async () => {
-    const port = await freePort();
-    const child = spawn(process.execPath, [ENTRY, 'http'], {
-      env: environment({
-        LINKEDIN_CLIENT_ID: 'test-client',
-        LINKEDIN_CLIENT_SECRET: 'test-secret',
-        PUBLIC_URL: `http://127.0.0.1:${port}`,
-        PORT: String(port),
-        SERVER_SECRET: 'test-secret-that-is-at-least-32-characters-long',
-        KEEP_ALIVE_TIMEOUT: '61',
-      }),
+describe('http command', () => {
+  const settings = (port: number, env: Record<string, string> = {}) =>
+    environment({
+      LINKEDIN_CLIENT_ID: 'test-client',
+      LINKEDIN_CLIENT_SECRET: 'test-secret',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+      PORT: String(port),
+      SERVER_SECRET: 'test-secret-that-is-at-least-32-characters-long',
+      ...env,
     });
-    const events: Array<Record<string, unknown>> = [];
-    const lines = createInterface({ input: child.stderr });
-    const listening = new Promise<void>((resolve) =>
-      lines.on('line', (line) => {
-        const event = JSON.parse(line) as Record<string, unknown>;
-        events.push(event);
-        if (event.event === 'listening') resolve();
-      }),
-    );
-    const exited = once(child, 'exit');
-    try {
-      await listening;
-      expect(events.find((event) => event.event === 'listening')).toMatchObject({ version: VERSION, mcpUrl: `http://127.0.0.1:${port}/mcp`, allowedMembers: 'anyone' });
-      const health = await fetch(`http://127.0.0.1:${port}/healthz`);
-      expect(await health.json()).toEqual({ status: 'ok' });
-      expect(health.headers.get('keep-alive')).toBe('timeout=61');
 
-      child.kill('SIGTERM');
-      const [code] = await exited;
-      expect(code).toBe(0);
-      expect(events).toContainEqual(expect.objectContaining({ event: 'shutting_down', signal: 'SIGTERM' }));
+  /** Starts `http` and waits until it is listening. `events` are the JSON lines it logs. */
+  async function startHttp(env: Record<string, string> = {}) {
+    const port = await freePort();
+    const child = spawn(process.execPath, [ENTRY, 'http'], { env: settings(port, env) });
+    const events: Array<Record<string, unknown>> = [];
+    const listening = Promise.withResolvers<void>();
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      const event = JSON.parse(line) as Record<string, unknown>;
+      events.push(event);
+      if (event.event === 'listening') listening.resolve();
+    });
+    // 'close' rather than 'exit', after which there may be events still to come.
+    const exited = once(child, 'close');
+    await Promise.race([listening.promise, exited.then(() => Promise.reject(new Error(`http exited: ${JSON.stringify(events)}`)))]);
+    return { child, port, events, exited };
+  }
+
+  // Windows has no signals: ending a process there never gives it a chance to shut down.
+  describe.skipIf(process.platform === 'win32')('stopping', () => {
+    it.each(['SIGTERM', 'SIGINT'] as const)('serves until %s, then shuts down cleanly', async (signal) => {
+      const { child, port, events, exited } = await startHttp({ KEEP_ALIVE_TIMEOUT: '61' });
+      try {
+        expect(events).toEqual([
+          expect.objectContaining({
+            level: 'info',
+            event: 'listening',
+            version: VERSION,
+            address: `127.0.0.1:${port}`,
+            mcpUrl: `http://127.0.0.1:${port}/mcp`,
+            linkedInRedirectUrl: `http://127.0.0.1:${port}/oauth/callback`,
+            allowedMembers: 'anyone',
+          }),
+        ]);
+        const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+        expect(await health.json()).toEqual({ status: 'ok' });
+        expect(health.headers.get('keep-alive')).toBe('timeout=61');
+
+        child.kill(signal);
+        expect(await exited).toEqual([0, null]);
+        expect(events.slice(1)).toEqual([expect.objectContaining({ level: 'info', event: 'shutting_down', signal })]);
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+
+    it('exits with 1 when it had to cut off a request still running after SHUTDOWN_TIMEOUT', async () => {
+      const { child, port, events, exited } = await startHttp({ SHUTDOWN_TIMEOUT: '1' });
+      // A request whose body never comes. The server's "100 Continue" shows that it has begun.
+      const socket = connect(port, '127.0.0.1');
+      socket.on('error', () => {});
+      const ended = once(socket, 'close');
+      socket.write(
+        `POST /register HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n`,
+      );
+      try {
+        expect(String((await once(socket, 'data'))[0])).toContain('100 Continue');
+        child.kill('SIGTERM');
+        expect(await exited).toEqual([1, null]);
+        await ended;
+        expect(events).toContainEqual(expect.objectContaining({ level: 'warn', event: 'shutdown_timeout', timeoutMs: 1000 }));
+      } finally {
+        socket.destroy();
+        child.kill('SIGKILL');
+      }
+    });
+  });
+
+  it('logs JSON from the first line on, and exits with 1 when its port is taken', async () => {
+    const taken = await startServer((_req, res) => res.end());
+    try {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [ENTRY, 'http'], {
+        encoding: 'utf8',
+        env: settings(Number(new URL(taken.url).port), { SERVER_SECRET: '' }),
+        timeout: 10_000,
+      });
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+      expect(stderr.trim().split('\n').map((line) => JSON.parse(line))).toEqual([
+        expect.objectContaining({
+          level: 'warn',
+          event: 'warning',
+          message: 'SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.',
+        }),
+        expect.objectContaining({ level: 'error', event: 'listen_failed', error: expect.objectContaining({ code: 'EADDRINUSE' }) }),
+      ]);
     } finally {
-      child.kill();
+      await taken.close();
     }
   });
 });

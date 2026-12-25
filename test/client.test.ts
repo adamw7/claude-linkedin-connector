@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LinkedInApiError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, MEMBER } from './helpers/fake-linkedin.js';
+import { PNG } from './helpers/http.js';
 
 describe('LinkedInClient', () => {
   let linkedin: FakeLinkedIn;
@@ -132,6 +133,80 @@ describe('LinkedInClient', () => {
     const reaction = linkedin.find('POST', '/rest/reactions')[0]!;
     expect(reaction.url.searchParams.get('actor')).toBe('urn:li:person:abc123');
     expect(reaction.json).toEqual({ root: 'urn:li:share:1', reactionType: 'PRAISE' });
+  });
+
+  describe('how long a request may take, and whether it stops when the caller gives up', () => {
+    /** Answers any request, noting its signal and the time it was given. */
+    function recorder(options: { timeoutMs?: number } = {}) {
+      const signals: AbortSignal[] = [];
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+      const controller = new AbortController();
+      const value = { uploadUrl: 'https://upload.example/', image: 'urn:li:image:1', video: 'urn:li:video:1', uploadInstructions: [{}] };
+      const recording = new LinkedInClient({
+        accessToken: 'li-token',
+        version: new ApiVersion('202609'),
+        apiBaseUrl: API_BASE,
+        signal: controller.signal,
+        fetch: async (_input, init) => {
+          signals.push(init!.signal!);
+          return Response.json({ value, status: 'AVAILABLE' }, { headers: { 'x-restli-id': 'urn:li:share:1', etag: '1' } });
+        },
+        ...options,
+      });
+      return { recording, signals, timeouts, controller };
+    }
+    afterEach(() => void vi.restoreAllMocks());
+
+    type Operation = [string, (client: LinkedInClient) => Promise<unknown>];
+    const video = { urn: 'urn:li:video:1', uploadToken: '', parts: [] };
+    const reads: Operation[] = [
+      ['looking up the member', (c) => c.getUserInfo()],
+      ['asking for the status of an upload', (c) => c.getAssetStatus('images', 'urn:li:image:1')],
+      ['registering an upload', (c) => c.initializeUpload('images', 'urn:li:person:1')],
+      ['registering a video', (c) => c.initializeVideoUpload('urn:li:person:1', 10)],
+      ['putting a video together', (c) => c.finalizeVideoUpload(video, ['1'])],
+    ];
+    const uploads: Operation[] = [
+      ['uploading a file', (c) => c.upload('https://upload.example/', PNG)],
+      ['uploading a part of a video', (c) => c.uploadVideoPart('https://upload.example/', PNG)],
+    ];
+    const writes: Operation[] = [
+      ['publishing a post', (c) => c.createPost({ author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' })],
+      ['editing a post', (c) => c.updatePostText('urn:li:share:1', 'Hi')],
+      ['deleting a post', (c) => c.deletePost('urn:li:share:1')],
+      ['commenting', (c) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi')],
+      ['deleting a comment', (c) => c.deleteComment('urn:li:share:1', '1')],
+      ['reacting', (c) => c.createReaction('urn:li:share:1', 'urn:li:person:1', 'LIKE')],
+      ['taking back a reaction', (c) => c.deleteReaction('urn:li:share:1', 'urn:li:person:1')],
+    ];
+
+    it.each([...reads, ...uploads])('%s stops at once, as nobody would see it', async (_label, run) => {
+      const { recording, signals, controller } = recorder();
+      await run(recording);
+      expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+      controller.abort();
+      expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+    });
+
+    it.each(writes)('%s goes on once sent, as stopping would leave open whether it happened, but is not begun', async (_label, run) => {
+      const { recording, signals, controller } = recorder();
+      await run(recording);
+      controller.abort(new Error('Given up'));
+      expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+      await expect(run(recording)).rejects.toThrow('Given up');
+      expect(signals).toHaveLength(1);
+    });
+
+    it('gives requests 30 seconds, and uploads, which can be large, at least 5 minutes', async () => {
+      const { recording, timeouts } = recorder();
+      for (const [, run] of [...reads, ...writes]) await run(recording);
+      expect(timeouts.mock.calls).toEqual(Array(reads.length + writes.length).fill([30_000]));
+      timeouts.mockClear();
+      for (const [, run] of uploads) await run(recording);
+      const { recording: patient } = recorder({ timeoutMs: 600_000 });
+      await uploads[0]![1](patient);
+      expect(timeouts.mock.calls).toEqual([[300_000], [300_000], [600_000]]);
+    });
   });
 
   it('turns error responses into LinkedInApiError', async () => {

@@ -1,9 +1,11 @@
 import type { LookupAddress } from 'node:dns';
 import { EventEmitter } from 'node:events';
+import type { ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FetchError, isBlockedAddress, safeFetch } from '../src/net/safe-fetch.js';
+import { USER_AGENT } from '../src/version.js';
 import { fakeTransport } from './helpers/fake-transport.js';
 import { startServer, type TestServer } from './helpers/http.js';
 
@@ -18,6 +20,12 @@ vi.mock('node:dns', async (importOriginal) => {
   };
   return { ...dns, lookup };
 });
+
+/** The first address of the 6to4 network of an IPv4 address: 2002:<its 32 bits>::. */
+function sixToFour(ipv4: string): string {
+  const [a = 0, b = 0, c = 0, d = 0] = ipv4.split('.').map(Number);
+  return `2002:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}::`;
+}
 
 describe('isBlockedAddress', () => {
   it.each([
@@ -51,6 +59,40 @@ describe('isBlockedAddress', () => {
     expect(isBlockedAddress(address)).toBe(false);
   });
 
+  // Every range by its edges: the first and last address in it, and the ones just outside, where those are public.
+  it.each<[range: string, first: string, last: string, before: string | undefined, after: string | undefined]>([
+    ['0.0.0.0/8', '0.0.0.0', '0.255.255.255', undefined, '1.0.0.0'],
+    ['10.0.0.0/8', '10.0.0.0', '10.255.255.255', '9.255.255.255', '11.0.0.0'],
+    ['100.64.0.0/10', '100.64.0.0', '100.127.255.255', '100.63.255.255', '100.128.0.0'],
+    ['127.0.0.0/8', '127.0.0.0', '127.255.255.255', '126.255.255.255', '128.0.0.0'],
+    ['169.254.0.0/16', '169.254.0.0', '169.254.255.255', '169.253.255.255', '169.255.0.0'],
+    ['172.16.0.0/12', '172.16.0.0', '172.31.255.255', '172.15.255.255', '172.32.0.0'],
+    ['192.0.0.0/24', '192.0.0.0', '192.0.0.255', '191.255.255.255', '192.0.1.0'],
+    ['192.0.2.0/24', '192.0.2.0', '192.0.2.255', '192.0.1.255', '192.0.3.0'],
+    ['192.88.99.0/24', '192.88.99.0', '192.88.99.255', '192.88.98.255', '192.88.100.0'],
+    ['192.168.0.0/16', '192.168.0.0', '192.168.255.255', '192.167.255.255', '192.169.0.0'],
+    ['198.18.0.0/15', '198.18.0.0', '198.19.255.255', '198.17.255.255', '198.20.0.0'],
+    ['198.51.100.0/24', '198.51.100.0', '198.51.100.255', '198.51.99.255', '198.51.101.0'],
+    ['203.0.113.0/24', '203.0.113.0', '203.0.113.255', '203.0.112.255', '203.0.114.0'],
+    ['224.0.0.0/4', '224.0.0.0', '239.255.255.255', '223.255.255.255', undefined],
+    ['240.0.0.0/4', '240.0.0.0', '255.255.255.255', undefined, undefined],
+    ['::/8', '::', 'ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', undefined, undefined],
+    ['100::/64', '100::', '100::ffff:ffff:ffff:ffff', undefined, '100:0:0:1::'],
+    ['2001::/32', '2001::', '2001:0:ffff:ffff:ffff:ffff:ffff:ffff', '2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff', '2001:1::'],
+    ['2001:db8::/32', '2001:db8::', '2001:db8:ffff:ffff:ffff:ffff:ffff:ffff', '2001:db7:ffff:ffff:ffff:ffff:ffff:ffff', '2001:db9::'],
+    ['fc00::/7', 'fc00::', 'fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'fe00::'],
+    ['fe80::/10', 'fe80::', 'febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff', undefined],
+    ['fec0::/10', 'fec0::', 'feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', undefined, undefined],
+    ['ff00::/8', 'ff00::', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', undefined, undefined],
+  ])('blocks all of %s and nothing next to it', (_range, first, last, before, after) => {
+    const inside = [first, last];
+    const outside = [before, after].filter((address) => address !== undefined);
+    // Nor by writing an IPv4 address as an IPv6 one that leads to it: mapped, compatible, NAT64 or 6to4.
+    const spellings = (address: string) => (address.includes(':') ? [address] : [address, `::ffff:${address}`, `::${address}`, `64:ff9b::${address}`, sixToFour(address)]);
+    expect(inside.flatMap(spellings).filter((address) => !isBlockedAddress(address))).toEqual([]);
+    expect(outside.flatMap(spellings).filter((address) => isBlockedAddress(address))).toEqual([]);
+  });
+
   it('reads IPv6 addresses written out in full, without "::"', () => {
     expect(isBlockedAddress('2606:4700:4700:1:2:3:4:5')).toBe(false);
     expect(isBlockedAddress('fd00:1:2:3:4:5:6:7')).toBe(true);
@@ -71,6 +113,8 @@ describe('isBlockedAddress', () => {
 
 describe('safeFetch', () => {
   let server: TestServer;
+  /** The answers to /announced, which only the client can end. */
+  const announced: ServerResponse[] = [];
 
   it('follows a redirect whose address is sent as raw UTF-8', async () => {
     const site = await startServer((req, res) => {
@@ -97,7 +141,14 @@ describe('safeFetch', () => {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         const timer = setInterval(() => res.write('x'), 50);
         res.on('close', () => clearInterval(timer));
-      } else if (req.url === '/to-file') res.writeHead(302, { Location: 'file:///etc/passwd' }).end();
+      } else if (req.url === '/announced') {
+        // Says how much is coming, but sends none of it.
+        res.writeHead(200, { 'Content-Length': 1_001 }).flushHeaders();
+        announced.push(res);
+      } else if (req.url === '/exact') res.end(Buffer.alloc(1_000, 'a'));
+      else if (req.url === '/headers') res.end(JSON.stringify(req.headers));
+      else if (req.url?.startsWith('/located/')) res.writeHead(Number(req.url.split('/')[2]), { Location: '/hello' }).end('here');
+      else if (req.url === '/to-file') res.writeHead(302, { Location: 'file:///etc/passwd' }).end();
       else if (req.url === '/to-nowhere') res.writeHead(302, { Location: 'http://[' }).end();
       else if (req.url?.startsWith('/redirect/')) {
         const remaining = Number(req.url.split('/')[2]);
@@ -117,6 +168,21 @@ describe('safeFetch', () => {
 
   it('limits redirects', async () => {
     await expect(safeFetch(`${server.url}/redirect/9`, { ...open, maxRedirects: 3 })).rejects.toThrow(/Too many redirects/);
+    // Five, unless told otherwise: /redirect/4 takes as many.
+    expect((await safeFetch(`${server.url}/redirect/4`, open)).data.toString()).toBe('hello world');
+    await expect(safeFetch(`${server.url}/redirect/5`, open)).rejects.toThrow(new FetchError(`Too many redirects fetching ${server.url}/redirect/5.`));
+  });
+
+  it('takes only a 3xx answer for a redirect, whatever address another one names', async () => {
+    expect(await safeFetch(`${server.url}/located/200`, open)).toMatchObject({ url: `${server.url}/located/200`, data: Buffer.from('here') });
+    await expect(safeFetch(`${server.url}/located/400`, open)).rejects.toThrow(`Fetching ${server.url}/located/400 failed with HTTP 400.`);
+    expect((await safeFetch(`${server.url}/located/300`, open)).url).toBe(`${server.url}/hello`);
+    await expect(safeFetch(`${server.url}/status/300`, open)).rejects.toThrow(`Fetching ${server.url}/status/300 failed with HTTP 300.`);
+  });
+
+  it('says who is asking, for anything, uncompressed: a small compressed body could unpack to one of any size', async () => {
+    const { data } = await safeFetch(`${server.url}/headers`, open);
+    expect(JSON.parse(data.toString())).toMatchObject({ 'user-agent': USER_AGENT, accept: '*/*', 'accept-encoding': 'identity' });
   });
 
   it("stops when its signal is aborted, with the signal's reason", async () => {
@@ -148,6 +214,16 @@ describe('safeFetch', () => {
     );
     const truncated = await safeFetch(`${server.url}/big`, { ...open, truncate: true });
     expect(truncated.data.length).toBe(1_000);
+  });
+
+  it('takes a body of exactly the limit', async () => {
+    expect((await safeFetch(`${server.url}/exact`, open)).data).toHaveLength(1_000);
+    expect((await safeFetch(`${server.url}/chunked`, { ...open, maxBytes: 1_600 })).data).toHaveLength(1_600);
+  });
+
+  it('refuses a body that says it is too large before reading it, and hangs up', async () => {
+    await expect(safeFetch(`${server.url}/announced`, { ...open, timeoutMs: 5_000 })).rejects.toThrow(/larger than/);
+    await vi.waitFor(() => expect(announced[0]!.closed).toBe(true));
   });
 
   it('enforces the size limit on bodies without a Content-Length', async () => {
@@ -196,7 +272,9 @@ describe('safeFetch', () => {
 
   it('only fetches http(s) URLs without credentials', async () => {
     await expect(safeFetch('file:///etc/passwd', open)).rejects.toThrow(/Only http/);
-    await expect(safeFetch('https://user:pass@example.com/', open)).rejects.toThrow(/credentials/);
+    for (const credentials of ['user:pass', 'user', ':pass']) {
+      await expect(safeFetch(`https://${credentials}@example.com/`, open), credentials).rejects.toThrow('URLs with embedded credentials are not allowed.');
+    }
     await expect(safeFetch('not a url', open)).rejects.toThrow(/not a valid URL/);
   });
 });

@@ -39,6 +39,7 @@ describe('file type detection', () => {
     const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('....secrets.txt')]);
     expect(sniffDocument(zip)).toBeUndefined();
     expect(sniffDocument(Buffer.from('plain text'))).toBeUndefined();
+    expect(sniffDocument(Buffer.from('Notes on [Content_Types].xml and word/document.xml'))).toBeUndefined();
   });
 });
 
@@ -74,7 +75,9 @@ describe('loadMedia', () => {
         const disposition = new URL(req.url, server.url).searchParams.get('disposition');
         if (disposition) res.setHeader('Content-Disposition', disposition);
         res.end(PDF);
-      } else res.writeHead(404).end();
+      } else if (req.url === '/film.mp4') res.writeHead(200, { 'Content-Length': 100 * 1024 * 1024 + 1 }).flushHeaders();
+      else if (req.url === '/data:x;base64,AAAA') res.end(PDF);
+      else res.writeHead(404).end();
     });
   });
   afterAll(() => server.close());
@@ -147,6 +150,7 @@ describe('loadMedia', () => {
     await expect(loadMedia(long, 'video', { localFileDirs: [dir] })).rejects.toThrow(new UserInputError(`${long} is larger than 200 MB.`));
     expect(maxVideoMegabytes({ localFileDirs: [] })).toBe(200);
     expect(maxVideoMegabytes({})).toBe(100);
+    await expect(loadMedia(`${server.url}/film.mp4`, 'video', { allowPrivateNetwork: true })).rejects.toThrow(`${server.url}/film.mp4 is larger than 100 MB.`);
   });
 
   it('limits data: URIs as it does files and downloads', async () => {
@@ -474,6 +478,8 @@ describe('loadMedia', () => {
   it('downloads URLs', async () => {
     const media = await loadMedia(`${server.url}/deck.pdf`, 'document', { allowPrivateNetwork: true });
     expect(media).toMatchObject({ mimeType: 'application/pdf', filename: 'deck.pdf' });
+    // An odd one, that only looks like it holds the data.
+    expect((await readSource(`${server.url}/data:x;base64,AAAA`, 1024, 'document', { allowPrivateNetwork: true })).data).toEqual(PDF);
   });
 
   it.each([

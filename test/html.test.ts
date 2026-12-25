@@ -10,7 +10,12 @@ describe('escapeHtml', () => {
 
 describe('decodeHtmlEntities', () => {
   it('decodes numeric entities', () => {
-    expect(decodeHtmlEntities('&#169; &#x1F680; &unknown;')).toBe('© 🚀 &unknown;');
+    expect(decodeHtmlEntities('&#169; &#x1F680; &#X41; &unknown;')).toBe('© 🚀 A &unknown;');
+  });
+
+  it('keeps numeric entities that name no character as written, up to the last one there is', () => {
+    expect(decodeHtmlEntities('&#0; &#x0; &#x110000; &#99999999999999999999;')).toBe('&#0; &#x0; &#x110000; &#99999999999999999999;');
+    expect(decodeHtmlEntities('&#1;&#x10FFFF;')).toBe('\u0001\u{10ffff}');
   });
 
   it('reads numeric entities for Windows-1252 control codes as the characters older pages mean', () => {

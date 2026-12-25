@@ -10,10 +10,11 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, type RemoteConfig } from '../src/config.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createRemoteApp } from '../src/remote/app.js';
+import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
 
 interface Remote {
@@ -221,6 +222,24 @@ async function obtainCode(remote: Remote, extra: Record<string, string> = {}) {
     }),
   );
   return { clientId: client.client_id as string, verifier, code: landing.searchParams.get('code')!, landing };
+}
+
+/** Registers a public client and opens the consent page in `browser`; returns the page and its form, ready to approve. */
+async function openConsent(remote: Remote, browser: Browser, params: Record<string, string> = {}, metadata: Record<string, unknown> = {}) {
+  const { body: client } = await register(remote, { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', ...metadata });
+  const page = await browser.get(
+    authorizeUrl(remote, {
+      response_type: 'code',
+      client_id: client.client_id,
+      redirect_uri: REDIRECT,
+      code_challenge: pkce().challenge,
+      code_challenge_method: 'S256',
+      ...params,
+    }),
+  );
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  return { page, html, form: { consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: 'approve' } };
 }
 
 /** Runs the whole flow and returns an access token for /mcp. */
@@ -467,17 +486,24 @@ describe('remote connector discovery', () => {
   it('serves protected resource and authorization server metadata', async () => {
     const remote = await startRemote();
     for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource']) {
-      const metadata = (await (await fetch(`${remote.base}${path}`)).json()) as Record<string, unknown>;
-      expect(metadata).toMatchObject({ resource: remote.mcpUrl.href, authorization_servers: [remote.base], resource_name: 'LinkedIn' });
+      const response = await fetch(`${remote.base}${path}`);
+      expect(response.headers.get('access-control-allow-origin'), path).toBe('*');
+      expect(await response.json()).toMatchObject({ resource: remote.mcpUrl.href, authorization_servers: [remote.base], resource_name: 'LinkedIn' });
     }
-    const as = (await (await fetch(`${remote.base}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>;
-    expect(as).toMatchObject({
+    // Clients choose how to connect by what this says, so it has to be right in full.
+    expect(await (await fetch(`${remote.base}/.well-known/oauth-authorization-server`)).json()).toEqual({
       issuer: remote.base,
       authorization_endpoint: `${remote.base}/authorize`,
       token_endpoint: `${remote.base}/token`,
       registration_endpoint: `${remote.base}/register`,
+      response_types_supported: ['code'],
+      response_modes_supported: ['query'],
+      grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+      service_documentation: HOMEPAGE,
     });
   });
 
@@ -508,6 +534,24 @@ describe('remote connector discovery', () => {
     expect(await getWithHost(`${remote.base}/`, '10.0.0.7:3000')).toBe(403);
     expect(await getWithHost(`${remote.base}/.well-known/oauth-authorization-server`, 'evil.example')).toBe(403);
     expect(await getWithHost(`${remote.base}/`, 'linkedin-mcp.example.com')).toBe(200);
+  });
+
+  it('on a loopback address, answers only to local names and its public one, so a website cannot reach it by DNS rebinding', async () => {
+    const remote = await startRemote({ publicUrl: new URL('https://tunnel.example') });
+    expect(await getWithHost(`${remote.base}/`, 'evil.example')).toBe(403);
+    for (const host of ['tunnel.example', 'localhost:3000', '127.0.0.1:3000', '[::1]:3000']) {
+      expect(await getWithHost(`${remote.base}/`, host), host).toBe(200);
+    }
+  });
+
+  it('behind a proxy, answers to any name unless LINKEDIN_ALLOWED_HOSTS lists some', async () => {
+    const remote = await startRemote({ host: '0.0.0.0' });
+    expect(await getWithHost(`${remote.base}/`, 'internal-name.example')).toBe(200);
+  });
+
+  it('does not say what it runs on', async () => {
+    const remote = await startRemote();
+    expect((await fetch(remote.base)).headers.has('x-powered-by')).toBe(false);
   });
 
   it('tags responses and logs with a request ID, keeping a proxy\'s if it looks like one', async () => {
@@ -561,6 +605,30 @@ describe('remote connector discovery', () => {
     expect(response.status).toBe(415);
     expect(await response.json()).toEqual({ error: 'invalid_request', error_description: 'The request could not be processed.' });
     expect(remote.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
+  it('takes tool calls that carry images, far larger than the bodies Express accepts by default', async () => {
+    const remote = await startRemote();
+    const response = await fetch(remote.mcpUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await accessToken(remote)}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { _meta: { padding: 'x'.repeat(5 * 1024 * 1024) } } }),
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it.each([undefined, 200, 600])('answers an unexpected error (status %s) with a plain 500, and logs what went wrong', async (status) => {
+    const boom = Object.assign(new Error('secret detail'), { status });
+    const remote = await startRemote({}, () => {
+      throw boom;
+    });
+    const response = await fetch(authorizeUrl(remote, { client_id: 'https://client.example/doc.json', redirect_uri: REDIRECT, state: 'private-state' }));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'server_error', error_description: 'Internal server error.' });
+    const requestId = response.headers.get('x-request-id');
+    expect(remote.logs).toContainEqual({ level: 'error', event: 'unhandled_error', method: 'GET', path: '/authorize', requestId, error: boom });
+    await expect.poll(() => remote.logs).toContainEqual(expect.objectContaining({ level: 'error', event: 'http_request', path: '/authorize', status: 500 }));
+    expect(JSON.stringify(remote.logs)).not.toContain('private-state');
   });
 
   it.each<[string, Record<string, string>, unknown, number, string]>([
@@ -658,6 +726,18 @@ describe('dynamic client registration', () => {
     expect(result.body.error).toBe(error);
   });
 
+  it('keeps registrations, which can hold a client secret, out of caches', async () => {
+    const remote = await startRemote();
+    for (const redirect of [REDIRECT, 'https://evil.example/callback']) {
+      const response = await fetch(`${remote.base}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [redirect] }),
+      });
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  });
+
   it('honours a custom redirect allowlist', async () => {
     const remote = await startRemote({ allowedRedirectUris: ['https://app.example/oauth/*'] });
     expect((await register(remote, { redirect_uris: ['https://app.example/oauth/callback'] })).status).toBe(201);
@@ -669,6 +749,8 @@ describe('dynamic client registration', () => {
 });
 
 describe('authorization endpoint', () => {
+  const PKCE_REQUIRED = 'PKCE with code_challenge_method=S256 is required.';
+
   async function client(remote: Remote) {
     return (await register(remote, { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' })).body.client_id as string;
   }
@@ -732,6 +814,90 @@ describe('authorization endpoint', () => {
     ]);
   });
 
+  it('shows a client name as text, whatever it holds, as anyone can register one', async () => {
+    const remote = await startRemote();
+    const { html } = await openConsent(remote, new Browser(), {}, { client_name: '<img src=x onerror=alert(1)>"&' });
+    expect(html).not.toContain('<img');
+    const name = '&#60;img src=x onerror=alert(1)&#62;&#34;&#38;';
+    expect(html).toContain(`<title>Connect LinkedIn to ${name}</title>`);
+    expect(html).toContain(`<h1>Connect LinkedIn to ${name}</h1>`);
+    expect(html).toContain(`<strong>${name}</strong> wants to use your LinkedIn account`);
+  });
+
+  it('names an application that gave no name by its host, if it has one', async () => {
+    const remote = await startRemote();
+    expect((await openConsent(remote, new Browser())).html).toContain('<h1>Connect LinkedIn to An application</h1>');
+    const clientId = 'https://client.example/oauth/metadata.json';
+    const documented = await startRemote({}, async () => JSON.stringify({ client_id: clientId, redirect_uris: [REDIRECT] }));
+    const { html } = await openConsent(documented, new Browser(), { client_id: clientId });
+    expect(html).toContain('<strong>client.example</strong> wants to use your LinkedIn account');
+  });
+
+  it('warns about applications on the user’s own computer, which anything running there could have started', async () => {
+    const remote = await startRemote();
+    const warning = '<p class="warning">This application receives the result on your own computer (localhost).';
+    expect((await openConsent(remote, new Browser())).html).toContain(warning);
+    const [claude] = CLAUDE_REDIRECT_URIS;
+    const { html } = await openConsent(remote, new Browser(), { redirect_uri: claude! }, { redirect_uris: [claude] });
+    expect(html).toContain(`then send you back to <strong>${new URL(claude!).host}</strong>.`);
+    expect(html).not.toContain('class="warning"');
+  });
+
+  it('keeps other sites from framing the consent page, where a click connects the account, and runs no scripts', async () => {
+    const remote = await startRemote();
+    const { page } = await openConsent(remote, new Browser());
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(page.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+    expect(page.headers.get('x-frame-options')).toBe('DENY');
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(page.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('lets a client use any of the redirect addresses it registered', async () => {
+    const remote = await startRemote();
+    const other = 'http://localhost:7777/other';
+    for (const redirect_uri of [REDIRECT, other]) {
+      const { html } = await openConsent(remote, new Browser(), { redirect_uri }, { redirect_uris: [REDIRECT, other] });
+      expect(html).toContain('Continue to LinkedIn');
+    }
+  });
+
+  it('takes other spellings of its own address as the resource', async () => {
+    const remote = await startRemote();
+    for (const resource of [`${remote.mcpUrl.href}/`, `${remote.mcpUrl.href}#fragment`, remote.mcpUrl.href.replace('http:', 'HTTP:'), '']) {
+      expect((await openConsent(remote, new Browser(), { resource })).html, resource).toContain('Continue to LinkedIn');
+    }
+  });
+
+  it('over plain http, sets cookies a browser will take, and removes each once it is used', async () => {
+    const remote = await startRemote();
+    const browser = new Browser();
+    const { page, form } = await openConsent(remote, browser);
+    expect(page.headers.getSetCookie()).toEqual([expect.stringMatching(/^csrf=[^;]+; Max-Age=600; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Strict$/)]);
+    const decided = await browser.post(`${remote.base}/authorize`, form, remote.base);
+    expect(decided.headers.getSetCookie()).toEqual([
+      'csrf=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly',
+      expect.stringMatching(/^auth=[^;]+; Max-Age=600; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Lax$/),
+    ]);
+    const callback = `${remote.base}/oauth/callback?code=li-code&state=${new URL(decided.headers.get('location')!).searchParams.get('state')}`;
+    const back = await browser.get(callback);
+    expect(back.status).toBe(302);
+    expect(back.headers.getSetCookie()).toEqual(['auth=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly']);
+    // Neither step can be taken again.
+    expect((await browser.post(`${remote.base}/authorize`, form, remote.base)).status).toBe(400);
+    expect((await browser.get(callback)).status).toBe(400);
+  });
+
+  it('keeps the addresses it redirects to, which carry codes and state, out of caches', async () => {
+    const remote = await startRemote();
+    const browser = new Browser();
+    const { form } = await openConsent(remote, browser);
+    const decided = await browser.post(`${remote.base}/authorize`, form, remote.base);
+    expect(decided.headers.get('cache-control')).toBe('no-store');
+    const state = new URL(decided.headers.get('location')!).searchParams.get('state');
+    expect((await browser.get(`${remote.base}/oauth/callback?code=li-code&state=${state}`)).headers.get('cache-control')).toBe('no-store');
+  });
+
   it('over https, uses __Host- cookies, which only this host can set, and marks them Secure', async () => {
     const remote = await startRemote({ publicUrl: new URL('https://linkedin-mcp.example.com') });
     const clientId = await client(remote);
@@ -749,7 +915,11 @@ describe('authorization endpoint', () => {
 
     const decided = await browser.post(`${remote.base}/authorize`, form, 'https://linkedin-mcp.example.com');
     expect(decided.status).toBe(302);
-    expect(decided.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^__Host-auth=[^;]+; Max-Age=600; Path=\/; Expires=[^;]+; HttpOnly; Secure; SameSite=Lax$/));
+    expect(decided.headers.getSetCookie()).toEqual([
+      // Browsers ignore a removal of a __Host- cookie that isn't Secure or has another path.
+      '__Host-csrf=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure',
+      expect.stringMatching(/^__Host-auth=[^;]+; Max-Age=600; Path=\/; Expires=[^;]+; HttpOnly; Secure; SameSite=Lax$/),
+    ]);
     const linkedInState = new URL(decided.headers.get('location')!).searchParams.get('state')!;
     const back = await browser.get(`${remote.base}/oauth/callback?code=li-code&state=${linkedInState}`);
     expect(back.status).toBe(302);
@@ -767,11 +937,15 @@ describe('authorization endpoint', () => {
   });
 
   it.each([
-    [{ code_challenge_method: 'plain' }, 'invalid_request'],
-    [{ code_challenge: undefined }, 'invalid_request'],
-    [{ response_type: 'token' }, 'unsupported_response_type'],
-    [{ resource: 'https://other.example/mcp' }, 'invalid_target'],
-  ])('redirects protocol errors back to the client: %j', async (override, error) => {
+    [{ code_challenge_method: 'plain' }, 'invalid_request', PKCE_REQUIRED],
+    [{ code_challenge: undefined }, 'invalid_request', PKCE_REQUIRED],
+    [{ code_challenge: 'x'.repeat(42) }, 'invalid_request', PKCE_REQUIRED],
+    [{ code_challenge: 'x'.repeat(44) }, 'invalid_request', PKCE_REQUIRED],
+    [{ code_challenge: `${'x'.repeat(42)}=` }, 'invalid_request', PKCE_REQUIRED],
+    [{ response_type: 'token' }, 'unsupported_response_type', 'Only response_type=code is supported.'],
+    [{ resource: 'https://other.example/mcp' }, 'invalid_target', 'This server only issues tokens for <resource>.'],
+    [{ resource: 'not a URL' }, 'invalid_target', 'This server only issues tokens for <resource>.'],
+  ])('redirects protocol errors back to the client: %j', async (override, error, description) => {
     const remote = await startRemote();
     const clientId = await client(remote);
     const response = await fetch(
@@ -788,9 +962,10 @@ describe('authorization endpoint', () => {
     );
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get('location')!);
-    expect(location.searchParams.get('error')).toBe(error);
-    expect(location.searchParams.get('state')).toBe('s1');
-    expect(refusals(remote)).toEqual([{ path: '/authorize', error, reason: location.searchParams.get('error_description'), clientId }]);
+    expect(location.origin + location.pathname).toBe(REDIRECT);
+    const reason = description.replace('<resource>', remote.mcpUrl.href);
+    expect(Object.fromEntries(location.searchParams)).toEqual({ error, error_description: reason, state: 's1', iss: remote.base });
+    expect(refusals(remote)).toEqual([{ path: '/authorize', error, reason, clientId }]);
     expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'oauth_refused', level: 'warn', requestId: response.headers.get('x-request-id') }));
   });
 
@@ -805,11 +980,34 @@ describe('authorization endpoint', () => {
     // An attacker's page can replay the form fields, but not the victim's SameSite cookie.
     const attacker = await new Browser().post(`${remote.base}/authorize`, form, remote.base);
     expect(attacker.status).toBe(400);
+    expect(await attacker.text()).toContain('<h1>This page has expired</h1><p>Go back to Claude and start connecting LinkedIn again.</p>');
     const crossOrigin = await browser.post(`${remote.base}/authorize`, form, 'https://evil.example');
     expect(crossOrigin.status).toBe(400);
     expect(refusals(remote)).toEqual(
       Array(2).fill({ path: '/authorize', error: 'invalid_request', reason: 'The consent page expired or was not opened in this browser.' }),
     );
+  });
+
+  it('takes an approval only for the page it was given on', async () => {
+    const remote = await startRemote();
+    const theirs = await openConsent(remote, new Browser());
+    const browser = new Browser();
+    const { form } = await openConsent(remote, browser);
+    const csrf = browser.cookies.get('csrf')!;
+    const { consent: _consent, ...withoutConsent } = form;
+    const { csrf: _csrf, ...withoutToken } = form;
+    for (const [label, wrong] of Object.entries({
+      'the consent of another page': { ...form, consent: theirs.form.consent },
+      'a tampered consent': { ...form, consent: `x${form.consent}` },
+      'no consent': withoutConsent,
+      'the CSRF token of another page': { ...form, csrf: theirs.form.csrf },
+      'no CSRF token': withoutToken,
+    })) {
+      browser.cookies.set('csrf', csrf);
+      expect((await browser.post(`${remote.base}/authorize`, wrong, remote.base)).status, label).toBe(400);
+    }
+    browser.cookies.set('csrf', csrf);
+    expect((await browser.post(`${remote.base}/authorize`, form, remote.base)).status).toBe(302);
   });
 
   it('re-checks the client when the consent is approved', async () => {
@@ -844,7 +1042,7 @@ describe('authorization endpoint', () => {
     const clientId = await client(remote);
     const params = { response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'abc' };
     const declined = await approve(new Browser(), authorizeUrl(remote, params), { decision: 'deny' });
-    expect(Object.fromEntries(declined.searchParams)).toMatchObject({ error: 'access_denied', state: 'abc' });
+    expect(Object.fromEntries(declined.searchParams)).toEqual({ error: 'access_denied', error_description: 'You declined access.', state: 'abc', iss: remote.base });
     const cancelled = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: { error: 'user_cancelled_authorize' } });
     expect(Object.fromEntries(cancelled.searchParams)).toMatchObject({ error: 'access_denied', error_description: 'LinkedIn sign-in was cancelled.', state: 'abc' });
     const described = await approve(new Browser(), authorizeUrl(remote, params), {
@@ -853,6 +1051,9 @@ describe('authorization endpoint', () => {
     expect(described.searchParams.get('error_description')).toBe('The user "cancelled" LinkedIn login');
     const badCode = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: { code: 'wrong' } });
     expect(badCode.searchParams.get('error')).toBe('server_error');
+    expect(badCode.searchParams.get('error_description')).toBe(
+      'LinkedIn sign-in failed: invalid_grant: Unable to retrieve access token: appid/redirect uri/code verifier does not match authorization code',
+    );
     expect(remote.logs.filter((entry) => entry.event === 'linkedin_token_exchange_failed')).toEqual([
       { level: 'warn', event: 'linkedin_token_exchange_failed', clientId, requestId: expect.any(String), error: expect.objectContaining({ name: 'LinkedInOAuthError' }) },
     ]);
@@ -899,9 +1100,16 @@ describe('authorization endpoint', () => {
     const remote = await startRemote();
     const response = await fetch(`${remote.base}/oauth/callback?code=li-code&state=guess`, { redirect: 'manual' });
     expect(response.status).toBe(400);
-    expect(refusals(remote)).toEqual([
-      { path: '/oauth/callback', error: 'invalid_request', reason: 'The sign-in expired or was not started in this browser.' },
-    ]);
+    expect(await response.text()).toContain('<h1>Sign-in session expired</h1><p>Go back to Claude and start connecting LinkedIn again.</p>');
+    // Nor does a browser that has a sign-in under way take the answer to another, which an attacker could have started.
+    const browser = new Browser();
+    const { form } = await openConsent(remote, browser);
+    expect((await browser.post(`${remote.base}/authorize`, form, remote.base)).status).toBe(302);
+    expect((await browser.get(`${remote.base}/oauth/callback?code=li-code&state=guess`)).status).toBe(400);
+    expect(refusals(remote)).toEqual(
+      Array(2).fill({ path: '/oauth/callback', error: 'invalid_request', reason: 'The sign-in expired or was not started in this browser.' }),
+    );
+    expect(remote.linkedin.find('POST', '/oauth/v2/accessToken')).toEqual([]);
     expect(JSON.stringify(remote.logs)).not.toMatch(/li-code|guess/);
   });
 
@@ -975,10 +1183,23 @@ describe('rate limiting', () => {
     });
     expect(response.status).toBe(429);
     expect(Number(response.headers.get('retry-after'))).toBeGreaterThan(0);
-    expect(await response.json()).toMatchObject({ error: 'too_many_requests' });
+    const seconds = response.headers.get('retry-after');
+    expect(await response.json()).toEqual({ error: 'too_many_requests', error_description: `Too many requests. Try again in ${seconds} seconds.` });
     expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'http_request', path: '/register', status: 429 }));
     // Discovery and health checks are not limited.
     expect((await fetch(`${remote.base}/healthz`)).status).toBe(200);
+  });
+
+  it('limits every endpoint anyone can call before signing in, together, and not the preflights browsers add', async () => {
+    const remote = await startRemote({ oauthRateLimit: 4 });
+    for (const path of ['/token', '/register']) expect((await fetch(`${remote.base}${path}`, { method: 'OPTIONS' })).status).toBe(204);
+    const endpoints = ['GET /authorize', 'GET /oauth/callback', 'POST /token', 'POST /register'];
+    const call = async (endpoint: string) => {
+      const [method, path] = endpoint.split(' ') as [string, string];
+      return (await fetch(`${remote.base}${path}`, { method, redirect: 'manual' })).status;
+    };
+    for (const endpoint of endpoints) expect(await call(endpoint), endpoint).toBe(400);
+    for (const endpoint of endpoints) expect(await call(endpoint), endpoint).toBe(429);
   });
 
   it('counts the addresses of one IPv6 network as one client', async () => {
@@ -1041,6 +1262,35 @@ describe('token endpoint', () => {
     for (const secret of [code, verifier]) expect(JSON.stringify(remote.logs)).not.toContain(secret);
   });
 
+  it('keeps tokens, and why there is none, out of caches', async () => {
+    const remote = await startRemote();
+    const { clientId, verifier, code } = await obtainCode(remote);
+    for (const status of [200, 400]) {
+      const response = await fetch(`${remote.base}/token`, {
+        method: 'POST',
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier }),
+      });
+      expect(response.status).toBe(status);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get('pragma')).toBe('no-cache');
+    }
+  });
+
+  it.each([
+    ['of 42 characters', 'v'.repeat(42), 400],
+    ['of 43 characters', 'v'.repeat(43), 200],
+    ['of 128 characters', '~._-'.repeat(32), 200],
+    ['of 129 characters', 'v'.repeat(129), 400],
+    ['starting with a character RFC 7636 leaves out', `!${'v'.repeat(43)}`, 400],
+    ['ending with one', `${'v'.repeat(43)}!`, 400],
+  ])('takes only a PKCE verifier as RFC 7636 defines it: %s', async (_label, verifier, status) => {
+    const remote = await startRemote();
+    const { clientId, code } = await obtainCode(remote, { code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+    const result = await token(remote, { grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier });
+    expect(result.status).toBe(status);
+    if (status !== 200) expect(result.body).toEqual({ error: 'invalid_grant', error_description: 'PKCE verification failed.' });
+  });
+
   it('accepts token requests that omit redirect_uri', async () => {
     const remote = await startRemote();
     const { clientId, verifier, code } = await obtainCode(remote);
@@ -1070,7 +1320,8 @@ describe('token endpoint', () => {
     const wrongSecret = await token(remote, { ...form, client_id: client.client_id, client_secret: 'nope' });
     expect(wrongSecret.status).toBe(401);
     const basic = Buffer.from(`${encodeURIComponent(client.client_id)}:${encodeURIComponent(client.client_secret)}`).toString('base64');
-    const ok = await token(remote, form, { Authorization: `Basic ${basic}` });
+    // Naming the client in the body as well is fine, as long as it is the same one.
+    const ok = await token(remote, { ...form, client_id: client.client_id }, { Authorization: `Basic ${basic}` });
     expect(ok.status).toBe(200);
   });
 
@@ -1079,7 +1330,7 @@ describe('token endpoint', () => {
     const { clientId, verifier, code } = await obtainCode(remote);
     const basic = Buffer.from(`someone-else:secret`).toString('base64');
     const result = await token(remote, { grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier }, { Authorization: `Basic ${basic}` });
-    expect(result).toMatchObject({ status: 400, body: { error: 'invalid_request' } });
+    expect(result).toEqual({ status: 400, body: { error: 'invalid_request', error_description: 'client_id does not match the Authorization header.' } });
   });
 
   it('issues no token for a LinkedIn grant that has already expired', async () => {
@@ -1130,6 +1381,72 @@ describe('token endpoint', () => {
     const remote = await startRemote();
     expect((await token(remote, { grant_type: 'refresh_token', refresh_token: 'x' })).body.error).toBe('unsupported_grant_type');
     expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason: 'Only the authorization_code grant is supported.' }]);
+  });
+});
+
+describe('time limits', () => {
+  // Only the date: the server and fetch() need their timers.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-01T12:00:00Z') }));
+  afterEach(() => void vi.useRealTimers());
+  const pass = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+  it('takes an approval for 10 minutes after the consent page opened', async () => {
+    const remote = await startRemote();
+    const submitAfter = async (seconds: number) => {
+      const browser = new Browser();
+      const { form } = await openConsent(remote, browser);
+      pass(seconds);
+      return browser.post(`${remote.base}/authorize`, form, remote.base);
+    };
+    expect((await submitAfter(600)).status).toBe(302);
+    const late = await submitAfter(601);
+    expect(late.status).toBe(400);
+    expect(await late.text()).toContain('This page has expired');
+  });
+
+  it('waits 10 minutes for the user to come back from LinkedIn', async () => {
+    const remote = await startRemote();
+    const returnAfter = async (seconds: number) => {
+      const browser = new Browser();
+      const { form } = await openConsent(remote, browser);
+      const decided = await browser.post(`${remote.base}/authorize`, form, remote.base);
+      pass(seconds);
+      return browser.get(`${remote.base}/oauth/callback?code=li-code&state=${new URL(decided.headers.get('location')!).searchParams.get('state')}`);
+    };
+    expect((await returnAfter(600)).status).toBe(302);
+    const late = await returnAfter(601);
+    expect(late.status).toBe(400);
+    expect(await late.text()).toContain('Sign-in session expired');
+  });
+
+  it('exchanges a code for 5 minutes, and never twice', async () => {
+    const remote = await startRemote();
+    const form = async () => {
+      const { clientId, verifier, code } = await obtainCode(remote);
+      return { grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier };
+    };
+    const inTime = await form();
+    pass(300);
+    expect((await token(remote, inTime)).status).toBe(200);
+    // Used codes are forgotten once expired, but not a second before.
+    expect((await token(remote, inTime)).body).toEqual({ error: 'invalid_grant', error_description: 'The authorization code was already used.' });
+    const late = await form();
+    pass(301);
+    expect((await token(remote, late)).body).toEqual({
+      error: 'invalid_grant',
+      error_description: 'The authorization code is invalid, expired, or was issued to another client.',
+    });
+  });
+
+  it('ends a connection when its LinkedIn token does', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    pass(60 * 24 * 60 * 60 - 60);
+    expect((await ping(remote, bearer)).status).toBe(200);
+    pass(61);
+    const response = await ping(remote, bearer);
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
   });
 });
 

@@ -32,8 +32,11 @@ describe('ConnectorAuth', () => {
   });
 
   it('refuses without a grant or within a minute of expiry', async () => {
-    await expect(new ConnectorAuth(undefined).getSession()).rejects.toThrow(NotAuthenticatedError);
-    await expect(new ConnectorAuth({ ...grant, exp: NOW + 59_000 }, () => NOW).getSession()).rejects.toThrow(/expired/);
+    const hint = "Disconnect and reconnect the LinkedIn connector in Claude's settings.";
+    await expect(new ConnectorAuth(undefined).getSession()).rejects.toThrow(new NotAuthenticatedError('This request carries no LinkedIn authorization.', { hint }));
+    await expect(new ConnectorAuth({ ...grant, exp: NOW + 59_000 }, () => NOW).getSession()).rejects.toThrow(
+      new NotAuthenticatedError('The LinkedIn authorization has expired.', { hint }),
+    );
     await expect(new ConnectorAuth({ ...grant, exp: NOW + 61_000 }, () => NOW).getSession()).resolves.toBeDefined();
   });
 

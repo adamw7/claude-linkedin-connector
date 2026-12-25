@@ -18,6 +18,9 @@ describe('redirect URI rules', () => {
       'https://example.com/cb#frag',
       'https://example.com/cb#',
       'https://user:pass@example.com/cb',
+      'https://user@example.com/cb',
+      'https://:pass@example.com/cb',
+      'ftp://localhost/cb',
       'javascript:alert(1)',
       'not a url',
       '/relative',
@@ -35,6 +38,14 @@ describe('redirect URI rules', () => {
     expect(redirectUriMatches('http://127.0.0.1/cb', 'http://127.0.0.1:51234/other')).toBe(false);
     expect(redirectUriMatches('http://127.0.0.1/cb', 'http://127.0.0.1:51234/cb?x=1')).toBe(false);
     expect(redirectUriMatches('https://example.com/cb', 'https://example.com:8443/cb')).toBe(false);
+    expect(redirectUriMatches('https://localhost:1/cb', 'https://localhost:2/cb')).toBe(false);
+    expect(redirectUriMatches('https://localhost/cb', 'http://localhost/cb')).toBe(false);
+    expect(redirectUriMatches('http://localhost/cb', 'https://localhost/cb')).toBe(false);
+  });
+
+  it('matches nothing with an address that is not a URL', () => {
+    expect(redirectUriMatches('http://localhost/cb', 'not a url')).toBe(false);
+    expect(redirectUriMatches('not a url', 'http://localhost/cb')).toBe(false);
   });
 });
 
@@ -42,13 +53,18 @@ describe('RedirectPolicy', () => {
   it('allows exact entries', () => {
     const policy = new RedirectPolicy([CLAUDE]);
     expect(policy.allows(CLAUDE)).toBe(true);
-    expect(policy.allows('https://claude.ai/other')).toBe(false);
+    for (const uri of ['https://claude.ai/other', `${CLAUDE}2`, `${CLAUDE}/x`, `${CLAUDE}?x=1`, CLAUDE.slice(0, -1)]) {
+      expect(policy.allows(uri), uri).toBe(false);
+    }
   });
 
   it('allows prefix wildcards without letting dot segments escape them', () => {
     const policy = new RedirectPolicy(['https://app.example/oauth/*']);
     expect(policy.allows('https://app.example/oauth/callback')).toBe(true);
     expect(policy.allows('https://app.example/oauth/../admin')).toBe(false);
+    // Nor into it: what isn't in its normal form could be read differently by whoever follows it.
+    expect(policy.allows('https://app.example/admin/../oauth/callback')).toBe(false);
+    expect(policy.allows('https://app.example/oauth')).toBe(false);
     expect(policy.allows('https://app.example/other')).toBe(false);
     expect(policy.allows('https://app.example.evil/oauth/callback')).toBe(false);
   });
@@ -58,11 +74,14 @@ describe('RedirectPolicy', () => {
     expect(policy.allows('http://localhost:1234/cb')).toBe(true);
     expect(policy.allows('http://[::1]/cb')).toBe(true);
     expect(policy.allows(CLAUDE)).toBe(false);
+    expect(policy.allows('https://localhost:1234/cb')).toBe(false);
+    expect(policy.allows('http://localhost.evil.example/cb')).toBe(false);
   });
 
   it('allows any valid URI with `*`, but never an invalid one', () => {
     const policy = new RedirectPolicy(['*']);
     expect(policy.allows('https://anything.example/cb')).toBe(true);
+    expect(policy.allows('https://anything.example')).toBe(true);
     expect(policy.allows('http://anything.example/cb')).toBe(false);
     expect(policy.allows('https://anything.example/cb#x')).toBe(false);
   });
@@ -101,22 +120,39 @@ describe('ClientRegistry', () => {
       expect(result.body.client_name).toHaveLength(100);
     });
 
+    const REDIRECT_LIST = 'redirect_uris must be a list of 1 to 10 URLs.';
+    const loopbackUris = (count: number) => Array.from({ length: count }, (_, i) => `http://127.0.0.1/${i}`);
     it.each([
-      ['a non-object', [CLAUDE], 'invalid_client_metadata'],
-      ['null', null, 'invalid_client_metadata'],
-      ['no redirect URIs', {}, 'invalid_redirect_uri'],
-      ['an empty redirect URI list', { redirect_uris: [] }, 'invalid_redirect_uri'],
-      ['too many redirect URIs', { redirect_uris: Array.from({ length: 11 }, (_, i) => `http://127.0.0.1/${i}`) }, 'invalid_redirect_uri'],
-      ['a non-string redirect URI', { redirect_uris: [42] }, 'invalid_redirect_uri'],
-      ['an overlong redirect URI', { redirect_uris: [`${CLAUDE}?${'x'.repeat(2000)}`] }, 'invalid_redirect_uri'],
-      ['a disallowed redirect URI', { redirect_uris: ['https://evil.example/cb'] }, 'invalid_redirect_uri'],
-      ['an unknown auth method', { redirect_uris: [CLAUDE], token_endpoint_auth_method: 'private_key_jwt' }, 'invalid_client_metadata'],
-      ['an unsupported grant type', { redirect_uris: [CLAUDE], grant_types: ['client_credentials'] }, 'invalid_client_metadata'],
-      ['an unsupported response type', { redirect_uris: [CLAUDE], response_types: ['token'] }, 'invalid_client_metadata'],
-    ])('rejects %s', (_label, metadata, error) => {
-      const result = registry().register(metadata);
-      expect(result.status).toBe(400);
-      expect(result.body).toMatchObject({ error, error_description: expect.any(String) });
+      ['a list', [CLAUDE], 'invalid_client_metadata', 'Expected a JSON object.'],
+      ['null', null, 'invalid_client_metadata', 'Expected a JSON object.'],
+      ['a string', 'client', 'invalid_client_metadata', 'Expected a JSON object.'],
+      ['no body', undefined, 'invalid_client_metadata', 'Expected a JSON object.'],
+      ['no redirect URIs', {}, 'invalid_redirect_uri', REDIRECT_LIST],
+      ['an empty redirect URI list', { redirect_uris: [] }, 'invalid_redirect_uri', REDIRECT_LIST],
+      ['too many redirect URIs', { redirect_uris: loopbackUris(11) }, 'invalid_redirect_uri', REDIRECT_LIST],
+      ['a non-string redirect URI among others', { redirect_uris: [CLAUDE, 42] }, 'invalid_redirect_uri', REDIRECT_LIST],
+      ['an overlong redirect URI among others', { redirect_uris: [CLAUDE, `http://127.0.0.1/${'x'.repeat(2000 - 16)}`] }, 'invalid_redirect_uri', REDIRECT_LIST],
+      ['a disallowed redirect URI among others', { redirect_uris: [CLAUDE, 'https://evil.example/cb'] }, 'invalid_redirect_uri', 'Redirect URI not allowed by this server: https://evil.example/cb'],
+      [
+        'an unknown auth method',
+        { redirect_uris: [CLAUDE], token_endpoint_auth_method: 'private_key_jwt' },
+        'invalid_client_metadata',
+        'Unsupported token_endpoint_auth_method. Use one of: none, client_secret_post, client_secret_basic.',
+      ],
+      ['an unsupported grant type', { redirect_uris: [CLAUDE], grant_types: ['client_credentials'] }, 'invalid_client_metadata', 'Only the authorization_code grant is supported.'],
+      ['an unsupported response type', { redirect_uris: [CLAUDE], response_types: ['token'] }, 'invalid_client_metadata', 'Only the "code" response type is supported.'],
+    ])('rejects %s', (_label, metadata, error, error_description) => {
+      expect(registry().register(metadata)).toEqual({ status: 400, body: { error, error_description } });
+    });
+
+    it('takes up to 10 redirect URIs of up to 2000 characters', () => {
+      const redirect_uris = [...loopbackUris(9), `http://127.0.0.1/${'x'.repeat(2000 - 17)}`];
+      expect(redirect_uris[9]).toHaveLength(2000);
+      expect(registry().register({ redirect_uris })).toMatchObject({ status: 201, body: { redirect_uris } });
+    });
+
+    it('takes a blank client name as none', () => {
+      expect(registry().register({ redirect_uris: [CLAUDE], client_name: '   ' }).body).not.toHaveProperty('client_name');
     });
 
     it('accepts grant and response types that include the supported ones', () => {

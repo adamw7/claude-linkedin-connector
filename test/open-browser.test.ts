@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openBrowser } from '../src/auth/open-browser.js';
 
-const URL = 'https://www.linkedin.com/oauth/v2/authorization?state=x';
+const URL = 'https://www.linkedin.com/oauth/v2/authorization?response_type=code&state=x';
 
 describe.skipIf(process.platform === 'win32')('openBrowser', () => {
   let dir: string;
@@ -30,6 +30,25 @@ describe.skipIf(process.platform === 'win32')('openBrowser', () => {
     opener(`printf '%s' "$1" > "${join(dir, 'opened')}"`);
     expect(await openBrowser(URL)).toBe(true);
     expect(readFileSync(join(dir, 'opened'), 'utf8')).toBe(URL);
+  });
+
+  describe.each([
+    ['darwin', 'open', [URL]],
+    ['win32', 'rundll32', ['url.dll,FileProtocolHandler', URL]],
+    ['linux', 'xdg-open', [URL]],
+    ['freebsd', 'xdg-open', [URL]],
+  ])('on %s', (platform, command, args) => {
+    const actual = process.platform;
+    beforeEach(() => void Object.defineProperty(process, 'platform', { value: platform }));
+    afterEach(() => void Object.defineProperty(process, 'platform', { value: actual }));
+
+    it(`opens the page with ${command}`, async () => {
+      writeFileSync(join(dir, command), `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, 'opened')}"\n`);
+      chmodSync(join(dir, command), 0o755);
+      expect(await openBrowser(URL)).toBe(true);
+      // Argument by argument: no shell reads the URL, whose & would end the command.
+      expect(readFileSync(join(dir, 'opened'), 'utf8').trimEnd().split('\n')).toEqual(args);
+    });
   });
 
   it('resolves false without an opener, as in WSL and on servers, or when it found no browser', async () => {
