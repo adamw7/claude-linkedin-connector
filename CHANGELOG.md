@@ -35,6 +35,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When several requests find your sign-in expired at the same time, the connector always renews it with LinkedIn once,
+  never a second time with the refresh token it has just used.
 - Searching your connections by position finds "VP Engineering" and "Vice President, Engineering" for "VP of Engineering",
   Engineering Director for "Director of Engineering", and Sr. Engineer for "senior engineer". Before, it found nobody.
 - Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
