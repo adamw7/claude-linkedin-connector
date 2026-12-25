@@ -50,8 +50,8 @@ export interface LoginStart {
 export interface LinkedInAuth {
   /** Returns a valid session or throws NotAuthenticatedError explaining how to sign in. */
   getSession(): Promise<LinkedInSession>;
-  /** Caches the member looked up via userinfo so later calls skip the lookup. */
-  rememberMember(member: MemberInfo): Promise<void>;
+  /** Caches the member looked up via userinfo with the session's token, so later calls skip the lookup. */
+  rememberMember(member: MemberInfo, session: LinkedInSession): Promise<void>;
   status(): Promise<AuthStatus>;
   /** Starts an interactive browser sign-in, opening it in the browser when possible (stdio mode only). */
   login?(): Promise<LoginStart>;

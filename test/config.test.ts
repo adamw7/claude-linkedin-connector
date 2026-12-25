@@ -71,6 +71,15 @@ describe('configuration', () => {
     expect(loadLocalConfig({}, '/').fileDirs).toEqual(defaultFileDirs('/', homedir(), {}));
   });
 
+  it('expands ~ in the paths of the token and secret files', () => {
+    const config = loadLocalConfig({ LINKEDIN_TOKEN_FILE: '~/linkedin/token.json' });
+    expect(config.tokenFile).toBe(`${homedir()}/linkedin/token.json`);
+    expect(config.postHistoryFile).toBe(join(homedir(), 'linkedin', 'posts.json'));
+    expect(() => loadLocalConfig({ LINKEDIN_CLIENT_SECRET_FILE: '~/no/such/secret' })).toThrow(
+      new ConfigError(`LINKEDIN_CLIENT_SECRET_FILE: cannot read ${homedir()}/no/such/secret (ENOENT).`),
+    );
+  });
+
   it('validates remote settings', () => {
     const config = loadRemoteConfig(remoteEnv);
     expect(config).toMatchObject({

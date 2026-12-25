@@ -74,8 +74,9 @@ function value(env: Env, name: string): string | undefined {
 
 /** A secret from NAME, or from the file NAME_FILE names, as Docker and Kubernetes secrets are mounted. */
 function secretValue(env: Env, name: string): string | undefined {
-  const file = value(env, `${name}_FILE`);
-  if (file === undefined) return value(env, name);
+  const path = value(env, `${name}_FILE`);
+  if (path === undefined) return value(env, name);
+  const file = expandHome(path);
   if (value(env, name) !== undefined) throw new ConfigError(`Set either ${name} or ${name}_FILE, not both.`);
   let contents: string;
   try {
@@ -175,7 +176,7 @@ export function defaultFileDirs(
 }
 
 export function loadLocalConfig(env: Env = process.env, cwd: string = process.cwd()): LocalConfig {
-  const tokenFile = value(env, 'LINKEDIN_TOKEN_FILE') ?? defaultTokenFile(env);
+  const tokenFile = expandHome(value(env, 'LINKEDIN_TOKEN_FILE') ?? defaultTokenFile(env));
   return {
     ...common(env),
     redirectUri: value(env, 'LINKEDIN_REDIRECT_URI') ?? DEFAULT_LOCAL_REDIRECT_URI,

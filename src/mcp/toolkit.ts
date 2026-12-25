@@ -154,7 +154,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     if (session.memberId) return personUrn(session.memberId);
     try {
       const info = await client.getUserInfo();
-      await auth.rememberMember({ id: info.sub, name: info.name, email: info.email });
+      await auth.rememberMember({ id: info.sub, name: info.name, email: info.email }, session);
       return personUrn(info.sub);
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 403) {
