@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - Claude can search your connections by position, whatever the order of the words: "marketing director" finds Director
@@ -16,76 +18,6 @@ All notable changes to this project are documented here. The format follows
 - When there is no file by the name you gave, the message lists files with similar names, such as `Slides-final.pdf` for
   "slides.pdf", so Claude can ask whether you meant one of them.
 - `npm run setup -- --no-comments` and `--no-pages` turn comments and reactions, or posting as Pages, off again.
-
-### Changed
-
-- `OAUTH_ALLOWED_REDIRECT_URIS` refuses a prefix that ends within the host name, such as `https://example.com*`, which
-  also allowed `https://example.com.evil.example`. The remote server doesn't start with one: write
-  `https://example.com/*`.
-- On a remote server, a post's images can add up to 100 MB, so one post can't use up the server's memory.
-- A connections search takes up to 100 companies or positions at once.
-- The sign-in rate limit counts an IPv6 network (/64) as one client, which could avoid it by changing addresses.
-- Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
-  config scope: `npm run setup -- --yes --comments` turns on comments and changes nothing else. Before, it asked for
-  the credentials again and reset the other settings to their defaults.
-- Claude is told about Markdown and `@mentions` in an edited post or a comment too, not only when checking a new post.
-- Finding a post you published from Claude takes its words in any order: "2.0 release" finds "the release of version
-  2.0".
-- A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just
-  "Invalid URL".
-- Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
-- The remote server's log says why connecting failed: `oauth_refused` gives the reason a sign-in request was refused,
-  such as a redirect address that isn't allowed, and `linkedin_userinfo_failed` tells when someone on
-  `LINKEDIN_ALLOWED_MEMBERS` was refused because LinkedIn didn't say who they are.
-- Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
-  code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
-
-### Security
-
-- On Windows, asking to post a file on a network share, such as `\\server\share\photo.png`, made the computer connect to
-  that server before the connector refused it. Someone who got Claude to read such a path could have received your
-  Windows sign-in in hashed form. Shares outside the folders you allow are now refused without contacting them.
-- A crafted `Connections.csv`, or a small zip archive holding one, such as one behind a link, could use up the
-  connector's memory, which stopped a remote server for everyone. It is now read line by line, and a file with more than
-  100,000 connections is refused.
-
-### Fixed
-
-- Cancelling a post, edit or comment while the connector was still loading or uploading its attachments, or looking up
-  your account, didn't stop it: it was published anyway. Now nothing is sent after you cancel; a request LinkedIn
-  already has is left to finish.
-- Signing out while the connector was renewing an expired sign-in brought the sign-in back. Calls made at the same time
-  also renewed it once each.
-- Posts published at the same time from two Claude windows or apps weren't all remembered.
-- A damaged `posts.json` was overwritten by the next post. It is now kept next to the new one, as
-  `posts.json.unreadable-<time>`.
-- A malformed `Connections.csv` with many quotes in one field could keep the connector busy for minutes, on a remote
-  server for everyone.
-- When Claude filtered your connections or posts by something the connector can't filter by, the filter was ignored and
-  everything came back as if it matched. Claude is now told, so it can ask in another way.
-- Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
-  now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, and "Ann Smith" finds Ann Marie Smith.
-  Counts per company no longer list such spellings separately.
-- Searching for a Chinese, Japanese or Thai word found it only at the start of a name, as those languages don't put
-  spaces between words: "東京電力" now finds 株式会社東京電力.
-- A `Connections.csv` downloaded again, which browsers save as `Connections (1).csv`, wasn't found, so Claude searched
-  the older file without saying so.
-- A macOS screenshot couldn't be posted by its name or path: the name has a special space before "AM" or "PM" that
-  can't be typed. The same goes for typographic apostrophes and accents stored in another form.
-- A post, edit or comment with nothing but spaces was sent to LinkedIn; an edit replaced the post's text with nothing.
-- When a page's preview image couldn't be loaded, checking a post said the page has none in a usable format. It now
-  gives the actual reason.
-- An empty file name no longer results in "… is not a file" about the folder the connector runs in, and an empty file is
-  reported as such.
-- Signing in failed with "Port 8723 is already in use" when an earlier sign-in was left unfinished and the computer had
-  slept since.
-- After you turned on comments or Pages, renewing an expired sign-in could make the connector believe LinkedIn had
-  granted the new permission. Comments, reactions or posts as a Page then failed instead of asking you to sign in again.
-- A link's preview card could show an old title, description or image that the page only has in an HTML comment.
-- The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
-  call that took longer than Claude waits. They are now logged as `aborted`.
-
-## [0.4.0] - 2026-12-24
 
 ### Changed
 
@@ -112,6 +44,26 @@ All notable changes to this project are documented here. The format follows
 - A mistyped command or option, such as `lgoin` or `login --nobrowser`, is now reported in one line that suggests
   what you probably meant, instead of above the whole help text, which pushed the error off the screen.
 - When `npm run setup` finds a Node.js older than 24, it now says where to get a newer one.
+- `OAUTH_ALLOWED_REDIRECT_URIS` refuses a prefix that ends within the host name, such as `https://example.com*`, which
+  also allowed `https://example.com.evil.example`. The remote server doesn't start with one: write
+  `https://example.com/*`.
+- On a remote server, a post's images can add up to 100 MB, so one post can't use up the server's memory.
+- A connections search takes up to 100 companies or positions at once.
+- The sign-in rate limit counts an IPv6 network (/64) as one client, which could avoid it by changing addresses.
+- Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
+  config scope: `npm run setup -- --yes --comments` turns on comments and changes nothing else. Before, it asked for
+  the credentials again and reset the other settings to their defaults.
+- Claude is told about Markdown and `@mentions` in an edited post or a comment too, not only when checking a new post.
+- Finding a post you published from Claude takes its words in any order: "2.0 release" finds "the release of version
+  2.0".
+- A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just
+  "Invalid URL".
+- Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
+- The remote server's log says why connecting failed: `oauth_refused` gives the reason a sign-in request was refused,
+  such as a redirect address that isn't allowed, and `linkedin_userinfo_failed` tells when someone on
+  `LINKEDIN_ALLOWED_MEMBERS` was refused because LinkedIn didn't say who they are.
+- Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
+  code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
 
 ### Fixed
 
@@ -242,6 +194,39 @@ All notable changes to this project are documented here. The format follows
 - Links redirecting to an address with letters such as "ł" or "é" could fail to load, and a document whose download
   link gives such a file name was titled with garbled letters, when the site sends them unencoded.
 - A stray quotation mark in an unquoted cell of a `Connections.csv` hid the connections listed after it.
+- Cancelling a post, edit or comment while the connector was still loading or uploading its attachments, or looking up
+  your account, didn't stop it: it was published anyway. Now nothing is sent after you cancel; a request LinkedIn
+  already has is left to finish.
+- Signing out while the connector was renewing an expired sign-in brought the sign-in back. Calls made at the same time
+  also renewed it once each.
+- Posts published at the same time from two Claude windows or apps weren't all remembered.
+- A damaged `posts.json` was overwritten by the next post. It is now kept next to the new one, as
+  `posts.json.unreadable-<time>`.
+- A malformed `Connections.csv` with many quotes in one field could keep the connector busy for minutes, on a remote
+  server for everyone.
+- When Claude filtered your connections or posts by something the connector can't filter by, the filter was ignored and
+  everything came back as if it matched. Claude is now told, so it can ask in another way.
+- Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
+  now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, and "Ann Smith" finds Ann Marie Smith.
+  Counts per company no longer list such spellings separately.
+- Searching for a Chinese, Japanese or Thai word found it only at the start of a name, as those languages don't put
+  spaces between words: "東京電力" now finds 株式会社東京電力.
+- A `Connections.csv` downloaded again, which browsers save as `Connections (1).csv`, wasn't found, so Claude searched
+  the older file without saying so.
+- A macOS screenshot couldn't be posted by its name or path: the name has a special space before "AM" or "PM" that
+  can't be typed. The same goes for typographic apostrophes and accents stored in another form.
+- A post, edit or comment with nothing but spaces was sent to LinkedIn; an edit replaced the post's text with nothing.
+- When a page's preview image couldn't be loaded, checking a post said the page has none in a usable format. It now
+  gives the actual reason.
+- An empty file name no longer results in "… is not a file" about the folder the connector runs in, and an empty file is
+  reported as such.
+- Signing in failed with "Port 8723 is already in use" when an earlier sign-in was left unfinished and the computer had
+  slept since.
+- After you turned on comments or Pages, renewing an expired sign-in could make the connector believe LinkedIn had
+  granted the new permission. Comments, reactions or posts as a Page then failed instead of asking you to sign in again.
+- A link's preview card could show an old title, description or image that the page only has in an HTML comment.
+- The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
+  call that took longer than Claude waits. They are now logged as `aborted`.
 
 ### Security
 
@@ -263,6 +248,12 @@ All notable changes to this project are documented here. The format follows
 - The Docker image now runs Node.js 24.24.0 instead of 24.22.0. That takes in three Node.js security releases (24.22.1,
   24.22.3 and 24.24.0), with fixes to TLS, HTTP, HTTP/2, DNS and brotli decompression, and newer OpenSSL and root
   certificates.
+- On Windows, asking to post a file on a network share, such as `\\server\share\photo.png`, made the computer connect to
+  that server before the connector refused it. Someone who got Claude to read such a path could have received your
+  Windows sign-in in hashed form. Shares outside the folders you allow are now refused without contacting them.
+- A crafted `Connections.csv`, or a small zip archive holding one, such as one behind a link, could use up the
+  connector's memory, which stopped a remote server for everyone. It is now read line by line, and a file with more than
+  100,000 connections is refused.
 
 ## [0.3.0] - 2026-10-18
 
