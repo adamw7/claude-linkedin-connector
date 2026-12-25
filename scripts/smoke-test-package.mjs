@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Packs the npm package, installs it the way `npm install -g` does (production dependencies only) and runs the
-// installed command against a fake LinkedIn on loopback: signing in from the terminal, an MCP session over stdio that
+// installed command against a fake LinkedIn on loopback: registering it with a stand-in for Claude Code, signing in
+// from the terminal, an MCP session over stdio that
 // publishes a post with an image, and the remote server's startup and shutdown. Catches what the tests, which run
 // src/, can't: a file left out of "files", a runtime dependency listed under devDependencies, a broken bin.
 //
@@ -9,7 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -118,8 +119,8 @@ async function main() {
   console.log(`Packs ${spec ?? ROOT}`);
   const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : ROOT));
   const files = pack.files.map((file) => file.path);
-  const stray = files.filter((path) => !path.startsWith('dist/') && !['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE'].includes(path));
-  check(stray.length === 0, 'the package contains files outside dist/ besides the README, changelog and license', stray);
+  const stray = files.filter((path) => !path.startsWith('dist/') && !['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'scripts/setup-claude-code.mjs'].includes(path));
+  check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, README, changelog and license', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
   const unmapped = files.filter((path) => path.endsWith('.js') && !files.includes(`${path}.map`));
   check(unmapped.length === 0, 'compiled files without a source map', unmapped);
@@ -136,6 +137,17 @@ async function main() {
     const { sourcesContent = [] } = JSON.parse(readFileSync(join(installed, 'dist', map), 'utf8'));
     check(sourcesContent.length > 0 && sourcesContent.every(Boolean), `dist/${map} does not carry its sources`);
   }
+
+  console.log('Registers itself with Claude Code');
+  const claude = join(work, 'claude');
+  // `mcp get` fails: no such server yet.
+  writeFileSync(claude, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${work}/claude.log'\n[ "$1 $2" != "mcp get" ]\n`);
+  chmodSync(claude, 0o755);
+  const setup = await run(bin, ['setup', '--no-login', '--client-id', 'smoke-client', '--client-secret', 'smoke-secret'], env({ PATH: `${work}:${env().PATH}` }));
+  check(setup.status === 0, 'setup failed', setup);
+  const added = readFileSync(join(work, 'claude.log'), 'utf8').split('\n').find((line) => line.startsWith('mcp add-json linkedin '));
+  const server = JSON.parse(/\{.*\}/.exec(added ?? '{}')[0]);
+  check(server.args?.length === 1 && realpathSync(server.args[0]) === realpathSync(join(installed, 'dist', 'index.js')), 'setup registered an unexpected server', server);
 
   const linkedin = await startFakeLinkedIn();
   try {

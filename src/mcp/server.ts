@@ -14,8 +14,8 @@ export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on or react to posts.' : '.'),
-    'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on or deleting anything.',
+      (engagement ? ', and comment on or react to posts, or take that back.' : '.'),
+    'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
     'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.',
     'Write post text as plain text: LinkedIn does not render Markdown. Use line breaks for structure and a few #hashtags at most.',
     ...(history

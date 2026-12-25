@@ -10,7 +10,9 @@ extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 **1. Create a LinkedIn app** (once, about five minutes):
 
 1. At [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), choose **Create app**. LinkedIn
-   asks you to associate it with a LinkedIn Page; any Page you administer works.
+   ties every app to a LinkedIn Page, a company's page rather than your own profile: pick any Page you administer.
+   If you have none, create one first at [linkedin.com/company/setup/new](https://www.linkedin.com/company/setup/new/),
+   of the **Company** type. Choose with care: the Page can't be changed later. You still post as yourself, not as it.
 2. On the **Products** tab, add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn** (both
    approved immediately).
 3. On the **Auth** tab, add the redirect URL `http://localhost:8723/callback` (for a remote server:
@@ -21,7 +23,7 @@ extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 | You use | Do this |
 |---|---|
 | **Claude Desktop** | Download `claude-linkedin-connector.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest), double-click it and enter the Client ID and Client Secret. |
-| **Claude Code** | With Node.js 24 or later: `git clone https://github.com/adamw7/claude-linkedin-connector.git && cd claude-linkedin-connector && npm run setup`. It asks for the Client ID and Client Secret, registers the connector and signs you in. |
+| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It asks for the Client ID and Client Secret, registers the connector and signs you in. If it says `Unknown command "setup"`, the npm package doesn't have it yet: install [from a clone](#other-ways-to-install-locally). |
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then
@@ -41,15 +43,17 @@ walks through this with screenshots, lists more requests to try and explains wha
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them | no sign-in; local mode only |
 | `linkedin_comment_on_post` | Comments on a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_delete_comment` | Deletes a comment you made | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | |
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
 | `linkedin_logout` | Deletes the stored token | local mode only |
 
-Claude shows you the exact text and asks for your approval before publishing, editing, commenting or deleting.
+Claude shows you the exact text and asks for your approval before publishing, editing, commenting, reacting or deleting.
 
 **Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
 grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the
-Claude Desktop extension's settings (`--comments` / `--pages` for `npm run setup`, or `LINKEDIN_COMMENTS=true` /
+Claude Desktop extension's settings (`--comments` / `--pages` for `setup`, or `LINKEDIN_COMMENTS=true` /
 `LINKEDIN_PAGES=true`) and sign in again; without the product, signing in with them turned on fails. Posting,
 commenting and reacting then take an `organization` argument to act as a Page you're a super admin or content admin
 of: give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it. Tools for
@@ -61,6 +65,8 @@ features you haven't turned on aren't offered to Claude.
   `npx -y claude-linkedin-connector` runs it without installing ([npm page](https://www.npmjs.com/package/claude-linkedin-connector)).
   Releases are built by GitHub Actions with [provenance](https://docs.npmjs.com/generating-provenance-statements)
   (`npm audit signatures` checks it).
+- **Claude Code, from a clone:** `git clone https://github.com/adamw7/claude-linkedin-connector.git`, then
+  `npm run setup` in it. It builds the connector and takes the same options as the npm package's `setup`, after `--`.
 - **Claude Code, by hand:** `npm ci` in a clone builds `dist/`, then
 
   ```sh
@@ -70,9 +76,7 @@ features you haven't turned on aren't offered to Claude.
     -- node /absolute/path/to/claude-linkedin-connector/dist/index.js
   ```
 
-  With the npm package, end the command with `-- claude-linkedin-connector` instead. `npm run setup -- --help`
-  lists the setup script's options, such as `--scope local` and `--no-login`. To change a setting later, run it again
-  with `--yes` and that option, e.g. `npm run setup -- --yes --comments`: it keeps the others.
+  With the npm package, end the command with `-- claude-linkedin-connector` instead.
 - **Claude Desktop, by hand:** in **Settings → Developer → Edit Config**, add
 
   ```json
@@ -91,11 +95,33 @@ features you haven't turned on aren't offered to Claude.
   the `PATH` your shell sets up, so a bare `node` may be missing or too old. For the npm package, the script is
   `$(npm root -g)/claude-linkedin-connector/dist/index.js`.
 
+**Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them, such as `--scope local` and
+`--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g. `--yes --comments`: it keeps
+the others.
+
 **Signing in from a terminal** works too, with the same environment variables set:
 `claude-linkedin-connector login` (or `node dist/index.js login`), `status` and `logout`. The token is stored in
 `~/.config/claude-linkedin-connector/token.json` (`%APPDATA%\claude-linkedin-connector\` on Windows), readable only
 by you, and lasts 60 days. The posts you publish are remembered in `posts.json` next to it; delete it to make the
 connector forget them. To skip signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
+
+## Updating and uninstalling
+
+Releases are listed in the [changelog](CHANGELOG.md). To update, do this and restart Claude; your settings and sign-in
+stay:
+
+| Installed as | Update | Uninstall |
+|---|---|---|
+| **Claude Desktop extension** | Download the new `.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest) and double-click it | Remove it under **Settings → Extensions** |
+| **Claude Code, with `npx … setup`** | `npx claude-linkedin-connector@latest setup --yes` | `claude mcp remove linkedin` |
+| **npm package, installed globally** | `npm install -g claude-linkedin-connector@latest` | `claude mcp remove linkedin`, then `npm uninstall -g claude-linkedin-connector` |
+| **Clone** | `git pull && npm ci` in it | `claude mcp remove linkedin`, then delete the clone |
+| **Remote server** | Pull the new image and restart it with the same `SERVER_SECRET` ([details](docs/deployment.md#updating-and-scaling)) | Remove the connector in Claude, then stop the server |
+
+Before uninstalling a local connector, ask Claude to "sign me out of LinkedIn", which deletes the stored token. What is
+left is `posts.json`, the list of posts you published, in the folder named above: delete it too if you like. To withdraw
+the access you gave on LinkedIn, remove your app under
+[Permitted services](https://www.linkedin.com/mypreferences/d/data-sharing-for-permitted-services).
 
 ## Remote server
 

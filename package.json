@@ -25,6 +25,7 @@
   },
   "files": [
     "dist",
+    "scripts/setup-claude-code.mjs",
     "README.md",
     "CHANGELOG.md"
   ],

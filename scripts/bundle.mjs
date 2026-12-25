@@ -9,6 +9,8 @@ await build({
   platform: 'node',
   format: 'cjs',
   target: 'node24',
+  // CommonJS has no import.meta.
+  define: { 'import.meta.dirname': '__dirname' },
   legalComments: 'inline',
   logLevel: 'info',
 });

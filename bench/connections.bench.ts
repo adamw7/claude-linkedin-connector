@@ -54,8 +54,8 @@ test('searches connections in time proportional to their number', { timeout: TIM
   const search = (file: string) => callTool(local.client, 'linkedin_read_connections', { file, query: 'łukasz', limit: 10 });
   const small = await search('small-network.csv');
   const large = await search('Connections.csv');
-  expect(small).toMatchObject({ total: SMALL, connections: expect.arrayContaining([expect.objectContaining({ firstName: 'Łukasz' })]) });
-  expect(large).toMatchObject({ total: MAX_CONNECTIONS, connections: expect.arrayContaining([expect.objectContaining({ firstName: 'Łukasz' })]) });
+  expect(small).toMatchObject({ total: SMALL, connections: expect.arrayContaining([expect.objectContaining({ name: expect.stringMatching(/^Łukasz /) })]) });
+  expect(large).toMatchObject({ total: MAX_CONNECTIONS, connections: expect.arrayContaining([expect.objectContaining({ name: expect.stringMatching(/^Łukasz /) })]) });
   expect(large.matched).toBeGreaterThan(small.matched);
 
   const result = await bench.compare(
@@ -85,16 +85,17 @@ test('reads 30,000 connections with each kind of filter', { timeout: TIMEOUT }, 
   expect(companies).toMatchObject({ total: MAX_CONNECTIONS, connections: [], companiesTotal: 10 });
   expect(companies.companies).toHaveLength(5);
   // "ing" starts a word in ING Bank, not in Boeing.
-  const atCompanies = (await read({ company: ['ing', 'acme'], limit: 1000 })).connections as Array<{ company: string }>;
+  const atCompanies = (await read({ company: ['ing', 'acme'], limit: 200 })).connections as Array<{ company: string }>;
   expect(new Set(atCompanies.map(({ company }) => company))).toEqual(new Set(['ING Bank', 'Acme, Inc.']));
   // Four connections a day.
   expect(await read({ connectedAfter: '2025-01-01', connectedBefore: '2025-12-31', limit: 0 })).toMatchObject({ matched: 4 * 365 });
   expect(await callTool(local.client, 'linkedin_read_connections', { limit: 1 })).toMatchObject({ file: join(local.files, ARCHIVE), total: MAX_CONNECTIONS });
 
   await bench.compare(
-    bench('read the newest 100', () => read({})),
+    bench('read the newest 50', () => read({})),
     bench('search by name', () => read({ query: 'łukasz' })),
     bench('filter by companies', () => read({ company: ['ing', 'acme'] })),
+    bench('filter by position', () => read({ position: ['vp of engineering', 'software engineer'] })),
     bench('filter by connection date', () => read({ connectedAfter: '2025-01-01', connectedBefore: '2025-12-31' })),
     bench('count connections per company', () => read({ limit: 0, companyCounts: 10 })),
     bench('read from the export archive', () => read({ file: ARCHIVE })),

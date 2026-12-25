@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import {
   countCompanies,
   findConnectionsExports,
+  foldPosition,
   foldText,
   matchesWordStart,
   NoConnectionsCsvError,
   parseConnectedOn,
   parseConnections,
+  positionWords,
   parseCsv,
   type Connection,
 } from '../src/linkedin/connections.js';
@@ -150,6 +152,44 @@ describe('findConnectionsExports', () => {
       join(desktop, 'connections.csv'),
       join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip'),
     ]);
+  });
+});
+
+describe('positions', () => {
+  const finds = (title: string, position: string) => positionWords(foldText(title)).every((word) => matchesWordStart(foldPosition(position), word));
+
+  it('leaves out the words that carry no meaning', () => {
+    expect(positionWords('head of the data and ai team, for emea (interim) & more')).toEqual(['head', 'data', 'ai', 'team', 'emea', 'interim', 'more']);
+    // Nothing else to go by: the words themselves.
+    expect(positionWords('of the')).toEqual(['of the']);
+    expect(positionWords('&')).toEqual(['&']);
+  });
+
+  it.each([
+    ['VP of Engineering', 'VP Engineering'],
+    ['VP Engineering', 'Vice President of Engineering'],
+    ['Vice President, Engineering', 'VP Engineering'],
+    ['vice-presidents', 'Senior V.P. Sales'],
+    ['V.P.', 'Vice President'],
+    ['Senior Software Engineer', 'Sr. Software Engineer'],
+    ['Sr Software Engineer', 'Senior Software Engineer'],
+    ['Junior Designer', 'Jr.Designer'],
+    ['jr. designer', 'Junior Designer'],
+    ['Director of Engineering', 'Engineering Director'],
+    ['President', 'Vice President'],
+    ['C++ developer', 'Developer, C++'],
+  ])('finds "%s" in "%s"', (title, position) => expect(finds(title, position)).toBe(true));
+
+  it.each([
+    ['President', 'VP Engineering'],
+    ['Vice President', 'President and Vice Chair'],
+    ['Sr Engineer', 'SRE Engineer'],
+    ['VP of Engineering', 'VP Sales'],
+  ])('does not find "%s" in "%s"', (title, position) => expect(finds(title, position)).toBe(false));
+
+  it('keeps a title that has one spelling as it is', () => {
+    expect(foldPosition('Director, Łódź')).toBe('director, lodz');
+    expect(foldPosition('Sr. Engineer')).toBe('sr. engineer senior  engineer');
   });
 });
 

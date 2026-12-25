@@ -151,7 +151,9 @@ export class FakeLinkedIn {
     if (/^\/rest\/socialActions\/[^/]+\/comments$/.test(path) && method === 'POST') {
       return new Response(null, { status: 201, headers: { 'x-restli-id': `urn:li:comment:(urn:li:activity:1,${++this.counter})` } });
     }
+    if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });
+    if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     return json(404, { status: 404, message: `No route for ${method} ${path}` });
   }
 }

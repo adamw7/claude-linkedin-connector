@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -245,6 +245,59 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     expect(kept.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
     // An npm scope, e.g. from .npmrc, is npm's own.
     expect(setup([], { npm_lifecycle_event: 'setup', npm_config_scope: '@acme' }).status).toBe(0);
+  });
+
+  describe('from the npm package', () => {
+    /** Installs what setup needs of the package at `path`, and runs it there from a project folder. */
+    function installed(path: string, args: string[] = []) {
+      const root = join(realpathSync(dir), path, 'node_modules', 'claude-linkedin-connector');
+      const project = join(realpathSync(dir), 'project');
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      mkdirSync(project, { recursive: true });
+      cpSync(SCRIPT, join(root, 'scripts', 'setup-claude-code.mjs'));
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'claude-linkedin-connector', version: '9.8.7' }));
+      rmSync(log, { force: true });
+      const result = spawnSync(process.execPath, [join(root, 'scripts', 'setup-claude-code.mjs'), '--no-login', ...args], {
+        encoding: 'utf8',
+        cwd: project,
+        // As npx runs it: npm's variables are set, but its options are not for npm.
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_CLIENT_ID: 'id-123', npm_lifecycle_event: 'npx', npm_config_scope: 'local' },
+      });
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : [];
+      const add = calls.find((call) => call.startsWith('mcp add-json'));
+      const server = add && JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1));
+      return { ...result, root, project, server, scope: add?.split(' ').at(-1) };
+    }
+    const secret = ['--client-secret', 'secret-456'];
+
+    it('registers this version through npx when run by npx, whose cache may be emptied', () => {
+      const { status, server, stdout } = installed('_npx/1a2b', secret);
+      expect(status).toBe(0);
+      expect(server).toMatchObject({ command: 'npx', args: ['-y', 'claude-linkedin-connector@9.8.7'] });
+      expect(stdout).not.toContain('Building');
+    });
+
+    it('registers the installed script when installed globally, so updating the package is enough', () => {
+      const { status, server, root } = installed('lib', secret);
+      expect(status).toBe(0);
+      expect(server).toMatchObject({ command: process.execPath, args: [join(root, 'dist', 'index.js')] });
+    });
+
+    it("keeps the settings of the server in the project's local scope", () => {
+      const project = join(realpathSync(dir), 'project');
+      const env = { LINKEDIN_CLIENT_ID: 'id-123', LINKEDIN_CLIENT_SECRET: 'kept' };
+      writeFileSync(join(dir, '.claude.json'), JSON.stringify({ projects: { [project]: { mcpServers: { linkedin: { env } } } } }));
+      expect(installed('_npx/1a2b', ['--yes'])).toMatchObject({ status: 0, scope: 'local', server: { env: { LINKEDIN_CLIENT_SECRET: 'kept' } } });
+    });
+
+    it('names the command that runs it in its messages', () => {
+      expect(installed('_npx/1a2b', secret.concat('--nope')).stderr).toContain('Run "npx claude-linkedin-connector setup --help" to see the options.');
+      expect(installed('lib', secret.concat('--nope')).stderr).toContain('Run "claude-linkedin-connector setup --help" to see the options.');
+      const { stdout } = installed('lib', ['--help']);
+      expect(stdout).toContain('Usage: claude-linkedin-connector setup [options]\n\nSteps: registers the MCP server');
+      expect(stdout).toContain('"" restores the\n                           defaults\n  --scope <user|local>');
+      expect(stdout).toContain('without asking\n  --no-login');
+    });
   });
 
   it('says what to do when signing in fails after registering', () => {

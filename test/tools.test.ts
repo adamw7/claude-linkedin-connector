@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
@@ -224,7 +224,7 @@ describe('tool list', () => {
     const { client } = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social'] });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toContain('linkedin_comment_on_post');
-    expect(tools.map((t) => t.name)).toContain('linkedin_react_to_post');
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['linkedin_react_to_post', 'linkedin_delete_comment', 'linkedin_remove_reaction']));
     expect(Object.keys(tools.find((t) => t.name === 'linkedin_create_post')!.inputSchema.properties ?? {})).toContain('organization');
   });
 
@@ -246,6 +246,8 @@ describe('tool list', () => {
       linkedin_list_posts: ['List posts published from Claude', reads],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
+      linkedin_delete_comment: ['Delete a LinkedIn comment', changes],
+      linkedin_remove_reaction: ['Remove a LinkedIn reaction', changes],
       linkedin_auth_status: ['LinkedIn sign-in status', reads],
       linkedin_login: ['Sign in to LinkedIn', { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }],
       linkedin_logout: ['Sign out of LinkedIn', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
@@ -254,6 +256,19 @@ describe('tool list', () => {
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn']);
+  });
+
+  it('has Claude ask before anything others see, reactions included', async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    expect(h.client.getInstructions()).toContain(
+      'get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
+    );
+    expect(h.client.getInstructions()).toContain(', and comment on or react to posts, or take that back.');
+    const { tools } = await h.client.listTools();
+    expect(tools.find((t) => t.name === 'linkedin_react_to_post')!.description).toBe(
+      'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately. ' +
+        'Only call this after the user has asked for or approved this reaction to this post.',
+    );
   });
 
   it('tells Claude how to get files that were attached to the chat', async () => {
@@ -414,6 +429,28 @@ describe('linkedin_read_connections', () => {
     // Matched from the start of words, as elsewhere: "rector" is not a director.
     expect(await names({ position: 'rector' })).toEqual([]);
     expect(await names({ position: ' ' })).toHaveLength(5);
+  });
+
+  it('finds positions with little words left out and titles abbreviated', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,,,Acme,VP Engineering,05 Oct 2026',
+      'Bob,Jones,,,Acme,"Vice President, Engineering",04 Oct 2026',
+      'Cy,Lee,,,Acme,Engineering Director,03 Oct 2026',
+    ]);
+    expect(await names({ position: 'VP of Engineering' })).toEqual(['Ann Smith', 'Bob Jones']);
+    expect(await names({ position: ['Director of Engineering', 'president'] })).toEqual(['Bob Jones', 'Cy Lee']);
+  });
+
+  it('lists 50 connections unless asked for more, up to 200, in as few characters as it can', async () => {
+    const h = await harness();
+    const csv = ['First Name,Last Name,Company', ...Array.from({ length: 250 }, (_, index) => `Ada,L${index},Acme`)].join('\n');
+    const first = await call(h, 'linkedin_read_connections', { csv });
+    expect(first.data).toMatchObject({ matched: 250, nextOffset: 50 });
+    expect(first.data!.connections).toHaveLength(50);
+    expect(first.data!.connections[0]).toEqual({ name: 'Ada L0', company: 'Acme' });
+    expect(first.text).toBe(JSON.stringify(first.data));
+    expect((await call(h, 'linkedin_read_connections', { csv, limit: 200 })).data!.connections).toHaveLength(200);
+    expect((await call(h, 'linkedin_read_connections', { csv, limit: 201 })).isError).toBe(true);
   });
 
   it('refuses a filter it does not have, rather than returning every connection', async () => {
@@ -1037,6 +1074,23 @@ describe('video posts', () => {
       /is a PNG image, not an MP4 video\. Attach it under images instead\.$/,
     );
     expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('warns before publishing that a large one may take too long to upload from the user’s computer', async () => {
+    const size = 50 * 1024 * 1024;
+    const server = await startServer((req, res) => res.end(Buffer.concat([MP4, Buffer.alloc(size - MP4.length + (req.url === '/large.mp4' ? 1 : 0))])));
+    try {
+      const warnings = async (mode: 'local' | 'remote', name: string) =>
+        (await call(await harness({ mode }), 'linkedin_preview_post', { text: 'Watch', video: { source: `${server.url}/${name}` } })).data!.warnings;
+      expect(await warnings('local', 'large.mp4')).toEqual([
+        'The video has 51 MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.',
+      ]);
+      expect(await warnings('local', 'smaller.mp4')).toEqual([]);
+      // Uploaded from the server, whose connection is fast.
+      expect(await warnings('remote', 'large.mp4')).toEqual([]);
+    } finally {
+      await server.close();
+    }
   });
 
   it('says how large a video may be, less on a remote server', async () => {
@@ -1798,6 +1852,39 @@ describe('engagement tools', () => {
     expect(reactions[1]!.url.searchParams.get('actor')).toBe('urn:li:organization:77');
   });
 
+  it('deletes a comment by what commenting returned, naming the actor only for a Page', async () => {
+    const h = await harness({ scopes });
+    const { commentId } = (await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Congrats' })).data!;
+    expect((await call(h, 'linkedin_delete_comment', { post: 'urn:li:share:9', comment: commentId })).data).toEqual({
+      deleted: true,
+      postUrn: 'urn:li:share:9',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:9/',
+      commentId: '1',
+      actor: 'urn:li:person:abc123',
+    });
+    expect((await call(h, 'linkedin_delete_comment', { post: 'urn:li:share:9', comment: '55', organization: '77' })).data).toMatchObject({ actor: 'urn:li:organization:77' });
+    expect(h.linkedin.find('DELETE', '/rest/').map(({ url }) => url.pathname + url.search)).toEqual([
+      '/rest/socialActions/urn%3Ali%3Ashare%3A9/comments/1',
+      '/rest/socialActions/urn%3Ali%3Ashare%3A9/comments/55?actor=urn%3Ali%3Aorganization%3A77',
+    ]);
+    expect((await call(h, 'linkedin_delete_comment', { post: 'urn:li:share:9', comment: 'the last one' })).text).toMatch(/^Could not find a LinkedIn comment in "the last one"\./);
+  });
+
+  it('takes back a reaction, as the member or a Page', async () => {
+    const h = await harness({ scopes });
+    expect((await call(h, 'linkedin_remove_reaction', { post: 'urn:li:share:9' })).data).toEqual({
+      removed: true,
+      postUrn: 'urn:li:share:9',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:9/',
+      actor: 'urn:li:person:abc123',
+    });
+    await call(h, 'linkedin_remove_reaction', { post: 'urn:li:share:9', organization: '77' });
+    expect(h.linkedin.find('DELETE', '/rest/').map(({ url }) => url.pathname)).toEqual([
+      '/rest/reactions/(actor:urn%3Ali%3Aperson%3Aabc123,entity:urn%3Ali%3Ashare%3A9)',
+      '/rest/reactions/(actor:urn%3Ali%3Aorganization%3A77,entity:urn%3Ali%3Ashare%3A9)',
+    ]);
+  });
+
   it('requires a Page when only organization access is available', async () => {
     const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_organization_social'] });
     expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:9' })).text).toBe(
@@ -1853,11 +1940,13 @@ describe('engagement tools', () => {
   it("explains a refusal without suggesting a new sign-in: only a Page's admins act as it, and a post may refuse the member", async () => {
     const h = await harness({ scopes });
     h.linkedin.override((r) =>
-      r.url.pathname.startsWith('/rest/socialActions/') || r.url.pathname === '/rest/reactions' ? new Response('{"message":"Forbidden"}', { status: 403 }) : undefined,
+      /^\/rest\/(socialActions|reactions)/.test(r.url.pathname) ? new Response('{"message":"Forbidden"}', { status: 403 }) : undefined,
     );
     for (const [name, args, action] of [
       ['linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Congrats' }, 'comment on'],
       ['linkedin_react_to_post', { post: 'urn:li:share:9' }, 'react to'],
+      ['linkedin_delete_comment', { post: 'urn:li:share:9', comment: '5' }, 'delete a comment on'],
+      ['linkedin_remove_reaction', { post: 'urn:li:share:9' }, 'remove a reaction from'],
     ] as const) {
       expect((await call(h, name, { ...args, organization: '77' })).text).toMatch(/^LinkedIn didn't let you act as the Page urn:li:organization:77: Forbidden\. Only a Page's/);
       expect((await call(h, name, args)).text).toBe(
@@ -2141,6 +2230,84 @@ describe('authentication tools', () => {
     const h = await harness();
     expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: true });
     expect((await call(h, 'linkedin_logout')).data).toMatchObject({ removed: false });
+  });
+});
+
+describe('progress', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  /** Publishes and returns the progress the client was told of. */
+  async function steps(h: Harness, args: Record<string, unknown>) {
+    const seen: Array<[number, string | undefined]> = [];
+    await h.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Hi', ...args } }, { onprogress: ({ progress, message }) => seen.push([progress, message]) });
+    return seen;
+  }
+  const source = () => join(files, 'photo.png');
+
+  it('says how much of a video is uploaded, and what happens next', async () => {
+    const h = await harness();
+    h.linkedin.videoPartSize = 1024 * 1024;
+    const video = `data:video/mp4;base64,${Buffer.concat([MP4, Buffer.alloc(2 * 1024 * 1024 - MP4.length)]).toString('base64')}`;
+    expect(await steps(h, { video: { source: video } })).toEqual([
+      [1, 'Checking the post'],
+      [2, 'Uploading the video: 0 of 2 MB'],
+      [3, 'Uploading the video: 1 of 2 MB'],
+      [4, 'Uploading the video: 2 of 2 MB'],
+      [5, 'Waiting for LinkedIn to process the video'],
+      [6, 'Publishing the post'],
+    ]);
+  });
+
+  it('names other uploads', async () => {
+    const document = { source: `data:application/pdf;base64,${PDF.toString('base64')}` };
+    expect((await steps(await harness(), { images: [{ source: source() }] })).map(([, message]) => message)).toEqual(['Checking the post', 'Uploading the images', 'Publishing the post']);
+    expect((await steps(await harness(), { document })).map(([, message]) => message)).toEqual(['Checking the post', 'Uploading the document', 'Publishing the post']);
+  });
+
+  it('repeats a step that takes long every 10 seconds, so the client keeps waiting, and stops with the call', async () => {
+    const h = await harness();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    h.linkedin.override(({ method }) => {
+      if (method === 'PUT') vi.advanceTimersByTime(29_999);
+      return undefined;
+    });
+    expect(await steps(h, { images: [{ source: source() }] })).toEqual([
+      [1, 'Checking the post'],
+      [2, 'Uploading the images'],
+      [3, 'Uploading the images'],
+      [4, 'Uploading the images'],
+      [5, 'Publishing the post'],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ends with the call when part of a video fails while others are still uploading', async () => {
+    const h = await harness();
+    h.linkedin.videoPartSize = 16;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let finishOthers = () => {};
+    const others = new Promise<void>((resolve) => (finishOthers = resolve));
+    h.linkedin.override(async ({ method, url }) => {
+      if (method !== 'PUT') return undefined;
+      if (url.pathname.endsWith('/0')) return new Response(null, { status: 500 });
+      await others;
+      return undefined;
+    });
+    const seen = await steps(h, { video: { source: join(files, 'clip.mp4') } });
+    expect(seen.at(-1)).toEqual([2, 'Uploading the video: 0 of 1 MB']);
+    finishOthers();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not sent to a client that did not ask for it', async () => {
+    const h = await harness();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timers: number[] = [];
+    h.linkedin.override(() => void timers.push(vi.getTimerCount()));
+    expect((await call(h, 'linkedin_create_post', { text: 'Hi' })).isError).toBe(false);
+    expect(new Set(timers)).toEqual(new Set([0]));
   });
 });
 

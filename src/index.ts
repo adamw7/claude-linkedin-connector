@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { LocalAuth, signInPageHint, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
@@ -24,6 +27,7 @@ Commands:
   login     Sign in to LinkedIn in your browser and store the token locally.
             Add --no-browser to print the link instead of opening it. To switch
             accounts, sign out of linkedin.com in the browser first.
+  setup     Register the connector with Claude Code and sign in. See setup --help.
   logout    Delete the locally stored LinkedIn token.
   status    Show whether you are signed in to LinkedIn.
   help      Show this help.
@@ -170,6 +174,16 @@ async function runStatus(): Promise<void> {
   }
 }
 
+/** Runs the setup script, which has its own options. It is a file of its own because in a clone it runs before this is built. */
+function runSetup(args: string[]): void {
+  const script = join(import.meta.dirname, '..', 'scripts', 'setup-claude-code.mjs');
+  if (!existsSync(script)) {
+    // The Claude Desktop extension and the Docker image.
+    throw new ConfigError(`This copy of the connector can't set up Claude Code. Run "npx ${NAME} setup" instead.`);
+  }
+  process.exitCode = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit' }).status ?? 1;
+}
+
 interface Command {
   /** The options it takes besides --help, which shows the help instead of running it. Anything else is an error. */
   options?: ParseArgsOptionsConfig;
@@ -188,8 +202,9 @@ async function main(argv: string[]): Promise<void> {
   const [command = 'stdio', ...rest] = argv;
   if (['help', '--help', '-h'].includes(command)) return console.log(HELP);
   if (['version', '--version', '-v'].includes(command)) return console.log(VERSION);
+  if (command === 'setup') return runSetup(rest);
   const entry = COMMANDS.get(command);
-  if (!entry) return usageError(`Unknown command "${command}".`, nearest(command, [...COMMANDS.keys(), 'help', 'version']));
+  if (!entry) return usageError(`Unknown command "${command}".`, nearest(command, [...COMMANDS.keys(), 'setup', 'help', 'version']));
   const options = { ...entry.options, help: { type: 'boolean', short: 'h' } } satisfies ParseArgsOptionsConfig;
   let values: Record<string, unknown>;
   try {

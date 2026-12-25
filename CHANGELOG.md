@@ -14,15 +14,29 @@ All notable changes to this project are documented here. The format follows
 - Posts can tag companies, when you tell Claude the exact name and the ID of their LinkedIn Page. LinkedIn doesn't let
   apps look those up, and shows the name as plain text if it doesn't match. The
   [usage guide](docs/usage.md#what-to-expect-when-posting) says where to find the ID.
+- `npx claude-linkedin-connector@latest setup` sets the connector up in Claude Code, without cloning the repository. Run
+  it again with `--yes` to update.
+- With comments and reactions turned on, Claude can delete a comment you made and take back a reaction.
+- Claude shows how far a post with images, a document or a video has got, where the app you use Claude in shows
+  progress, and warns you before you post a video of more than 50 MB from your computer.
+- The README says how to [update and uninstall](README.md#updating-and-uninstalling) the connector, and what to do if you
+  have no LinkedIn Page to create the LinkedIn app with.
 
 ### Changed
 
+- Claude asks before reacting to a post, as it does before commenting.
+- Claude also warns about Markdown italics, `__bold__`, strikethrough, tables and dividers in a post or comment, which
+  LinkedIn shows literally.
+- Searching your connections returns at most 200 at a time, 50 unless Claude asks for more, and no longer gives first and
+  last names apart from the whole name, so long lists take up less of the conversation. Claude can still page through all.
 - A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
 - Searching a large connections export by name is faster.
 - Each text Claude filters your connections by can have up to 200 characters.
 
 ### Fixed
 
+- Searching your connections by position finds "VP Engineering" and "Vice President, Engineering" for "VP of Engineering",
+  Engineering Director for "Director of Engineering", and Sr. Engineer for "senior engineer". Before, it found nobody.
 - Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
   ID with the new sign-in, so that every post failed until you signed in again.
 - One search of connections with very long text in the file and the filter could keep a remote server from answering

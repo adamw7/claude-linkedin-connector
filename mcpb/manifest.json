@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.4.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react and post as LinkedIn Pages you administer: turn those on in the settings.\n\nYou need your own LinkedIn developer app (free) with the \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\" products, and http://localhost:8723/callback added as an authorized redirect URL. Ask Claude to sign you in to LinkedIn after installing.\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react and post as LinkedIn Pages you administer: turn those on in the settings.\n\nYou need your own LinkedIn developer app (free, and tied to a LinkedIn Page you administer) with the \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\" products, and http://localhost:8723/callback added as an authorized redirect URL. Ask Claude to sign you in to LinkedIn after installing.\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -44,6 +44,8 @@
     { "name": "linkedin_list_posts", "description": "List the posts you published from Claude, to edit or delete them later." },
     { "name": "linkedin_comment_on_post", "description": "Comment on a post (needs Community Management API access)." },
     { "name": "linkedin_react_to_post", "description": "React to a post (needs Community Management API access)." },
+    { "name": "linkedin_delete_comment", "description": "Delete one of your comments (needs Community Management API access)." },
+    { "name": "linkedin_remove_reaction", "description": "Take back your reaction to a post (needs Community Management API access)." },
     { "name": "linkedin_auth_status", "description": "Show whether LinkedIn is connected." },
     { "name": "linkedin_login", "description": "Sign in to LinkedIn in your browser." },
     { "name": "linkedin_logout", "description": "Forget the stored LinkedIn token." }

@@ -50,6 +50,36 @@ describe('textWarnings', () => {
     expect(textWarnings('Intro\n## Results\nGood', 'comment')).toEqual(['A line starts with "# ", a Markdown heading, which LinkedIn shows literally.']);
   });
 
+  it('flags the other Markdown LinkedIn would show literally', () => {
+    const italics = ['The text uses Markdown italics (*like this* or _like this_), which LinkedIn shows literally, asterisks or underscores and all.'];
+    for (const text of ['This is *big* news', '_Really_ big', '(*a, b*)', '*A whole sentence.*']) expect(textWarnings(text, 'post'), text).toEqual(italics);
+    const bold = ['The text uses Markdown bold (__like this__), which LinkedIn shows literally, underscores and all.'];
+    for (const text of ['This is __Big__ news', '__two words__']) expect(textWarnings(text, 'post'), text).toEqual(bold);
+    expect(textWarnings('Now ~~five~~ four', 'post')).toEqual([
+      'The text uses Markdown strikethrough (~~like this~~), which LinkedIn shows literally, tildes and all.',
+    ]);
+    const table = ['The text has a Markdown table, which LinkedIn shows literally, bars and dashes and all. Use short lines or an image instead.'];
+    for (const text of ['| a | b |\n|---|:--:|\n| 1 | 2 |', 'a | b\n--- | ---\n1 | 2']) expect(textWarnings(text, 'post'), text).toEqual(table);
+    const divider = ['A line is just "---", a Markdown divider, which LinkedIn shows literally. An empty line separates parts too.'];
+    for (const text of ['One\n\n---\n\nTwo', 'One\r\n***\r\nTwo', '___  ']) expect(textWarnings(text, 'post'), text).toEqual(divider);
+    expect(textWarnings('***Big*** news', 'post')).toEqual(['The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.']);
+  });
+
+  it.each([
+    ['footnotes', 'Prices* and terms* apply\n*until May'],
+    ['a list with asterisks', '* one\n* two'],
+    ['stars and products', 'A 5* hotel, a 4* one and 2*3*4'],
+    ['names with underscores', 'snake_case_name, __init__ and #_launch_'],
+    ['underscores in a link', 'https://example.com/_next_/a_b_c'],
+    ['a fill-in blank', 'I am ______ today'],
+    ['tildes for about', '~5 to ~6, ~~ maybe ~~'],
+    ['a drawn line', 'One\n----------\nTwo -- three\n--'],
+    ['a dash between words', 'One --- two'],
+    ['bars', 'Lead | Speaker | Author'],
+  ])('does not take %s for Markdown', (_name, text) => {
+    expect(textWarnings(text, 'post')).toEqual([]);
+  });
+
   it.each([
     ['bold across a line break', 'Not **this\nline** at all'],
     ['spaced-out asterisks', 'x ** 2 + y ** 2 = r ** 2'],

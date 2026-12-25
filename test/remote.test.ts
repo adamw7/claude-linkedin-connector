@@ -330,7 +330,12 @@ describe('remote connector end to end', () => {
     const status = await client.callTool({ name: 'linkedin_auth_status', arguments: {} });
     expect(status.structuredContent).toMatchObject({ authenticated: true, source: 'connector', name: 'Ada Lovelace' });
 
-    const post = await client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Hello from Claude' } });
+    const steps: unknown[] = [];
+    const post = await client.callTool(
+      { name: 'linkedin_create_post', arguments: { text: 'Hello from Claude' } },
+      { onprogress: ({ progress, message }) => steps.push([progress, message]) },
+    );
+    expect(steps).toEqual([[1, 'Checking the post'], [2, 'Publishing the post']]);
     expect(post.isError).not.toBe(true);
     expect(post.structuredContent).toMatchObject({ author: 'urn:li:person:abc123' });
     const sent = remote.linkedin.find('POST', '/rest/posts')[0]!;
@@ -697,7 +702,7 @@ describe('authorization endpoint', () => {
     expect(await consent(DEFAULT_SCOPES)).toEqual(basics);
     expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social'])).toEqual([
       ...basics,
-      'Comment on and react to posts on your behalf',
+      'Comment on and react to posts on your behalf, and take that back',
       'Post, comment and react as LinkedIn Pages you administer',
     ]);
   });

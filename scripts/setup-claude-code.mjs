@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Builds the connector, registers it with Claude Code and signs in to LinkedIn, in one command:
-//   node scripts/setup-claude-code.mjs        (or: npm run setup)
+// Registers the connector with Claude Code and signs in to LinkedIn, in one command:
+//   npx claude-linkedin-connector setup       (the npm package, which has it built)
+//   npm run setup                             (a clone, which it builds first)
 // Uses only Node built-ins, so it runs before `npm ci`.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,6 +13,13 @@ import { parseArgs } from 'node:util';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ENTRY = join(ROOT, 'dist', 'index.js');
+const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+/** Whether this is a clone of the repository, which has the sources to build, rather than the npm package. */
+const IS_CLONE = existsSync(join(ROOT, 'src'));
+/** Whether npx runs this from its cache, which it may empty: Claude Code must then start the connector with npx too. */
+const IS_NPX = !IS_CLONE && /[\\/]_npx[\\/]/.test(ROOT);
+/** The project a server in local scope belongs to: the clone, or for the npm package the folder it is run in. */
+const PROJECT = IS_CLONE ? ROOT : process.cwd();
 const DEFAULT_SCOPES = 'openid profile email w_member_social';
 const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
 /** What --comments and --pages turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
@@ -21,13 +29,17 @@ const FEATURES = {
 };
 const IS_WINDOWS = process.platform === 'win32';
 /** How to run this script again with options, for messages. */
-const SETUP = process.env.npm_lifecycle_event ? 'npm run setup --' : 'node scripts/setup-claude-code.mjs';
+const SETUP = !IS_CLONE
+  ? `${IS_NPX ? 'npx ' : ''}${PACKAGE.name} setup`
+  : process.env.npm_lifecycle_event
+    ? 'npm run setup --'
+    : 'node scripts/setup-claude-code.mjs';
 
 const HELP = `Sets up the LinkedIn connector in Claude Code.
 
-Usage: node scripts/setup-claude-code.mjs [options]     (or: npm run setup -- [options])
+Usage: ${SETUP} [options]
 
-Steps: installs dependencies and builds dist/, registers the MCP server with \`claude mcp add\`,
+Steps: ${IS_CLONE ? 'installs dependencies and builds dist/, ' : ''}registers the MCP server with \`claude mcp add\`,
 then signs you in to LinkedIn in your browser.
 
 Options:
@@ -43,10 +55,10 @@ Options:
                            (default: $LINKEDIN_FILE_DIRS). They replace the defaults, Downloads, Desktop, Pictures
                            and the project Claude Code runs in, so list the ones you want to keep. "" restores the
                            defaults
-  --scope <user|local>     Claude Code config scope: user = every project (default), local = this clone only
+  --scope <user|local>     Claude Code config scope: user = every project (default), local = this ${IS_CLONE ? 'clone' : 'folder'} only
   --name <name>            MCP server name (default: linkedin)
   --yes, -y                Replace an existing server with the same name, and keep its settings, without asking
-  --skip-build             Use the existing dist/ instead of running npm
+${IS_CLONE ? '  --skip-build             Use the existing dist/ instead of running npm\n' : ''}\
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
 
@@ -92,7 +104,7 @@ function spawnArgs(command, args) {
 function run(command, args, { env, quiet = false } = {}) {
   const [file, fileArgs, extra] = spawnArgs(command, args);
   const result = spawnSync(file, fileArgs, {
-    cwd: ROOT,
+    cwd: PROJECT,
     env: env ? { ...process.env, ...env } : process.env,
     stdio: quiet ? 'pipe' : 'inherit',
     encoding: 'utf8',
@@ -173,7 +185,7 @@ const NPM_CONFIG_OPTIONS = {
 };
 
 function checkOptionsReachedSetup(env) {
-  if (!env.npm_lifecycle_event) return;
+  if (!IS_CLONE || !env.npm_lifecycle_event) return;
   const kept = Object.entries(NPM_CONFIG_OPTIONS)
     .filter(([key]) => env[`npm_config_${key}`] !== undefined)
     // An npm scope (@org, e.g. from .npmrc) is npm's own; only a Claude Code scope was meant for setup.
@@ -234,10 +246,19 @@ function registered(name) {
   } catch {
     return { scope: 'user', env: {} };
   }
-  // A server in local scope is the one Claude Code uses here, as setup registers it for this clone.
-  const project = config?.projects?.[ROOT] ?? config?.projects?.[ROOT.replaceAll('\\', '/')];
+  // A server in local scope is the one Claude Code uses here, as setup registers it for this project.
+  const project = config?.projects?.[PROJECT] ?? config?.projects?.[PROJECT.replaceAll('\\', '/')];
   const local = project?.mcpServers?.[name];
   return { scope: local ? 'local' : 'user', env: (local ?? config?.mcpServers?.[name])?.env ?? {} };
+}
+
+/** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
+function startCommand() {
+  if (!IS_NPX) return { command: process.execPath, args: [ENTRY] };
+  const npx = ['npx', '-y', `${PACKAGE.name}@${PACKAGE.version}`];
+  // Windows can only run npx.cmd through cmd.exe.
+  const [command, ...args] = IS_WINDOWS ? ['cmd', '/c', ...npx] : npx;
+  return { command, args };
 }
 
 async function main() {
@@ -313,7 +334,9 @@ async function main() {
     ...(fileDirs ? { LINKEDIN_FILE_DIRS: fileDirs } : {}),
   };
 
-  if (options['skip-build']) {
+  if (!IS_CLONE) {
+    // The npm package comes built.
+  } else if (options['skip-build']) {
     if (!existsSync(ENTRY)) throw new SetupError(`${ENTRY} doesn't exist; run without --skip-build.`);
   } else if (existsSync(join(ROOT, 'node_modules'))) {
     step('Building');
@@ -332,7 +355,7 @@ async function main() {
     // Remove it from both scopes, so Claude Code doesn't end up with two servers of the same name.
     for (const scope of ['user', 'local']) run('claude', ['mcp', 'remove', options.name, '--scope', scope], { quiet: true });
   }
-  const server = { type: 'stdio', command: process.execPath, args: [ENTRY], env };
+  const server = { type: 'stdio', ...startCommand(), env };
   runOrFail('claude', ['mcp', 'add-json', options.name, JSON.stringify(server), '--scope', configScope], { quiet: true });
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);
 
