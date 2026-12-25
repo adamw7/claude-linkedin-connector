@@ -74,7 +74,7 @@ const jsonErrors = (logger: Logger): ErrorRequestHandler => (error: { status?: n
   const message =
     error.type === 'entity.too.large'
       ? pathOf(req) === '/mcp'
-        ? `The request is larger than ${MAX_BODY.toUpperCase()}. Pass large images or documents as an http(s) URL instead of a data: URI.`
+        ? `The request is larger than ${MAX_BODY.toUpperCase()}. Pass large images, documents or videos as an http(s) URL instead of a data: URI.`
         : 'The request body is too large.'
       : error.type === 'entity.parse.failed'
         ? 'The request body is not valid JSON.'

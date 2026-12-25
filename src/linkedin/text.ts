@@ -8,12 +8,38 @@ const RESERVED = /[\\|{}@[\]()<>#*_~]/g;
 /** A tag body containing at least one letter, e.g. `AI` or `2026goals` (but not `1`). */
 const TAG_BODY = /^[\p{L}\p{N}]*\p{L}/u;
 
+/** How to write a company tag, for messages and tool descriptions. */
+export const COMPANY_TAG_FORMAT = '@[Page name](urn:li:organization:<ID>)';
+
 /** Characters that make a following `#` part of a word or URL rather than a hashtag. */
 const NOT_HASHTAG_PREFIX = /[\p{L}\p{N}_&#/\\]/u;
 
 /** Converts plain text into LinkedIn little text that renders exactly as written; `#tag` stays a hashtag. */
 export function escapeLittleText(text: string): string {
   return text.replace(RESERVED, (ch: string, index: number) => (ch === '#' && startsHashtag(text, index) ? ch : `\\${ch}`));
+}
+
+/**
+ * A company tag as written in a post's text: `@[Page name](urn:li:organization:123)`, or with just the number.
+ * A name with a bracket in it, or one that starts or ends with a space, is no tag.
+ */
+const COMPANY_TAG = /@\[(?=\S)([^[\]\n]+)(?<=\S)\]\((?:urn:li:organization:)?(\d+)\)/g;
+
+/** Like {@link escapeLittleText}, for the text of a post, where company tags stay tags. */
+export function escapePostText(text: string): string {
+  let result = '';
+  let end = 0;
+  for (const match of text.matchAll(COMPANY_TAG)) {
+    const name = match[1]!.replace(RESERVED, '\\$&');
+    result += `${escapeLittleText(text.slice(end, match.index))}@[${name}](urn:li:organization:${match[2]})`;
+    end = match.index + match[0].length;
+  }
+  return result + escapeLittleText(text.slice(end));
+}
+
+/** The companies a post's text tags. */
+export function companyTags(text: string): Array<{ name: string; organization: string }> {
+  return Array.from(text.matchAll(COMPANY_TAG), (match) => ({ name: match[1]!, organization: `urn:li:organization:${match[2]}` }));
 }
 
 function startsHashtag(text: string, index: number): boolean {
@@ -27,9 +53,14 @@ export function straightApostrophes(text: string): string {
   return text.replace(/[\u2018\u2019\u02bc]/g, "'");
 }
 
-/** Ways LinkedIn would show plain text differently than its author probably meant, e.g. Markdown written out of habit. */
-export function textWarnings(text: string): string[] {
+/**
+ * Ways LinkedIn would show plain text differently than its author probably meant, e.g. Markdown written out of habit.
+ * A post can tag companies, a comment can't.
+ */
+export function textWarnings(written: string, kind: 'post' | 'comment'): string[] {
   const warnings: string[] = [];
+  // What a tag becomes is the name in it, which is no Markdown or mention itself.
+  const text = kind === 'post' ? written.replace(COMPANY_TAG, 'Page') : written;
   // As in Markdown, the asterisks must hug the text: "x ** 2 + y ** 2" is arithmetic, not bold.
   if (/\*\*(?=\S)[^*\n]+(?<=\S)\*\*/.test(text)) {
     warnings.push('The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.');
@@ -43,7 +74,17 @@ export function textWarnings(text: string): string[] {
   if (/^#{1,6} /m.test(text)) warnings.push('A line starts with "# ", a Markdown heading, which LinkedIn shows literally.');
   // Not e-mail addresses or URLs: the @ must not follow a letter, digit, dot, underscore or slash.
   if (/(?<![\p{L}\p{N}._/])@[\p{L}\p{N}_]/u.test(text)) {
-    warnings.push('@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.');
+    warnings.push(
+      '@mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.' +
+        (kind === 'post' ? ` Only companies can be tagged, written as ${COMPANY_TAG_FORMAT}.` : ''),
+    );
+  }
+  if (/@\[[^\]\n]*\]/.test(text)) {
+    warnings.push(
+      kind === 'post'
+        ? `The text has a tag LinkedIn shows literally, brackets and all: only companies can be tagged, written as ${COMPANY_TAG_FORMAT}.`
+        : "Comments can't tag anyone: a tag such as @[Name](…) shows literally, brackets and all. Write just the name.",
+    );
   }
   return warnings;
 }

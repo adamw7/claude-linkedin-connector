@@ -4,7 +4,7 @@ import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { loadMedia, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
+import { loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
 import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
 
 const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
@@ -119,6 +119,21 @@ describe('loadMedia', () => {
     await expect(loadMedia(huge, 'image', { localFileDirs: [dir] })).rejects.toThrow(new UserInputError(`${huge} is larger than 20 MB.`));
   });
 
+  it.each(['isom', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4VH', 'mmp4', 'dash', 'MSNV'])('takes an MP4 of the %s brand', async (brand) => {
+    const uri = `data:;base64,${Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0`).toString('base64')}`;
+    expect((await loadMedia(uri, 'video', {})).mimeType).toBe('video/mp4');
+  });
+
+  it('takes videos of up to 200 MB, and 100 MB on a remote server', async () => {
+    const long = join(dir, 'long.mp4');
+    const file = await open(long, 'w');
+    await file.truncate(200 * 1024 * 1024 + 1);
+    await file.close();
+    await expect(loadMedia(long, 'video', { localFileDirs: [dir] })).rejects.toThrow(new UserInputError(`${long} is larger than 200 MB.`));
+    expect(maxVideoMegabytes({ localFileDirs: [] })).toBe(200);
+    expect(maxVideoMegabytes({})).toBe(100);
+  });
+
   it('limits data: URIs as it does files and downloads', async () => {
     const uri = (bytes: number) => `data:application/octet-stream;base64,${Buffer.alloc(bytes).toString('base64')}`;
     expect((await readSource(uri(1024 * 1024), 1024 * 1024, 'file', {})).data).toHaveLength(1024 * 1024);
@@ -156,11 +171,19 @@ describe('loadMedia', () => {
     ['scan.tiff', Buffer.from('MM\0*\0\0\0\x08'), 'image', 'is a TIFF image, not a JPEG'],
     ['old.bmp', Buffer.from('BM\x0a\0\0\0\0\0\0\0'), 'image', 'is a BMP image, not a JPEG'],
     ['logo.svg', Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image', 'is an SVG image, not a JPEG, PNG or GIF image. Convert it to PNG first.'],
-    ['clip.mp4', Buffer.from('\0\0\0\x20ftypisom\0\0\x02\0'), 'image', 'is a video, not a JPEG, PNG or GIF image. Video posts are not supported yet.'],
-    ['clip.mov', Buffer.from('\0\0\0\x14ftypqt  \0\0\0\0'), 'document', 'is a video, not a PDF, DOC, DOCX, PPT or PPTX document. Video posts are not supported yet.'],
+    ['clip.mp4', Buffer.from('\0\0\0\x20ftypisom\0\0\x02\0'), 'image', "is a video, not a JPEG, PNG or GIF image. Attach it as the post's video instead."],
+    ['clip.mov', Buffer.from('\0\0\0\x14ftypqt  \0\0\0\0'), 'document', 'is a QuickTime (MOV) video, not a PDF, DOC, DOCX, PPT or PPTX document. Convert or export it to MP4 first.'],
+    ['screen.mov', Buffer.from('\0\0\0\x14ftypqt  \0\0\0\0'), 'video', 'is a QuickTime (MOV) video, not an MP4 video. Convert or export it to MP4 first.'],
+    ['screen.webm', Buffer.from('\x1a\x45\xdf\xa3\x01\0\0\0', 'latin1'), 'video', 'is a WebM or MKV video, not an MP4 video. Convert or export it to MP4 first.'],
+    ['old.avi', Buffer.from('RIFF\x24\0\0\0AVI LIST'), 'video', 'is an AVI video, not an MP4 video. Convert or export it to MP4 first.'],
+    ['cdma.3g2', Buffer.from('\0\0\0\x18ftyp3g2a\0\0\0\0'), 'video', 'is a 3GP video, not an MP4 video. Convert or export it to MP4 first.'],
+    ['song.wav', Buffer.from('RIFF\x24\0\0\0WAVEfmt '), 'video', '" is not an MP4 video.'],
+    ['song.m4a', Buffer.from('\0\0\0\x18ftypM4A \0\0\0\0'), 'video', '" is not an MP4 video.'],
+    ['photo.png', PNG, 'video', 'is a PNG image, not an MP4 video. Attach it under images instead.'],
+    ['deck.pdf', PDF, 'video', "is a PDF, not an MP4 video. Attach it as the post's document instead."],
     ['camera.mp4', Buffer.from('\0\0\0\x18ftypiso2\0\0\0\0'), 'image', 'is a video, not a JPEG'],
     ['phone.mp4', Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0'), 'image', 'is a video, not a JPEG'],
-    ['old-phone.3gp', Buffer.from('\0\0\0\x18ftyp3gp4\0\0\0\0'), 'image', 'is a video, not a JPEG'],
+    ['old-phone.3gp', Buffer.from('\0\0\0\x18ftyp3gp4\0\0\0\0'), 'image', 'is a 3GP video, not a JPEG'],
     ['page.html', Buffer.from('\n<!DOCTYPE html><html><body><img src="x.png"></body></html>'), 'image', 'is a web page, not a JPEG, PNG or GIF image. Pass a link to the file itself: for a picture on a web page, right-click it and copy the image address. Share links from cloud drives usually lead to a page.'],
     ['deck.pdf', PDF, 'image', `is a PDF, not a JPEG, PNG or GIF image. Attach it as the post's document instead.`],
     ['pixel.png', PNG, 'document', 'is a PNG image, not a PDF, DOC, DOCX, PPT or PPTX document. Attach it under images instead.'],

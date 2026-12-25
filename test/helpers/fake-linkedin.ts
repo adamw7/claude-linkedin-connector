@@ -40,6 +40,8 @@ export class FakeLinkedIn {
   activeVersions = new Set<string>(['202609', '202610']);
   grantedScope = 'email,openid,profile,w_member_social';
   assetStatus = 'AVAILABLE';
+  /** How many bytes of a video LinkedIn wants per part. */
+  videoPartSize = 4 * 1024 * 1024;
   private overrides: Override[] = [];
   private counter = 0;
 
@@ -95,6 +97,11 @@ export class FakeLinkedIn {
     }
 
     if (url.origin === UPLOAD_BASE && method === 'PUT') {
+      if (path.startsWith('/videos/')) {
+        // Signed URLs, which take no access token.
+        if (headers.has('authorization')) return json(400, { message: 'Unexpected Authorization header' });
+        return new Response(null, { status: 200, headers: { etag: `etag${path}` } });
+      }
       return new Response(null, { status: 201 });
     }
 
@@ -127,7 +134,18 @@ export class FakeLinkedIn {
         value: { uploadUrlExpiresAt: Date.now() + 3_600_000, uploadUrl: `${UPLOAD_BASE}/${kind}s/${n}`, [kind]: `urn:li:${kind}:D${n}` },
       });
     }
-    if ((path.startsWith('/rest/images/') || path.startsWith('/rest/documents/')) && method === 'GET') {
+    if (path === '/rest/videos' && url.searchParams.get('action') === 'initializeUpload') {
+      const { fileSizeBytes } = (request.json as { initializeUploadRequest: { fileSizeBytes: number } }).initializeUploadRequest;
+      const n = ++this.counter;
+      const uploadInstructions = Array.from({ length: Math.ceil(fileSizeBytes / this.videoPartSize) }, (_, part) => ({
+        uploadUrl: `${UPLOAD_BASE}/videos/${n}/${part}`,
+        firstByte: part * this.videoPartSize,
+        lastByte: Math.min((part + 1) * this.videoPartSize, fileSizeBytes) - 1,
+      }));
+      return json(200, { value: { uploadUrlsExpireAt: Date.now() + 3_600_000, video: `urn:li:video:D${n}`, uploadInstructions, uploadToken: `token${n}` } });
+    }
+    if (path === '/rest/videos' && url.searchParams.get('action') === 'finalizeUpload') return new Response(null, { status: 200 });
+    if (/^\/rest\/(images|documents|videos)\//.test(path) && method === 'GET') {
       return json(200, { status: this.assetStatus });
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments$/.test(path) && method === 'POST') {

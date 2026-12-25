@@ -56,6 +56,9 @@ More things to try:
 | "Share https://example.com/blog/launch on LinkedIn with a two-line intro." | `linkedin_create_post` (link preview) |
 | "Post these three photos with the caption …" | `linkedin_create_post` (images) |
 | "Publish slides.pdf as a LinkedIn carousel titled 'Q3 results'." | `linkedin_create_post` (document) |
+| "Post demo.mp4 with a line about the new release." | `linkedin_create_post` (video) |
+| "Ask my network in a poll whether they prefer tabs or spaces, open for three days." | `linkedin_create_post` (poll) |
+| "Repost <post URL> and say why it matters to us." | `linkedin_create_post` (repost) |
 | "Fix the typo in the post you just published." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
 | "Which marketing directors do I know?" | `linkedin_read_connections` |
@@ -66,19 +69,28 @@ More things to try:
 
 ## What to expect when posting
 
-- **You approve every post.** Claude shows you the exact text, and any image, link or document, and waits for your
+- **You approve every post.** Claude shows you the exact text, and any attachment, and waits for your
   OK before publishing, editing, commenting or deleting. Claude also asks you to allow each tool call unless you've
   allowed it permanently.
-- **Claude checks the post first**, without publishing it: it loads the images or document, so a wrong path or
+- **Claude checks the post first**, without publishing it: it loads the images, document or video, so a wrong path or
   format shows up before you approve, and tells you what the link preview card will show. If the page has no
   usable title or image, give your own ("use cover.png from my Downloads as the preview image"). A link in the text
   alone gets no card, so Claude tells you when a post has one without a link preview.
 - **Write plain text.** LinkedIn doesn't render Markdown. Line breaks, emoji and `#hashtags` work, and the connector
-  escapes characters such as `( ) * _` so LinkedIn doesn't cut the post short. `@mentions` don't tag anyone. A post
+  escapes characters such as `( ) * _` so LinkedIn doesn't cut the post short. `@Name` doesn't tag anyone. A post
   can have up to 3,000 characters and a comment 1,250; for a longer draft, the connector tells Claude how much to cut.
-- **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF), or one PDF or Office
-  document. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and export Keynote or Pages files as PDF.
-  Video posts aren't supported.
+- **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF), one PDF or Office document,
+  one MP4 video, a poll, or a post to repost. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and
+  export Keynote or Pages files as PDF.
+- **Videos** can have up to 200 MB (100 MB with a remote server); convert MOV and other formats to MP4 first. LinkedIn
+  may still be processing the video when Claude says the post is published.
+- **Polls** have a question of up to 140 characters and 2 to 4 options of up to 30, and stay open for 1, 3, 7 or 14
+  days (a week unless you say otherwise). LinkedIn doesn't let anyone change a poll once it is published.
+- **To repost a post**, give Claude its embed code (**Embed this post** in the post's menu): LinkedIn may refuse links
+  copied from linkedin.com. It also refuses posts whose author turned off reposts.
+- **To tag a company**, tell Claude the name of its LinkedIn Page, exactly as the Page writes it, and its ID; if the name
+  doesn't match, LinkedIn shows it as plain text. For the ID, click the number of employees on the company's Page: the
+  address of the search it opens has it after `currentCompany`. Claude can't tag people, or anyone in a comment.
 - **Give files by name or link, not as chat attachments**: Claude sees what's in those, but can't pass the file on.
   In local mode, save the file and tell Claude its name; the connector asks for the full path if two folders have a
   file by that name, and lists similar names if none has. With a remote server, give a link to the file itself.

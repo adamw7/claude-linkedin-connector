@@ -28,8 +28,8 @@ export function limitedText(max: number, noun: string) {
 export const isoDate = z.iso.date();
 
 /** For results of publishing `text`: what LinkedIn shows differently than meant, in case nobody checked it before. */
-export const shownLiterally = (text: string): { warnings?: string[] } => {
-  const warnings = textWarnings(text);
+export const shownLiterally = (text: string, kind: 'post' | 'comment'): { warnings?: string[] } => {
+  const warnings = textWarnings(text, kind);
   return warnings.length > 0 ? { warnings } : {};
 };
 export const publishedWarnings = (fix: string) =>

@@ -9,9 +9,18 @@ import { expandHome, isInside, isNetworkPath } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
-export type MediaKind = 'image' | 'document';
+export type MediaKind = 'image' | 'document' | 'video';
 
-const MAX_BYTES: Record<MediaKind, number> = { image: 20 * 1024 * 1024, document: 100 * 1024 * 1024 };
+const MB = 1024 * 1024;
+/** LinkedIn takes larger videos, but one is held in memory, and has to be uploaded before Claude gives up on the tool call. */
+const MAX_BYTES: Record<MediaKind, number> = { image: 20 * MB, document: 100 * MB, video: 200 * MB };
+/** On a remote server, which holds the media of everyone it serves. */
+const MAX_REMOTE_VIDEO_BYTES = 100 * MB;
+
+/** The largest video taken, in MB; `localFileDirs` is undefined on a remote server. */
+export function maxVideoMegabytes({ localFileDirs }: Pick<MediaSourceOptions, 'localFileDirs'>): number {
+  return (localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : MAX_BYTES.video) / MB;
+}
 
 export interface LoadedMedia {
   data: Buffer;
@@ -36,7 +45,11 @@ export interface MediaSourceOptions {
 /** How many files with similar names an error about a missing one lists. */
 const MAX_SIMILAR_FILES = 5;
 
-const DOCUMENT_TYPES = 'PDF, DOC, DOCX, PPT or PPTX';
+const EXPECTED: Record<MediaKind, string> = {
+  image: 'a JPEG, PNG or GIF image',
+  document: 'a PDF, DOC, DOCX, PPT or PPTX document',
+  video: 'an MP4 video',
+};
 
 /** Identifies the image formats LinkedIn accepts from their magic bytes. */
 export function sniffImage(data: Uint8Array): string | undefined {
@@ -60,6 +73,19 @@ export function sniffDocument(data: Uint8Array): string | undefined {
   }
   return undefined;
 }
+
+/** The format an ISO media file (MP4, MOV, HEIC, AVIF) names in the `ftyp` box it starts with; empty for other files. */
+function isoBrand(data: Uint8Array): string {
+  const head = Buffer.from(data.subarray(4, 12)).toString('latin1');
+  return head.startsWith('ftyp') ? head.slice(4) : '';
+}
+
+/** Identifies MP4, the video format LinkedIn accepts, from its magic bytes. */
+export function sniffVideo(data: Uint8Array): string | undefined {
+  return /^(isom|iso\d|mp4[12]|avc1|M4V.|mmp4|dash|MSNV)$/.test(isoBrand(data)) ? 'video/mp4' : undefined;
+}
+
+const SNIFF: Record<MediaKind, (data: Uint8Array) => string | undefined> = { image: sniffImage, document: sniffDocument, video: sniffVideo };
 
 /**
  * The file name a Content-Disposition header gives (RFC 6266), preferring `filename*` (RFC 8187). Download links of
@@ -259,27 +285,29 @@ export async function readSource(
 }
 
 /**
- * Loads an image or document from a local path (stdio mode), an http(s) URL
+ * Loads an image, document or video from a local path (stdio mode), an http(s) URL
  * or a base64 data: URI, and verifies from its bytes that it is a format
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const { data, filename } = await readSource(source, MAX_BYTES[kind], kind, options);
-  const mimeType = kind === 'image' ? sniffImage(data) : sniffDocument(data);
+  const maxBytes = kind === 'video' ? maxVideoMegabytes(options) * MB : MAX_BYTES[kind];
+  const { data, filename } = await readSource(source, maxBytes, kind, options);
+  const mimeType = SNIFF[kind](data);
   if (!mimeType) {
-    const expected = kind === 'image' ? 'JPEG, PNG or GIF image' : `${DOCUMENT_TYPES} document`;
-    const actual = identifyUnsupported(data, kind);
-    throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not a ${expected}.${actual ? ` ${actual.fix}` : ''}`);
+    const actual = identifyUnsupported(data);
+    throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not ${EXPECTED[kind]}.${actual ? ` ${actual.fix}` : ''}`);
   }
   return { data, mimeType, filename };
 }
 
 const CONVERT = 'Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).';
+const CONVERT_VIDEO = 'Convert or export it to MP4 first.';
 const EXPORT_PDF = 'Export it as PDF first.';
 const NAMES: Record<string, string> = {
   'image/jpeg': 'a JPEG image',
   'image/png': 'a PNG image',
   'image/gif': 'a GIF image',
+  'video/mp4': 'a video',
   'application/pdf': 'a PDF',
   'application/x-ole-storage': 'an Office document',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'a Word document',
@@ -287,13 +315,17 @@ const NAMES: Record<string, string> = {
 };
 
 /** Recognizes files people often try to post that LinkedIn won't take, so the error can say what to do instead. */
-function identifyUnsupported(data: Buffer, kind: MediaKind): { what: string; fix: string } | undefined {
+function identifyUnsupported(data: Buffer): { what: string; fix: string } | undefined {
   if (data.length === 0) return { what: 'an empty file', fix: 'Download or save it again.' };
-  const other = kind === 'image' ? sniffDocument(data) : sniffImage(data);
-  if (other) return { what: NAMES[other]!, fix: kind === 'image' ? "Attach it as the post's document instead." : 'Attach it under images instead.' };
+  // Not what was asked for, or it wouldn't be here: a kind of file given in the wrong place.
+  const image = sniffImage(data);
+  if (image) return { what: NAMES[image]!, fix: 'Attach it under images instead.' };
+  const document = sniffDocument(data);
+  if (document) return { what: NAMES[document]!, fix: "Attach it as the post's document instead." };
+  const video = sniffVideo(data);
+  if (video) return { what: NAMES[video]!, fix: "Attach it as the post's video instead." };
   const head = data.subarray(0, 1024).toString('latin1');
-  // ISO media files (HEIC, AVIF, MP4, MOV) name their format in the `ftyp` box.
-  const brand = head.slice(4, 8) === 'ftyp' ? head.slice(8, 12) : '';
+  const brand = isoBrand(data);
   if (/<!doctype html|<html[\s>]/i.test(head)) {
     return {
       what: 'a web page',
@@ -302,7 +334,10 @@ function identifyUnsupported(data: Buffer, kind: MediaKind): { what: string; fix
   }
   if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return { what: 'a HEIC image', fix: CONVERT };
   if (/^avi[fs]$/.test(brand)) return { what: 'an AVIF image', fix: CONVERT };
-  if (/^(isom|iso\d|mp4[12]|avc1|qt {2}|M4V |3gp\d|mmp4|dash)$/.test(brand)) return { what: 'a video', fix: 'Video posts are not supported yet.' };
+  if (brand === 'qt  ') return { what: 'a QuickTime (MOV) video', fix: CONVERT_VIDEO };
+  if (/^3g[p2]/.test(brand)) return { what: 'a 3GP video', fix: CONVERT_VIDEO };
+  if (head.startsWith('\x1a\x45\xdf\xa3')) return { what: 'a WebM or MKV video', fix: CONVERT_VIDEO };
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'AVI ') return { what: 'an AVI video', fix: CONVERT_VIDEO };
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return { what: 'a WebP image', fix: CONVERT };
   if (head.startsWith('II*\0') || head.startsWith('MM\0*')) return { what: 'a TIFF image', fix: CONVERT };
   if (head.startsWith('BM') && data.length >= 6 && data.readUInt32LE(2) === data.length) return { what: 'a BMP image', fix: CONVERT };

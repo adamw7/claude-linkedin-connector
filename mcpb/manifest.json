@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.4.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image and document (carousel) posts to LinkedIn from Claude, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react and post as LinkedIn Pages you administer: turn those on in the settings.\n\nYou need your own LinkedIn developer app (free) with the \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\" products, and http://localhost:8723/callback added as an authorized redirect URL. Ask Claude to sign you in to LinkedIn after installing.\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react and post as LinkedIn Pages you administer: turn those on in the settings.\n\nYou need your own LinkedIn developer app (free) with the \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\" products, and http://localhost:8723/callback added as an authorized redirect URL. Ask Claude to sign you in to LinkedIn after installing.\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -38,7 +38,7 @@
     { "name": "linkedin_get_profile", "description": "Read your basic LinkedIn profile." },
     { "name": "linkedin_read_connections", "description": "Search your connections in LinkedIn's data export." },
     { "name": "linkedin_preview_post", "description": "Check a post and its link preview card before publishing." },
-    { "name": "linkedin_create_post", "description": "Publish a post with optional link preview, images or document." },
+    { "name": "linkedin_create_post", "description": "Publish a post, optionally with a link preview, images, a document, a video or a poll, or repost one." },
     { "name": "linkedin_edit_post", "description": "Change the text of one of your posts." },
     { "name": "linkedin_delete_post", "description": "Delete one of your posts." },
     { "name": "linkedin_list_posts", "description": "List the posts you published from Claude, to edit or delete them later." },
@@ -91,7 +91,7 @@
     "file_dirs": {
       "type": "string",
       "title": "Folders for local files",
-      "description": "Comma-separated folders Claude may read images, documents and Connections.csv from, instead of Downloads, Desktop and Pictures: list those too to keep them. Leave empty for the defaults.",
+      "description": "Comma-separated folders Claude may read images, documents, videos and Connections.csv from, instead of Downloads, Desktop and Pictures: list those too to keep them. Leave empty for the defaults.",
       "default": "",
       "required": false
     }

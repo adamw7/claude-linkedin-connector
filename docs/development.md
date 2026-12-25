@@ -66,9 +66,10 @@ credentials: LinkedIn checks the token before the version.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to
   process them.
 - `--publish` publishes test posts visible to your connections (text with every character LinkedIn treats as markup,
-  one image, two images, a PDF and a link), edits one and deletes them all. `--comments` and `--page <id>` add a
-  comment and a reaction, and a post as a Page; both need the Community Management API. `--keep` leaves the posts up
-  to check how they look.
+  one image, two images, a PDF, a link and a poll), edits one and deletes them all. `--video <file>`, `--repost <post>`
+  and `--tag "@[Page name](<ID>)"` also post that MP4, repost that public post and tag that company.
+  `--comments` and `--page <id>` add a comment and a reaction, and a post as a Page; both need the Community
+  Management API. `--keep` leaves the posts up to check how they look.
 - `--remote` connects to the remote server the way Claude does, through its consent screen and LinkedIn's in your
   browser. Add `http://localhost:3000/oauth/callback` to your app's redirect URLs first.
 

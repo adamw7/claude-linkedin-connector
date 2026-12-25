@@ -2,8 +2,8 @@
 
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
-PDF/Office carousels), edit and delete them, and, with extra LinkedIn API access, comment, react and post as a
-LinkedIn Page.
+PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
+extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 
 ## Quick start
 
@@ -35,7 +35,7 @@ walks through this with screenshots, lists more requests to try and explains wha
 | `linkedin_get_profile` | Your name, email, photo, locale and member URN | default scopes |
 | `linkedin_read_connections` | Searches your connections in LinkedIn's data export (the zip archive or its `Connections.csv`) | no sign-in |
 | `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows its link preview card, warns about Markdown and `@mentions` | no sign-in |
-| `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, or a document (PDF, PPT(X), DOC(X)) | default scopes |
+| `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN or URL) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN or URL) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them | no sign-in; local mode only |
@@ -134,12 +134,14 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
   partner access. In local mode the connector remembers the posts it published itself.
 - LinkedIn's API doesn't give apps your connections, so the connector reads the
   [data export](docs/usage.md#your-connections) you download from LinkedIn instead.
-- Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, or a document.
-  Video posts aren't supported yet.
-- Claude can't pass on images or documents attached in the chat: give a file on your computer (local mode) or a link.
+- Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
+  video, a poll or a repost. A poll can't be changed once published.
+- Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
+  or a link.
 - In remote mode, media sent as `data:` URIs is limited to about 20 MB per request; pass larger files as URLs.
 - LinkedIn applies daily rate limits per member and per app.
-- Posts are plain text: LinkedIn doesn't render Markdown, and `@mentions` don't tag anyone.
+- Posts are plain text: LinkedIn doesn't render Markdown. Posts can tag companies whose
+  [Page name and ID](docs/usage.md#what-to-expect-when-posting) you give, but not people; comments can't tag anyone.
 
 ## Troubleshooting
 
@@ -167,7 +169,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | `LINKEDIN_REDIRECT_URI` | local | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | local | per-user config dir | Where the token is stored |
 | `LINKEDIN_ACCESS_TOKEN` | local | | Use this token instead of signing in |
-| `LINKEDIN_FILE_DIRS` | local | `~/Downloads`, `~/Desktop`, `~/Pictures`, and in Claude Code the project it runs in | Comma-separated folders local images, documents and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
+| `LINKEDIN_FILE_DIRS` | local | `~/Downloads`, `~/Desktop`, `~/Pictures`, and in Claude Code the project it runs in | Comma-separated folders local images, documents, videos and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
 | `PUBLIC_URL` | remote | | Public origin, e.g. `https://linkedin-mcp.example.com` (required) |
 | `SERVER_SECRET` | remote | | At least 32 characters; keep it the same across restarts and replicas. Required unless `PUBLIC_URL` is localhost, where a random one is used |
 | `SERVER_SECRET_PREVIOUS` | remote | | The secret used before `SERVER_SECRET`, still accepted for tokens issued with it, while [rotating](docs/deployment.md#rotating-server_secret) |

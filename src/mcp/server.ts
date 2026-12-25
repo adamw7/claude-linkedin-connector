@@ -13,17 +13,17 @@ export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 
 function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined): string {
   return [
-    "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images or a document), and edit or delete them" +
+    "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on or react to posts.' : '.'),
     'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on or deleting anything.',
-    'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card and any warnings.',
+    'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.',
     'Write post text as plain text: LinkedIn does not render Markdown. Use line breaks for structure and a few #hashtags at most.',
     ...(history
       ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer."]
       : []),
     `If linkedin_create_post times out, the post may have been published anyway: ${history ? 'check linkedin_list_posts' : 'ask the user to look on LinkedIn'} before trying again, so it isn't published twice.`,
     // An image attached to the chat reaches Claude as a picture, not as bytes it could pass on as a data: URI.
-    "Images and documents the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. " +
+    "Images, documents and videos the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. " +
       (folders !== undefined
         ? `Ask the user to save the file in one of the folders local files may come from (${folders}) and pass its name or path.`
         : 'Ask the user for a link to the file itself.'),
