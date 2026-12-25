@@ -15,7 +15,8 @@ import {
   positionWords,
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
-import { given, inPeriod, isoDate } from '../inputs.js';
+import { blockedFolders } from '../../paths.js';
+import { checkPeriod, given, inPeriod, isoDate } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
 /** The most connections one call returns: a client such as Claude Code warns above 10,000 tokens, about 200 of them. */
@@ -96,6 +97,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args, _connect, signal) => {
+      checkPeriod(args, 'connectedAfter', 'connectedBefore');
       const [file, csv] = [args.file, args.csv].map(given);
       if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
       // A remote server doesn't hold whole export archives in memory for anyone who asks.
@@ -108,9 +110,9 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         const exports = await findConnectionsExports(localFileDirs);
         const searched = localFileDirs.join(', ') || 'any folder: local files are disabled';
         if (exports.length === 0) {
+          const blocked = await blockedFolders(localFileDirs);
           throw new UserInputError(
-            `No LinkedIn data export was found in ${searched}. ` +
-              `Request one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
+            `No LinkedIn data export was found in ${searched}.${blocked} ${blocked ? 'If you have none yet, request' : 'Request'} one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
           );
         }
         // The newest export that has the connections: one requested for other data, such as messages, lacks them.

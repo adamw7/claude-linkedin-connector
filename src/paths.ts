@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, sep } from 'node:path';
 
@@ -19,6 +19,30 @@ export function isNetworkPath(path: string, platform: NodeJS.Platform = process.
 export function isInside(dir: string, path: string): boolean {
   const rel = relative(dir, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** Whether the system refused access: macOS answers EPERM when its privacy settings keep an app out of a folder. */
+export function isDenied(error: unknown): boolean {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === 'EACCES' || code === 'EPERM';
+}
+
+/** What to do about a file or folder the system refused access to. */
+export function accessHint(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'darwin'
+    ? 'Allow it in System Settings → Privacy & Security → Files & Folders, for Claude or, with Claude Code, for the app it runs in (such as Terminal), then restart that app.'
+    : 'Check that your user account has permission to read it.';
+}
+
+/**
+ * For the error about a file that wasn't found: which of `dirs` the system doesn't let the connector list, where the
+ * file may be after all. Empty when it can list them; one that doesn't exist holds no files.
+ */
+export async function blockedFolders(dirs: string[]): Promise<string> {
+  const blocked: string[] = [];
+  for (const dir of dirs) await readdir(dir).catch((error: unknown) => isDenied(error) && blocked.push(dir));
+  if (blocked.length === 0) return '';
+  return ` The system doesn't let the connector look in ${blocked.join(', ')}, so it can't see files there. ${accessHint()}`;
 }
 
 /** Those of `paths` that are existing files, most recently modified first. */

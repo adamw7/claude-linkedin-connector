@@ -82,6 +82,10 @@ More things to try:
 - **Write plain text.** LinkedIn doesn't render Markdown. Line breaks, emoji and `#hashtags` work, and the connector
   escapes characters such as `( ) * _` so LinkedIn doesn't cut the post short. `@Name` doesn't tag anyone. A post
   can have up to 3,000 characters and a comment 1,250; for a longer draft, the connector tells Claude how much to cut.
+- **Posts go out as soon as you approve them**: LinkedIn's API can't schedule them or save drafts. To publish later, ask
+  Claude for the final text, paste it into LinkedIn's own post editor and use the clock icon there.
+- **Only the text can be changed afterwards.** For another audience or attachment, the post has to be deleted and
+  published again, which loses its comments and reactions.
 - **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF), one PDF or Office document,
   one MP4 video, a poll, or a post to repost. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and
   export Keynote or Pages files as PDF.

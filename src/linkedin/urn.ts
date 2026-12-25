@@ -3,6 +3,8 @@ import { decodePercent } from '../html.js';
 
 const POST_URN = /urn:li:(share|ugcPost|activity):(\d+)/;
 const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/;
+/** An address of LinkedIn's link shortener. */
+const SHORT_LINK = /^(?:https?:\/\/)?lnkd\.in\//i;
 /** The address of a Page's admin view, the one place linkedin.com shows its organization ID: linkedin.com/company/<ID>/admin/. */
 const COMPANY_URL = /linkedin\.com\/company\/(\d+)(?:[/?#]|$)/i;
 
@@ -37,6 +39,12 @@ export function parsePostReference(input: string): string {
   const text = decodePercent(input.trim()) ?? input;
   const match = POST_URN.exec(text) ?? POST_SLUG.exec(text);
   if (match) return `urn:li:${match[1]}:${match[2]}`;
+  if (SHORT_LINK.test(text.trim())) {
+    throw new UserInputError(
+      `"${input}" is a short link, which doesn't say which post it leads to. Open it in a browser and pass the address of the post it opens, ` +
+        'or the embed code from "Embed this post" in the post\'s menu.',
+    );
+  }
   throw new UserInputError(
     `Could not find a LinkedIn post in "${input}". Pass a post URN (urn:li:share:…, urn:li:ugcPost:… or urn:li:activity:…) or the post's URL.`,
   );

@@ -274,6 +274,20 @@ describe('tool list', () => {
     );
   });
 
+  it("tells Claude what LinkedIn's API can't do before the user approves a post", async () => {
+    const h = await harness();
+    expect(h.client.getInstructions()).toContain(
+      "LinkedIn's API can't schedule posts or save drafts. If the user wants a post to go out later, tell them so before they approve it, " +
+        "and offer the final text to paste into LinkedIn's own post editor, where the clock icon schedules it.",
+    );
+    const { tools } = await h.client.listTools();
+    const description = (name: string) => tools.find((t) => t.name === name)!.description;
+    expect(description('linkedin_create_post')).toContain("as the signed-in member. It can't be scheduled or saved as a draft. Optionally attach ONE of:");
+    expect(description('linkedin_edit_post')).toContain(
+      'LinkedIn only lets the text change: for another visibility or attachment, the post has to be deleted and published again, which loses its comments and reactions.',
+    );
+  });
+
   it('tells Claude how to get files that were attached to the chat', async () => {
     const attached = "Images, documents and videos the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. ";
     expect((await harness({ localFileDirs: ['/home/ada/Downloads', '/home/ada/Desktop'] })).client.getInstructions()).toContain(
@@ -365,6 +379,18 @@ describe('linkedin_read_connections', () => {
     const first = await read({ limit: 2 });
     expect(first).toMatchObject({ matched: 3, nextOffset: 2 });
     expect(names(await read({ limit: 2, offset: first.nextOffset }))).toEqual(['Alan Turing']);
+  });
+
+  it('refuses a period that ends before it starts instead of finding nobody', async () => {
+    const h = await harness();
+    const read = (connectedAfter: string, connectedBefore: string) =>
+      call(h, 'linkedin_read_connections', { csv: CONNECTIONS_CSV, connectedAfter, connectedBefore });
+    expect(await read('2025-12-31', '2024-01-01')).toMatchObject({
+      isError: true,
+      text: 'connectedAfter (2025-12-31) is later than connectedBefore (2024-01-01), so nothing can match. Swap the dates.',
+    });
+    // A single day is a period too.
+    expect((await read('2024-02-03', '2024-02-03')).data).toMatchObject({ matched: 1 });
   });
 
   it('lists undated connections last, and leaves them out when filtering by date', async () => {
@@ -1607,6 +1633,10 @@ describe('post history', () => {
     expect(await texts({ publishedAfter: '2026-11-01' })).toEqual(['Ninth', 'First']);
     expect(await texts({ publishedBefore: '2026-11-01' })).toEqual(['First', 'October']);
     expect(await texts({ publishedAfter: '2026-11-02', publishedBefore: '2026-11-09' })).toEqual(['Ninth']);
+    expect(await call(h, 'linkedin_list_posts', { publishedAfter: '2026-11-09', publishedBefore: '2026-11-02' })).toMatchObject({
+      isError: true,
+      text: 'publishedAfter (2026-11-09) is later than publishedBefore (2026-11-02), so nothing can match. Swap the dates.',
+    });
   });
 
   it('refuses a filter it does not have, rather than returning every post', async () => {

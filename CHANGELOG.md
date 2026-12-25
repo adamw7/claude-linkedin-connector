@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- When you ask for a post to go out later, Claude knows that LinkedIn's API can't schedule posts or save drafts. It can
+  tell you so before you approve the post, and give you the text to schedule in LinkedIn's own post editor.
+- Before you change who can see a post or what is attached to it, Claude can tell you that the post has to be deleted and
+  published again, which loses its comments and reactions.
+- Opening a remote server's `/mcp` address in a browser shows how to add it to Claude, instead of an `invalid_token` error.
+
+### Fixed
+
+- When your computer doesn't let the connector look in a folder, as on a Mac after clicking **Don't Allow**, the message
+  says so and how to allow it. Before, it said that your file or connections export wasn't there. A file that can't be
+  opened gets the same advice instead of an "Unexpected error".
+- A short `lnkd.in` link to a post gets a message saying which link or code to use instead, rather than being asked for
+  the post's URL.
+- Searching connections or posts between two dates given the wrong way round says so, instead of finding nothing.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added
