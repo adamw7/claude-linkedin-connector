@@ -102,7 +102,7 @@ describe('safeFetch', () => {
       else if (req.url?.startsWith('/redirect/')) {
         const remaining = Number(req.url.split('/')[2]);
         res.writeHead(302, { Location: remaining > 0 ? `/redirect/${remaining - 1}` : '/hello' }).end();
-      } else res.writeHead(404).end();
+      } else res.writeHead(Number(req.url?.split('/')[2])).end();
     });
   });
   afterAll(() => server.close());
@@ -143,6 +143,9 @@ describe('safeFetch', () => {
 
   it('enforces the size limit, or truncates when asked', async () => {
     await expect(safeFetch(`${server.url}/big`, open)).rejects.toThrow(/larger than/);
+    await expect(safeFetch(`${server.url}/big`, { ...open, maxBytes: 8 * 1024 })).rejects.toThrow(
+      new FetchError(`${server.url}/big is larger than 0.0078125 MB.`),
+    );
     const truncated = await safeFetch(`${server.url}/big`, { ...open, truncate: true });
     expect(truncated.data.length).toBe(1_000);
   });
@@ -169,8 +172,19 @@ describe('safeFetch', () => {
     await expect(failure).rejects.toThrow(`Fetching ${server.url}/to-nowhere failed: it redirected to an invalid URL.`);
   });
 
-  it('reports HTTP errors', async () => {
-    await expect(safeFetch(`${server.url}/missing`, open)).rejects.toThrow(/HTTP 404/);
+  it.each([
+    [401, ": the site doesn't let the connector read it, perhaps because it needs a sign-in."],
+    [403, ": the site doesn't let the connector read it, perhaps because it needs a sign-in."],
+    [404, ': there is nothing at that address. Check the link.'],
+    [410, ': there is nothing at that address. Check the link.'],
+    [418, '.'],
+    [499, '.'],
+    [500, ': the site has a problem. Try again later.'],
+    [503, ': the site has a problem. Try again later.'],
+  ])('reports HTTP %i and what it means', async (status, meaning) => {
+    await expect(safeFetch(`${server.url}/status/${status}`, open)).rejects.toThrow(
+      new FetchError(`Fetching ${server.url}/status/${status} failed with HTTP ${status}${meaning}`),
+    );
   });
 
   it('refuses loopback and private targets by default, including via DNS', async () => {
@@ -259,14 +273,14 @@ describe('safeFetch name resolution', () => {
     expect(error).toEqual(new FetchError('Refusing to fetch from rebind.example: it resolves to a private or reserved address.'));
   });
 
-  it('reports a name that does not resolve', async () => {
-    const notFound = Object.assign(new Error('getaddrinfo ENOTFOUND missing.example'), { code: 'ENOTFOUND' });
+  it.each(['ENOTFOUND', 'EAI_AGAIN'])('reports a name that does not resolve (%s)', async (code) => {
+    const notFound = Object.assign(new Error(`getaddrinfo ${code} missing.example`), { code });
     dnsAnswers.set('missing.example', notFound);
     expect((await resolve(await guardedLookup(), 'missing.example', true)).error).toBe(notFound);
     vi.restoreAllMocks();
     fakeTransport(() => ({ status: 200, body: 'ok' }), []);
     await expect(safeFetch('https://missing.example/a.png', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError('Fetching https://missing.example/a.png failed: getaddrinfo ENOTFOUND missing.example'),
+      new FetchError('Fetching https://missing.example/a.png failed: there is no site at missing.example, or it can\'t be looked up now. Check the link for typos.'),
     );
   });
 });

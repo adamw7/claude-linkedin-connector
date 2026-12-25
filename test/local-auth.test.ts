@@ -371,6 +371,37 @@ describe('LocalAuth', () => {
     expect(next.authorizationUrl).not.toBe(start.authorizationUrl);
   });
 
+  it('opens the page again when the user asks to sign in a minute later, as they may have closed it', async () => {
+    const port = await freePort();
+    const opened: string[] = [];
+    let time = Date.now();
+    const signIn = new LocalAuth({
+      config: { ...config, redirectUri: `http://127.0.0.1:${port}/callback` },
+      version: new ApiVersion('202609'),
+      fetch: linkedin.fetch,
+      now: () => time,
+      openBrowser: async (url) => {
+        opened.push(url);
+        return true;
+      },
+    });
+    const { authorizationUrl } = await signIn.login(true);
+    time += 59_999;
+    await signIn.login(true);
+    expect(opened).toEqual([authorizationUrl]);
+    time += 1;
+    // Another tool call only joins the sign-in.
+    await signIn.login();
+    expect(opened).toEqual([authorizationUrl]);
+    expect(await signIn.login(true)).toMatchObject({ authorizationUrl, browserOpened: true });
+    expect(opened).toEqual([authorizationUrl, authorizationUrl]);
+    // The minute counts from the last time it opened.
+    await signIn.login(true);
+    expect(opened).toHaveLength(2);
+    const state = new URL(authorizationUrl).searchParams.get('state')!;
+    await fetch(`http://127.0.0.1:${port}/callback?error=cleanup&state=${state}`);
+  });
+
   it('says when the sign-in page could not be opened, also to the calls that join it', async () => {
     const port = await freePort();
     const opened: string[] = [];

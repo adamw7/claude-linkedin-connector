@@ -165,7 +165,7 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
 - In remote mode, media sent as `data:` URIs is limited to about 20 MB per request; pass larger files as URLs.
-- LinkedIn applies daily rate limits per member and per app.
+- LinkedIn applies daily rate limits per member and per app, which reset at midnight UTC.
 - Posts are plain text: LinkedIn doesn't render Markdown. Posts can tag companies whose
   [Page name and ID](docs/usage.md#what-to-expect-when-posting) you give, but not people; comments can't tag anyone.
 

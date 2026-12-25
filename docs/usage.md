@@ -23,8 +23,8 @@ Ask Claude:
 
 > Connect my LinkedIn account
 
-LinkedIn's sign-in page opens in your browser (if it doesn't, Claude gives you the link). Approve access, and the
-browser lands on this page:
+LinkedIn's sign-in page opens in your browser (if it doesn't, Claude gives you the link; if you closed it by mistake, ask
+again after a minute and it opens anew). Approve access, and the browser lands on this page:
 
 ![Browser page reading "Connected to LinkedIn as Ada Lovelace. You can close this tab and return to Claude."](images/signed-in.png)
 

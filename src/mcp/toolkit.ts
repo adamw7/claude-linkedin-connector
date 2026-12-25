@@ -49,6 +49,13 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 const ASSET_NOUNS = { images: 'image', documents: 'document', videos: 'video' } as const;
 
+/** What to check when LinkedIn can't process an upload, for which it gives no reason: its limits the connector doesn't check. */
+const ASSET_CHECKS = {
+  images: 'Check that it opens, and that it has at most 36 megapixels, or save it again as a JPEG or PNG.',
+  documents: "Check that it opens, isn't protected by a password and has at most 300 pages, or export it again as PDF.",
+  videos: 'Check that it plays and lasts between 3 seconds and 30 minutes, or export it again as MP4.',
+} as const;
+
 /** The longest wait for LinkedIn to process one image, so a slow one leaves time for the rest. */
 const IMAGE_WAIT_MS = 15_000;
 
@@ -81,9 +88,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** Names a feature's setting for whoever can change it: the user (in the Claude Desktop extension or as a variable), or the server's operator. */
   const settingName = (feature: Feature) => (mode === 'local' ? `"${feature.setting}" (${feature.variable})` : feature.variable);
 
-  /** Local mode: starts a browser sign-in and waits a while for the user to finish it. */
+  /** Local mode: starts a browser sign-in and waits a while for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
   const login = auth.login?.bind(auth);
-  const signIn = login && (() => startSignIn(login, sleep));
+  const signIn = login && ((reopen = false) => startSignIn(() => login(reopen), sleep));
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
@@ -245,7 +252,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       const status = await client.getAssetStatus(kind, urn).catch(() => undefined);
       if (status === undefined || status === 'AVAILABLE') return true;
       if (status === 'PROCESSING_FAILED') {
-        throw new UserInputError(`LinkedIn could not process the uploaded ${ASSET_NOUNS[kind]}.`);
+        throw new UserInputError(`LinkedIn could not process the uploaded ${ASSET_NOUNS[kind]}, so nothing was published. ${ASSET_CHECKS[kind]}`);
       }
       if (now() + delay > until) return false;
       await sleep(delay);

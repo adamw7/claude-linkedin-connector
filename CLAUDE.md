@@ -40,7 +40,8 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 
 - Tools are named `linkedin_<verb>_<noun>`; tools needing extra scopes are only registered when the scope is
   configured. See `.claude/skills/add-linkedin-tool/SKILL.md` before adding or changing a tool.
-- User-written text sent to LinkedIn goes through `escapeLittleText` (`src/linkedin/text.ts`).
+- User-written text sent to LinkedIn goes through `escapePostText` (posts, keeps company tags) or `escapeLittleText`
+  (everything else), both in `src/linkedin/text.ts`.
 - Errors the user can fix are `UserInputError`; their message reaches Claude verbatim, so write it for the user.
 - Security is load-bearing: third-party URLs go through `safeFetch`; local files are read only from
   `LINKEDIN_FILE_DIRS` (never in remote mode); media is checked by content, not extension.
@@ -56,4 +57,4 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
   open.
 - Every user-visible change gets a `CHANGELOG.md` entry under `## [Unreleased]`, written for users.
   The version lives in `package.json`, `package-lock.json`, `src/version.ts` and `mcpb/manifest.json`; `test/release.test.ts`
-  keeps them in sync.
+  keeps them in sync. To release, follow `.claude/skills/release/SKILL.md`.

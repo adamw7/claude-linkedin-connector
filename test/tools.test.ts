@@ -63,12 +63,15 @@ class StubLocalAuth extends StubAuth {
   /** How the next browser sign-in ends: the member's name, a failure, or never (the user hasn't finished). */
   completion: Promise<string | undefined> = new Promise(() => {});
   browserOpened = true;
+  /** For each sign-in asked for, whether to open the page of one already waiting again. */
+  readonly reopens: boolean[] = [];
   /** Who the next sign-in signs in, when not whoever was signed in before. */
   signsInAs: MemberInfo | undefined;
   rejected?: (session: LinkedInSession) => Promise<boolean>;
 
-  async login(): Promise<LoginStart> {
+  async login(reopen = false): Promise<LoginStart> {
     this.logins += 1;
+    this.reopens.push(reopen);
     this.member = this.signsInAs ?? this.member;
     return {
       authorizationUrl: 'https://www.linkedin.com/oauth/v2/authorization?state=x',
@@ -755,11 +758,12 @@ describe('linkedin_create_post', () => {
 
     h.linkedin.assetStatus = 'PROCESSING_FAILED';
     const failed = await call(h, 'linkedin_create_post', { text: 'Pic', images: [{ source: join(files, 'photo.png') }] });
-    expect(failed).toMatchObject({ isError: true, text: 'LinkedIn could not process the uploaded image.' });
+    expect(failed).toMatchObject({ isError: true, text: 'LinkedIn could not process the uploaded image, so nothing was published. Check that it opens, and that it has at most 36 megapixels, or save it again as a JPEG or PNG.' });
     const documents = await harness();
     documents.linkedin.assetStatus = 'PROCESSING_FAILED';
     const failedDocument = await call(documents, 'linkedin_create_post', { text: 'Deck', document: { source: `${web.url}/talk.pdf`, title: 'Deck' } });
-    expect(failedDocument).toMatchObject({ isError: true, text: 'LinkedIn could not process the uploaded document.' });
+    expect(failedDocument).toMatchObject({ isError: true, text:
+        "LinkedIn could not process the uploaded document, so nothing was published. Check that it opens, isn't protected by a password and has at most 300 pages, or export it again as PDF." });
     expect(documents.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
   });
 
@@ -936,7 +940,7 @@ describe('linkedin_create_post', () => {
     ['EHOSTUNREACH', () => { throw network('EHOSTUNREACH'); }, 'Could not reach LinkedIn (EHOSTUNREACH). Check the internet connection and try again.'],
     ['ENETUNREACH', () => { throw network('ENETUNREACH'); }, 'Could not reach LinkedIn (ENETUNREACH). Check the internet connection and try again.'],
     ['UND_ERR_CONNECT_TIMEOUT', () => { throw network('UND_ERR_CONNECT_TIMEOUT'); }, 'Could not reach LinkedIn (UND_ERR_CONNECT_TIMEOUT). Check the internet connection and try again.'],
-    ['a 429', () => Response.json({ message: 'Slow down' }, { status: 429 }), "LinkedIn's rate limit was reached. Try again later."],
+    ['a 429', () => Response.json({ message: 'Slow down' }, { status: 429 }), "LinkedIn's rate limit was reached. Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC."],
     ['a 422', () => Response.json({ message: 'Bad field' }, { status: 422 }), 'LinkedIn rejected the request (HTTP 422): Bad field.'],
     ['a bug', () => { throw new TypeError("Cannot read properties of undefined (reading 'id')"); }, "Unexpected error: Cannot read properties of undefined (reading 'id')"],
     ['an unknown error', () => { throw new Error('boom'); }, 'Unexpected error: boom'],
@@ -960,10 +964,30 @@ describe('linkedin_create_post', () => {
     expect((await call(h, 'linkedin_create_post', { text: 'My news', ...photo })).text).toMatch(/^LinkedIn denied permission for this action: Not enough permissions\./);
     expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
     // Other refusals keep their own explanation.
-    h.linkedin.override((r) => (r.method === 'POST' && r.url.pathname === '/rest/posts' ? new Response('{"message":"Duplicate post"}', { status: 422 }) : undefined));
+    h.linkedin.override((r) => (r.method === 'POST' && r.url.pathname === '/rest/posts' ? new Response('{"message":"Bad field"}', { status: 422 }) : undefined));
     expect((await call(h, 'linkedin_create_post', { text: 'Company news', organization: '2414183' })).text).toBe(
-      'LinkedIn rejected the request (HTTP 422): Duplicate post.',
+      'LinkedIn rejected the request (HTTP 422): Bad field.',
     );
+  });
+
+  it('links to the post published before when LinkedIn refuses to publish the same one twice', async () => {
+    const refused = async (body: object, status = 422, args: object = {}) => {
+      const h = await harness();
+      h.linkedin.override((r) => (r.method === 'POST' && r.url.pathname === '/rest/posts' ? Response.json(body, { status }) : undefined));
+      return call(h, 'linkedin_create_post', { text: 'My news', ...args });
+    };
+    const message = 'Content is a duplicate of urn:li:share:42';
+    const text =
+      "LinkedIn didn't publish the post, because the same one was published before: https://www.linkedin.com/feed/update/urn:li:share:42/. " +
+      'If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: Content is a duplicate of urn:li:share:42.';
+    expect(await refused({ message })).toEqual({ isError: true, data: undefined, text });
+    expect((await refused({ message }, 422, { repost: 'urn:li:activity:7' })).text).toBe(text);
+    // Known by its code alone, and without the other post's URN.
+    expect((await refused({ message: 'Not allowed', code: 'DUPLICATE_POST' })).text).toBe(
+      "LinkedIn didn't publish the post, because the same one was published before. " +
+        'If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: Not allowed.',
+    );
+    expect((await refused({ message }, 403)).text).toMatch(/^LinkedIn denied permission for this action: Content is a duplicate/);
   });
 
   it('signs in again when the sign-in predates posting as Pages', async () => {
@@ -1104,7 +1128,7 @@ describe('video posts', () => {
     h.linkedin.assetStatus = 'PROCESSING_FAILED';
     expect(await call(h, 'linkedin_create_post', { text: 'Watch', video: video() })).toMatchObject({
       isError: true,
-      text: 'LinkedIn could not process the uploaded video.',
+      text: 'LinkedIn could not process the uploaded video, so nothing was published. Check that it plays and lasts between 3 seconds and 30 minutes, or export it again as MP4.',
     });
     expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
   });
@@ -1322,13 +1346,17 @@ describe('linkedin_preview_post', () => {
     const broken = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/broken-card` } });
     expect(broken.data!.linkPreview).toEqual({ url: `${web.url}/broken-card`, title: 'Broken', thumbnail: false });
     expect(broken.data!.warnings).toEqual([
-      `The link preview has no image: the page's own could not be loaded. Fetching ${web.url}/gone.png failed with HTTP 404. Pass article.thumbnail to add one.`,
+      `The link preview has no image: the page's own could not be loaded. Fetching ${web.url}/gone.png failed with HTTP 404: there is nothing at that address. Check the link. Pass article.thumbnail to add one.`,
     ]);
 
     const missing = `${web.url}/missing-page`;
     const unreadable = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: missing } });
+    const unread = (url: string, reason: string) =>
+      `${url} could not be read. ${reason} Some sites only refuse apps: have the user open the link to check that it works before it is published.`;
+    const notFound = unread(missing, `Fetching ${missing} failed with HTTP 404: there is nothing at that address. Check the link.`);
     expect(unreadable.data!.warnings).toEqual([
-      `The link preview's title is just "${hostname}": ${missing} could not be read. Pass article.title (and description) to set it.`,
+      notFound,
+      `The link preview's title is just "${hostname}": the page could not be read. Pass article.title (and description) to set it.`,
       'The link preview has no image. Pass article.thumbnail to add one.',
     ]);
     const withThumbnail = await call(h, 'linkedin_preview_post', {
@@ -1336,7 +1364,8 @@ describe('linkedin_preview_post', () => {
       article: { url: missing, title: 'Mine', thumbnail: join(files, 'photo.png') },
     });
     expect(withThumbnail.data!.linkPreview).toEqual({ url: missing, title: 'Mine', thumbnail: true });
-    expect(withThumbnail.data!.warnings).toEqual([]);
+    // The card is as the user wants it, but the link may be mistyped.
+    expect(withThumbnail.data!.warnings).toEqual([notFound]);
   });
 
   it('warns that a link in the text gets no preview card, unless it is also the article', async () => {
@@ -1712,6 +1741,16 @@ describe('editing and deleting errors', () => {
     );
   });
 
+  it('says that a post LinkedIn cannot find may have been deleted', async () => {
+    const h = await harness();
+    failWith(h, 404);
+    const text = "LinkedIn can't find urn:li:share:42: Invalid post id. It may have been deleted already: open https://www.linkedin.com/feed/update/urn:li:share:42/ to check.";
+    expect(await call(h, 'linkedin_edit_post', { post: 'urn:li:share:42', text: 'New' })).toEqual({ isError: true, data: undefined, text });
+    expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:share:42' })).text).toBe(text);
+    // By its activity URN, LinkedIn may not find a post that is there.
+    expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:activity:7' })).text).toMatch(/^LinkedIn could not delete urn:li:activity:7\. This needs/);
+  });
+
   it('explains activity URNs for editing too, but not when LinkedIn itself failed', async () => {
     const h = await harness();
     failWith(h, 400);
@@ -1731,7 +1770,7 @@ describe('editing and deleting errors', () => {
       r.url.pathname.startsWith('/rest/posts/') ? Response.json({ message: 'Too many requests' }, { status: 429, headers: { 'retry-after': '30' } }) : undefined,
     );
     expect((await call(limited, 'linkedin_edit_post', { post: 'urn:li:activity:7', text: 'New' })).text).toBe(
-      "LinkedIn's rate limit was reached (retry after 30s). Try again later.",
+      "LinkedIn's rate limit was reached. Try again in 30 seconds.",
     );
     const outdated = await harness();
     failWith(outdated, 426);
@@ -2084,7 +2123,7 @@ describe('errors', () => {
     [401, 'remote', /reconnect the LinkedIn connector/],
     [403, 'local', /denied permission for this action: Not enough permissions/],
     [422, 'local', /rejected the request \(HTTP 422\): Not enough permissions/],
-    [429, 'local', /rate limit was reached \(retry after 60s\)/],
+    [429, 'local', /rate limit was reached\. Try again in 60 seconds\.$/],
     [503, 'local', /internal problem \(HTTP 503\)/],
   ] as const)('explains HTTP %i (%s mode)', async (status, mode, message) => {
     const h = await harness({ mode });
@@ -2188,6 +2227,15 @@ describe('authentication tools', () => {
     auth.browserOpened = true;
     await call(h, 'linkedin_login');
     expect(clock.time).toBe(45_000);
+  });
+
+  it('opens the page of a waiting sign-in again only when the user asks to sign in', async () => {
+    const auth = new StubLocalAuth();
+    auth.signedIn = false;
+    const h = await harness({ auth });
+    await call(h, 'linkedin_get_profile');
+    await call(h, 'linkedin_login');
+    expect(auth.reopens).toEqual([false, true]);
   });
 
   it('says why the sign-in failed', async () => {

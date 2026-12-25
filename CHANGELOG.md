@@ -41,11 +41,21 @@ All notable changes to this project are documented here. The format follows
 - A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
 - Searching a large connections export by name is faster.
 - Each text Claude filters your connections by can have up to 200 characters.
+- When LinkedIn refuses a post because you published the same one before, the message links to that post, so you can see
+  whether it is already out, and says to change the text to post it again.
+- Error messages say more about what to do: when to try again after LinkedIn's rate limit, in minutes or hours; what to
+  check when LinkedIn can't process an image, document or video; that a post to edit or delete may be deleted already; and
+  why a link you gave couldn't be read, such as a page that doesn't exist or a site that needs a sign-in.
 
 ### Fixed
 
 - The consent and sign-in pages fit on a phone: long application names and addresses no longer run off the screen, and
   the buttons keep their shape.
+- Checking a post before you approve it warns when the page it links to can't be read, as when the link is mistyped, also
+  if Claude wrote the title of the link preview itself. Before, nothing said so then. (With a title, description and image
+  of your own, the page isn't loaded.)
+- If you closed LinkedIn's sign-in page before approving access, asking Claude to connect your account opens it again
+  after a minute. Before, Claude said that it was open until the link expired.
 - Searching your connections finds names with the letters ð, ħ and ŧ however you type them, such as "Guðmundur" for
   "gudmundur".
 - Pressing Ctrl+C during setup for Claude Code no longer prints a stack trace, but says that nothing was changed.
