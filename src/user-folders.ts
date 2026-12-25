@@ -15,7 +15,9 @@ const XDG_NAMES = { DOWNLOAD: 'Downloads', DESKTOP: 'Desktop', PICTURES: 'Pictur
 export function parseUserDirs(text: string, home: string): UserFolders {
   const folders: UserFolders = {};
   for (const [, name, quoted] of text.matchAll(/^[ \t]*XDG_(DOWNLOAD|DESKTOP|PICTURES)_DIR[ \t]*=[ \t]*"((?:[^"\\\n]|\\.)*)"/gm)) {
-    const path = quoted!.replace(/^\$HOME(?=\/|$)/, () => home).replace(/\\(.)/g, '$1');
+    // Only what the file says is escaped, not a backslash in the home folder's own path.
+    const [, inHome, rest] = /^(\$HOME(?=\/|$))?(.*)$/.exec(quoted!)!;
+    const path = (inHome ? home : '') + rest!.replace(/\\(.)/g, '$1');
     if (isAbsolute(path)) folders[XDG_NAMES[name as keyof typeof XDG_NAMES]] = path;
   }
   return folders;

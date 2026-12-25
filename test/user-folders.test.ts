@@ -18,6 +18,11 @@ describe('the folders of a Linux desktop', () => {
     expect(parseUserDirs(text, '/home/ada')).toEqual({ Desktop: '/home/ada/Pulpit', Downloads: '/data/Pobrane "nowe"', Pictures: '/home/ada/Obrazy $&' });
   });
 
+  it('keep a backslash in the path of the home folder', () => {
+    const text = 'XDG_DESKTOP_DIR="$HOME/Pulpit \\"nowy\\""\nXDG_DOWNLOAD_DIR="$HOME"\n';
+    expect(parseUserDirs(text, '/home/a\\da')).toEqual({ Desktop: '/home/a\\da/Pulpit "nowy"', Downloads: '/home/a\\da' });
+  });
+
   it('are left out when they are not a path the file may hold', () => {
     expect(parseUserDirs('XDG_DESKTOP_DIR="Pulpit"\nXDG_DOWNLOAD_DIR="$HOMEPobrane"\nXDG_PICTURES_DIR=$HOME/Obrazy\n', '/home/ada')).toEqual({});
     // How a folder is turned off.
