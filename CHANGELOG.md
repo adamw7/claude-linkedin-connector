@@ -6,9 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
-- Claude can post videos: MP4 files of up to 200 MB, or 100 MB on a remote server.
+- Claude can post videos: MP4 files of up to 200 MB, or 100 MB on a remote server. A MOV, WebM, AVI or 3GP video gets a
+  message saying to convert it to MP4.
 - Claude can post polls with 2 to 4 options, open for 1, 3, 7 or 14 days.
 - Claude can repost someone's post with your own comment above it, as in "Repost this with a line about why it matters".
 - Posts can tag companies, when you tell Claude the exact name and the ID of their LinkedIn Page. LinkedIn doesn't let
@@ -23,63 +26,9 @@ All notable changes to this project are documented here. The format follows
 - Setup for Claude Code shows how to create the LinkedIn app, step by step, when it has to ask for the Client ID.
 - The README says how to [update and uninstall](README.md#updating-and-uninstalling) the connector, and what to do if you
   have no LinkedIn Page to create the LinkedIn app with.
-
-### Changed
-
-- Setup for Claude Code asks again after an empty answer, and when the Client ID and Client Secret are mixed up, instead of
-  stopping or failing only once you sign in. It says that the Client Secret stays hidden as you paste it, asks whether to
-  replace an existing server before anything else, and says where to get Claude Code if it isn't installed.
-- When signing in is cancelled or fails, the page in your browser says how to try again.
-- The pages in your browser are clearer: an icon shows whether signing in worked, the page that asks for your consent
-  lists what Claude will be able to do more legibly, and the address of your LinkedIn apps is a link. On a remote server's
-  home page, one click selects the address to add to Claude.
-- Claude asks before reacting to a post, as it does before commenting.
-- Claude also warns about Markdown italics, `__bold__`, strikethrough, tables and dividers in a post or comment, which
-  LinkedIn shows literally.
-- Searching your connections returns at most 200 at a time, 50 unless Claude asks for more, and no longer gives first and
-  last names apart from the whole name, so long lists take up less of the conversation. Claude can still page through all.
-- A MOV, WebM, AVI or 3GP video given for a post gets a message saying to convert it to MP4.
-- Searching a large connections export by name is faster.
-- Each text Claude filters your connections by can have up to 200 characters.
-- When LinkedIn refuses a post because you published the same one before, the message links to that post, so you can see
-  whether it is already out, and says to change the text to post it again.
-- Error messages say more about what to do: when to try again after LinkedIn's rate limit, in minutes or hours; what to
-  check when LinkedIn can't process an image, document or video; that a post to edit or delete may be deleted already; and
-  why a link you gave couldn't be read, such as a page that doesn't exist or a site that needs a sign-in.
-
-### Fixed
-
-- The consent and sign-in pages fit on a phone: long application names and addresses no longer run off the screen, and
-  the buttons keep their shape.
-- Checking a post before you approve it warns when the page it links to can't be read, as when the link is mistyped, also
-  if Claude wrote the title of the link preview itself. Before, nothing said so then. (With a title, description and image
-  of your own, the page isn't loaded.)
-- If you closed LinkedIn's sign-in page before approving access, asking Claude to connect your account opens it again
-  after a minute. Before, Claude said that it was open until the link expired.
-- Searching your connections finds names with the letters ð, ħ and ŧ however you type them, such as "Guðmundur" for
-  "gudmundur".
-- Pressing Ctrl+C during setup for Claude Code no longer prints a stack trace, but says that nothing was changed.
-- When several requests find your sign-in expired at the same time, the connector always renews it with LinkedIn once,
-  never a second time with the refresh token it has just used.
-- Searching your connections by position finds "VP Engineering" and "Vice President, Engineering" for "VP of Engineering",
-  Engineering Director for "Director of Engineering", and Sr. Engineer for "senior engineer". Before, it found nobody.
-- Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
-  ID with the new sign-in, so that every post failed until you signed in again.
-- One search of connections with very long text in the file and the filter could keep a remote server from answering
-  anyone for minutes.
-- Searching your connections finds people whose name or job is written in styled letters, such as "𝐉𝐨𝐡𝐧 𝐒𝐦𝐢𝐭𝐡".
-- `LINKEDIN_TOKEN_FILE`, `LINKEDIN_CLIENT_SECRET_FILE` and the server's other `_FILE` settings may start with `~` for
-  your home folder, as `LINKEDIN_FILE_DIRS` could. Before, a folder named `~` was created or looked for. If your token
-  file was in such a folder, sign in again.
-- When LinkedIn's rate limit is reached and it names a time to try again, the message gives that time as it is, not
-  with an "s" for seconds after it.
-
-## [0.4.0] - 2026-12-25
-
-### Added
-
 - Claude can search your connections by position, whatever the order of the words: "marketing director" finds Director
-  of Marketing, and "software engineer" finds Software Development Engineer.
+  of Marketing, "software engineer" finds Software Development Engineer, and "VP of Engineering" finds Vice President,
+  Engineering.
 - Claude can list the posts you published in a period, as in "What have I posted this month?".
 - Claude knows how recent your connections export is, so it can tell you when newer connections are missing from it
   instead of answering "Who did I connect with this month?" with nobody.
@@ -116,7 +65,7 @@ All notable changes to this project are documented here. The format follows
   also allowed `https://example.com.evil.example`. The remote server doesn't start with one: write
   `https://example.com/*`.
 - On a remote server, a post's images can add up to 100 MB, so one post can't use up the server's memory.
-- A connections search takes up to 100 companies or positions at once.
+- A connections search takes up to 100 companies or positions at once, each of up to 200 characters.
 - The sign-in rate limit counts an IPv6 network (/64) as one client, which could avoid it by changing addresses.
 - Running `npm run setup` again keeps the settings you don't give, including the Client ID, the Client Secret and the
   config scope: `npm run setup -- --yes --comments` turns on comments and changes nothing else. Before, it asked for
@@ -126,12 +75,29 @@ All notable changes to this project are documented here. The format follows
   2.0".
 - A link given without `https://`, such as `example.com/blog`, gets a message saying how to write it instead of just
   "Invalid URL".
-- Checking a post also warns about Markdown code (`` `like this` ``), which LinkedIn shows with its backticks.
+- Checking a post also warns about Markdown code (`` `like this` ``), italics, `__bold__`, strikethrough, tables and
+  dividers, which LinkedIn shows literally.
 - The remote server's log says why connecting failed: `oauth_refused` gives the reason a sign-in request was refused,
   such as a redirect address that isn't allowed, and `linkedin_userinfo_failed` tells when someone on
   `LINKEDIN_ALLOWED_MEMBERS` was refused because LinkedIn didn't say who they are.
 - Log entries about signing in and malformed MCP requests carry the request ID too, and logged errors include their
   code and cause, so "fetch failed" comes with the reason, such as `ECONNREFUSED`.
+- Setup for Claude Code asks again after an empty answer, and when the Client ID and Client Secret are mixed up, instead of
+  stopping or failing only once you sign in. It says that the Client Secret stays hidden as you paste it, asks whether to
+  replace an existing server before anything else, and says where to get Claude Code if it isn't installed.
+- When signing in is cancelled or fails, the page in your browser says how to try again.
+- The pages in your browser are clearer: an icon shows whether signing in worked, the page that asks for your consent
+  lists what Claude will be able to do more legibly, and the address of your LinkedIn apps is a link. On a remote server's
+  home page, one click selects the address to add to Claude.
+- Claude asks before reacting to a post, as it does before commenting.
+- Searching your connections returns at most 200 at a time, 50 unless Claude asks for more, and no longer gives first and
+  last names apart from the whole name, so long lists take up less of the conversation. Claude can still page through all.
+- Searching a large connections export by name is faster.
+- When LinkedIn refuses a post because you published the same one before, the message links to that post, so you can see
+  whether it is already out, and says to change the text to post it again.
+- Error messages say more about what to do: when to try again after LinkedIn's rate limit, in minutes or hours; what to
+  check when LinkedIn can't process an image, document or video; that a post to edit or delete may be deleted already; and
+  why a link you gave couldn't be read, such as a page that doesn't exist or a site that needs a sign-in.
 
 ### Fixed
 
@@ -214,7 +180,8 @@ All notable changes to this project are documented here. The format follows
 - If LinkedIn accepted a post without saying which post it created, the error said LinkedIn had rejected it, so
   Claude could publish it again. It now says the post has probably been published and to check before trying again.
 - Several tool calls made while you weren't signed in (at once, or retries) each opened another browser tab with
-  the same sign-in page. The page now opens once per sign-in.
+  the same sign-in page. The page now opens once per sign-in, and again after a minute if you ask Claude to connect your
+  account because you closed it.
 - Editing or deleting someone else's post, and commenting on or reacting to a post that won't let you, told you to
   check your LinkedIn app and sign in again, which can't help. The error now says why else LinkedIn refuses it, and
   only suggests signing in again when your sign-in lacks the permission the action needs.
@@ -265,8 +232,9 @@ All notable changes to this project are documented here. The format follows
 - Cancelling a post, edit or comment while the connector was still loading or uploading its attachments, or looking up
   your account, didn't stop it: it was published anyway. Now nothing is sent after you cancel; a request LinkedIn
   already has is left to finish.
-- Signing out while the connector was renewing an expired sign-in brought the sign-in back. Calls made at the same time
-  also renewed it once each.
+- Signing out while the connector was renewing an expired sign-in brought the sign-in back.
+- Calls made at the same time with an expired sign-in each renewed it with LinkedIn, all but the first with a refresh
+  token that had just been used. It is now renewed once.
 - Posts published at the same time from two Claude windows or apps weren't all remembered.
 - A damaged `posts.json` was overwritten by the next post. It is now kept next to the new one, as
   `posts.json.unreadable-<time>`.
@@ -275,7 +243,8 @@ All notable changes to this project are documented here. The format follows
 - When Claude filtered your connections or posts by something the connector can't filter by, the filter was ignored and
   everything came back as if it matched. Claude is now told, so it can ask in another way.
 - Searching your connections missed people and companies whose names are typed differently from the export: "O'Brien"
-  now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, and "Ann Smith" finds Ann Marie Smith.
+  now finds O’Brien, "L'Oreal" finds L’Oréal, "Coca Cola" finds Coca-Cola, "Ann Smith" finds Ann Marie Smith,
+  "gudmundur" finds Guðmundur, and names and jobs written in styled letters, such as "𝐉𝐨𝐡𝐧 𝐒𝐦𝐢𝐭𝐡", are found too.
   Counts per company no longer list such spellings separately.
 - Searching for a Chinese, Japanese or Thai word found it only at the start of a name, as those languages don't put
   spaces between words: "東京電力" now finds 株式会社東京電力.
@@ -295,6 +264,19 @@ All notable changes to this project are documented here. The format follows
 - A link's preview card could show an old title, description or image that the page only has in an HTML comment.
 - The remote server's log left out requests whose client disconnected before the answer was complete, such as a tool
   call that took longer than Claude waits. They are now logged as `aborted`.
+- The consent and sign-in pages fit on a phone: long application names and addresses no longer run off the screen, and
+  the buttons keep their shape.
+- Checking a post before you approve it warns when the page it links to can't be read, as when the link is mistyped, also
+  if Claude wrote the title of the link preview itself. Before, nothing said so then. (With a title, description and image
+  of your own, the page isn't loaded.)
+- Pressing Ctrl+C during setup for Claude Code no longer prints a stack trace, but says that nothing was changed.
+- Switching LinkedIn accounts while Claude was still looking up your profile could store the previous account's member
+  ID with the new sign-in, so that every post failed until you signed in again.
+- `LINKEDIN_TOKEN_FILE`, `LINKEDIN_CLIENT_SECRET_FILE` and the server's other `_FILE` settings may start with `~` for
+  your home folder, as `LINKEDIN_FILE_DIRS` could. Before, a folder named `~` was created or looked for. If your token
+  file was in such a folder, sign in again.
+- When LinkedIn's rate limit is reached and it names a time to try again, the message gives that time as it is, not
+  with an "s" for seconds after it.
 
 ### Security
 
