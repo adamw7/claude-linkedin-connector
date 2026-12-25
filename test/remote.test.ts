@@ -1529,12 +1529,14 @@ describe('media in memory', () => {
   it('are loaded for one call after the other when there is no room for both', async () => {
     let loading = 0;
     let most = 0;
-    const site = createServer((_req, res) => {
+    let expected = 1;
+    const site = createServer(async (_req, res) => {
       most = Math.max(most, ++loading);
-      setTimeout(() => {
-        loading -= 1;
-        res.end(PNG);
-      }, 20);
+      // Until those that should load together have all come, however slow this computer is; then long enough for one that shouldn't.
+      await vi.waitFor(() => expect(most).toBeGreaterThanOrEqual(expected), 3000).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      loading -= 1;
+      res.end(PNG);
     });
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
     try {
@@ -1551,6 +1553,7 @@ describe('media in memory', () => {
         return most;
       };
       expect(await preview(1024 * 1024)).toBe(1);
+      expected = 3;
       expect(await preview(200 * 1024 * 1024)).toBe(3);
     } finally {
       site.close();
