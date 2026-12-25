@@ -98,9 +98,7 @@ export async function safeFetch(input: string, options: SafeFetchOptions): Promi
   let url = parseHttpUrl(input);
   for (let redirects = 0; ; redirects++) {
     const result = await requestOnce(url, options, deadline);
-    if (result.redirect === undefined) {
-      return { data: result.data, contentType: result.contentType, contentDisposition: result.contentDisposition, url: url.toString() };
-    }
+    if (!('redirect' in result)) return { ...result, url: url.toString() };
     if (redirects >= (options.maxRedirects ?? 5)) throw new FetchError(`Too many redirects fetching ${input}.`);
     const next = URL.parse(result.redirect, url.href);
     if (!next) throw new FetchError(`Fetching ${url.toString()} failed: it redirected to an invalid URL.`);
@@ -114,12 +112,7 @@ function headerText(value: string): string {
   return decoded.includes('\ufffd') ? value : decoded;
 }
 
-interface SingleResponse {
-  redirect?: string;
-  data: Buffer;
-  contentType?: string;
-  contentDisposition?: string;
-}
+type SingleResponse = { redirect: string } | Omit<SafeFetchResult, 'url'>;
 
 /**
  * Why a request failed, in words. OpenSSL reports a site that only offers TLS versions older than the connector's
@@ -136,7 +129,7 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
   const { statusCode: status = 0, headers } = response;
   if (status >= 300 && status < 400 && headers.location) {
     response.resume();
-    return { redirect: headerText(headers.location), data: Buffer.alloc(0) };
+    return { redirect: headerText(headers.location) };
   }
   if (status < 200 || status >= 300) {
     response.resume();

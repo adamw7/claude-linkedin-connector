@@ -5,10 +5,8 @@
  */
 export const DEFAULT_API_VERSION = '202609';
 
-const VERSION_FORMAT = /^\d{6}(\.\d{2})?$/;
-
 export function isValidApiVersion(version: string): boolean {
-  return VERSION_FORMAT.test(version);
+  return /^\d{6}(\.\d{2})?$/.test(version);
 }
 
 /** Monthly versions from `now`'s month backwards, newest first. */

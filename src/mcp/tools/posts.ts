@@ -45,9 +45,13 @@ const NOT_ABOUT_THE_POST = new Set([401, 426, 429]);
 const EMBED_HINT =
   'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
 
-/** Whether LinkedIn's refusal of a request that names a post may be because it was named by its activity URN. */
-const mayBeActivityMixUp = (urn: string, error: LinkedInApiError) =>
-  urn.startsWith('urn:li:activity:') && error.status < 500 && !NOT_ABOUT_THE_POST.has(error.status);
+/** Explains LinkedIn's refusal of a request that names a post, when that may be because it was named by its activity URN. */
+function activityMixUp(verb: string, urn: string, error: LinkedInApiError, source = ''): UserInputError | undefined {
+  if (!urn.startsWith('urn:li:activity:') || error.status >= 500 || NOT_ABOUT_THE_POST.has(error.status)) return undefined;
+  return new UserInputError(
+    `LinkedIn could not ${verb} ${urn}. This needs the post's share or ugcPost URN${source}, not the activity URN that links copied from linkedin.com often contain. ${EMBED_HINT} LinkedIn said: ${error.message}`,
+  );
+}
 
 const MAX_QUESTION_CHARACTERS = 140;
 const MAX_OPTION_CHARACTERS = 30;
@@ -228,11 +232,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       );
     }
     if (repostOf === undefined) return error;
-    if (mayBeActivityMixUp(repostOf, error)) {
-      return new UserInputError(
-        `LinkedIn could not repost ${repostOf}. This needs the post's share or ugcPost URN, not the activity URN that links copied from linkedin.com often contain. ${EMBED_HINT} LinkedIn said: ${error.message}`,
-      );
-    }
+    const mixUp = activityMixUp('repost', repostOf, error);
+    if (mixUp) return mixUp;
     if (error.status === 403 && (organization || session.scopes.includes('w_member_social'))) {
       const role = organization ? " Posting as a Page also needs you to be one of the Page's super admins or content admins." : '';
       return new UserInputError(
@@ -388,12 +389,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       await operation(client, urn);
     } catch (error) {
       if (!(error instanceof LinkedInApiError)) throw error;
-      if (mayBeActivityMixUp(urn, error)) {
-        throw new UserInputError(
-          `LinkedIn could not ${verb} ${urn}. This needs the post's share or ugcPost URN (as returned by linkedin_create_post), not the activity URN that links copied from linkedin.com often contain. ` +
-            `${EMBED_HINT} LinkedIn said: ${error.message}`,
-        );
-      }
+      const mixUp = activityMixUp(verb, urn, error, ' (as returned by linkedin_create_post)');
+      if (mixUp) throw mixUp;
       if (error.status === 403 && session.scopes.includes('w_member_social')) {
         const page = session.scopes.includes(PAGES.scope)
           ? ' If a Page published it, you need to be a super admin or content admin of the Page.'

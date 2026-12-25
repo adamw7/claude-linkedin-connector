@@ -5,21 +5,26 @@ import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
-import { expandHome, isInside, isNetworkPath } from '../paths.js';
+import { expandHome, isInside, isNetworkPath, newestFiles } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
 export type MediaKind = 'image' | 'document' | 'video';
 
 const MB = 1024 * 1024;
-/** LinkedIn takes larger videos, but one is held in memory, and has to be uploaded before Claude gives up on the tool call. */
-const MAX_BYTES: Record<MediaKind, number> = { image: 20 * MB, document: 100 * MB, video: 200 * MB };
+/** `place` is where a post takes that kind, for one given in the wrong place. */
+const KINDS: Record<MediaKind, { maxBytes: number; sniff: (data: Uint8Array) => string | undefined; expected: string; place: string }> = {
+  image: { maxBytes: 20 * MB, sniff: sniffImage, expected: 'a JPEG, PNG or GIF image', place: 'under images' },
+  document: { maxBytes: 100 * MB, sniff: sniffDocument, expected: 'a PDF, DOC, DOCX, PPT or PPTX document', place: "as the post's document" },
+  // LinkedIn takes larger videos, but one is held in memory, and has to be uploaded before Claude gives up on the tool call.
+  video: { maxBytes: 200 * MB, sniff: sniffVideo, expected: 'an MP4 video', place: "as the post's video" },
+};
 /** On a remote server, which holds the media of everyone it serves. */
 const MAX_REMOTE_VIDEO_BYTES = 100 * MB;
 
 /** The largest video taken, in MB; `localFileDirs` is undefined on a remote server. */
 export function maxVideoMegabytes({ localFileDirs }: Pick<MediaSourceOptions, 'localFileDirs'>): number {
-  return (localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : MAX_BYTES.video) / MB;
+  return (localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : KINDS.video.maxBytes) / MB;
 }
 
 export interface LoadedMedia {
@@ -44,12 +49,6 @@ export interface MediaSourceOptions {
 
 /** How many files with similar names an error about a missing one lists. */
 const MAX_SIMILAR_FILES = 5;
-
-const EXPECTED: Record<MediaKind, string> = {
-  image: 'a JPEG, PNG or GIF image',
-  document: 'a PDF, DOC, DOCX, PPT or PPTX document',
-  video: 'an MP4 video',
-};
 
 /** Identifies the image formats LinkedIn accepts from their magic bytes. */
 export function sniffImage(data: Uint8Array): string | undefined {
@@ -84,8 +83,6 @@ function isoBrand(data: Uint8Array): string {
 export function sniffVideo(data: Uint8Array): string | undefined {
   return /^(isom|iso\d|mp4[12]|avc1|M4V.|mmp4|dash|MSNV)$/.test(isoBrand(data)) ? 'video/mp4' : undefined;
 }
-
-const SNIFF: Record<MediaKind, (data: Uint8Array) => string | undefined> = { image: sniffImage, document: sniffDocument, video: sniffVideo };
 
 /**
  * The file name a Content-Disposition header gives (RFC 6266), preferring `filename*` (RFC 8187). Download links of
@@ -154,19 +151,15 @@ async function similarFiles(path: string, dirs: string[]): Promise<string> {
   const folders = new Set(dirs.map((dir) => resolve(dir)));
   const own = await realpath(dirname(path)).catch(() => undefined);
   if (own !== undefined && (await inAllowedDir(own, dirs))) folders.add(resolve(dirname(path)));
-  const found: Array<{ file: string; modified: number }> = [];
+  const similar: string[] = [];
   for (const folder of folders) {
     for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
       const words = nameWords(entry.name);
-      if (!entry.isFile() || !words || !(matchesWords(words, wanted) || matchesWords(wanted, words))) continue;
-      const file = join(folder, entry.name);
-      const info = await stat(file).catch(() => undefined);
-      if (info) found.push({ file, modified: info.mtimeMs });
+      if (entry.isFile() && words && (matchesWords(words, wanted) || matchesWords(wanted, words))) similar.push(join(folder, entry.name));
     }
   }
-  if (found.length === 0) return '';
-  const newest = found.sort((a, b) => b.modified - a.modified).slice(0, MAX_SIMILAR_FILES);
-  return ` Files with similar names: ${newest.map(({ file }) => file).join(', ')}. Check with the user before using one of them.`;
+  const newest = (await newestFiles(similar)).slice(0, MAX_SIMILAR_FILES);
+  return newest.length > 0 ? ` Files with similar names: ${newest.join(', ')}. Check with the user before using one of them.` : '';
 }
 
 /**
@@ -290,12 +283,12 @@ export async function readSource(
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const maxBytes = kind === 'video' ? maxVideoMegabytes(options) * MB : MAX_BYTES[kind];
+  const maxBytes = kind === 'video' ? maxVideoMegabytes(options) * MB : KINDS[kind].maxBytes;
   const { data, filename } = await readSource(source, maxBytes, kind, options);
-  const mimeType = SNIFF[kind](data);
+  const mimeType = KINDS[kind].sniff(data);
   if (!mimeType) {
     const actual = identifyUnsupported(data);
-    throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not ${EXPECTED[kind]}.${actual ? ` ${actual.fix}` : ''}`);
+    throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not ${KINDS[kind].expected}.${actual ? ` ${actual.fix}` : ''}`);
   }
   return { data, mimeType, filename };
 }
@@ -318,12 +311,10 @@ const NAMES: Record<string, string> = {
 function identifyUnsupported(data: Buffer): { what: string; fix: string } | undefined {
   if (data.length === 0) return { what: 'an empty file', fix: 'Download or save it again.' };
   // Not what was asked for, or it wouldn't be here: a kind of file given in the wrong place.
-  const image = sniffImage(data);
-  if (image) return { what: NAMES[image]!, fix: 'Attach it under images instead.' };
-  const document = sniffDocument(data);
-  if (document) return { what: NAMES[document]!, fix: "Attach it as the post's document instead." };
-  const video = sniffVideo(data);
-  if (video) return { what: NAMES[video]!, fix: "Attach it as the post's video instead." };
+  for (const { sniff, place } of Object.values(KINDS)) {
+    const type = sniff(data);
+    if (type) return { what: NAMES[type]!, fix: `Attach it ${place} instead.` };
+  }
   const head = data.subarray(0, 1024).toString('latin1');
   const brand = isoBrand(data);
   if (/<!doctype html|<html[\s>]/i.test(head)) {
