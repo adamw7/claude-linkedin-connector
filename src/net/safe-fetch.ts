@@ -3,6 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { USER_AGENT } from '../version.js';
+import { embeddedIPv4 } from './address.js';
 import { MIN_TLS_VERSION } from './tls.js';
 
 /** The URL is malformed, unreachable, too large, or points somewhere it may not. */
@@ -28,30 +29,6 @@ for (const [family, ranges] of Object.entries(BLOCKED_RANGES) as Array<['ipv4' |
     const [network, prefix] = range.split('/');
     BLOCKED[family].addSubnet(network!, Number(prefix), family);
   }
-}
-
-function ipv6Hextets(address: string): number[] | undefined {
-  // WHATWG URL parsing canonicalizes IPv6, including dotted IPv4 suffixes.
-  const host = URL.parse(`http://[${address.split('%')[0]}]`)?.hostname.slice(1, -1);
-  if (host === undefined) return undefined;
-  const [head = '', tail] = host.split('::');
-  const headParts = head ? head.split(':') : [];
-  const tailParts = tail ? tail.split(':') : [];
-  const zeros = tail === undefined ? 0 : 8 - headParts.length - tailParts.length;
-  const parts = [...headParts, ...Array<string>(zeros).fill('0'), ...tailParts];
-  return parts.length === 8 ? parts.map((part) => Number.parseInt(part, 16)) : undefined;
-}
-
-/** IPv4 address tunnelled inside an IPv6 one (mapped, compatible, NAT64 or 6to4). */
-function embeddedIPv4(address: string): string | undefined {
-  const h = ipv6Hextets(address);
-  if (!h) return undefined;
-  const toIPv4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
-  const zeroPrefix = h.slice(0, 5).every((x) => x === 0);
-  if (zeroPrefix && (h[5] === 0xffff || h[5] === 0)) return toIPv4(h[6]!, h[7]!);
-  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return toIPv4(h[6]!, h[7]!);
-  if (h[0] === 0x2002) return toIPv4(h[1]!, h[2]!);
-  return undefined;
 }
 
 /** True for loopback, private, link-local, multicast and other non-public addresses. */
@@ -92,6 +69,8 @@ export interface SafeFetchOptions {
   /** Permit loopback/private targets. Only for tests and trusted local setups. */
   allowPrivateNetwork?: boolean;
   accept?: string;
+  /** Stops the fetch when aborted, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
 
 export interface SafeFetchResult {
@@ -195,6 +174,8 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
   const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`);
   const asFetchError = (error: Error) =>
     error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error)}`);
+  const { signal } = options;
+  if (signal?.aborted) return Promise.reject(signal.reason as Error);
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(timedOut());
 
@@ -216,7 +197,15 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
       },
     );
     const timer = setTimeout(() => request.destroy(timedOut()), remaining);
-    request.on('close', () => clearTimeout(timer));
+    const abort = () => {
+      reject(signal!.reason as Error);
+      request.destroy();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    request.on('close', () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    });
     request.on('timeout', () => request.destroy(timedOut()));
     request.on('error', (error) => reject(asFetchError(error)));
     request.end();

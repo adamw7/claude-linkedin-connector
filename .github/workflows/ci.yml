@@ -53,6 +53,27 @@ jobs:
           node mcpb/server/index.cjs --version
           npx --no-install mcpb validate mcpb/manifest.json
 
+  # The extension and the npm package also run on Windows and macOS, and on Node.js versions after the oldest supported.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 26 }
+          - { os: windows-latest, node: 24 }
+          - { os: macos-latest, node: 24 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        timeout-minutes: 10
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30

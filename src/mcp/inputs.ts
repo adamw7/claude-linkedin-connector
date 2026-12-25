@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import { textWarnings } from '../linkedin/text.js';
+
+/** The most characters LinkedIn allows in a post. */
+export const MAX_POST_CHARACTERS = 3000;
+
+/** Optional text as given, or undefined when it is blank: Claude sometimes passes "" for an argument it leaves out. */
+export const given = (text: string | undefined) => (text?.trim() ? text : undefined);
+
+/** Whether `day` (YYYY-MM-DD) lies between two optional days, both included; an unknown day does only when neither is given. */
+export const inPeriod = (day: string | undefined, after: string | undefined, before: string | undefined) =>
+  (!after || (day !== undefined && day >= after)) && (!before || (day !== undefined && day <= before));
+
+/** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
+export const characters = (text: string) => [...text].length;
+
+/** Text of up to `max` characters, not blank: LinkedIn would publish an empty post. Text that is too long says by how much, which Claude can't count for itself. */
+export function limitedText(max: number, noun: string) {
+  return z.string().regex(/\S/, { error: `The ${noun} is empty.` }).max(max, {
+    error: (issue) => {
+      const length = characters(issue.input as string);
+      const over = length - max;
+      return `The ${noun} is ${length} characters long; LinkedIn allows ${max}. Shorten it by at least ${over} character${over === 1 ? '' : 's'}.`;
+    },
+  });
+}
+
+export const isoDate = z.iso.date();
+
+/** For results of publishing `text`: what LinkedIn shows differently than meant, in case nobody checked it before. */
+export const shownLiterally = (text: string): { warnings?: string[] } => {
+  const warnings = textWarnings(text);
+  return warnings.length > 0 ? { warnings } : {};
+};
+export const publishedWarnings = (fix: string) =>
+  z.array(z.string()).optional().describe(`What LinkedIn shows differently than the user may expect. Tell the user, unless they already know; ${fix}`);

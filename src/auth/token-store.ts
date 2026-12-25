@@ -1,10 +1,11 @@
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { LinkedInTokens } from '../linkedin/oauth.js';
 import type { MemberInfo } from './types.js';
 import { NAME } from '../version.js';
-import { readJsonFile, writePrivateJsonFile } from './json-file.js';
+import { readJsonFile, withFileLock, writePrivateJsonFile } from './json-file.js';
 
 export interface StoredToken extends LinkedInTokens {
   version: 1;
@@ -32,16 +33,33 @@ export class TokenStore {
   }
 
   write(token: StoredToken): Promise<void> {
-    return writePrivateJsonFile(this.path, token);
+    return withFileLock(this.path, () => writePrivateJsonFile(this.path, token));
+  }
+
+  /**
+   * Replaces the stored token with `next`, or removes it without one, if it is still the one with `accessToken`.
+   * Resolves false, changing nothing, when the user signed out or in again since it was read.
+   */
+  replace(accessToken: string, next: StoredToken | undefined): Promise<boolean> {
+    return withFileLock(this.path, async () => {
+      if ((await this.read())?.accessToken !== accessToken) return false;
+      if (next) await writePrivateJsonFile(this.path, next);
+      else await rm(this.path);
+      return true;
+    });
   }
 
   async clear(): Promise<boolean> {
-    try {
-      await rm(this.path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-      throw error;
-    }
+    // Without a token there may be no folder either, which taking the lock would create.
+    if (!existsSync(this.path)) return false;
+    return withFileLock(this.path, async () => {
+      try {
+        await rm(this.path);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+      }
+    });
   }
 }

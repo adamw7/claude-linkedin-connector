@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Weekly dependency updates. Minor and patch npm updates arrive as one PR; majors one by one.",
   "extends": ["config:recommended", "schedule:weekly"],
+  "minimumReleaseAge": "7 days",
   "packageRules": [
     {
       "matchManagers": ["npm"],

@@ -1,0 +1,2 @@
+# LF on Windows too: the tests read source files, and scripts with a CRLF shebang don't run in containers.
+* text=auto eol=lf

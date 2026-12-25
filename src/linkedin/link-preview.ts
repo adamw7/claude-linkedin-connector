@@ -81,13 +81,14 @@ export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
   return preview;
 }
 
-export async function fetchLinkPreview(url: string, options: { allowPrivateNetwork?: boolean } = {}): Promise<LinkPreview> {
+export async function fetchLinkPreview(url: string, options: { allowPrivateNetwork?: boolean; signal?: AbortSignal } = {}): Promise<LinkPreview> {
   const page = await safeFetch(url, {
     maxBytes: 1024 * 1024,
     truncate: true,
     timeoutMs: 10_000,
     accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
     allowPrivateNetwork: options.allowPrivateNetwork,
+    signal: options.signal,
   });
   if (page.contentType && !/html|xml/i.test(page.contentType)) return {};
   return parseLinkPreview(decodePage(page.data, page.contentType), page.url);

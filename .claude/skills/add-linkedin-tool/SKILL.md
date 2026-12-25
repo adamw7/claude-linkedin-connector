@@ -1,6 +1,6 @@
 ---
 name: add-linkedin-tool
-description: Checklist for adding or changing a linkedin_* MCP tool in this connector — the REST call in src/linkedin/client.ts, registration in src/mcp/server.ts, scope gating, tests against the fake LinkedIn, and the README, usage guide, mcpb manifest and CHANGELOG entries. Use when asked to add a new LinkedIn capability or tool, or to change an existing tool's inputs or outputs.
+description: Checklist for adding or changing a linkedin_* MCP tool in this connector — the REST call in src/linkedin/client.ts, registration in src/mcp/tools/, scope gating, tests against the fake LinkedIn, and the README, usage guide, mcpb manifest and CHANGELOG entries. Use when asked to add a new LinkedIn capability or tool, or to change an existing tool's inputs or outputs.
 ---
 
 # Adding a LinkedIn tool
@@ -17,17 +17,21 @@ Work through these steps in order. Read the neighbouring tool closest to the new
   `src/net/safe-fetch.ts`, which refuses private and loopback addresses.
 - Put URN building and parsing in `src/linkedin/urn.ts` (`parsePostReference`, `personUrn`, `organizationUrn`).
 
-## 2. Tool: `src/mcp/server.ts`
+## 2. Tool: `src/mcp/tools/`
 
+- Add it to the file for its area (`posts.ts`, `engagement.ts`, …). A new area gets its own `register…Tools(toolkit)`,
+  called from `src/mcp/server.ts`. What tools share is in `src/mcp/toolkit.ts`.
 - `tool('linkedin_<verb>_<noun>', { title, description, inputSchema, outputSchema, annotations }, async (args) => …)`.
 - The handler returns the structured result, which is type-checked against `outputSchema`. `tool` turns thrown errors
   into tool results via `errorResult` and reports every call to `onToolCall` (the remote audit log).
+- When the client cancels the call, the LinkedIn client sends nothing more. Pass the handler's `signal` to anything
+  else that takes long, such as downloads.
 - Get the client with `connect()`; resolve the author with `memberUrn` / `actorUrn`.
 - Text the user writes goes through `escapeLittleText` before it is sent, or LinkedIn can cut it off at `( ) [ ] * _ @ #`.
 - Throw `UserInputError` (from `src/errors.ts`) for problems the user can fix; the message is shown to Claude as is.
 - Set `annotations` honestly: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`.
 - Anything that publishes, edits or deletes says in its `description` that the user must approve the exact
-  content first. Update `instructions()` if the tool adds a new kind of action.
+  content first. Update `instructions()` in `src/mcp/server.ts` if the tool adds a new kind of action.
 - Tools that publish or edit take a strict input (`z.strictObject`, or `withOrganization`), so a mistyped argument
   fails instead of being dropped. A request that publishes something new goes through `publishing(...)`: after a
   timeout, a broken connection or a 500/502/504 it says where to look, not to try again, which could publish twice.

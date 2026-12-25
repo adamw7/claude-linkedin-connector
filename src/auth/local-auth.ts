@@ -48,9 +48,6 @@ export const CREDENTIALS_HINT =
   'LinkedIn sign-in needs your LinkedIn app\'s Client ID and Client Secret: enter them as "LinkedIn Client ID" and "LinkedIn Client Secret" in the Claude Desktop extension\'s settings, ' +
   'or set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET where the connector is configured (see the README). Or provide LINKEDIN_ACCESS_TOKEN directly.';
 
-/** Starts the note, in "not signed in" messages, on why the last browser sign-in failed. */
-export const LAST_FAILURE = 'The last sign-in attempt failed:';
-
 export interface LocalAuthOptions {
   config: LocalConfig;
   version: ApiVersion;
@@ -67,6 +64,8 @@ export class LocalAuth implements LinkedInAuth {
   private readonly now: () => number;
   private envMember: MemberInfo | undefined;
   private loopback: LoopbackLogin | undefined;
+  /** The refresh under way, which every call made meanwhile waits for instead of starting another. */
+  private refreshing: Promise<StoredToken | undefined> | undefined;
   /** The sign-in page last opened in the browser, and whether that worked. */
   private opened: { url: string; result: Promise<boolean> } | undefined;
 
@@ -90,10 +89,13 @@ export class LocalAuth implements LinkedInAuth {
       return { accessToken: this.config.accessToken, scopes: this.config.scopes, ...memberFields(this.envMember) };
     }
     let token = await this.store.read();
-    if (!token) throw new NotAuthenticatedError(`You are not signed in to LinkedIn.${this.lastFailure()} ${this.signInHint()}`);
+    if (!token) throw this.signedOut();
     if (isExpired(token.expiresAt, this.now())) {
-      token = await this.tryRefresh(token);
-      if (!token) throw new NotAuthenticatedError(`Your LinkedIn sign-in has expired.${this.lastFailure()} ${this.signInHint()}`);
+      this.refreshing ??= this.tryRefresh(token).finally(() => {
+        this.refreshing = undefined;
+      });
+      token = await this.refreshing;
+      if (!token) throw this.notSignedIn('Your LinkedIn sign-in has expired.');
     }
     return { accessToken: token.accessToken, scopes: token.scopes, expiresAt: token.expiresAt, ...memberFields(token.member) };
   }
@@ -103,15 +105,18 @@ export class LocalAuth implements LinkedInAuth {
     return Boolean(this.config.clientId && this.config.clientSecret);
   }
 
-  /** How to sign in, or, without the app's credentials, that they come first: linkedin_login would only fail. */
-  private signInHint(): string {
-    return this.canSignIn ? SIGN_IN_HINT : CREDENTIALS_HINT;
+  private signedOut(): NotAuthenticatedError {
+    return this.notSignedIn('You are not signed in to LinkedIn.');
   }
 
-  /** Why the last browser sign-in failed, which only the browser showed: otherwise Claude just hands out another link. */
-  private lastFailure(): string {
-    const error = this.loopback?.lastError;
-    return error ? ` ${LAST_FAILURE} ${sentence(error.message)}` : '';
+  private notSignedIn(reason: string): NotAuthenticatedError {
+    // Why the last browser sign-in failed, which only the browser showed: otherwise Claude just hands out another link.
+    const failure = this.loopback?.lastError;
+    return new NotAuthenticatedError(reason, {
+      lastFailure: failure && sentence(failure.message),
+      // Without the app's credentials, they come first: linkedin_login would only fail.
+      hint: this.canSignIn ? SIGN_IN_HINT : CREDENTIALS_HINT,
+    });
   }
 
   /**
@@ -128,15 +133,24 @@ export class LocalAuth implements LinkedInAuth {
       if (!(error instanceof LinkedInOAuthError)) throw error;
       const { status } = error;
       if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error);
-      return undefined;
+      return this.storedSince(token);
     }
     // Without a new refresh token, the current one stays in use.
     const kept = refreshed.refreshToken
       ? undefined
       : { refreshToken: token.refreshToken, refreshTokenExpiresAt: refreshed.refreshTokenExpiresAt ?? token.refreshTokenExpiresAt };
     const next: StoredToken = { version: 1, ...refreshed, ...kept, member: token.member };
-    await this.store.write(next);
-    return next;
+    return (await this.store.replace(token.accessToken, next)) ? next : this.storedSince(token);
+  }
+
+  /**
+   * The token that took the place of `token` while it was being refreshed: another connector on this computer may have
+   * refreshed it, or the user signed in again. Undefined when it is still there; throws when the user signed out.
+   */
+  private async storedSince(token: StoredToken): Promise<StoredToken | undefined> {
+    const current = await this.store.read();
+    if (!current) throw this.signedOut();
+    return isExpired(current.expiresAt, this.now()) ? undefined : current;
   }
 
   async rememberMember(member: MemberInfo): Promise<void> {
@@ -145,7 +159,7 @@ export class LocalAuth implements LinkedInAuth {
       return;
     }
     const token = await this.store.read();
-    if (token && token.member?.id !== member.id) await this.store.write({ ...token, member });
+    if (token && token.member?.id !== member.id) await this.store.replace(token.accessToken, { ...token, member });
   }
 
   status(): Promise<AuthStatus> {
@@ -211,8 +225,7 @@ export class LocalAuth implements LinkedInAuth {
   async rejected(session: LinkedInSession): Promise<boolean> {
     if (this.config.accessToken) return false;
     // Not a token stored since, by a sign-in that finished while this one was in use.
-    if ((await this.store.read())?.accessToken !== session.accessToken) return false;
-    return this.store.clear();
+    return this.store.replace(session.accessToken, undefined);
   }
 
   private async saveTokens(tokens: LinkedInTokens): Promise<string | undefined> {

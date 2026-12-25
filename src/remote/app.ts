@@ -14,6 +14,7 @@ import { escapeHtml } from '../html.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
 import { createConnectorServer } from '../mcp/server.js';
+import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
@@ -131,7 +132,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
 
   app.use(
     OAUTH_PATHS,
-    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.method === 'OPTIONS' ? undefined : req.ip), reject: tooMany }),
+    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.method === 'OPTIONS' || req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
     // OAuth clients don't compress these small bodies. Refusing compressed ones keeps decompression, and its bugs
     // (such as GHSA-27r3-jxmh-p828), out of reach of anyone who hasn't signed in.
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),

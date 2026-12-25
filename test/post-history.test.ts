@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -111,5 +111,23 @@ describe('PostHistory', () => {
     expect((await history.list()).map((known) => known.postUrn)).toEqual(['urn:li:share:1']);
     await writeFile(file, JSON.stringify({ version: 1, posts: 'not a list' }));
     expect(await history.list()).toEqual([]);
+  });
+
+  it('remembers posts published at once by separate connectors', async () => {
+    const histories = [1, 2, 3, 4].map(() => new PostHistory(path));
+    await Promise.all(histories.map((history, index) => history.add(post(index + 1))));
+    expect((await histories[0]!.list()).map((known) => known.postUrn).sort()).toEqual([1, 2, 3, 4].map((n) => `urn:li:share:${n}`));
+  });
+
+  it('sets a file it cannot read aside instead of overwriting it, once there is something to write', async () => {
+    const history = new PostHistory(path, () => 1234);
+    await history.add(post(1));
+    await writeFile(path, '{"version": 1, "posts": [{');
+    await history.deleted('urn:li:share:1');
+    expect(await readdir(dirname(path))).toEqual(['posts.json']);
+    await history.add(post(2));
+    expect((await history.list()).map((known) => known.postUrn)).toEqual(['urn:li:share:2']);
+    expect((await readdir(dirname(path))).sort()).toEqual(['posts.json', 'posts.json.unreadable-1234']);
+    expect(await readFile(`${path}.unreadable-1234`, 'utf8')).toBe('{"version": 1, "posts": [{');
   });
 });

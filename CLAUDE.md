@@ -32,7 +32,7 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 | Network | `src/net/` | `safeFetch` refuses private/loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `src/linkedin/` | REST + OAuth clients; the only code that may call the global `fetch` |
 | Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, token storage, `LINKEDIN_*` env vars |
-| MCP | `src/mcp/` | Tools (`server.ts`), transport agnostic |
+| MCP | `src/mcp/` | Tools (`tools/`, on the shared `toolkit.ts`; `server.ts` puts them together), transport agnostic |
 | Remote | `src/remote/` | The only code that may use Express; never uses local token storage |
 | Composition root | `src/index.ts` | CLI; imported by nothing |
 

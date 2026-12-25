@@ -114,10 +114,11 @@ in parallel, it:
 Dependabot proposes npm and base image updates weekly, and Renovate GitHub Actions updates. Renovate is meant to
 propose all three, but so far detects only GitHub Actions
 ([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)); once it detects the rest, delete
-`.github/dependabot.yml`. Their pull requests merge on green like any other.
+`.github/dependabot.yml`. Their pull requests merge on green like any other, so both wait until a
+release is a week old, by when a compromised one has usually been found; security updates don't wait.
 
 The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
-Docker image also runs; the other workflows, `Release` included, use Node.js 26. Dependabot and Renovate leave new
+Docker image also runs, on Linux, Windows and macOS, and on Node.js 26 on Linux; the other workflows, `Release` included, use Node.js 26. Dependabot and Renovate leave new
 major versions of the base image and `@types/node` alone, so moving those is a deliberate step, together with
 `engines` and `CI`. Renovate does propose new majors for the `node-version` of the workflows, as part of its GitHub
 Actions updates.

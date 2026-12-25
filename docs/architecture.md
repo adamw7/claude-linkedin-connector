@@ -80,7 +80,7 @@ C4Component
   Container_Boundary(stdio, "Local MCP server") {
     Component(cli, "CLI / composition root", "src/index.ts", "Parses the command and wires everything together")
     Component(config, "Configuration", "src/config.ts", "Reads LINKEDIN_* environment variables")
-    Component(mcp, "Connector MCP server", "src/mcp/server.ts", "Registers linkedin_* tools for the configured scopes; maps errors to tool results")
+    Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; maps errors to tool results")
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
     Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
@@ -128,7 +128,7 @@ C4Component
     Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM)")
     Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages")
     Component(connAuth, "ConnectorAuth", "src/remote/connector-auth.ts", "Implements LinkedInAuth from the verified access token's sealed LinkedIn grant")
-    Component(mcp, "Connector MCP server", "src/mcp/server.ts", "Same tools as local mode except sign-in and post history, created per request")
+    Component(mcp, "Connector MCP server", "src/mcp/", "Same tools as local mode except sign-in and post history, created per request")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API versions, text, URNs, media, link previews, Connections.csv")
     Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses")
   }
