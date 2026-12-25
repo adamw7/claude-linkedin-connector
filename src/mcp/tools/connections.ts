@@ -85,6 +85,9 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         damagedFiles: z.array(z.string()).optional().describe(
           'Newer exports that are damaged or incomplete, so an older one was read. Tell the user, who can download them from LinkedIn again.',
         ),
+        skippedFiles: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe(
+          "Newer files that look like an export but couldn't be read as one, so an older one was read. Tell the user if one of them may be their newest export.",
+        ),
         total: z.number().describe('Connections in the file.'),
         latestConnectedOn: z.string().optional().describe(
           'When the newest connection in the whole file was made (YYYY-MM-DD). Anyone the user connected with after the export is missing from it.',
@@ -100,7 +103,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       // Open world: `file` may be a link, which it downloads.
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args, _connect, signal) => {
+    async (args, { signal }) => {
       checkPeriod(args, 'connectedAfter', 'connectedBefore');
       const [file, csv] = [args.file, args.csv].map(given);
       if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
@@ -109,6 +112,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', { ...sources, signal })).data);
       let found: string | undefined;
       const damaged: string[] = [];
+      const skipped: Array<{ file: string; reason: string }> = [];
       let all: Connection[] | undefined;
       if (file === undefined && csv === undefined) {
         if (localFileDirs === undefined) throw new UserInputError('Pass either file or csv.');
@@ -122,18 +126,27 @@ export function registerConnectionTools(toolkit: Toolkit): void {
               `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
           );
         }
-        // The newest export that has the connections: one requested for other data, such as messages, lacks them, and
-        // one whose download was cut off can't be read.
+        // The newest export that has the connections: one requested for other data, such as messages, lacks them, one
+        // whose download was cut off can't be read, and a file may only be named like one.
         for (const path of exports) {
           all = await read(path).catch((error: unknown) => {
             if (error instanceof DamagedZipError) damaged.push(path);
-            else if (!(error instanceof NoConnectionsCsvError)) throw error;
+            else if (!(error instanceof UserInputError)) throw error;
+            else if (!(error instanceof NoConnectionsCsvError)) skipped.push({ file: path, reason: error.message });
             return undefined;
           });
           if (all) {
             found = path;
             break;
           }
+        }
+        if (!all && skipped.length > 0) {
+          const others = exports.length - skipped.length;
+          throw new UserInputError(
+            `No LinkedIn data export that could be read was found in ${searched}. ${skipped.map(({ file, reason }) => `${file}: ${reason}`).join(' ')} ` +
+              `${others > 0 ? `The other ${others === 1 ? 'export there is' : `${others} exports there are`} damaged or without a Connections.csv. ` : ''}` +
+              `If the user has another export, pass its path; otherwise request one at ${DATA_EXPORT_URL} (choose Connections).`,
+          );
         }
         if (!all && damaged.length > 0) {
           const others = exports.filter((path) => !damaged.includes(path));
@@ -186,6 +199,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       return {
         file: found,
         damagedFiles: damaged.length > 0 ? damaged : undefined,
+        skippedFiles: skipped.length > 0 ? skipped : undefined,
         total: all.length,
         latestConnectedOn: latest || undefined,
         matched: matches.length,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from './json-file.js';
 
@@ -16,12 +17,32 @@ export interface PublishedPost {
   editedAt?: string;
 }
 
+/** A post sent to LinkedIn that never came back as published or refused, so it may be on LinkedIn or not. */
+export interface UnconfirmedPost extends Pick<PublishedPost, 'author' | 'text' | 'visibility' | 'attachment'> {
+  id: string;
+  /** ISO 8601. */
+  attemptedAt: string;
+}
+
 /** Older posts are forgotten beyond this many. */
 export const MAX_REMEMBERED_POSTS = 100;
+/** Unconfirmed posts are forgotten beyond this many, or after this long: by then the user has looked, or never will. */
+const MAX_UNCONFIRMED_POSTS = 20;
+const UNCONFIRMED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface Remembered {
+  posts: PublishedPost[];
+  unconfirmed: UnconfirmedPost[];
+}
 
 function isPublishedPost(value: unknown): value is PublishedPost {
   const post = value as Partial<PublishedPost> | null | undefined;
   return typeof post?.postUrn === 'string' && typeof post.text === 'string' && typeof post.publishedAt === 'string';
+}
+
+function isUnconfirmedPost(value: unknown): value is UnconfirmedPost {
+  const post = value as Partial<UnconfirmedPost> | null | undefined;
+  return typeof post?.id === 'string' && typeof post.text === 'string' && typeof post.attemptedAt === 'string';
 }
 
 /**
@@ -36,33 +57,61 @@ export class PostHistory {
   constructor(readonly path: string, private readonly now: () => number = Date.now) {}
 
   async list(): Promise<PublishedPost[]> {
-    return (await this.read()) ?? [];
+    return (await this.read())?.posts ?? [];
+  }
+
+  /** Posts that may or may not have been published, newest first. */
+  async unconfirmed(): Promise<UnconfirmedPost[]> {
+    const since = this.now() - UNCONFIRMED_FOR_MS;
+    return ((await this.read())?.unconfirmed ?? []).filter(({ attemptedAt }) => Date.parse(attemptedAt) >= since);
   }
 
   /** Undefined when there is no file, or none this version can read. */
-  private async read(): Promise<PublishedPost[] | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown } | undefined;
-    return data?.version === 1 && Array.isArray(data.posts) ? data.posts.filter(isPublishedPost) : undefined;
+  private async read(): Promise<Remembered | undefined> {
+    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown } | undefined;
+    if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
+    const unconfirmed = Array.isArray(data.unconfirmed) ? data.unconfirmed.filter(isUnconfirmedPost) : [];
+    return { posts: data.posts.filter(isPublishedPost), unconfirmed };
   }
 
+  /**
+   * Notes a post that is about to be sent, and returns its ID: {@link add} or {@link refused} settle it once LinkedIn
+   * has answered. Should it never answer, or this process end first, the post stays unconfirmed.
+   */
+  async attempt(post: Omit<UnconfirmedPost, 'id' | 'attemptedAt'>): Promise<string> {
+    const id = randomUUID();
+    await this.update(({ posts, unconfirmed }) => ({
+      posts,
+      unconfirmed: [{ id, ...post, attemptedAt: this.timestamp() }, ...unconfirmed].slice(0, MAX_UNCONFIRMED_POSTS),
+    }));
+    return id;
+  }
+
+  /** Forgets an attempt that LinkedIn turned down. */
+  refused(id: string): Promise<void> {
+    return this.update(({ posts, unconfirmed }) => ({ posts, unconfirmed: unconfirmed.filter((attempt) => attempt.id !== id) }));
+  }
+
+  /** Earlier attempts at the same post are settled too: LinkedIn refuses to publish the same text twice. */
   add(post: Omit<PublishedPost, 'publishedAt' | 'editedAt'>): Promise<void> {
-    return this.update((posts) =>
-      [{ ...post, publishedAt: this.timestamp() }, ...posts.filter((known) => known.postUrn !== post.postUrn)].slice(0, MAX_REMEMBERED_POSTS),
-    );
+    return this.update(({ posts, unconfirmed }) => ({
+      posts: [{ ...post, publishedAt: this.timestamp() }, ...posts.filter((known) => known.postUrn !== post.postUrn)].slice(0, MAX_REMEMBERED_POSTS),
+      unconfirmed: unconfirmed.filter(({ author, text }) => author !== post.author || text !== post.text),
+    }));
   }
 
   edited(postUrn: string, text: string): Promise<void> {
-    return this.update((posts) =>
+    return this.update(({ posts, unconfirmed }) =>
       posts.some((post) => post.postUrn === postUrn)
-        ? posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post))
+        ? { posts: posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post)), unconfirmed }
         : undefined,
     );
   }
 
   deleted(postUrn: string): Promise<void> {
-    return this.update((posts) => {
+    return this.update(({ posts, unconfirmed }) => {
       const remaining = posts.filter((post) => post.postUrn !== postUrn);
-      return remaining.length < posts.length ? remaining : undefined;
+      return remaining.length < posts.length ? { posts: remaining, unconfirmed } : undefined;
     });
   }
 
@@ -77,14 +126,15 @@ export class PostHistory {
   }
 
   /** Applies `change` to the stored posts; it returns undefined when there is nothing to write. */
-  private update(change: (posts: PublishedPost[]) => PublishedPost[] | undefined): Promise<void> {
+  private update(change: (known: Remembered) => Remembered | undefined): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const posts = change(known ?? []);
-      if (!posts) return;
+      const changed = change(known ?? { posts: [], unconfirmed: [] });
+      if (!changed) return;
       // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
       if (!known) await this.setAside();
-      await writePrivateJsonFile(this.path, { version: 1, posts });
+      const { posts, unconfirmed } = changed;
+      await writePrivateJsonFile(this.path, { version: 1, posts, ...(unconfirmed.length > 0 ? { unconfirmed } : {}) });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));
     this.updating = result.catch(() => {});

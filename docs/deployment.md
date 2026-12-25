@@ -19,6 +19,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 | `ALLOWED_HOSTS` is your domain | Rejects requests for other host names (DNS rebinding) |
 | `TRUST_PROXY` is the number of proxies in front | Rate limits and logs then see real client addresses instead of the proxy's |
 | `KEEP_ALIVE_TIMEOUT` is above your proxy's upstream idle timeout | Otherwise the proxy reuses connections the server is closing and some requests fail with 502 |
+| The container may use 768 MB of memory | Enough for the default `MEDIA_MEMORY`; see [Memory](#memory) |
 | Health checks use `GET /healthz` | Answers `{"status":"ok"}` whatever the `Host` header. It doesn't call LinkedIn, so an outage there won't restart your containers |
 | The orchestrator's stop grace period is above `SHUTDOWN_TIMEOUT` (8 s) | Uploads in flight get to finish |
 | stderr is collected | Logs are JSON lines, including the audit trail of tool calls |
@@ -125,7 +126,7 @@ spec:
               cpu: 50m
               memory: 128Mi
             limits:
-              memory: 512Mi # mostly media uploads in flight; room for a few at once, each up to 100 MB of images
+              memory: 768Mi # mostly media uploads in flight; see Memory below
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -168,7 +169,13 @@ sign-in itself to LinkedIn:
   Claude, and never stores it. There is no database, so any replica with the same secret can serve any request.
 - Codes require PKCE (S256), expire after 5 minutes and are single-use (tracked per server instance). Access tokens
   are bound to the `/mcp` resource and expire with the LinkedIn token (at most 60 days); Claude then asks you to
-  reconnect.
+  reconnect. So it does when LinkedIn stops accepting the token earlier, for example because you removed the app's access
+  in your LinkedIn settings: the call that finds out fails, and later requests get `401`.
+- A client can end a connection at `/revoke` (RFC 7009). The server then refuses the access token, but LinkedIn's own token
+  inside it, which the client can't read, stays valid until it expires or you remove the app's access in your LinkedIn settings:
+  LinkedIn documents no way for apps to revoke one. Ended connections are remembered in memory, so another replica, or the server
+  after a restart, still accepts the token. To cut someone off for good, take them off `LINKEDIN_ALLOWED_MEMBERS`, or change
+  `SERVER_SECRET` for everyone.
 - By default only Claude's callback URLs and localhost redirects may register, and only the accounts in
   `LINKEDIN_ALLOWED_MEMBERS` can finish connecting. The list is checked on every request, so removing someone (and
   restarting) cuts off the tokens they have. Anyone refused is told their member ID, which linkedin.com shows
@@ -198,6 +205,17 @@ without `openid`); over the limit the server answers `429` with `Retry-After`. R
 each allows the full limit, and so are single-use authorization codes; a stolen code still can't be used without the
 PKCE verifier only the client has, and it expires after 5 minutes.
 
+## Memory
+
+The server keeps the images, documents and videos of a post in memory until they are uploaded to LinkedIn: up to 100 MB for
+one post, and images and documents twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) limits how much all requests
+together set aside for them. Others wait their turn for up to 20 seconds, and are then told that the connector is busy and that
+nothing was published.
+
+Node.js needs memory of its own on top, and frees what it has sent only a little later, so give the container about 500 MB more
+than `MEDIA_MEMORY`. With the default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people
+often post large videos at the same time. Images sent inline, in the request itself, are limited by its size (30 MB) instead.
+
 ## Monitoring
 
 The server writes one JSON object per line to stderr, with `time`, `level` (`info`, `warn`, `error`) and `event`:
@@ -208,6 +226,8 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `warning` | warn | Something to look at, e.g. LinkedIn retired the configured API version and the server switched to a newer one |
 | `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
+| `member_disconnected` | info | A client ended someone's connection at `/revoke` |
+| `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token, which expired early or was revoked; Claude asks them to reconnect |
 | `tool_call` | info, warn if it failed | Audit trail: tool, member, client, duration, request ID, and for a failure its kind with LinkedIn's HTTP status and error code (e.g. `LinkedInApiError: HTTP 403 ACCESS_DENIED`); never the arguments, nor the error message, which can quote them |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |

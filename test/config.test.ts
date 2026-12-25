@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, normalize, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,6 +40,31 @@ describe('configuration', () => {
     expect(loadLocalConfig(standIn)).toMatchObject({ apiBaseUrl: 'http://localhost:1/api', oauthBaseUrl: 'http://localhost:1/oauth' });
   });
 
+  it('sends tokens only to an encrypted address, or to this computer', () => {
+    const https = { LINKEDIN_API_BASE_URL: 'https://proxy.example/linkedin' };
+    expect(loadLocalConfig(https).apiBaseUrl).toBe('https://proxy.example/linkedin');
+    for (const name of ['LINKEDIN_API_BASE_URL', 'LINKEDIN_OAUTH_BASE_URL']) {
+      for (const address of ['http://proxy.example', 'proxy.example', 'ftp://localhost', 'https://proxy.example/?key=1', 'https://proxy.example/#api']) {
+        const error = new ConfigError(`${name} must be an https address (plain http is only allowed for localhost), got "${address}".`);
+        expect(() => loadLocalConfig({ [name]: address }), address).toThrow(error);
+        expect(() => loadRemoteConfig({ ...remoteEnv, [name]: address }), address).toThrow(error);
+      }
+    }
+  });
+
+  it('has the user approve what is published unless told not to', () => {
+    expect(loadLocalConfig({}).askApproval).toBe(true);
+    expect(loadLocalConfig({ LINKEDIN_ASK_APPROVAL: 'false' }).askApproval).toBe(false);
+    expect(loadRemoteConfig(remoteEnv).askApproval).toBe(true);
+    expect(loadRemoteConfig({ ...remoteEnv, LINKEDIN_ASK_APPROVAL: 'off' }).askApproval).toBe(false);
+  });
+
+  it('limits the memory a remote server uses for media', () => {
+    expect(loadRemoteConfig(remoteEnv).mediaMemoryBytes).toBe(100 * 1024 * 1024);
+    expect(loadRemoteConfig({ ...remoteEnv, MEDIA_MEMORY: '64' }).mediaMemoryBytes).toBe(64 * 1024 * 1024);
+    expect(() => loadRemoteConfig({ ...remoteEnv, MEDIA_MEMORY: '0' })).toThrow(new ConfigError('MEDIA_MEMORY must be a whole number of at least 1, got "0".'));
+  });
+
   it('adds the scopes for comments and Page posting when those switches are on', () => {
     expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'true', LINKEDIN_PAGES: 'false' }).scopes).toEqual([...DEFAULT_SCOPES, 'w_member_social_feed']);
     expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'Yes', LINKEDIN_PAGES: '1' }).scopes).toEqual([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social']);
@@ -53,17 +78,41 @@ describe('configuration', () => {
 
   it('limits local files to the usual folders, plus a working directory that is not above home', () => {
     const usual = ['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize);
-    expect(defaultFileDirs('/home/ada/project', '/home/ada')).toEqual([...usual, '/home/ada/project']);
-    expect(defaultFileDirs('/srv/work', '/home/ada')).toEqual([...usual, '/srv/work']);
-    expect(defaultFileDirs('/home/ada', '/home/ada')).toEqual(usual);
-    expect(defaultFileDirs('/', '/home/ada')).toEqual(usual);
-    expect(defaultFileDirs('/home', '/home/ada')).toEqual(usual);
+    const from = (cwd: string) => defaultFileDirs(cwd, '/home/ada', {}, 'linux', {});
+    expect(from('/home/ada/project')).toEqual([...usual, '/home/ada/project']);
+    expect(from('/srv/work')).toEqual([...usual, '/srv/work']);
+    expect(from('/home/ada')).toEqual(usual);
+    expect(from('/')).toEqual(usual);
+    expect(from('/home')).toEqual(usual);
+  });
+
+  it('looks where the system says the folders are, and in the usual ones as well if they exist', () => {
+    const home = mkdtempSync(join(tmpdir(), 'config-home-'));
+    try {
+      const [downloads, desktop, pictures] = ['Pobrane', 'Pulpit', 'Obrazy'].map((name) => join(home, name)) as [string, string, string];
+      const dirs = (folders: Parameters<typeof defaultFileDirs>[4], platform: NodeJS.Platform = 'linux') => defaultFileDirs(home, home, {}, platform, folders);
+      expect(dirs({ Downloads: downloads, Desktop: desktop, Pictures: pictures })).toEqual([downloads, desktop, pictures]);
+      mkdirSync(join(home, 'Downloads'));
+      expect(dirs({ Downloads: downloads })).toEqual([downloads, join(home, 'Downloads'), join(home, 'Desktop'), join(home, 'Pictures')]);
+      const usual = ['Downloads', 'Desktop', 'Pictures'].map((name) => join(home, name));
+      expect(dirs({ Downloads: usual[0]! })).toEqual(usual);
+      // The home folder, which stands for a folder that was turned off, would open all of the user's files, as would one holding it.
+      expect(dirs({ Downloads: home, Desktop: `${home}/`, Pictures: tmpdir() })).toEqual(usual);
+      expect(dirs({ Desktop: '\\\\server\\ada\\Desktop' }, 'win32')).toEqual(usual);
+
+      // As the system says it, when nobody else does.
+      mkdirSync(join(home, '.config'));
+      writeFileSync(join(home, '.config', 'user-dirs.dirs'), 'XDG_DESKTOP_DIR="$HOME/Pulpit"\n');
+      expect(defaultFileDirs(home, home, {}, 'linux')).toEqual([usual[0], `${home}/Pulpit`, usual[2]]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('adds the Desktop and Pictures folders OneDrive moves on Windows', () => {
     const home = 'C:\\Users\\ada';
     const env = { OneDrive: 'C:\\Users\\ada\\OneDrive', OneDriveConsumer: 'C:\\Users\\ada\\OneDrive', OneDriveCommercial: 'C:\\Users\\ada\\OneDrive - Acme' };
-    expect(defaultFileDirs(home, home, env, 'win32')).toEqual([
+    expect(defaultFileDirs(home, home, env, 'win32', {})).toEqual([
       ...['Downloads', 'Desktop', 'Pictures'].map((name) => join(home, name)),
       join(env.OneDrive, 'Desktop'),
       join(env.OneDrive, 'Pictures'),
@@ -71,8 +120,8 @@ describe('configuration', () => {
       join(env.OneDriveCommercial, 'Pictures'),
     ]);
     // Most have one OneDrive at most.
-    expect(defaultFileDirs(home, home, { OneDrive: env.OneDrive }, 'win32').slice(3)).toEqual([join(env.OneDrive, 'Desktop'), join(env.OneDrive, 'Pictures')]);
-    expect(defaultFileDirs('/home/ada', '/home/ada', env, 'linux')).toEqual(['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize));
+    expect(defaultFileDirs(home, home, { OneDrive: env.OneDrive }, 'win32', {}).slice(3)).toEqual([join(env.OneDrive, 'Desktop'), join(env.OneDrive, 'Pictures')]);
+    expect(defaultFileDirs('/home/ada', '/home/ada', env, 'linux', {})).toEqual(['/home/ada/Downloads', '/home/ada/Desktop', '/home/ada/Pictures'].map(normalize));
   });
 
   it('reads LINKEDIN_FILE_DIRS, expanding ~ and resolving relative folders', () => {

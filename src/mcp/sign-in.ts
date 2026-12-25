@@ -15,11 +15,15 @@ export interface SignInOutcome {
   message: string;
 }
 
-/** Local mode: starts a browser sign-in and waits a while for the user to finish it. */
-export async function startSignIn(login: NonNullable<LinkedInAuth['login']>, sleep: (ms: number) => Promise<void>): Promise<SignInOutcome> {
+/** Local mode: starts a browser sign-in and waits a while for the user to finish it, or until `signal` is aborted, as nobody waits for the answer then. */
+export async function startSignIn(
+  login: NonNullable<LinkedInAuth['login']>,
+  sleep: (ms: number) => Promise<void>,
+  signal: AbortSignal,
+): Promise<SignInOutcome> {
   const start = await login();
   // A page that didn't open can't be approved while this call waits: the user needs its link now.
-  const finished: SignInOutcome | undefined = start.browserOpened
+  const finished: SignInOutcome | undefined = start.browserOpened && !signal.aborted
     ? await Promise.race([
         start.completion.then(
           (name) => ({ signedIn: true, name, message: `Signed in to LinkedIn${name ? ` as ${name}` : ''}.` }),
@@ -27,6 +31,7 @@ export async function startSignIn(login: NonNullable<LinkedInAuth['login']>, sle
           (error: unknown) => ({ signedIn: false, message: sentence(error instanceof Error ? error.message : String(error)) }),
         ),
         sleep(SIGN_IN_WAIT_MS).then(() => undefined),
+        new Promise<undefined>((resolve) => signal.addEventListener('abort', () => resolve(undefined), { once: true })),
       ])
     : undefined;
   if (finished) return finished;

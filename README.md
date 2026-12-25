@@ -193,11 +193,12 @@ The connector's error messages say how to fix what they report. For the rest:
 | `LINKEDIN_COMMENTS` | both | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | both | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
 | `LINKEDIN_SCOPES` | both | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
+| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation). `false` leaves asking to Claude |
 | `LINKEDIN_API_VERSION` | both | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
 | `LINKEDIN_REDIRECT_URI` | local | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | local | per-user config dir | Where the token is stored |
 | `LINKEDIN_ACCESS_TOKEN` | local | | Use this token instead of signing in |
-| `LINKEDIN_FILE_DIRS` | local | `~/Downloads`, `~/Desktop`, `~/Pictures`, and in Claude Code the project it runs in | Comma-separated folders local images, documents, videos and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
+| `LINKEDIN_FILE_DIRS` | local | Your Downloads, Desktop and Pictures folders, whatever they are called on your system, and in Claude Code the project it runs in | Comma-separated folders local images, documents, videos and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
 | `PUBLIC_URL` | remote | | Public origin, e.g. `https://linkedin-mcp.example.com` (required) |
 | `SERVER_SECRET` | remote | | At least 32 characters; keep it the same across restarts and replicas. Required unless `PUBLIC_URL` is localhost, where a random one is used |
 | `SERVER_SECRET_PREVIOUS` | remote | | The secret used before `SERVER_SECRET`, still accepted for tokens issued with it, while [rotating](docs/deployment.md#rotating-server_secret) |
@@ -208,6 +209,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | `TRUST_PROXY` | remote | `false` | Trust `X-Forwarded-For` from proxies: a hop count, `true`, or subnets such as `loopback, 10.0.0.0/8` |
 | `RATE_LIMIT_OAUTH` | remote | `60` | Requests per minute per client IP (per /64 network for IPv6) to the OAuth endpoints; `0` disables |
 | `RATE_LIMIT_MCP` | remote | `120` | Requests per minute per connected account to `/mcp` (per connection if `LINKEDIN_SCOPES` leaves out `openid`); `0` disables |
+| `MEDIA_MEMORY` | remote | `100` | Megabytes of memory for the images, documents and videos of all requests together; more wait their turn. See [Memory](docs/deployment.md#memory) |
 | `SHUTDOWN_TIMEOUT` | remote | `8` | Seconds to let in-flight requests finish on shutdown |
 | `KEEP_ALIVE_TIMEOUT` | remote | `65` | Seconds idle connections stay open; keep it above your proxy's upstream idle timeout |
 

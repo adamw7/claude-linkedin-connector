@@ -43,7 +43,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 ## 2. Tool: `src/mcp/tools/`
 
-Register it with `tool(name, { title, description, inputSchema, outputSchema, annotations }, async (args, connect, signal, report) => …)`
+Register it with `tool(name, { title, description, inputSchema, outputSchema, annotations }, async (args, { connect, approve, reserve, signal, report }) => …)`
 in the file for its area. A new area gets a `register…Tools(toolkit)` called from `src/mcp/server.ts`. Shared code is in
 `toolkit.ts` and `inputs.ts`; the handler returns the structured result and throws on failure.
 
@@ -64,8 +64,15 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
 - `await connect()` gives `{ client, session }`. Pass the feature the call needs, `connect(PAGES)` or
   `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
 - `actorUrn(client, session, organization)` says who acts.
+- Before the first request that changes anything on LinkedIn, `await approve(question)` with exactly what will happen, the
+  text included. Apps that can't show the question skip it. Claude's app may call the handler again from the start with the
+  answer, so do nothing before it that mustn't be done twice, and ask the same question for the same arguments.
+- Before loading media, `const loaded = await reserve(<the most they can have, copies included>)`, and hand them over with
+  `loaded(buffers, copies)`: a remote server limits how much all calls hold in memory together.
 - Wrap the request that publishes in `publishing(…)`. After a timeout or a 500/502/504 it says where to look instead of
   to try again, which could publish twice. Deleting, or setting the same thing again, doesn't need it.
+- Reads and uploads are tried again by themselves after a failure that may pass (`retrying` in `client.ts`). Never do that
+  for a request that publishes, edits or deletes.
 - The generic message for a 403 says to sign in again. Where that won't help, explain the real cause with `actingAs`
   (in `engagement.ts`, `engage` does) or, for the user's own posts, `onOwnPost`.
 - Pass `signal` to anything else that takes long, such as downloads, and call `report('Uploading …')` between slow

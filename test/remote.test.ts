@@ -16,6 +16,7 @@ import { ApiVersion } from '../src/linkedin/versions.js';
 import { createRemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
+import { PNG } from './helpers/http.js';
 
 interface Remote {
   base: string;
@@ -58,6 +59,8 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
     mcpRateLimit: 0,
     shutdownTimeoutMs: 1000,
     keepAliveTimeoutMs: 5000,
+    mediaMemoryBytes: 200 * 1024 * 1024,
+    askApproval: true,
     ...overrides,
   };
   const logs: Array<Record<string, unknown>> = [];
@@ -496,6 +499,8 @@ describe('remote connector discovery', () => {
       authorization_endpoint: `${remote.base}/authorize`,
       token_endpoint: `${remote.base}/token`,
       registration_endpoint: `${remote.base}/register`,
+      revocation_endpoint: `${remote.base}/revoke`,
+      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code'],
@@ -1395,6 +1400,148 @@ describe('token endpoint', () => {
     const remote = await startRemote();
     expect((await token(remote, { grant_type: 'refresh_token', refresh_token: 'x' })).body.error).toBe('unsupported_grant_type');
     expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason: 'Only the authorization_code grant is supported.' }]);
+  });
+});
+
+describe('a connection that ends early', () => {
+  const profile = (remote: Remote, bearer: string) =>
+    fetch(remote.mcpUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'linkedin_get_profile', arguments: {} } }),
+    });
+  const revoke = async (remote: Remote, form: Record<string, string>, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${remote.base}/revoke`, { method: 'POST', headers, body: new URLSearchParams(form) });
+    return { status: response.status, body: await response.text(), cache: response.headers.get('cache-control') };
+  };
+  /** A connection, with the client it belongs to. */
+  const connected = async (remote: Remote) => {
+    const { clientId, verifier, code } = await obtainCode(remote);
+    const { body } = await token(remote, { grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier });
+    return { clientId, bearer: body.access_token as string };
+  };
+
+  it('has Claude ask to reconnect once LinkedIn refuses its token', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    expect(await (await profile(remote, bearer)).text()).toContain('Ada Lovelace');
+    remote.linkedin.validTokens.delete('li-token');
+    // The answer has begun by the time LinkedIn refuses, so this call can only say what to do.
+    const refused = await profile(remote, bearer);
+    expect(refused.status).toBe(200);
+    expect(await refused.text()).toContain('econnect');
+    const next = await profile(remote, bearer);
+    expect(next.status).toBe(401);
+    expect(next.headers.get('www-authenticate')).toMatch(/error="invalid_token".*resource_metadata=/);
+    const rejected = remote.logs.filter(({ event }) => event === 'linkedin_token_rejected');
+    expect(rejected).toEqual([{ level: 'warn', event: 'linkedin_token_rejected', member: 'abc123', clientId: expect.any(String), requestId: expect.any(String) }]);
+
+    // Reconnecting works at once, even if LinkedIn gives the same token as before.
+    remote.linkedin.validTokens.add('li-token');
+    expect(await (await profile(remote, await accessToken(remote))).text()).toContain('Ada Lovelace');
+  });
+
+  it('is not ended by other failures', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    remote.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ message: 'Not enough permissions' }, { status: 403 }) : undefined));
+    expect(await (await profile(remote, bearer)).text()).toContain('Not enough permissions');
+    expect((await profile(remote, bearer)).status).toBe(200);
+  });
+
+  it('is ended by the client that revokes its token, and only by that one', async () => {
+    const remote = await startRemote();
+    const [first, second] = [await connected(remote), await connected(remote)];
+    const other = (await register(remote, { client_name: 'Other', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' })).body.client_id as string;
+    expect(await revoke(remote, { token: first.bearer, client_id: other })).toEqual({
+      status: 400,
+      cache: 'no-store',
+      body: JSON.stringify({ error: 'invalid_grant', error_description: 'The token was issued to another client.' }),
+    });
+    expect((await ping(remote, first.bearer)).status).toBe(200);
+
+    expect(await revoke(remote, { token: first.bearer, token_type_hint: 'access_token', client_id: first.clientId })).toEqual({ status: 200, cache: 'no-store', body: '' });
+    expect((await ping(remote, first.bearer)).status).toBe(401);
+    expect((await ping(remote, second.bearer)).status).toBe(200);
+    expect(remote.logs).toContainEqual({ level: 'info', event: 'member_disconnected', member: 'abc123', clientId: first.clientId, requestId: expect.any(String) });
+    expect(JSON.stringify(remote.logs)).not.toContain(first.bearer);
+  });
+
+  it('needs a token and a known client to be revoked, and no token that still works', async () => {
+    const remote = await startRemote();
+    const { clientId, bearer } = await connected(remote);
+    expect((await revoke(remote, { token: 'forged', client_id: clientId })).status).toBe(200);
+    expect(remote.logs.filter(({ event }) => event === 'member_disconnected')).toEqual([]);
+    expect(await revoke(remote, { client_id: clientId })).toMatchObject({ status: 400, body: JSON.stringify({ error: 'invalid_request', error_description: 'token is missing.' }) });
+    const unknown = JSON.stringify({ error: 'invalid_client', error_description: 'Client authentication failed.' });
+    expect(await revoke(remote, { token: bearer })).toMatchObject({ status: 401, body: unknown });
+    expect(await revoke(remote, { token: bearer }, { Authorization: `Basic ${Buffer.from('nobody:secret').toString('base64')}` })).toMatchObject({ status: 401, body: unknown });
+    expect((await ping(remote, bearer)).status).toBe(200);
+    expect(refusals(remote)).toEqual([
+      { path: '/revoke', error: 'invalid_request', reason: 'token is missing.', clientId },
+      { path: '/revoke', error: 'invalid_client', reason: 'Client authentication failed.' },
+      { path: '/revoke', error: 'invalid_client', reason: 'Client authentication failed.' },
+    ]);
+  });
+
+  it('can be revoked from a web page, within the rate limit', async () => {
+    const remote = await startRemote({ oauthRateLimit: 1 });
+    const preflight = await fetch(`${remote.base}/revoke`, { method: 'OPTIONS' });
+    expect([preflight.status, preflight.headers.get('access-control-allow-origin')]).toEqual([204, '*']);
+    expect((await revoke(remote, {})).status).toBe(401);
+    expect((await revoke(remote, {})).status).toBe(429);
+  });
+});
+
+describe('approval in the app', () => {
+  it('is asked for over HTTP too, by a client of the 2026 protocol', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    const questions: string[] = [];
+    const actions = ['decline', 'accept'] as const;
+    const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    client.setRequestHandler('elicitation/create', ({ params }) => ({ action: actions[questions.push(params.message) - 1]!, content: {} }));
+    await client.connect(new StreamableHTTPClientTransport(remote.mcpUrl, { requestInit: { headers: { Authorization: `Bearer ${bearer}` } } }));
+    const publish = () => client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Launch day' } });
+    expect(await publish()).toMatchObject({ isError: true });
+    expect(remote.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
+    expect((await publish()).isError).not.toBe(true);
+    expect(remote.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
+    expect(questions).toEqual(Array(2).fill('Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day'));
+    await client.close();
+  });
+});
+
+describe('media in memory', () => {
+  it('are loaded for one call after the other when there is no room for both', async () => {
+    let loading = 0;
+    let most = 0;
+    const site = createServer((_req, res) => {
+      most = Math.max(most, ++loading);
+      setTimeout(() => {
+        loading -= 1;
+        res.end(PNG);
+      }, 20);
+    });
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    try {
+      const preview = async (mediaMemoryBytes: number) => {
+        most = 0;
+        const remote = await startRemote({ mediaMemoryBytes });
+        const client = new Client({ name: 'e2e', version: '1.0.0' });
+        const requestInit = { headers: { Authorization: `Bearer ${await accessToken(remote)}` } };
+        await client.connect(new StreamableHTTPClientTransport(remote.mcpUrl, { requestInit }));
+        const images = [{ source: `http://127.0.0.1:${(site.address() as AddressInfo).port}/a.png` }];
+        const results = await Promise.all([1, 2, 3].map(() => client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Hi', images } })));
+        expect(results.map(({ structuredContent }) => structuredContent)).toMatchObject(Array(3).fill({ images: 1 }));
+        await client.close();
+        return most;
+      };
+      expect(await preview(1024 * 1024)).toBe(1);
+      expect(await preview(200 * 1024 * 1024)).toBe(3);
+    } finally {
+      site.close();
+    }
   });
 });
 

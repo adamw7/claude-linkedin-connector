@@ -1,4 +1,13 @@
-import { type CallToolResult, McpServer, type ServerContext, type ToolAnnotations, type ToolCallback } from '@modelcontextprotocol/server';
+import {
+  type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
+  type ClientCapabilities,
+  type InputRequiredResult,
+  McpServer,
+  type ServerContext,
+  type ToolAnnotations,
+  type ToolCallback,
+} from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { ACCESS_TOKEN_HINT, SIGN_IN_HINT } from '../auth/local-auth.js';
 import type { PostHistory } from '../auth/post-history.js';
@@ -9,8 +18,10 @@ import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.j
 import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
-import { mapParallel } from './parallel.js';
+import { type Approve, ApprovalNeeded, approver } from './approval.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
+import type { MediaBudget, Reservation } from './media-budget.js';
+import { mapParallel } from './parallel.js';
 import { type Report, startProgress } from './progress.js';
 import { signInFor, startSignIn } from './sign-in.js';
 
@@ -30,8 +41,14 @@ export interface ConnectorOptions {
   history?: PostHistory;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-  /** Called after every tool call, e.g. for an audit log. */
+  /** Whether to have the user approve what is published, changed or deleted in Claude's app too, when it can ask them; on by default. */
+  askApproval?: boolean;
+  /** Remote mode: shared by all calls, limits how much media they hold in memory together. */
+  mediaBudget?: MediaBudget;
+  /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */
   onToolCall?: (event: ToolCallEvent) => void;
+  /** Is given every tool call under way, so that the process can let them finish before it exits. */
+  track?: (call: Promise<unknown>) => void;
 }
 
 export interface ToolCallEvent {
@@ -44,6 +61,23 @@ export interface ToolCallEvent {
 
 /** The LinkedIn client for the signed-in member, and their session; `feature` is one the call needs. */
 export type Connect = (feature?: Feature) => Promise<{ client: LinkedInClient; session: LinkedInSession }>;
+
+/** What a tool's handler gets besides its arguments. */
+export interface Call {
+  /** Opens the LinkedIn client, noting the session the call used. */
+  connect: Connect;
+  /** Aborted when the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop. */
+  signal: AbortSignal;
+  /** Tells the client what a call that can take long is doing. */
+  report: Report;
+  /** Has the user approve what is about to happen, where Claude's app can ask them; needed before anything on LinkedIn changes. */
+  approve: Approve;
+  /**
+   * Waits until media of up to `bytes` may be held in memory (at once in local mode, where nobody else's are), until
+   * the call ends. Returns a function to hand them over to once they are loaded.
+   */
+  reserve: (bytes: number) => Promise<Reservation['hold']>;
+}
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -88,22 +122,19 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** Names a feature's setting for whoever can change it: the user (in the Claude Desktop extension or as a variable), or the server's operator. */
   const settingName = (feature: Feature) => (mode === 'local' ? `"${feature.setting}" (${feature.variable})` : feature.variable);
 
-  /** Local mode: starts a browser sign-in and waits a while for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
+  /** Local mode: starts a browser sign-in and waits a while, unless `signal` is aborted, for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
   const login = auth.login?.bind(auth);
-  const signIn = login && ((reopen = false) => startSignIn(() => login(reopen), sleep));
+  const signIn = login && ((signal: AbortSignal, reopen = false) => startSignIn(() => login(reopen), sleep, signal));
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
-   * The handler gets the LinkedIn client from `connect`, which notes the session the call used. `signal` is aborted when
-   * the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop. `report` tells
-   * the client what a call that can take long is doing.
    */
   const tool = <In extends z.ZodType, Out extends z.ZodType>(
     name: string,
     config: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations },
-    handler: (args: z.output<In>, connect: Connect, signal: AbortSignal, report: Report) => Promise<z.input<Out>>,
+    handler: (args: z.output<In>, call: Call) => Promise<z.input<Out>>,
   ): void => {
-    const callback = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult> => {
+    const run = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
       const start = performance.now();
       const finished = (error?: unknown) =>
         options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error });
@@ -120,19 +151,31 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         used.session = connected.session;
         return connected;
       };
+      // What the client can do comes with each request, or in older protocol versions once, when it connects.
+      const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
+      const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
+      const approve = approver(ctx, options.askApproval === false ? undefined : capabilities, name, args);
+      const reservations: Reservation[] = [];
+      const reserve: Call['reserve'] = async (bytes) => {
+        const reservation = await options.mediaBudget?.reserve(bytes, signal);
+        if (reservation) reservations.push(reservation);
+        return (media, copies) => reservation?.hold(media, copies);
+      };
       try {
-        const structured = (await handler(args, connect, signal, progress.report)) as Record<string, unknown>;
+        const structured = (await handler(args, { connect, signal, report: progress.report, approve, reserve })) as Record<string, unknown>;
         finished();
         // Not indented: Claude pays for every space, a quarter of a long list of connections.
         return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured };
       } catch (error) {
+        if (error instanceof ApprovalNeeded) return error.result;
         finished(error);
-        if (signIn && error instanceof NotAuthenticatedError) return signInFor(name, error, signIn);
-        if (signIn && used.session && error instanceof LinkedInApiError && error.status === 401) {
+        const signInNow = signIn && (() => signIn(signal));
+        if (signInNow && error instanceof NotAuthenticatedError) return await signInFor(name, error, signInNow);
+        if (used.session && error instanceof LinkedInApiError && error.status === 401) {
           // A token LinkedIn no longer accepts is as good as none once it is forgotten: sign in now, as above, rather
           // than say how to, while status and linkedin_login would still report the user signed in.
-          if (await forget(used.session)) {
-            return signInFor(name, new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'), signIn);
+          if ((await forget(used.session)) && signInNow) {
+            return await signInFor(name, new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'), signInNow);
           }
           // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
           if ((await auth.status().catch(() => undefined))?.source === 'environment') {
@@ -145,7 +188,15 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         return errorResult(error, mode);
       } finally {
         progress.stop();
+        // Whatever is still under way, such as other parts of a video of which one failed, has no use any more, nor its media.
+        cancel();
+        for (const { release } of reservations) release();
       }
+    };
+    const callback = (args: z.output<In>, ctx: ServerContext) => {
+      const call = run(args, ctx);
+      options.track?.(call);
+      return call;
     };
     server.registerTool(name, config, callback as ToolCallback<In>);
   };
@@ -166,7 +217,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       );
     }
     const { version, apiBaseUrl, fetch } = options;
-    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal }), session };
+    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal, sleep }), session };
   };
 
   const memberUrn = async (client: LinkedInClient, session: LinkedInSession): Promise<string> => {
@@ -184,6 +235,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       throw error;
     }
   };
+
+  /** Who `actor` is, for a question to the user. */
+  const actorName = (actor: string, { name }: LinkedInSession) => (isOrganizationUrn(actor) ? `the Page ${actor}` : (name ?? 'you'));
 
   const actorUrn = async (client: LinkedInClient, session: LinkedInSession, organization: string | undefined) =>
     organization ? organizationUrn(organization) : memberUrn(client, session);
@@ -286,6 +340,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     signIn,
     tool,
     actorUrn,
+    actorName,
     actingAs,
     sources,
     load,

@@ -30,6 +30,7 @@
         "LINKEDIN_REDIRECT_URI": "${user_config.redirect_uri}",
         "LINKEDIN_COMMENTS": "${user_config.comments}",
         "LINKEDIN_PAGES": "${user_config.pages}",
+        "LINKEDIN_ASK_APPROVAL": "${user_config.ask_approval}",
         "LINKEDIN_FILE_DIRS": "${user_config.file_dirs}"
       }
     }
@@ -88,6 +89,13 @@
       "title": "Post as LinkedIn Pages",
       "description": "Let Claude post, comment and react as LinkedIn Pages you administer. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
       "default": false,
+      "required": false
+    },
+    "ask_approval": {
+      "type": "boolean",
+      "title": "Ask before publishing",
+      "description": "Have the connector itself ask for your OK before it publishes, edits or deletes anything, where the app can show its question. Turned off, only Claude asks.",
+      "default": true,
       "required": false
     },
     "file_dirs": {
