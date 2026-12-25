@@ -135,7 +135,7 @@ export class ClientRegistry {
       body: {
         client_id: clientId,
         client_id_issued_at: Math.floor(this.now() / 1000),
-        ...(method === 'none' ? {} : { client_secret: this.clientSecret(clientId), client_secret_expires_at: 0 }),
+        ...(method === 'none' ? {} : { client_secret: this.sealer.mac('client-secret', clientId), client_secret_expires_at: 0 }),
         redirect_uris: redirectUris,
         token_endpoint_auth_method: method,
         grant_types: ['authorization_code'],
@@ -163,10 +163,6 @@ export class ClientRegistry {
     if (client.authMethod === 'none' || client.kind === 'metadata-document') return true;
     // Any secret the Sealer accepts: clients registered before a SERVER_SECRET rotation keep working.
     return secret !== undefined && this.sealer.macMatches('client-secret', client.clientId, secret);
-  }
-
-  private clientSecret(clientId: string): string {
-    return this.sealer.mac('client-secret', clientId);
   }
 
   private async resolveMetadataDocument(clientId: string): Promise<OAuthClient | undefined> {

@@ -106,10 +106,6 @@ function redirectWith(res: Response, uri: string, params: Record<string, string 
 
 const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' };
 
-function oauthError(res: Response, status: number, error: string, description: string): void {
-  res.status(status).set(NO_STORE).json({ error, error_description: description });
-}
-
 function parseBasicAuth(header: string | undefined): { id: string; secret: string } | undefined {
   const match = /^Basic\s+(.+)$/i.exec(header ?? '');
   if (!match) return undefined;
@@ -333,7 +329,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     let client: OAuthClient | undefined;
     const fail = (error: string, description: string, status = 400) => {
       refused(req, error, description, client?.clientId);
-      oauthError(res, status, error, description);
+      res.status(status).set(NO_STORE).json({ error, error_description: description });
     };
     if (body.grant_type !== 'authorization_code') return fail('unsupported_grant_type', 'Only the authorization_code grant is supported.');
     const basic = parseBasicAuth(req.headers.authorization);

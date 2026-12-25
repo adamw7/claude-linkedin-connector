@@ -1,6 +1,7 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
+import { newestFiles } from '../paths.js';
 import { straightApostrophes } from './text.js';
 import { extractZipEntry, isZip } from './zip.js';
 
@@ -133,7 +134,7 @@ export function parseConnections(data: Buffer | string): Connection[] {
   const connections: Connection[] = [];
   for (const row of parseCsv(text)) {
     if (!indexes) {
-      const header = row.map(normalize);
+      const header = row.map((cell) => cell.trim().toLowerCase());
       if (!header.includes('first name') || !header.includes('last name')) continue;
       const column = (names: string[]) => header.findIndex((cell) => names.includes(cell));
       indexes = Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, column(names)])) as Record<Column, number>;
@@ -170,10 +171,6 @@ export function parseConnections(data: Buffer | string): Connection[] {
     );
   }
   return connections;
-}
-
-function normalize(cell: string): string {
-  return cell.trim().toLowerCase();
 }
 
 // Letters that Unicode does not decompose into a base letter plus an accent.
@@ -230,17 +227,12 @@ export interface CompanyCount {
  * one company, shown under its most common spelling. Connections without a company are not counted.
  */
 export function countCompanies(connections: Connection[]): CompanyCount[] {
-  const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
-  for (const { company } of connections) {
-    if (!company) continue;
-    const key = foldText(company);
-    const group = groups.get(key) ?? { count: 0, spellings: new Map<string, number>() };
-    group.count += 1;
-    group.spellings.set(company, (group.spellings.get(company) ?? 0) + 1);
-    groups.set(key, group);
-  }
-  return [...groups.values()]
-    .map(({ count, spellings }) => ({ company: [...spellings].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0], count }))
+  const names = connections.flatMap(({ company }) => company || []);
+  return [...Map.groupBy(names, (name) => foldText(name)).values()]
+    .map((group) => {
+      const spellings = [...Map.groupBy(group, (name) => name).values()];
+      return { company: spellings.reduce((best, same) => (same.length > best.length ? same : best))[0]!, count: group.length };
+    })
     .sort((a, b) => b.count - a.count || a.company.localeCompare(b.company));
 }
 
@@ -261,10 +253,5 @@ export async function findConnectionsExports(dirs: string[]): Promise<string[]> 
       }
     }
   }
-  const found: Array<{ path: string; modified: number }> = [];
-  for (const path of candidates) {
-    const info = await stat(path).catch(() => undefined);
-    if (info?.isFile()) found.push({ path, modified: info.mtimeMs });
-  }
-  return found.sort((a, b) => b.modified - a.modified).map(({ path }) => path);
+  return newestFiles(candidates);
 }

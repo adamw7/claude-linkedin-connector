@@ -52,14 +52,8 @@ export class TokenStore {
   async clear(): Promise<boolean> {
     // Without a token there may be no folder either, which taking the lock would create.
     if (!existsSync(this.path)) return false;
-    return withFileLock(this.path, async () => {
-      try {
-        await rm(this.path);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
-      }
-    });
+    return withFileLock(this.path, () =>
+      rm(this.path).then(() => true, (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? false : Promise.reject(error))),
+    );
   }
 }

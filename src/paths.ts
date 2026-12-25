@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, sep } from 'node:path';
 
@@ -18,4 +19,14 @@ export function isNetworkPath(path: string, platform: NodeJS.Platform = process.
 export function isInside(dir: string, path: string): boolean {
   const rel = relative(dir, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** Those of `paths` that are existing files, most recently modified first. */
+export async function newestFiles(paths: string[]): Promise<string[]> {
+  const found: Array<{ path: string; modified: number }> = [];
+  for (const path of paths) {
+    const info = await stat(path).catch(() => undefined);
+    if (info?.isFile()) found.push({ path, modified: info.mtimeMs });
+  }
+  return found.sort((a, b) => b.modified - a.modified).map(({ path }) => path);
 }
