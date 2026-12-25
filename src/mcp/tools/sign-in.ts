@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACCESS_TOKEN_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/local-auth.js';
 import { UserInputError } from '../../errors.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -81,6 +81,9 @@ export function registerSignInTools(toolkit: Toolkit): void {
       },
       async () => {
         const removed = await auth.logout!();
+        if ((await auth.status()).source === 'environment') {
+          return { removed, message: `${removed ? 'The stored LinkedIn token was deleted. ' : ''}${STILL_CONNECTED_HINT}` };
+        }
         return {
           removed,
           message: removed

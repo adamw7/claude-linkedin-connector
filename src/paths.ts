@@ -21,28 +21,32 @@ export function isInside(dir: string, path: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-/** Whether the system refused access: macOS answers EPERM when its privacy settings keep an app out of a folder. */
+/** Whether the system refused access to a file or folder: EACCES for its permissions, EPERM for macOS's privacy settings. */
 export function isDenied(error: unknown): boolean {
   const { code } = error as NodeJS.ErrnoException;
   return code === 'EACCES' || code === 'EPERM';
 }
 
-/** What to do about a file or folder the system refused access to. */
-export function accessHint(platform: NodeJS.Platform = process.platform): string {
-  return platform === 'darwin'
-    ? 'Allow it in System Settings → Privacy & Security → Files & Folders, for Claude or, with Claude Code, for the app it runs in (such as Terminal), then restart that app.'
-    : 'Check that your user account has permission to read it.';
-}
+/** What to do when access was refused: macOS asks once whether an app may use Downloads or Desktop, and remembers a "Don't Allow". */
+export const DENIED_HINT =
+  'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
 
 /**
- * For the error about a file that wasn't found: which of `dirs` the system doesn't let the connector list, where the
- * file may be after all. Empty when it can list them; one that doesn't exist holds no files.
+ * For a message about something not found in `dirs`: which of them couldn't be looked in, and what to do about it.
+ * Otherwise it reads as if the file weren't there. Starts with a space; empty when all could be looked in.
  */
-export async function blockedFolders(dirs: string[]): Promise<string> {
-  const blocked: string[] = [];
-  for (const dir of dirs) await readdir(dir).catch((error: unknown) => isDenied(error) && blocked.push(dir));
-  if (blocked.length === 0) return '';
-  return ` The system doesn't let the connector look in ${blocked.join(', ')}, so it can't see files there. ${accessHint()}`;
+export async function unsearchedFolders(dirs: string[]): Promise<string> {
+  const missing: string[] = [];
+  const denied: string[] = [];
+  for (const dir of dirs) {
+    await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+      if (isDenied(error)) denied.push(dir);
+      else if (error.code === 'ENOENT' || error.code === 'ENOTDIR') missing.push(dir);
+    });
+  }
+  const notAllowed = denied.length > 0 ? ` The connector isn't allowed to look in ${denied.join(' or ')}, so it can't tell what is there. ${DENIED_HINT}` : '';
+  const notThere = missing.length > 0 ? ` There is no folder ${missing.join(' or ')}: "Folders for local files" (LINKEDIN_FILE_DIRS) sets where to look.` : '';
+  return notAllowed + notThere;
 }
 
 /** Those of `paths` that are existing files, most recently modified first. */

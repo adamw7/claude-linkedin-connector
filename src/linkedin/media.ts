@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
-import { accessHint, blockedFolders, expandHome, isDenied, isInside, isNetworkPath, newestFiles } from '../paths.js';
+import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { straightApostrophes } from './text.js';
 
@@ -190,8 +190,8 @@ async function locate(path: string, dirs: string[], cwd: string, home: string, f
     }
     if (matches.length === 1) return matches[0]!;
   }
-  const hints = `${await similarFiles(inCwd, dirs)}${await blockedFolders(dirs)}`;
-  throw new UserInputError(`Cannot find "${path}" in ${folders}.${hints} If it is somewhere else, pass its full path.`);
+  const notFound = `Cannot find "${path}" in ${folders}.${await unsearchedFolders(dirs)}${await similarFiles(inCwd, dirs)}`;
+  throw new UserInputError(`${notFound} If it is somewhere else, pass its full path.`);
 }
 
 /** Reads up to `maxBytes` from a local path (when allowed), an http(s) URL or a base64 data: URI. */
@@ -257,30 +257,23 @@ export async function readSource(
     );
   };
   if (unreachable) throw outside(false);
-  const unreadable = async (error: unknown) => {
-    const { code, message } = error as NodeJS.ErrnoException;
-    if (code === 'ENOENT') return new UserInputError(`Cannot read ${absolute}: the file does not exist.${await similarFiles(absolute, dirs)}`);
-    return new UserInputError(`Cannot read ${absolute}: ${isDenied(error) ? `permission denied. ${accessHint()}` : `${message}.`}`);
-  };
-  let real: string;
-  let size: number;
   try {
-    real = await realpath(absolute);
+    const real = await realpath(absolute);
     // Checked before anything else about the file, so a path outside the folders reveals nothing about it.
     if (!(await inAllowedDir(real, dirs))) throw outside(lexicallyInside);
     const info = await stat(real);
     if (!info.isFile()) throw new UserInputError(`${absolute} is not a file.`);
-    size = info.size;
+    if (info.size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / 1024 / 1024} MB.`);
+    return { data: await readFile(real), filename: basename(absolute) };
   } catch (error) {
     if (error instanceof UserInputError) throw error;
     // Not even whether it exists.
     if (!lexicallyInside) throw outside(false);
-    throw await unreadable(error);
+    if (isDenied(error)) throw new UserInputError(`Cannot read ${absolute}: permission denied. ${DENIED_HINT}`);
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT') throw new UserInputError(`Cannot read ${absolute}: ${message}.`);
+    throw new UserInputError(`Cannot read ${absolute}: the file does not exist.${await similarFiles(absolute, dirs)}`);
   }
-  if (size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / 1024 / 1024} MB.`);
-  // The file can be there without being readable.
-  const data = await readFile(real).catch(async (error: unknown) => Promise.reject(await unreadable(error)));
-  return { data, filename: basename(absolute) };
 }
 
 /**

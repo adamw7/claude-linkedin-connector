@@ -15,7 +15,7 @@ import {
   positionWords,
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
-import { blockedFolders } from '../../paths.js';
+import { unsearchedFolders } from '../../paths.js';
 import { checkPeriod, given, inPeriod, isoDate } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -110,9 +110,11 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         const exports = await findConnectionsExports(localFileDirs);
         const searched = localFileDirs.join(', ') || 'any folder: local files are disabled';
         if (exports.length === 0) {
-          const blocked = await blockedFolders(localFileDirs);
+          // An export may well be in a folder that couldn't be looked in, and a new one takes LinkedIn a while.
+          const unsearched = await unsearchedFolders(localFileDirs);
           throw new UserInputError(
-            `No LinkedIn data export was found in ${searched}.${blocked} ${blocked ? 'If you have none yet, request' : 'Request'} one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
+            `No LinkedIn data export was found in ${searched}.${unsearched} ${unsearched ? 'If you have none yet, request' : 'Request'} ` +
+              `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
           );
         }
         // The newest export that has the connections: one requested for other data, such as messages, lacks them.

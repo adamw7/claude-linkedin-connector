@@ -4,9 +4,9 @@
 //   npm run setup                             (a clone, which it builds first)
 // Uses only Node built-ins, so it runs before `npm ci`.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -243,6 +243,18 @@ function checkRedirectUri(uri, source) {
   }
 }
 
+/**
+ * Whether the folders of --file-dirs are there: with a typo in one, the connector would find no files in it. Relative
+ * ones are left alone, as they depend on the project Claude Code runs in.
+ */
+function checkFolders(dirs) {
+  const missing = dirs
+    .split(',')
+    .map((dir) => dir.trim().replace(/^~(?=$|[\\/])/, () => homedir()))
+    .filter((dir) => isAbsolute(dir) && !statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+  if (missing.length > 0) throw new SetupError(`--file-dirs: there is no folder ${missing.join(' or ')}. Check the spelling, or create it first.`);
+}
+
 /** How to get the credentials setup is about to ask for, for someone who may not have a LinkedIn app yet. */
 function appGuide(redirectUri, communityManagement) {
   const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
@@ -349,6 +361,7 @@ async function main() {
   // port, and it wouldn't read files from the folders given here. Checked before asking for anything.
   const redirectUri = (options['redirect-uri'] ?? (process.env.LINKEDIN_REDIRECT_URI || current.LINKEDIN_REDIRECT_URI))?.trim();
   if (redirectUri) checkRedirectUri(redirectUri, options['redirect-uri'] === undefined ? 'LINKEDIN_REDIRECT_URI' : '--redirect-uri');
+  if (options['file-dirs']) checkFolders(options['file-dirs']);
   const fileDirs = (options['file-dirs'] ?? (process.env.LINKEDIN_FILE_DIRS || current.LINKEDIN_FILE_DIRS))?.trim();
 
   const interactive = Boolean(process.stdin.isTTY);

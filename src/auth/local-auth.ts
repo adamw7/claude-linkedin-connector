@@ -40,6 +40,11 @@ export const ACCESS_TOKEN_HINT =
   'Replace LINKEDIN_ACCESS_TOKEN with a fresh token, or remove it to sign in through the browser instead: ' +
   'while it is set, the connector ignores the token a sign-in stores.';
 
+/** Signing out deletes the token a sign-in stored, which changes nothing while LINKEDIN_ACCESS_TOKEN is set. */
+export const STILL_CONNECTED_HINT =
+  'The connector is still connected, as it uses the access token in LINKEDIN_ACCESS_TOKEN. ' +
+  'To sign out, remove LINKEDIN_ACCESS_TOKEN where the connector is configured, then restart Claude.';
+
 /**
  * Without the LinkedIn app's credentials the browser sign-in can't start, so this, not SIGN_IN_HINT, is what to fix
  * first. Most users configure them in the Claude Desktop extension's settings, which it names as the extension does.

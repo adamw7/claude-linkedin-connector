@@ -107,8 +107,10 @@ More things to try:
   from your computer. To allow other folders, set **Folders for local files** in the Claude Desktop extension's
   settings, or run `npx claude-linkedin-connector@latest setup --yes --file-dirs <folders>` for Claude Code (`LINKEDIN_FILE_DIRS`); for
   a file outside them, the error message gives the value to use. On Windows, files on a network share
-  (`\\server\share`) need their folder allowed this way too.
-- **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards.
+  (`\\server\share`) need their folder allowed this way too. A Mac also asks whether the app Claude runs in may use Downloads
+  or Desktop: if you didn't allow it, turn the folder on under **System Settings → Privacy & Security → Files & Folders**.
+- **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards. Deleting a post
+  published from Claude on your computer gives back its text, in case you want to post it again.
 - **Claude can't read your feed or past posts**: LinkedIn only lets partner apps. In local mode the connector
   remembers the last 100 posts it published, with their text, so you can find them by words or date and edit or
   delete them from any conversation.
