@@ -244,9 +244,14 @@ describe('loadMedia', () => {
   it('keeps the file name of a long path in errors, and the media type of a long data: URI', async () => {
     const deep = join(dir, 'a-folder-with-a-rather-long-name', 'and-another-folder-inside-it-that-is-long-too');
     await mkdir(deep, { recursive: true });
-    await writeFile(join(deep, 'IMG_0001.HEIC'), Buffer.from('\0\0\0\x18ftypheic\0\0\0\0mif1heic'));
+    const heic = Buffer.from('\0\0\0\x18ftypheic\0\0\0\0mif1heic');
     const path = join(deep, 'IMG_0001.HEIC');
+    await writeFile(path, heic);
     await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${path.slice(-77)}" is a HEIC image`);
+    // The cut falls in the middle of the emoji.
+    const emoji = join(deep, `${'x'.repeat(40)}😀${'y'.repeat(71)}.heic`);
+    await writeFile(emoji, heic);
+    await expect(loadMedia(emoji, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${'y'.repeat(71)}.heic" is a HEIC image`);
     const dataUri = `data:text/plain;base64,${Buffer.from('x'.repeat(100)).toString('base64')}`;
     await expect(loadMedia(dataUri, 'image', {})).rejects.toThrow(`"${dataUri.slice(0, 77)}..." is not a JPEG`);
   });

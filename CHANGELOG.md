@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   what may be wrong.
 - Given some links to a reply, Claude would have deleted the comment it answers instead of the reply.
 - Remote server: `/revoke` answers a request without a form with `invalid_request` instead of an internal server error.
+- An emoji at the point where a long file name, error message or app name is cut off no longer turns into a broken
+  character.
 
 ## [0.4.0] - 2026-12-25
 

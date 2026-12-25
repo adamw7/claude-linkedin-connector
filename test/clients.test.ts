@@ -120,6 +120,12 @@ describe('ClientRegistry', () => {
       expect(result.body.client_name).toHaveLength(100);
     });
 
+    it('never leaves half an emoji in a client name', () => {
+      const name = (client_name: string) => registry().register({ redirect_uris: [CLAUDE], client_name }).body.client_name;
+      expect(name(`${'x'.repeat(99)}😀😀`)).toBe(`${'x'.repeat(99)}😀`);
+      expect(name('App \ud83d')).toBe('App \ufffd');
+    });
+
     const REDIRECT_LIST = 'redirect_uris must be a list of 1 to 10 URLs.';
     const loopbackUris = (count: number) => Array.from({ length: count }, (_, i) => `http://127.0.0.1/${i}`);
     it.each([
