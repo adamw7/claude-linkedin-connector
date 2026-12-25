@@ -71,6 +71,9 @@
       "@inquirer/prompts": "^8.7.3",
       "zod": "$zod"
     },
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.24"
+    },
     "typed-rest-client": {
       "qs": "^6.16.1"
     }
