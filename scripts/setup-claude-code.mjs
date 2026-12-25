@@ -52,8 +52,8 @@ Options:
   --scopes <scopes>        LinkedIn permissions (default: $LINKEDIN_SCOPES, else "${DEFAULT_SCOPES}")
   --redirect-uri <url>     Sign-in callback, if not ${DEFAULT_REDIRECT_URI} (default: $LINKEDIN_REDIRECT_URI);
                            add it to your LinkedIn app's redirect URLs too
-  --file-dirs <folders>    Comma-separated folders Claude may read images, documents and Connections.csv from
-                           (default: $LINKEDIN_FILE_DIRS). They replace the defaults, Downloads, Desktop, Pictures
+  --file-dirs <folders>    Comma-separated folders Claude may read images, documents, videos and Connections.csv
+                           from (default: $LINKEDIN_FILE_DIRS). They replace the defaults, Downloads, Desktop, Pictures
                            and the project Claude Code runs in, so list the ones you want to keep. "" restores the
                            defaults
   --scope <user|local>     Claude Code config scope: user = every project (default), local = this ${IS_CLONE ? 'clone' : 'folder'} only

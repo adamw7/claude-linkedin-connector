@@ -41,7 +41,7 @@ C4Container
   System_Ext(web, "Public web", "Link targets, media URLs")
 
   System_Boundary(local, "Member's computer") {
-    Container(stdio, "Local MCP server", "Node.js 24, stdio", "dist/index.js stdio|login|logout|status; started by Claude Desktop / Claude Code or installed as an .mcpb extension")
+    Container(stdio, "Local MCP server", "Node.js 24, stdio", "dist/index.js stdio|login|logout|status|setup; started by Claude Desktop / Claude Code or installed as an .mcpb extension")
     ContainerDb(tokenFile, "Token and post history", "JSON, mode 0600", "token.json and posts.json in ~/.config/claude-linkedin-connector/")
   }
 
@@ -80,7 +80,7 @@ C4Component
   Container_Boundary(stdio, "Local MCP server") {
     Component(cli, "CLI / composition root", "src/index.ts", "Parses the command and wires everything together")
     Component(config, "Configuration", "src/config.ts", "Reads LINKEDIN_* environment variables")
-    Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; maps errors to tool results")
+    Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; has the user approve what they publish, change or delete; maps errors to tool results")
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
     Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
@@ -126,7 +126,7 @@ C4Component
     Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token, /revoke; PKCE, single-use codes, token verifier; ended connections, remembered in memory")
     Component(clients, "ClientRegistry + RedirectPolicy", "src/remote/clients.ts", "Dynamic client registration and client ID metadata documents; redirect URI allow-list")
     Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM)")
-    Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages")
+    Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages, and the one browsers get at / and /mcp, which says how to add the server to Claude")
     Component(connAuth, "ConnectorAuth", "src/remote/connector-auth.ts", "Implements LinkedInAuth from the verified access token's sealed LinkedIn grant")
     Component(mcp, "Connector MCP server", "src/mcp/", "Same tools as local mode except sign-in and post history, created per request")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API versions, text, URNs, media, link previews, Connections.csv")
@@ -139,6 +139,7 @@ C4Component
   Rel(app, mcp, "Creates per request")
   Rel(app, connAuth, "Creates from auth info")
   Rel(app, logger, "Requests, errors, tool-call audit")
+  Rel(app, pages, "Renders")
   Rel(oauth, logger, "Sign-ins, refused requests")
   Rel(oauth, clients, "Looks up / registers clients")
   Rel(oauth, crypto, "Signs and seals state, codes, tokens")
@@ -167,4 +168,4 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
 | MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`), memory for media (`media-budget.ts`); transport agnostic |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits; the only code allowed to use Express; never uses local token storage |
-| Composition root | `index.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`); imported by nothing |
+| Composition root | `index.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported by nothing |

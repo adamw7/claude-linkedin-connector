@@ -20,19 +20,20 @@ client SDK. `test/architecture.test.ts` keeps the layering in place with
 mutation tests run nightly (and on demand) in the `Mutation tests` workflow.
 
 The tests run `src/`, so they can't tell whether the npm package works. `scripts/smoke-test-package.mjs`, which CI
-runs, packs it, installs the tarball with production dependencies only and runs the installed command against a
-fake LinkedIn: signing in from the terminal, publishing a post with an image over stdio, and starting and stopping
-the remote server. It fails on a file left out of `files`, a runtime dependency listed under `devDependencies` or a
-broken `bin`. To test a release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
+runs, packs it, installs the tarball with production dependencies only and runs the installed command: `setup` with a
+stand-in for Claude Code, then, against a fake LinkedIn, signing in from the terminal, publishing a post with an image
+over stdio, and starting and stopping the remote server. It fails on a file left out of `files`, a runtime dependency
+listed under `devDependencies` or a broken `bin`. To test a release instead:
+`node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
 ## Benchmarks
 
 `npm run bench` times the connector against the fake LinkedIn, so the numbers are what the connector adds to
 LinkedIn's own response times; `npx vitest bench --run --reporter=default bench/remote.bench.ts` runs one file.
 
-- `bench/tools.bench.ts` calls every tool in local mode through the MCP client SDK, with the connector composed as
-  `stdio` composes it (token and post history on disk), including posts with a 1 MB image, a 1 MB PDF and a link
-  preview.
+- `bench/tools.bench.ts` previews, publishes, lists, edits and deletes posts and reads the profile and sign-in status in
+  local mode through the MCP client SDK, with the connector composed as `stdio` composes it (token and post history on
+  disk). The posts include ones with a 1 MB image, a 1 MB PDF and a link preview.
 - `bench/remote.bench.ts` runs the remote server over loopback HTTP: connecting Claude (registration, consent, LinkedIn
   sign-in and token) and tool calls, each authenticated and served by a connector server of its own.
 - `bench/connections.bench.ts` reads up to 30,000 connections, LinkedIn's limit, with each kind of filter and from an
@@ -92,7 +93,8 @@ Actions updates, which then wait for a person, and its merges start no workflow,
 1. Set the new version in `package.json` (`npm version --no-git-tag-version <version>` also updates
    `package-lock.json`), `mcpb/manifest.json` and `src/version.ts`; a test fails if they disagree.
 2. Move the `Unreleased` notes in [`CHANGELOG.md`](../CHANGELOG.md) under a `## [<version>] - <date>` heading.
-3. Merge to `main`, then tag and push: `git tag v<version> && git push origin v<version>`.
+3. Merge to `main`, then tag and push: `git tag v<version> && git push origin v<version>`. Only a tag that starts with `v`
+   starts the workflow: a release made on GitHub's web page as `4.0`, say, publishes nothing and has no `.mcpb`.
 
 The `Release` workflow checks the tag against the version, audits the dependencies that ship (as `Audit` does), runs
 the tests, builds the `.mcpb` and publishes a GitHub release with it attached and the changelog entry as notes. Then,

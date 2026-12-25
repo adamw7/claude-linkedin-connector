@@ -7,10 +7,12 @@ Desktop and Claude on the web.
 ## 1. Install it
 
 For Claude Code, `npx claude-linkedin-connector@latest setup` asks for your app's Client ID and Client Secret, with the
-steps to create the app if you haven't yet, and registers the connector; `claude mcp list` then shows it as connected. It looks like this, here run in a clone of the
-repository, which it also builds:
+steps to create the app if you haven't yet, registers the connector and signs you in to LinkedIn in your browser.
+`claude mcp list` then shows it as connected:
 
-![Output of npm run setup, then claude mcp list showing the linkedin server connected](images/setup.png)
+![Output of npx claude-linkedin-connector@latest setup, from asking for the Client ID to signing in, then claude mcp list showing the linkedin server connected](images/setup.png)
+
+*Drawn from a real run, shortened, with a stand-in for LinkedIn.*
 
 In Claude Desktop, install the `.mcpb` extension from the
 [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest) instead. For Claude on the web
@@ -19,7 +21,7 @@ or mobile, see [Remote server](../README.md#remote-server). To update or remove 
 
 ## 2. Sign in to LinkedIn
 
-Ask Claude:
+If `setup` has signed you in already, go on to [step 3](#3-ask-claude). Otherwise, ask Claude:
 
 > Connect my LinkedIn account
 
@@ -90,9 +92,9 @@ More things to try:
   Claude for the final text, paste it into LinkedIn's own post editor and use the clock icon there.
 - **Only the text can be changed afterwards.** For another audience or attachment, the post has to be deleted and
   published again, which loses its comments and reactions.
-- **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF), one PDF or Office document,
-  one MP4 video, a poll, or a post to repost. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and
-  export Keynote or Pages files as PDF.
+- **One kind of attachment per post**: a link preview, 1–20 images (JPEG, PNG or GIF, up to 20 MB each, and with a remote
+  server 100 MB together), one PDF or Office document (up to 100 MB and 300 pages), one MP4 video, a poll, or a post to
+  repost. Convert iPhone photos (HEIC) and WebP images to JPEG or PNG, and export Keynote or Pages files as PDF.
 - **Videos** can have up to 200 MB (100 MB with a remote server); convert MOV and other formats to MP4 first. Above 50 MB,
   Claude may stop waiting for the upload on a slow connection, and the post may then not go out. LinkedIn
   may still be processing the video when Claude says the post is published.
