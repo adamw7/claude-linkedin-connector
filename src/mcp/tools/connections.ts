@@ -15,6 +15,7 @@ import {
   positionWords,
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
+import { DamagedZipError } from '../../linkedin/zip.js';
 import { unsearchedFolders } from '../../paths.js';
 import { checkPeriod, given, inPeriod, isoDate } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -81,6 +82,9 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       }),
       outputSchema: z.object({
         file: z.string().optional().describe('The export that was found and read, when no file or csv was passed.'),
+        damagedFiles: z.array(z.string()).optional().describe(
+          'Newer exports that are damaged or incomplete, so an older one was read. Tell the user, who can download them from LinkedIn again.',
+        ),
         total: z.number().describe('Connections in the file.'),
         latestConnectedOn: z.string().optional().describe(
           'When the newest connection in the whole file was made (YYYY-MM-DD). Anyone the user connected with after the export is missing from it.',
@@ -104,6 +108,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const maxBytes = mode === 'local' ? MAX_EXPORT_BYTES : MAX_CONNECTIONS_BYTES;
       const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', { ...sources, signal })).data);
       let found: string | undefined;
+      const damaged: string[] = [];
       let all: Connection[] | undefined;
       if (file === undefined && csv === undefined) {
         if (localFileDirs === undefined) throw new UserInputError('Pass either file or csv.');
@@ -117,13 +122,26 @@ export function registerConnectionTools(toolkit: Toolkit): void {
               `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
           );
         }
-        // The newest export that has the connections: one requested for other data, such as messages, lacks them.
+        // The newest export that has the connections: one requested for other data, such as messages, lacks them, and
+        // one whose download was cut off can't be read.
         for (const path of exports) {
-          all = await read(path).catch((error: unknown) => (error instanceof NoConnectionsCsvError ? undefined : Promise.reject(error)));
+          all = await read(path).catch((error: unknown) => {
+            if (error instanceof DamagedZipError) damaged.push(path);
+            else if (!(error instanceof NoConnectionsCsvError)) throw error;
+            return undefined;
+          });
           if (all) {
             found = path;
             break;
           }
+        }
+        if (!all && damaged.length > 0) {
+          const others = exports.filter((path) => !damaged.includes(path));
+          throw new UserInputError(
+            `The LinkedIn data export${damaged.length > 1 ? 's' : ''} in ${searched} (${damaged.join(', ')}) ${damaged.length > 1 ? 'are' : 'is'} damaged or incomplete` +
+              `${others.length > 0 ? `, and ${others.join(', ')} ${others.length > 1 ? 'have' : 'has'} no Connections.csv` : ''}. ` +
+              `Download the archive again at ${DATA_EXPORT_URL}, or request a new one there (choose Connections), and save it in one of those folders.`,
+          );
         }
         if (!all) {
           throw new UserInputError(
@@ -167,6 +185,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
       return {
         file: found,
+        damagedFiles: damaged.length > 0 ? damaged : undefined,
         total: all.length,
         latestConnectedOn: latest || undefined,
         matched: matches.length,

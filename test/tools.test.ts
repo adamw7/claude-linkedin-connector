@@ -605,6 +605,58 @@ describe('linkedin_read_connections', () => {
     expect((await call(h, 'linkedin_read_connections')).text).toMatch(/^This is not a LinkedIn Connections\.csv/);
   });
 
+  it('passes over a newer export that is damaged, and says so', async () => {
+    const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
+    const [oldest, damaged, newest] = [18, 19, 20].map((day) => join(downloads, `Basic_LinkedInDataExport_10-${day}-2026.zip`)) as [string, string, string];
+    const archive = zipArchive({ 'Connections.csv': CONNECTIONS_CSV });
+    await writeFile(oldest, archive);
+    await writeFile(damaged, archive.subarray(0, archive.length - 10));
+    await writeFile(newest, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }));
+    for (const [index, path] of [newest, damaged, oldest].entries()) await utimes(path, new Date(Date.now() - index * 60_000), new Date(Date.now() - index * 60_000));
+    const h = await harness({ localFileDirs: [downloads] });
+    expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({
+      file: oldest,
+      damagedFiles: [damaged],
+      total: 3,
+      latestConnectedOn: '2026-10-15',
+      matched: 3,
+      offset: 0,
+      connections: [],
+    });
+    // Given by name, it is the one the user wants.
+    expect((await call(h, 'linkedin_read_connections', { file: damaged })).text).toBe('This zip archive is damaged or incomplete. Download it from LinkedIn again.');
+  });
+
+  it('names the damaged exports when no other has the connections', async () => {
+    const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
+    const [first, second, third] = [20, 19, 18].map((day) => join(downloads, `Basic_LinkedInDataExport_10-${day}-2026.zip`)) as [string, string, string];
+    const archive = zipArchive({ 'Connections.csv': CONNECTIONS_CSV });
+    const save = async (path: string, data: Buffer, minutesAgo: number) => {
+      await writeFile(path, data);
+      await utimes(path, new Date(Date.now() - minutesAgo * 60_000), new Date(Date.now() - minutesAgo * 60_000));
+    };
+    const h = await harness({ localFileDirs: [downloads] });
+    const again =
+      'Download the archive again at https://www.linkedin.com/mypreferences/d/download-my-data, or request a new one there (choose Connections), and save it in one of those folders.';
+    await save(first, archive.subarray(0, archive.length - 10), 0);
+    expect(await call(h, 'linkedin_read_connections')).toMatchObject({
+      isError: true,
+      text: `The LinkedIn data export in ${downloads} (${first}) is damaged or incomplete. ${again}`,
+    });
+    await save(second, archive.subarray(0, archive.length - 10), 1);
+    expect((await call(h, 'linkedin_read_connections')).text).toBe(
+      `The LinkedIn data exports in ${downloads} (${first}, ${second}) are damaged or incomplete. ${again}`,
+    );
+    await save(third, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }), 2);
+    expect((await call(h, 'linkedin_read_connections')).text).toBe(
+      `The LinkedIn data exports in ${downloads} (${first}, ${second}) are damaged or incomplete, and ${third} has no Connections.csv. ${again}`,
+    );
+    await save(second, zipArchive({ 'Profile.csv': 'First Name,Last Name' }), 1);
+    expect((await call(h, 'linkedin_read_connections')).text).toBe(
+      `The LinkedIn data export in ${downloads} (${first}) is damaged or incomplete, and ${second}, ${third} have no Connections.csv. ${again}`,
+    );
+  });
+
   it('names the exports when none has Connections.csv', async () => {
     const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
     const desktop = await mkdtemp(join(tmpdir(), 'linkedin-desktop-'));
@@ -1017,6 +1069,16 @@ describe('linkedin_create_post', () => {
     ['EHOSTUNREACH', () => { throw network('EHOSTUNREACH'); }, 'Could not reach LinkedIn (EHOSTUNREACH). Check the internet connection and try again.'],
     ['ENETUNREACH', () => { throw network('ENETUNREACH'); }, 'Could not reach LinkedIn (ENETUNREACH). Check the internet connection and try again.'],
     ['UND_ERR_CONNECT_TIMEOUT', () => { throw network('UND_ERR_CONNECT_TIMEOUT'); }, 'Could not reach LinkedIn (UND_ERR_CONNECT_TIMEOUT). Check the internet connection and try again.'],
+    // Refused while connecting, for the certificate or TLS version: nothing was sent.
+    ...[
+      'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_SIGNATURE_FAILURE', 'CERT_NOT_YET_VALID', 'CERT_HAS_EXPIRED', 'CERT_REVOKED', 'CERT_UNTRUSTED',
+      'CERT_REJECTED', 'CERT_CHAIN_TOO_LONG', 'INVALID_CA', 'INVALID_PURPOSE', 'ERR_TLS_CERT_ALTNAME_INVALID',
+      'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION', 'ERR_SSL_UNSUPPORTED_PROTOCOL',
+    ].map((code): [string, () => Response, string] => [
+      code, () => { throw network(code); }, `Could not reach LinkedIn (${code}). Check the internet connection and try again.`,
+    ]),
+    ['a TLS failure once connected', () => { throw network('ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC'); }, `The connection to LinkedIn broke (ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC). ${unconfirmed}`],
     ['a 429', () => Response.json({ message: 'Slow down' }, { status: 429 }), "LinkedIn's rate limit was reached. Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC."],
     ['a 422', () => Response.json({ message: 'Bad field' }, { status: 422 }), 'LinkedIn rejected the request (HTTP 422): Bad field.'],
     ['a bug', () => { throw new TypeError("Cannot read properties of undefined (reading 'id')"); }, "Unexpected error: Cannot read properties of undefined (reading 'id')"],

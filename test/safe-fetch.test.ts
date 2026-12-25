@@ -226,6 +226,25 @@ describe('safeFetch', () => {
     await vi.waitFor(() => expect(announced[0]!.closed).toBe(true));
   });
 
+  it.each([
+    ['a redirect', 302, { timeoutMs: 5_000, maxRedirects: 0 }, /Too many redirects/],
+    ['an error page', 404, { timeoutMs: 5_000 }, /failed with HTTP 404/],
+  ])('hangs up on %s instead of downloading its body, which no size limit covers', async (_name, status, limits, message) => {
+    let closed = false;
+    const site = await startServer((_req, res) => {
+      res.on('close', () => (closed = true));
+      // A body that never ends: only hanging up stops it.
+      res.writeHead(status, { Location: '/hello' }).write('some');
+    });
+    try {
+      await expect(safeFetch(site.url, { ...open, ...limits })).rejects.toThrow(message);
+      // Well before the timeout, which would close it too.
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 1_000 });
+    } finally {
+      await site.close();
+    }
+  });
+
   it('enforces the size limit on bodies without a Content-Length', async () => {
     await expect(safeFetch(`${server.url}/chunked`, open)).rejects.toThrow(/larger than/);
     const truncated = await safeFetch(`${server.url}/chunked`, { ...open, truncate: true });

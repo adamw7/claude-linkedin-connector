@@ -33,6 +33,25 @@ All notable changes to this project are documented here. The format follows
 - A short `lnkd.in` link to a post gets a message saying which link or code to use instead, rather than being asked for
   the post's URL.
 - Searching connections or posts between two dates given the wrong way round says so, instead of finding nothing.
+- Some links to posts led to the wrong post, which Claude would then have commented on, reacted to or reposted: those
+  whose text has a number that looks like a post's ID, as in "market share 2026010112", and those to a comment, whose
+  address can name a second post.
+- A LinkedIn data export whose download was cut off no longer keeps Claude from searching an older one that is fine. It
+  tells you which file is damaged.
+- When the connection to LinkedIn was refused because of its certificate, as on some company networks, Claude warned that
+  the post may have been published anyway. Nothing had been sent, and it no longer says so.
+- A document posted from a link such as `…/reports%2F2026%2FQ3%20results.pdf` was titled "reports/2026/Q3 results". It is
+  now "Q3 results".
+- When Claude Code refused the new settings, running `setup` again lost the old ones, the Client Secret included. They are
+  now put back, and if that fails, setup says what to do.
+- Remote server: MCP clients that run in a browser can read why `/register` or `/token` turned them down when they sent
+  too many requests or invalid JSON.
+
+### Security
+
+- When a link given to the connector answered with a redirect or an error, the rest of the answer was still downloaded
+  until the time limit, whatever its size. On a remote server, anyone could cause this without signing in. The connector
+  now hangs up at once.
 
 ## [0.4.0] - 2026-12-25
 

@@ -122,10 +122,6 @@ export const cors = (headers: (req: Request) => Record<string, string>): Request
   if (req.method === 'OPTIONS') res.status(204).end();
   else next();
 };
-const oauthCors = cors(() => ({
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
-}));
 
 /**
  * A small OAuth 2.1 authorization server for MCP clients (PKCE, dynamic
@@ -322,9 +318,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     back({ code: sealer.seal('code', codePayload) });
   });
 
-  // A client authenticating with client_secret_basic sends an Authorization header, which takes a preflight.
-  router.options('/token', oauthCors);
-  router.post('/token', oauthCors, formBody, async (req, res) => {
+  router.post('/token', formBody, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     let client: OAuthClient | undefined;
     const fail = (error: string, description: string, status = 400) => {
@@ -369,8 +363,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     res.set(NO_STORE).json({ access_token: sealer.seal('access', token), token_type: 'Bearer', expires_in: expiresAt - issuedAt });
   });
 
-  router.options('/register', oauthCors);
-  router.post('/register', oauthCors, (req, res) => {
+  router.post('/register', (req, res) => {
     const result = clients.register(req.body);
     // Only the error's code: the description quotes the redirect address.
     const { error } = result.body;

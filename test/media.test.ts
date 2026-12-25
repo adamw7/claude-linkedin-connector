@@ -70,7 +70,7 @@ describe('loadMedia', () => {
     await writeFile(join(dir, 'pixel.png'), PNG);
     await writeFile(join(dir, 'notes.txt'), 'not an image');
     server = await startServer((req, res) => {
-      if (req.url === '/deck.pdf' || req.url === '/100%.pdf' || req.url === '/') res.end(PDF);
+      if (req.url === '/deck.pdf' || req.url === '/100%.pdf' || req.url === '/' || req.url?.startsWith('/reports')) res.end(PDF);
       else if (req.url?.startsWith('/get?')) {
         const disposition = new URL(req.url, server.url).searchParams.get('disposition');
         if (disposition) res.setHeader('Content-Disposition', disposition);
@@ -513,6 +513,14 @@ describe('loadMedia', () => {
     } finally {
       await site.close();
     }
+  });
+
+  it.each([
+    ['/reports%2F2026%2FQ3%20results.pdf', 'Q3 results.pdf'],
+    ['/reports%5C2026%5CQ3%20results.pdf', 'Q3 results.pdf'],
+    ['/reports%2F2026/Q3%20results.pdf', 'Q3 results.pdf'],
+  ])('names a download at %s without the folders its address escapes', async (path, filename) => {
+    expect((await loadMedia(`${server.url}${path}`, 'document', { allowPrivateNetwork: true })).filename).toBe(filename);
   });
 
   it('leaves a download unnamed when neither its headers nor its URL name it', async () => {

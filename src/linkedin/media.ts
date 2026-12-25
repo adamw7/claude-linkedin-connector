@@ -93,8 +93,12 @@ function dispositionFilename(header = ''): string | undefined {
   const plain = /\bfilename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]+))/i.exec(header);
   // When the extended one isn't valid UTF-8 after all, the plain filename may do.
   const name = (extended && decodePercent(extended)) || (plain?.[1]?.replace(/\\(.)/g, '$1') ?? plain?.[2]);
-  // A name, never a path.
-  return (name && basename(name.replaceAll('\\', '/'))) || undefined;
+  return name ? nameOnly(name) : undefined;
+}
+
+/** The file's name in what a site calls it, which can be a path, as on Windows; undefined if that leaves nothing. */
+function nameOnly(name: string): string | undefined {
+  return basename(name.replaceAll('\\', '/')) || undefined;
 }
 
 /** The local path a file: URL names; one with a host (a network share) or an encoded slash names none. */
@@ -222,8 +226,9 @@ export async function readSource(
       signal: options.signal,
     });
     const name = basename(new URL(result.url).pathname);
-    // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download.
-    return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? ((decodePercent(name) ?? name) || undefined) };
+    // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
+    // slash (%2F), as in links to files in cloud storage, only shows once decoded.
+    return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? nameOnly(decodePercent(name) ?? name) };
   }
 
   const dirs = options.localFileDirs;

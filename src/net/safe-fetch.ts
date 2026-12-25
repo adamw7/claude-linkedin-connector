@@ -136,12 +136,13 @@ function statusMeaning(status: number): string {
 
 async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes, truncate }: SafeFetchOptions): Promise<SingleResponse> {
   const { statusCode: status = 0, headers } = response;
+  // An answer whose body isn't needed is hung up on: reading it to its end would download any amount, past `maxBytes`.
   if (status >= 300 && status < 400 && headers.location) {
-    response.resume();
+    response.destroy();
     return { redirect: headerText(headers.location) };
   }
   if (status < 200 || status >= 300) {
-    response.resume();
+    response.destroy();
     throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}${statusMeaning(status)}`);
   }
   const tooLarge = () => new FetchError(`${url.toString()} is larger than ${maxBytes / 1024 / 1024} MB.`);
