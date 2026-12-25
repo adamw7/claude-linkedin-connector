@@ -7,20 +7,22 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
-/** A server whose responses take `delayMs`, so a request is in flight during shutdown. */
+/** A server whose responses take `delayMs`; once `received` resolves, a request is in flight. */
 async function slowServer(delayMs: number) {
+  const received = Promise.withResolvers<void>();
   const server = await startServer((_req, res) => {
+    received.resolve();
     setTimeout(() => res.end('done'), delayMs);
   });
   servers.push(server);
-  return server;
+  return { ...server, received: received.promise };
 }
 
 describe('drainServer', () => {
   it('lets in-flight requests finish before aborting the rest', async () => {
-    const { url, server } = await slowServer(100);
+    const { url, server, received } = await slowServer(100);
     const response = fetch(url).then((r) => r.text());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await received;
     const abort = vi.fn(async () => {});
     const logger = vi.fn();
     expect(await drainServer(server, abort, 2000, logger)).toBe(true);
@@ -31,9 +33,9 @@ describe('drainServer', () => {
   });
 
   it('gives up after the timeout, aborts and drops remaining connections', async () => {
-    const { url, server } = await slowServer(5000);
+    const { url, server, received } = await slowServer(5000);
     const response = fetch(url).then(() => 'finished', () => 'dropped');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await received;
     const abort = vi.fn(async () => {});
     const logger = vi.fn();
     expect(await drainServer(server, abort, 50, logger)).toBe(false);
