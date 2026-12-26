@@ -119,7 +119,8 @@ Read the failed job's log first: `gh api repos/$repo/actions/jobs/<job id>/logs`
 | Something passing: network, registry, runner | Re-run the failed jobs |
 | `release` job, because of the code, the version or the changelog | Nothing is on npm. Fix it on `main`. Then, with the user's agreement, delete the tag and its GitHub release if there is one, and tag the fix |
 | `npm` job, before publishing, e.g. an expired `NPM_TOKEN` | The user renews the secret; re-run the failed jobs |
-| `npm` job, after publishing | That version is used up. Release a new patch version, and suggest `npm deprecate` for the broken one |
+| `npm` job, after publishing, with "never became installable" | npm was slow: 0.5.0 was fine minutes later. Once `npm view` shows the version, install it and check `--version` and `--help`. Don't re-run the job, which would publish again |
+| `npm` job, after publishing, for another reason | That version is used up. Release a new patch version, and suggest `npm deprecate` for the broken one |
 | `image` job, "is private" | The user makes the package public in its settings on GitHub; re-run the failed jobs |
 
 Re-run only the failed jobs, never the whole workflow, which would try to publish to npm again:
