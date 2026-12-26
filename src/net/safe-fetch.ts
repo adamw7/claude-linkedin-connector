@@ -2,6 +2,8 @@ import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'nod
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { pipeline, type Transform } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate, createZstdDecompress } from 'node:zlib';
 import { USER_AGENT } from '../version.js';
 import { embeddedIPv4 } from './address.js';
 import { MIN_TLS_VERSION } from './tls.js';
@@ -115,12 +117,35 @@ function headerText(value: string): string {
 type SingleResponse = { redirect: string } | Omit<SafeFetchResult, 'url'>;
 
 /**
+ * How to unpack what a site compressed. It is asked not to (see `requestOnce`), but some do all the same. A name that
+ * isn't here is ignored, since sites also send ones that say nothing about compression, such as "UTF-8" or "none".
+ */
+const DECODERS = new Map<string, () => Transform>([
+  ['gzip', createGunzip],
+  ['x-gzip', createGunzip],
+  ['deflate', createInflate],
+  ['br', createBrotliDecompress],
+  ['zstd', createZstdDecompress],
+]);
+
+/** The codes of the errors those decoders give (gzip and deflate, Brotli, Zstandard). */
+const UNPACKING_FAILED = /^(Z_|ERR__|ZSTD_)/;
+
+/**
  * Why a request failed, in words. OpenSSL reports a site that only offers TLS versions older than the connector's
  * minimum as a line of error codes ("…:tlsv1 alert protocol version:…" or "…:unsupported protocol:…").
  */
 function reason(error: Error, { hostname }: URL): string {
-  const { code } = error as NodeJS.ErrnoException;
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `there is no site at ${hostname}, or it can't be looked up now. Check the link for typos.`;
+  const { code, hostname: missing = hostname, statusCode } = error as NodeJS.ErrnoException & { hostname?: string; statusCode?: number };
+  if (code !== undefined && UNPACKING_FAILED.test(code)) return 'the site sent it compressed, and it could not be unpacked. Save the file and use that instead.';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    // The site's own name was looked up before, so another one is the proxy's.
+    if (missing !== hostname) return `the proxy ${missing} can't be found. Check HTTPS_PROXY and HTTP_PROXY.`;
+    const lookedUp = proxySettings() ? "this computer can't look it up, which the connector needs even with a proxy" : "it can't be looked up now";
+    return `there is no site at ${hostname}, or ${lookedUp}. Check the link for typos.`;
+  }
+  // Node's message has the proxy's address, which is nothing to tell the users of a remote server.
+  if (code === 'ERR_PROXY_TUNNEL') return `the proxy didn't let the connector through${statusCode ? ` (HTTP ${statusCode})` : ''}.`;
   if (/alert protocol version|unsupported protocol/i.test(error.message)) {
     return `the site doesn't support ${MIN_TLS_VERSION.replace('v', ' ')}, which the connector requires.`;
   }
@@ -150,14 +175,17 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
     response.destroy();
     throw tooLarge();
   }
+  const decoder = DECODERS.get(headers['content-encoding']?.trim().toLowerCase() ?? '')?.();
+  // Failures of either reach whoever reads the decoder, and leaving it early closes the connection too.
+  const body = decoder ? pipeline(response, decoder, () => {}) : response;
   // A body whose length is known is put together as it comes: joining the chunks of a 100 MB video at the end would take
-  // 200 MB. Node's parser never hands on more than the length says.
-  const length = Number(headers['content-length']);
+  // 200 MB. Node's parser never hands on more than the length says. For a compressed one, it is the length before unpacking.
+  const length = decoder ? NaN : Number(headers['content-length']);
   const whole = length > 0 && length <= maxBytes ? Buffer.allocUnsafe(length) : undefined;
   const chunks: Buffer[] = [];
   let size = 0;
-  // Leaving the loop early closes the connection.
-  for await (const chunk of response as AsyncIterable<Buffer>) {
+  // Leaving the loop early closes the connection. Counted once unpacked, so a small body can't unpack to one of any size.
+  for await (const chunk of body as AsyncIterable<Buffer>) {
     if (whole) chunk.copy(whole, size);
     else chunks.push(chunk);
     size += chunk.length;
@@ -173,19 +201,33 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
   };
 }
 
-function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
+/**
+ * The proxy settings Node uses for requests to LinkedIn as well: HTTP_PROXY, HTTPS_PROXY and NO_PROXY when started with
+ * NODE_USE_ENV_PROXY=1 (or --use-env-proxy), undefined otherwise.
+ */
+const proxySettings = () => https.globalAgent.options.proxyEnv;
+
+async function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
   const allowPrivate = options.allowPrivateNetwork ?? false;
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   if (!allowPrivate && isIP(hostname) && isBlockedAddress(hostname)) {
-    return Promise.reject(new FetchError(`Refusing to fetch from ${url.host}: it is a private or reserved address.`));
+    throw new FetchError(`Refusing to fetch from ${url.host}: it is a private or reserved address.`);
   }
   const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`);
   const asFetchError = (error: Error) =>
     error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, url)}`);
   const { signal } = options;
-  if (signal?.aborted) return Promise.reject(signal.reason as Error);
+  signal?.throwIfAborted();
+  const proxyEnv = proxySettings();
+  if (proxyEnv && !allowPrivate) {
+    // A proxy looks the name up itself, and may reach private addresses this computer can't, so the name is checked here first.
+    await new Promise<void>((resolve, reject) => {
+      guardedLookup(hostname, {}, (error) => (error ? reject(asFetchError(error)) : resolve()));
+    });
+    signal?.throwIfAborted();
+  }
   const remaining = deadline - Date.now();
-  if (remaining <= 0) return Promise.reject(timedOut());
+  if (remaining <= 0) throw timedOut();
 
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
@@ -194,7 +236,9 @@ function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Pro
       {
         method: 'GET',
         headers: { 'User-Agent': USER_AGENT, Accept: options.accept ?? '*/*', 'Accept-Encoding': 'identity' },
-        agent: false,
+        // A connection of its own either way, which ends with the request. With a proxy, Node looks up the proxy's name by
+        // itself, and calls `lookup` for sites it connects to directly, as NO_PROXY can have it do.
+        agent: proxyEnv ? new transport.Agent({ proxyEnv }) : false,
         minVersion: MIN_TLS_VERSION,
         timeout: remaining,
         ...(allowPrivate ? {} : { lookup: guardedLookup }),

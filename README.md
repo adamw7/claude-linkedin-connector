@@ -188,6 +188,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | After you approve, the browser says that `localhost` can't be reached | The connector runs on another computer than your browser, e.g. because you use Claude Code over SSH. On the computer with the browser, run `ssh -L 8723:localhost:8723 <server>`, leave it open and sign in again |
 | Signing in again keeps the same LinkedIn account | LinkedIn signs in whoever is signed in to linkedin.com in your browser: sign out there first |
 | Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it. Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
+| `Could not reach LinkedIn`, or link previews and linked files fail, on a company network | See [Behind a company proxy](#behind-a-company-proxy) |
 | Remote connections fail after a restart | Set a fixed `SERVER_SECRET` |
 | Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout (e.g. `620` on Google Cloud) |
 | `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
@@ -201,7 +202,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | `LINKEDIN_COMMENTS` | both | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | both | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
 | `LINKEDIN_SCOPES` | both | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
-| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation). `false` leaves asking to Claude |
+| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#what-to-expect-when-posting) that you gave it. `false` leaves asking to Claude |
 | `LINKEDIN_API_VERSION` | both | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
 | `LINKEDIN_REDIRECT_URI` | local | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | local | per-user config dir | Where the token is stored |
@@ -217,13 +218,29 @@ The connector's error messages say how to fix what they report. For the rest:
 | `TRUST_PROXY` | remote | `false` | Trust `X-Forwarded-For` from proxies: a hop count, `true`, or subnets such as `loopback, 10.0.0.0/8` |
 | `RATE_LIMIT_OAUTH` | remote | `60` | Requests per minute per client IP (per /64 network for IPv6) to the OAuth endpoints; `0` disables |
 | `RATE_LIMIT_MCP` | remote | `120` | Requests per minute per connected account to `/mcp` (per connection if `LINKEDIN_SCOPES` leaves out `openid`); `0` disables |
-| `MEDIA_MEMORY` | remote | `100` | Megabytes of memory for the images, documents and videos of all requests together; more wait their turn. See [Memory](docs/deployment.md#memory) |
+| `MEDIA_MEMORY` | remote | `100` | Megabytes of memory for the images, documents and videos that requests load, all together; more wait their turn. See [Memory](docs/deployment.md#memory) |
 | `SHUTDOWN_TIMEOUT` | remote | `8` | Seconds to let in-flight requests finish on shutdown |
 | `KEEP_ALIVE_TIMEOUT` | remote | `65` | Seconds idle connections stay open; keep it above your proxy's upstream idle timeout |
 
 `LINKEDIN_CLIENT_SECRET`, `SERVER_SECRET` and `SERVER_SECRET_PREVIOUS` can also be read from a file, as Docker and
 Kubernetes secrets and systemd credentials are mounted: set `LINKEDIN_CLIENT_SECRET_FILE` (and so on) to its path
 instead. A trailing newline is ignored. [`.env.example`](.env.example) is a template.
+
+### Behind a company proxy
+
+If the internet can only be reached through a proxy, set these in the connector's environment, in both modes:
+
+```sh
+NODE_USE_ENV_PROXY=1
+HTTPS_PROXY=http://proxy.example.com:8080
+HTTP_PROXY=http://proxy.example.com:8080
+NO_PROXY=localhost,127.0.0.1
+```
+
+Node.js only uses the proxy with the first of them, and for link previews and linked files only from version 24.5 on. For
+those, the connector's computer also has to be able to look up the sites' names itself (DNS): it checks that they don't lead into
+your network before it asks the proxy for them. If the proxy opens TLS connections to inspect them, add its certificate with
+`NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. It has to support TLS 1.3.
 
 ## Development
 

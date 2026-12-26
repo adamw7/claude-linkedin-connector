@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { REAUTH_HINT } from '../auth/local-auth.js';
-import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
+import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
 import { FetchError } from '../net/safe-fetch.js';
 
 export type Mode = 'local' | 'remote';
@@ -43,15 +43,22 @@ export function isFetchFailure(error: unknown): error is TypeError {
 }
 
 /** Errors whose message already says what went wrong and what to do. */
-const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, UnconfirmedError, CancelledError, DeclinedError];
+const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, CancelledError, DeclinedError];
+
+/** What to give LinkedIn's support when the failure is LinkedIn's, or can't be explained. */
+function reference(error: unknown): string {
+  const id = linkedInRequestId(error);
+  return id === undefined ? '' : ` LinkedIn's support can look this request up by its ID: ${id}.`;
+}
 
 /** Turns any failure into a message that tells the user (via Claude) what went wrong and what to do. */
 export function describeError(error: unknown, mode: Mode): string {
+  if (error instanceof UnconfirmedError) return `${error.message}${reference(error)}`;
   if (WRITTEN_FOR_USERS.some((type) => error instanceof type)) return (error as Error).message;
   if (error instanceof LinkedInApiError) {
     // LinkedIn did what was asked but its answer lacked something, e.g. a created post's ID: never say it was rejected,
     // which could get the post published again.
-    if (error.status < 400) return error.message;
+    if (error.status < 400) return `${error.message}${reference(error)}`;
     const detail = sentence(error.message);
     switch (error.status) {
       case 401:
@@ -60,7 +67,8 @@ export function describeError(error: unknown, mode: Mode): string {
         return (
           `LinkedIn denied permission for this action: ${detail} ` +
           'Check that your LinkedIn app has the product this feature needs and that you signed in with the matching scopes. ' +
-          reauthHint(mode)
+          reauthHint(mode) +
+          reference(error)
         );
       case 426:
         // The client already tried the versions of the past year, so the clock or the connector is off.
@@ -71,9 +79,11 @@ export function describeError(error: unknown, mode: Mode): string {
       case 429:
         return `LinkedIn's rate limit was reached. ${retryAdvice(error.details.retryAfter)}`;
       default:
-        return error.status >= 500
-          ? `LinkedIn had an internal problem (HTTP ${error.status}): ${detail} Try again in a moment.`
-          : `LinkedIn rejected the request (HTTP ${error.status}): ${detail}`;
+        return (
+          (error.status >= 500
+            ? `LinkedIn had an internal problem (HTTP ${error.status}): ${detail} Try again in a moment.`
+            : `LinkedIn rejected the request (HTTP ${error.status}): ${detail}`) + reference(error)
+        );
     }
   }
   if (error instanceof LinkedInOAuthError) return `LinkedIn sign-in failed: ${error.message}`;

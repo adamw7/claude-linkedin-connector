@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { LinkedInApiError, sentence, UserInputError } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
+import { requestIdFrom } from './request-id.js';
 import type { ApiVersion } from './versions.js';
 
 export const LINKEDIN_API_BASE = 'https://api.linkedin.com';
@@ -129,6 +130,7 @@ export class LinkedInClient {
       throw new LinkedInApiError(
         response.status,
         'LinkedIn accepted the post but did not return its ID, so it has probably been published. Look for it on LinkedIn before trying again, so it is not published twice.',
+        { requestId: requestIdFrom(response.headers) },
       );
     }
     return id;
@@ -191,7 +193,9 @@ export class LinkedInClient {
       );
     });
     const id = response.headers.get('etag');
-    if (!id) throw new LinkedInApiError(response.status, 'LinkedIn accepted a part of the video but did not return its ID.');
+    if (!id) {
+      throw new LinkedInApiError(response.status, 'LinkedIn accepted a part of the video but did not return its ID.', { requestId: requestIdFrom(response.headers) });
+    }
     return id;
   }
 
@@ -268,7 +272,9 @@ export class LinkedInClient {
     return this.retrying(async () => {
       const response = await this.callOnce(method, path, { ...options, interruptible: true });
       const json = parseJson(await response.text());
-      if (typeof json !== 'object' || json === null) throw new LinkedInApiError(response.status, UNREADABLE_ANSWER);
+      if (typeof json !== 'object' || json === null) {
+        throw new LinkedInApiError(response.status, UNREADABLE_ANSWER, { requestId: requestIdFrom(response.headers) });
+      }
       return { status: response.status, json: json as T };
     });
   }
@@ -332,6 +338,7 @@ export class LinkedInClient {
       code: typeof parsed.code === 'string' ? parsed.code : undefined,
       serviceErrorCode: typeof parsed.serviceErrorCode === 'number' ? parsed.serviceErrorCode : undefined,
       retryAfter: response.headers.get('retry-after') || undefined,
+      requestId: requestIdFrom(response.headers),
     });
   }
 }

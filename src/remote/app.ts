@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Express, type Request, type RequestHandler, type Response } from 'express';
 import {
   getOAuthProtectedResourceMetadataUrl,
   hostHeaderValidation,
@@ -10,7 +10,7 @@ import {
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { buildOAuthProtectedResourceMetadata, createMcpHandler } from '@modelcontextprotocol/server';
 import type { RemoteConfig } from '../config.js';
-import { ConfigError } from '../errors.js';
+import { ConfigError, linkedInRequestId } from '../errors.js';
 import { escapeHtml } from '../html.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
@@ -22,6 +22,7 @@ import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
 import { ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
 import { Sealer } from './crypto.js';
+import { declaredSize, largeBodies, SMALL_BODY_BYTES } from './large-bodies.js';
 import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './logger.js';
 import { cors, createOAuthServer, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
@@ -50,7 +51,10 @@ export interface RemoteApp {
 const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 /** MCP request bodies above this are rejected; base64 inflates media by a third, so data: URIs top out around 20 MB. */
-const MAX_BODY = '30mb';
+const MAX_BODY_MB = 30;
+const MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024;
+
+const PASS_A_URL = 'pass large images, documents or videos as an http(s) URL instead of a data: URI.';
 
 /** Endpoints a browser or OAuth client calls before it has a token; limited per client IP. */
 const OAUTH_PATHS = ['/authorize', '/oauth/callback', '/token', '/revoke', '/register'];
@@ -69,15 +73,17 @@ function sendJsonError(req: Request, res: Response, status: number, message: str
  * of Express's HTML page, which MCP clients show verbatim and which includes a
  * stack trace outside production. Server errors are logged with their stack.
  */
-const jsonErrors = (logger: Logger): ErrorRequestHandler => (error: { status?: number; type?: string }, req, res, next) => {
+const jsonErrors = (logger: Logger): ErrorRequestHandler => (error: { status?: number; type?: string; limit?: number }, req, res, next) => {
   const status = typeof error.status === 'number' && error.status >= 400 && error.status < 600 ? error.status : 500;
   if (status >= 500) logger('error', 'unhandled_error', { method: req.method, path: pathOf(req), requestId: req.get('x-request-id'), error });
   if (res.headersSent) return next(error);
   const message =
     error.type === 'entity.too.large'
-      ? pathOf(req) === '/mcp'
-        ? `The request is larger than ${MAX_BODY.toUpperCase()}. Pass large images, documents or videos as an http(s) URL instead of a data: URI.`
-        : 'The request body is too large.'
+      ? pathOf(req) !== '/mcp'
+        ? 'The request body is too large.'
+        : error.limit === SMALL_BODY_BYTES
+          ? `Requests larger than ${SMALL_BODY_BYTES / 1024} KB must say how large they are: send them uncompressed and with a Content-Length header. Or ${PASS_A_URL}`
+          : `The request is larger than ${MAX_BODY_MB} MB. ${PASS_A_URL[0]!.toUpperCase()}${PASS_A_URL.slice(1)}`
       : error.type === 'entity.parse.failed'
         ? 'The request body is not valid JSON.'
         : error.type === 'encoding.unsupported'
@@ -183,15 +189,17 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         mediaBudget,
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
-        onToolCall: ({ tool, ok, durationMs, error }) =>
+        onToolCall: ({ tool, ok, durationMs, approval, error }) =>
           logger(ok ? 'info' : 'warn', 'tool_call', {
             tool,
             ok,
             durationMs,
+            approval,
             member: grant?.sub,
             clientId,
             requestId,
             error: ok ? undefined : errorKind(error),
+            linkedinRequestId: linkedInRequestId(error),
           }),
       });
       // The SDK serves 2025-era requests through a transport of its own, which reports what it refuses (an
@@ -208,19 +216,27 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
     expectedResource: mcpUrl,
   });
-  const mcpLimit = rateLimit({
-    limit: config.mcpRateLimit,
-    key: ({ auth }) => {
-      const grant = auth && grantFromAuthInfo(auth);
-      // Without a member ID (no OpenID scopes), the connection's LinkedIn token stands for the account: the client ID
-      // can't, as everyone using the same app shares it. Hashed, so the limiter holds no tokens.
-      return grant && (grant.sub ?? createHash('sha256').update(grant.at).digest('base64url'));
-    },
-    reject: tooMany,
+  const account = ({ auth }: Request) => {
+    const grant = auth && grantFromAuthInfo(auth);
+    // Without a member ID (no OpenID scopes), the connection's LinkedIn token stands for the account: the client ID
+    // can't, as everyone using the same app shares it. Hashed, so the limiter holds no tokens.
+    return grant && (grant.sub ?? createHash('sha256').update(grant.at).digest('base64url'));
+  };
+  const mcpLimit = rateLimit({ limit: config.mcpRateLimit, key: account, reject: tooMany });
+  // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers within their
+  // rate limit, and 30 MB of them at a time: buffering that for anyone who asks would let them exhaust memory.
+  // Apart from the media's budget, which a call waits for while it holds its body: with one for both, it could wait for itself.
+  const mcpTurns = largeBodies({
+    largest: MAX_BODY_BYTES,
+    budget: new MediaBudget(MAX_BODY_BYTES),
+    account,
+    tooMany: (req, res) =>
+      sendJsonError(req, res, 429, `You have too many large requests under way. Try again once they are done, or ${PASS_A_URL}`),
+    busy: (req, res, error) => sendJsonError(req, res, 503, error.message),
   });
-  // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers
-  // within their rate limit: buffering 30 MB for anyone who asks would let strangers exhaust memory.
-  const mcpBody = express.json({ limit: MAX_BODY });
+  const sizedBody = express.json({ limit: MAX_BODY_BYTES });
+  const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
+  const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>
@@ -229,7 +245,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   app.get('/', (_req, res) => landingPage(res));
   // People open the address they were given for Claude, to see whether it works. MCP clients never ask for a web page.
   app.get('/mcp', (req, res, next) => (req.get('accept')?.includes('text/html') ? landingPage(res) : next()));
-  app.all('/mcp', mcpCors, bearer, mcpLimit, mcpBody, (req, res) =>
+  app.all('/mcp', mcpCors, bearer, mcpLimit, mcpTurns, mcpBody, (req, res) =>
     mcpRequestId.run(req.get('x-request-id'), () => void mcp(req, res, req.body)),
   );
 

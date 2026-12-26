@@ -9,6 +9,8 @@ export class LinkedInApiError extends Error {
       code?: string;
       serviceErrorCode?: number;
       retryAfter?: string;
+      /** LinkedIn's ID for the request, by which its support can look it up. */
+      requestId?: string;
     } = {},
   ) {
     super(message);
@@ -22,11 +24,22 @@ export class LinkedInOAuthError extends Error {
   constructor(
     readonly error: string,
     readonly description?: string,
-    /** The HTTP status, when LinkedIn's token endpoint answered with the error. */
+    /** The HTTP status, when LinkedIn's token endpoint answered with the error, and LinkedIn's ID for that request. */
     readonly status?: number,
+    readonly requestId?: string,
   ) {
     super(description ? `${error}: ${description}` : error);
   }
+}
+
+/** LinkedIn's ID for the request that failed, also when that is only the cause of `error`; undefined when LinkedIn gave none. */
+export function linkedInRequestId(error: unknown): string | undefined {
+  // Causes can form a loop, so only the first few are looked at.
+  for (let at = error, left = 5; at instanceof Error && left > 0; at = at.cause, left--) {
+    if (at instanceof LinkedInApiError) return at.details.requestId;
+    if (at instanceof LinkedInOAuthError) return at.requestId;
+  }
+  return undefined;
 }
 
 /**

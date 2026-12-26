@@ -23,6 +23,8 @@ const APP = {
   LINKEDIN_CLIENT_SECRET: 'test-secret',
   LINKEDIN_API_BASE_URL: API_BASE,
   LINKEDIN_OAUTH_BASE_URL: OAUTH_BASE,
+  // Nobody is there to approve the posts.
+  LINKEDIN_ASK_APPROVAL: 'false',
 };
 
 const VERSION = '202609';
@@ -71,6 +73,7 @@ export async function startLocal(): Promise<Local> {
     allowPrivateNetwork: true,
     localFileDirs: config.fileDirs,
     history: new PostHistory(config.postHistoryFile),
+    askApproval: config.askApproval,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

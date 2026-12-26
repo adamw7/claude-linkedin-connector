@@ -64,9 +64,11 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
 - `await connect()` gives `{ client, session }`. Pass the feature the call needs, `connect(PAGES)` or
   `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
 - `actorUrn(client, session, organization)` says who acts.
-- Before the first request that changes anything on LinkedIn, `await approve(question)` with exactly what will happen, the
-  text included. Apps that can't show the question skip it. Claude's app may call the handler again from the start with the
-  answer, so do nothing before it that mustn't be done twice, and ask the same question for the same arguments.
+- Before the first request that changes anything on LinkedIn, `await approve(question, content)` with exactly what will happen,
+  the text included, and register the tool with `approval: true`. `content` returns what the arguments only point to, such as the
+  `digest` of a file behind a link: if it changes before it is published, the user is asked again. Claude's app calls the handler
+  again from the start with the answer, and where the app can't ask, Claude does with a `confirmation` (which the handler never
+  sees), so do nothing before it that mustn't be done twice, and ask the same question for the same arguments.
 - Before loading media, `const loaded = await reserve(<the most they can have, copies included>)`, and hand them over with
   `loaded(buffers, copies)`: a remote server limits how much all calls hold in memory together.
 - Wrap the request that publishes in `publishing(…)`. After a timeout or a 500/502/504 it says where to look instead of

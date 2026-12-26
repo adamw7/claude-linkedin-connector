@@ -70,6 +70,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('they can edit the comment on linkedin.com, or linkedin_delete_comment can delete it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'comment on', "The connector can't reply to comments.");
@@ -97,6 +98,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       }),
       outputSchema: z.object({ postUrn: z.string(), url: z.string(), reaction: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'react to', "The connector can't react to comments.");
@@ -118,6 +120,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       }),
       outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const commentId = parseCommentId(args.comment);
@@ -142,6 +145,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       inputSchema: withOrganization({ post: z.string().describe('Post URN or URL.') }),
       outputSchema: z.object({ removed: z.boolean(), postUrn: z.string(), url: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'remove a reaction from', "The connector can't take back reactions to comments.");

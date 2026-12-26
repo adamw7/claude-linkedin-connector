@@ -159,7 +159,7 @@ export class LocalAuth implements LinkedInAuth {
     } catch (error) {
       if (!(error instanceof LinkedInOAuthError)) throw error;
       const { status } = error;
-      if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error);
+      if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error, { requestId: error.requestId });
       return this.storedSince();
     }
     // Without a new refresh token, the current one stays in use.

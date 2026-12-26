@@ -6,6 +6,7 @@ import { LinkedInClient } from '../linkedin/client.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp } from '../linkedin/oauth.js';
 import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { linkedInRequestId } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
 import { HOMEPAGE } from '../version.js';
 import { redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
@@ -320,7 +321,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const tokens = await exchangeAuthorizationCode(linkedInApp, code, callbackUrl);
       grant = { at: tokens.accessToken, sc: tokens.scopes, exp: tokens.expiresAt };
     } catch (error) {
-      logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, requestId, error });
+      logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, requestId, error, linkedinRequestId: linkedInRequestId(error) });
       return back({ error: 'server_error', error_description: `LinkedIn sign-in failed: ${(error as Error).message}` });
     }
     try {
@@ -331,7 +332,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     } catch (error) {
       // Without OpenID scopes there is no userinfo; tools report what is missing. With them, this is why a member on
       // the allowlist is refused.
-      if (grant.sc.includes('openid')) logger('warn', 'linkedin_userinfo_failed', { clientId: request.cid, requestId, error: errorKind(error) });
+      if (grant.sc.includes('openid')) {
+        logger('warn', 'linkedin_userinfo_failed', { clientId: request.cid, requestId, error: errorKind(error), linkedinRequestId: linkedInRequestId(error) });
+      }
     }
     if (!memberAllowed(grant)) {
       logger('warn', 'member_not_allowed', { member: grant.sub, clientId: request.cid, requestId });

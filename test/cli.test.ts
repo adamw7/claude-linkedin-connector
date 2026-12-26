@@ -340,7 +340,7 @@ describe('stdio command', () => {
     storeToken();
     // Each conversation starts its own server process.
     const conversation = async () => {
-      const env = environment({ LINKEDIN_API_BASE_URL: linkedin.url });
+      const env = environment({ LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_ASK_APPROVAL: 'false' });
       const client = new Client({ name: 'cli-test', version: '1.0.0' });
       await client.connect(new StdioClientTransport({ command: process.execPath, args: [ENTRY, 'stdio'], env, stderr: 'pipe' }));
       return client;
@@ -394,7 +394,7 @@ describe('stdio command', () => {
       received();
     });
     storeToken();
-    const child = spawn(process.execPath, [ENTRY, 'stdio'], { env: environment({ LINKEDIN_API_BASE_URL: linkedin.url }) });
+    const child = spawn(process.execPath, [ENTRY, 'stdio'], { env: environment({ LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_ASK_APPROVAL: 'false' }) });
     const exited = once(child, 'exit');
     const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
     try {

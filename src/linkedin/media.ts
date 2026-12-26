@@ -340,6 +340,21 @@ export async function loadMedia(source: string, kind: MediaKind, options: MediaS
   return { data, mimeType, filename };
 }
 
+/** What people call the formats LinkedIn accepts, and a file in one. */
+const FORMATS: Record<string, { name: string; file: string }> = {
+  'image/jpeg': { name: 'JPEG', file: 'a JPEG image' },
+  'image/png': { name: 'PNG', file: 'a PNG image' },
+  'image/gif': { name: 'GIF', file: 'a GIF image' },
+  'video/mp4': { name: 'MP4', file: 'a video' },
+  'application/pdf': { name: 'PDF', file: 'a PDF' },
+  'application/x-ole-storage': { name: 'Office', file: 'an Office document' },
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { name: 'Word', file: 'a Word document' },
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': { name: 'PowerPoint', file: 'a PowerPoint presentation' },
+};
+
+/** What people call the format of media {@link loadMedia} loaded. */
+export const formatName = ({ mimeType }: LoadedMedia): string => FORMATS[mimeType]!.name;
+
 const CONVERT = 'Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).';
 const CONVERT_VIDEO = 'Convert or export it to MP4 first.';
 const EXPORT_PDF = 'Export it as PDF first.';
@@ -353,24 +368,13 @@ const OTHER_ISO_FORMATS: Array<{ brand: RegExp; what: string; fix: string }> = [
 ];
 const otherIsoFormat = (brand: string) => OTHER_ISO_FORMATS.find((format) => format.brand.test(brand));
 
-const NAMES: Record<string, string> = {
-  'image/jpeg': 'a JPEG image',
-  'image/png': 'a PNG image',
-  'image/gif': 'a GIF image',
-  'video/mp4': 'a video',
-  'application/pdf': 'a PDF',
-  'application/x-ole-storage': 'an Office document',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'a Word document',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'a PowerPoint presentation',
-};
-
 /** Recognizes files people often try to post that LinkedIn won't take, so the error can say what to do instead. */
 function identifyUnsupported(data: Buffer): { what: string; fix: string } | undefined {
   if (data.length === 0) return { what: 'an empty file', fix: 'Download or save it again.' };
   // Not what was asked for, or it wouldn't be here: a kind of file given in the wrong place.
   for (const { sniff, place } of Object.values(KINDS)) {
     const type = sniff(data);
-    if (type) return { what: NAMES[type]!, fix: `Attach it ${place} instead.` };
+    if (type) return { what: FORMATS[type]!.file, fix: `Attach it ${place} instead.` };
   }
   const head = data.subarray(0, 1024).toString('latin1');
   if (/<!doctype html|<html[\s>]/i.test(head)) {

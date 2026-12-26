@@ -94,7 +94,7 @@
     "ask_approval": {
       "type": "boolean",
       "title": "Ask before publishing",
-      "description": "Have the connector itself ask for your OK before it publishes, edits or deletes anything, where the app can show its question. Turned off, only Claude asks.",
+      "description": "Have the connector itself ask for your OK before it publishes, edits or deletes anything. Where the app can't show its question, Claude has to confirm that you gave it. Turned off, only Claude asks.",
       "default": true,
       "required": false
     },

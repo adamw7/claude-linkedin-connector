@@ -86,7 +86,7 @@ C4Component
     Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
     Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts published from this computer, and those LinkedIn never confirmed, as LinkedIn doesn't let apps read them")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API version fallback, text escaping, URNs, media, link previews and the Connections.csv export")
-    Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses")
+    Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses, also through a proxy, and unpacks compressed answers")
   }
 
   Rel(claude, mcp, "Calls tools", "stdio")
@@ -121,7 +121,7 @@ C4Component
   System_Ext(web, "Public web")
 
   Container_Boundary(http, "Remote MCP server") {
-    Component(app, "Remote app", "src/remote/app.ts, Express", "Host validation, CORS, OAuth metadata, bearer auth and rate limits (src/remote/rate-limit.ts) on /mcp and OAuth endpoints, /healthz")
+    Component(app, "Remote app", "src/remote/app.ts, Express", "Host validation, CORS, OAuth metadata, bearer auth and rate limits (src/remote/rate-limit.ts) on /mcp and OAuth endpoints, turns for large requests (src/remote/large-bodies.ts), /healthz")
     Component(logger, "Logger", "src/remote/logger.ts", "Request IDs; JSON-lines request, sign-in, tool-call audit and error logs on stderr")
     Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token, /revoke; PKCE, single-use codes, token verifier; ended connections, remembered in memory")
     Component(clients, "ClientRegistry + RedirectPolicy", "src/remote/clients.ts", "Dynamic client registration and client ID metadata documents; redirect URI allow-list")
@@ -130,7 +130,7 @@ C4Component
     Component(connAuth, "ConnectorAuth", "src/remote/connector-auth.ts", "Implements LinkedInAuth from the verified access token's sealed LinkedIn grant")
     Component(mcp, "Connector MCP server", "src/mcp/", "Same tools as local mode except sign-in and post history, created per request")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API versions, text, URNs, media, link previews, Connections.csv")
-    Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses")
+    Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses, also through a proxy, and unpacks compressed answers")
   }
 
   Rel(claude, app, "Discovery, OAuth, MCP", "HTTPS")
@@ -166,6 +166,6 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, link previews, API versions, `Connections.csv`; the only code allowed to call the global `fetch` |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
-| MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`), memory for media (`media-budget.ts`); transport agnostic |
-| Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits; the only code allowed to use Express; never uses local token storage |
+| MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
+| Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
 | Composition root | `index.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported by nothing |
