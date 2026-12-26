@@ -281,6 +281,59 @@ describe('tool list', () => {
     );
   });
 
+  it('has the user approve only once: Claude asks just when the connector leaves that to it', async () => {
+    const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed'];
+    const described = async (askApproval: boolean) => {
+      const h = await harness({ scopes, askApproval });
+      const { tools } = await h.client.listTools();
+      return {
+        instructions: h.client.getInstructions()!,
+        description: (name: string) => tools.find((t) => t.name === name)!.description!,
+        confirmed: tools.filter((t) => 'confirmation' in t.inputSchema.properties!).map(({ name }) => name).sort(),
+      };
+    };
+    const [connector, claude] = [await described(true), await described(false)];
+    const once =
+      " Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
+    const approved = [
+      ['linkedin_create_post', ' Only call this after the user has approved the exact text and attachments.'],
+      ['linkedin_edit_post', ' Only call this after the user has approved the new text.'],
+      ['linkedin_delete_post', ' Confirm with the user first.'],
+      ['linkedin_comment_on_post', ' Only call this after the user has approved the exact comment text.'],
+      ['linkedin_react_to_post', ' Only call this after the user has asked for or approved this reaction to this post.'],
+      ['linkedin_delete_comment', ' Confirm with the user first.'],
+      ['linkedin_remove_reaction', ' Only call this when the user asks for it.'],
+    ] as const;
+    expect(connector.confirmed).toEqual(approved.map(([name]) => name).sort());
+    expect(claude.confirmed).toEqual([]);
+    for (const [name, first] of approved) {
+      expect(connector.description(name).endsWith(once), name).toBe(true);
+      expect(connector.description(name), name).not.toContain(first);
+      expect(claude.description(name).endsWith(first), name).toBe(true);
+      expect(claude.description(name), name).not.toContain(once);
+    }
+    expect(connector.description('linkedin_get_profile')).toBe(claude.description('linkedin_get_profile'));
+
+    const unlessText = 'unless it is only text without links or company tags.';
+    expect(connector.description('linkedin_create_post')).toContain(`Returns the post URN and URL. Check it with linkedin_preview_post first, ${unlessText} Only`);
+    expect(claude.description('linkedin_create_post')).toContain('Returns the post URN and URL. Check it with linkedin_preview_post first. Only');
+    expect(connector.description('linkedin_preview_post')).toMatch(
+      /Takes the same arguments as linkedin_create_post\. Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings\.$/,
+    );
+    expect(claude.description('linkedin_preview_post')).toMatch(
+      /Takes the same arguments as linkedin_create_post\. Call it before asking the user to approve a post, and tell them about the preview card and any warnings\.$/,
+    );
+
+    expect(connector.instructions.split('\n')).toEqual(expect.arrayContaining([
+      "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
+        "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet.",
+      `Check a post with linkedin_preview_post before you publish it, ${unlessText} Tell the user about its link preview card, the companies it tags and any warnings; fix what you can, and if a warning remains, let them decide before you go on. ` +
+        "If it returns a confirmation, the app can't show the connector's question: show the user the exact post, and pass the confirmation on to linkedin_create_post only once they have approved it.",
+    ]));
+    expect(connector.instructions).not.toContain('get their explicit approval');
+    expect(claude.instructions).not.toContain("Don't ask for their approval");
+  });
+
   it("tells Claude what LinkedIn's API can't do before the user approves a post", async () => {
     const h = await harness();
     expect(h.client.getInstructions()).toContain(
@@ -2948,6 +3001,28 @@ describe('approval in the app', () => {
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare, titled "Bare", and no preview image.`);
   });
 
+  it('says what LinkedIn would show differently, as Claude may not have checked the text before', async () => {
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    const asked = async (tool: string, args: Record<string, unknown>) => {
+      await call(h, tool, args);
+      return questions.pop()!.split('\n\n').slice(1);
+    };
+    const bold = 'Note: The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.';
+    const mention = 'Note: @mentions don\'t tag anyone: "@Name" shows as plain text and nobody is notified.';
+    const companies = `${mention} Only companies can be tagged, written as @[Page name](urn:li:organization:<ID>).`;
+    const text = '**Hi** @Ann';
+    const post = 'urn:li:share:42';
+    expect(await asked('linkedin_create_post', { text })).toEqual([text, bold, companies]);
+    expect(await asked('linkedin_edit_post', { post, text })).toEqual([text, bold, companies]);
+    expect(await asked('linkedin_comment_on_post', { post, text })).toEqual([text, bold, mention]);
+
+    // Nobody expects a card where there is an image, nor from an edit, which can't add one.
+    const link = 'See https://example.com/';
+    expect(await asked('linkedin_create_post', { text: link })).toEqual([link, 'Note: The text has a link, but LinkedIn shows no preview card for links in the text.']);
+    expect(await asked('linkedin_create_post', { text: link, images: [{ source: 'photo.png' }] })).toEqual([link, 'With the image "photo.png" (PNG, 1 KB).']);
+    expect(await asked('linkedin_edit_post', { post, text: link })).toEqual([link]);
+  });
+
   it('shows the names of files so that they can neither hide what else is asked nor pass for it', async () => {
     const image = `${'🎨'.repeat(30)}.png`;
     const large = Buffer.concat([PNG, Buffer.alloc(2.5 * 1024 * 1024)]);
@@ -3118,7 +3193,6 @@ describe('approval through Claude', () => {
 
   it('needs no other call when the post was previewed', async () => {
     const h = await harness({ askApproval: true });
-    expect(h.client.getInstructions()).toContain('If it returns a confirmation, pass that on to linkedin_create_post, but only once the user has approved the post.');
     const post = { text: 'Look', article: { url: `${web.url}/article` } };
     const { confirmation } = (await call(h, 'linkedin_preview_post', post)).data!;
     expect(confirmation).toMatch(/^[0-9a-f]{16}$/);

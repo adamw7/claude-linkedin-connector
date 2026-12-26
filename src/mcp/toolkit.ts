@@ -88,6 +88,10 @@ export interface Call {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Ends the description of a tool that has the user approve what it does: Claude asking them too would only have them say yes twice. */
+const CONNECTOR_ASKS =
+  "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
+
 const ASSET_NOUNS = { images: 'image', documents: 'document', videos: 'video' } as const;
 
 /** What to check when LinkedIn can't process an upload, for which it gives no reason: its limits the connector doesn't check. */
@@ -135,14 +139,15 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
-   * `approval` is for a tool that has the user approve what it does: it also takes the code Claude may need for that.
+   * `approval` is for a tool that has the user approve what it does: it also takes the code Claude may need for that. It says what Claude
+   * has to do first when the connector leaves asking to it, and ends the description then.
    */
   const tool = <In extends z.ZodObject, Out extends z.ZodType>(
     name: string,
-    { approval = false, ...config }: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations; approval?: boolean },
+    { approval, ...config }: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations; approval?: string },
     handler: (args: z.output<In>, call: Call) => Promise<z.input<Out>>,
   ): void => {
-    const confirms = approval && askApproval;
+    const confirms = approval !== undefined && askApproval;
     const run = async (input: z.output<In> & { confirmation?: string }, ctx: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
       const start = performance.now();
       let approved: Approval | undefined;
@@ -218,7 +223,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       return call;
     };
     const inputSchema = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
-    server.registerTool(name, { ...config, inputSchema }, callback as ToolCallback<typeof inputSchema>);
+    const description = approval === undefined ? config.description : `${config.description} ${askApproval ? CONNECTOR_ASKS : approval}`;
+    server.registerTool(name, { ...config, description, inputSchema }, callback as ToolCallback<typeof inputSchema>);
   };
 
   /** Forgets a token LinkedIn rejected; false when that didn't happen (so the user is told how to replace it). */

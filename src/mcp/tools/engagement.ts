@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
-import { escapeLittleText } from '../../linkedin/text.js';
+import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseCommentId, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { withNotes } from '../approval.js';
 import { given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -56,8 +57,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_comment_on_post',
     {
       title: 'Comment on a LinkedIn post',
-      description:
-        'Adds a comment to a LinkedIn post, publicly and immediately. Only call this after the user has approved the exact comment text.',
+      description: 'Adds a comment to a LinkedIn post, publicly and immediately.',
       inputSchema: withOrganization({
         post: z.string().describe('Post URN or URL.'),
         text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`Comment text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
@@ -70,11 +70,11 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('they can edit the comment on linkedin.com, or linkedin_delete_comment can delete it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      approval: true,
+      approval: 'Only call this after the user has approved the exact comment text.',
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'comment on', "The connector can't reply to comments.");
-      await call.approve(`Comment on this LinkedIn post now, as ${as}?\n${postUrl(target)}\n\n${args.text}`);
+      await call.approve(withNotes(`Comment on this LinkedIn post now, as ${as}?\n${postUrl(target)}\n\n${args.text}`, textWarnings(args.text, 'comment')));
       const commentId = await act(() =>
         publishing(
           () => client.createComment(target, actor, escapeLittleText(args.text)),
@@ -89,16 +89,14 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_react_to_post',
     {
       title: 'React to a LinkedIn post',
-      description:
-        'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately. ' +
-        'Only call this after the user has asked for or approved this reaction to this post.',
+      description: 'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately.',
       inputSchema: withOrganization({
         post: z.string().describe('Post URN or URL.'),
         reaction: z.enum(Object.keys(REACTIONS) as Array<keyof typeof REACTIONS>).default('like').describe('Reaction type.'),
       }),
       outputSchema: z.object({ postUrn: z.string(), url: z.string(), reaction: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      approval: true,
+      approval: 'Only call this after the user has asked for or approved this reaction to this post.',
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'react to', "The connector can't react to comments.");
@@ -112,15 +110,14 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_delete_comment',
     {
       title: 'Delete a LinkedIn comment',
-      description:
-        "Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post. Confirm with the user first.",
+      description: 'Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post.',
       inputSchema: withOrganization({
         post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment, which names the post too.'),
         comment: z.string().describe('The commentId linkedin_comment_on_post returned, or a link to the comment.'),
       }),
       outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      approval: true,
+      approval: 'Confirm with the user first.',
     },
     async (args, call) => {
       const commentId = parseCommentId(args.comment);
@@ -141,11 +138,11 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_remove_reaction',
     {
       title: 'Remove a LinkedIn reaction',
-      description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post. Only call this when the user asks for it.",
+      description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post.",
       inputSchema: withOrganization({ post: z.string().describe('Post URN or URL.') }),
       outputSchema: z.object({ removed: z.boolean(), postUrn: z.string(), url: z.string(), actor: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      approval: true,
+      approval: 'Only call this when the user asks for it.',
     },
     async (args, call) => {
       const { client, target, actor, as, act } = await engage(call, args, 'remove a reaction from', "The connector can't take back reactions to comments.");

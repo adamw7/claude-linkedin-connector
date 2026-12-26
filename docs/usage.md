@@ -79,11 +79,11 @@ More things to try:
 
 ## What to expect when posting
 
-- **You approve every post.** Claude shows you the exact text, and any attachment, and waits for your
-  OK before publishing, editing, commenting, reacting or deleting. Claude also asks you to allow each tool call unless you've
-  allowed it permanently. In apps that can show a question from a connector, the connector asks as well, with the exact
-  text and the attached files, and does nothing unless you accept: this also holds if Claude forgot to ask, or a page it
-  read told it not to.
+- **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the connector
+  asks for your OK with the exact text and the attached files. It does nothing unless you accept, whatever a page Claude
+  read told it to do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
+- **Claude also asks you to allow each tool call**, unless you've allowed it permanently. Once you have seen the connector's own
+  question in the app you use, you can do that for its tools there: the connector still asks each time.
 - **Some apps can't show that question**, among them those that connect to a remote server with an MCP version before 2026.
   There, the connector refuses until Claude passes on a code that stands for exactly this text and these files, and tells
   Claude to do so only after your OK. That way nothing else than what Claude checked gets published, but the connector has to take
@@ -91,14 +91,14 @@ More things to try:
   is about to send.
 - **To leave asking to Claude alone**, turn off **Ask before publishing** in the Claude Desktop extension's settings, or set
   `LINKEDIN_ASK_APPROVAL=false`.
-- **Claude checks the post first**, without publishing it: it loads the images, document or video, so a wrong path or
-  format shows up before you approve, and tells you what the link preview card will show. It also warns of images with more
-  than 36 megapixels, which LinkedIn may refuse. If the page has no
-  usable title or image, give your own ("use cover.png from my Downloads as the preview image"). A link in the text
+- **Claude checks a post with a link or an attachment first**, without publishing it: it loads the images, document or
+  video, so a wrong path or format shows up before you approve, and tells you what the link preview card will show. It also
+  warns of images with more than 36 megapixels, which LinkedIn may refuse. If the page has no usable title or image, give your own ("use cover.png from my Downloads as the preview image"). A link in the text
   alone gets no card, so Claude tells you when a post has one without a link preview.
 - **Write plain text.** LinkedIn doesn't render Markdown. Line breaks, emoji and `#hashtags` work, and the connector
-  escapes characters such as `( ) * _` so LinkedIn doesn't cut the post short. `@Name` doesn't tag anyone. A post
-  can have up to 3,000 characters and a comment 1,250; for a longer draft, the connector tells Claude how much to cut.
+  escapes characters such as `( ) * _` so LinkedIn doesn't cut the post short. `@Name` doesn't tag anyone. If
+  the text has Markdown or an `@Name` all the same, the question whether to publish says so. A post can have up to 3,000
+  characters and a comment 1,250; for a longer draft, the connector tells Claude how much to cut.
 - **Posts go out as soon as you approve them**: LinkedIn's API can't schedule them or save drafts. To publish later, ask
   Claude for the final text, paste it into LinkedIn's own post editor and use the clock icon there.
 - **Only the text can be changed afterwards.** For another audience or attachment, the post has to be deleted and

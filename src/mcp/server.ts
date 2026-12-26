@@ -15,10 +15,15 @@ function instructions(mode: Mode, engagement: boolean, history: boolean, folders
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on or react to posts, or take that back.' : '.'),
-    'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
+    askApproval
+      ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
+        "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."
+      : 'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
     "LinkedIn's API can't schedule posts or save drafts. If the user wants a post to go out later, tell them so before they approve it, and offer the final text to paste into LinkedIn's own post editor, where the clock icon schedules it.",
-    'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.' +
-      (askApproval ? ' If it returns a confirmation, pass that on to linkedin_create_post, but only once the user has approved the post.' : ''),
+    askApproval
+      ? 'Check a post with linkedin_preview_post before you publish it, unless it is only text without links or company tags. Tell the user about its link preview card, the companies it tags and any warnings; fix what you can, and if a warning remains, let them decide before you go on. ' +
+        "If it returns a confirmation, the app can't show the connector's question: show the user the exact post, and pass the confirmation on to linkedin_create_post only once they have approved it."
+      : 'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.',
     'Write post text as plain text: LinkedIn does not render Markdown. Use line breaks for structure and a few #hashtags at most.',
     ...(history
       ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer."]
