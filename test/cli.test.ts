@@ -384,7 +384,7 @@ describe('stdio command', () => {
   });
 
   // Windows ends a process at once instead of sending it a signal.
-  it.each(process.platform === 'win32' ? ['close'] : ['close', 'SIGTERM', 'SIGINT'])('finishes publishing a post before it quits (%s)', async (how) => {
+  it.each(process.platform === 'win32' ? ['close'] : ['close', 'SIGTERM', 'SIGINT', 'SIGHUP'])('finishes publishing a post before it quits (%s)', async (how) => {
     let answer = () => {};
     let received!: () => void;
     const sent = new Promise<void>((resolve) => (received = resolve));
@@ -415,6 +415,38 @@ describe('stdio command', () => {
       answer();
       expect(await exited).toEqual([0, null]);
       expect(stored()).toEqual({ version: 1, posts: [expect.objectContaining({ postUrn: 'urn:li:share:7001', text: 'Last words' })] });
+    } finally {
+      child.kill('SIGKILL');
+      await linkedin.close();
+    }
+  });
+
+  it('goes on when nobody reads its diagnostics any more', async () => {
+    const linkedin = await startServer((req, res) => {
+      if (req.method !== 'POST' || req.url !== '/rest/posts') return void res.writeHead(404).end();
+      // The connector notes on stderr that it switched to another version, while the post is on its way.
+      if (req.headers['linkedin-version'] === '202001') return void res.writeHead(426, { 'Content-Type': 'application/json' }).end('{}');
+      res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+    });
+    storeToken();
+    const child = spawn(process.execPath, [ENTRY, 'stdio'], {
+      env: environment({ LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_ASK_APPROVAL: 'false', LINKEDIN_API_VERSION: '202001' }),
+    });
+    const exited = once(child, 'exit');
+    const messages = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    try {
+      child.stderr.destroy();
+      send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cli-test', version: '1.0.0' } } });
+      await messages.next();
+      send({ method: 'notifications/initialized' });
+      send({ id: 2, method: 'tools/call', params: { name: 'linkedin_create_post', arguments: { text: 'Unheard' } } });
+      // Undefined if the process ended instead.
+      const answer = (await messages.next()).value as string | undefined;
+      expect(answer && JSON.parse(answer)).toMatchObject({ id: 2, result: { structuredContent: { postUrn: 'urn:li:share:7001' } } });
+      expect(JSON.parse(readFileSync(join(home, 'posts.json'), 'utf8'))).toMatchObject({ posts: [{ postUrn: 'urn:li:share:7001', text: 'Unheard' }] });
+      child.stdin.end();
+      expect(await exited).toEqual([0, null]);
     } finally {
       child.kill('SIGKILL');
       await linkedin.close();

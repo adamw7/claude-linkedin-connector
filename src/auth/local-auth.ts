@@ -77,6 +77,8 @@ export interface LocalAuthOptions {
   store?: TokenStore;
   fetch?: typeof globalThis.fetch;
   now?: () => number;
+  /** Waits before a request for a token is sent again (tests). */
+  sleep?: (ms: number) => Promise<void>;
   /** Opens a sign-in page in the user's browser, resolving false if it couldn't; without it, sign-in only hands out the link. */
   openBrowser?: (url: string) => Promise<boolean>;
 }
@@ -104,7 +106,7 @@ export class LocalAuth implements LinkedInAuth {
   private oauthApp(): LinkedInOAuthApp {
     const { clientId, clientSecret, scopes, oauthBaseUrl } = this.config;
     if (!clientId || !clientSecret) throw new ConfigError(CREDENTIALS_HINT);
-    return { clientId, clientSecret, scopes, oauthBaseUrl, fetch: this.options.fetch };
+    return { clientId, clientSecret, scopes, oauthBaseUrl, fetch: this.options.fetch, sleep: this.options.sleep };
   }
 
   async getSession(): Promise<LinkedInSession> {
@@ -167,7 +169,9 @@ export class LocalAuth implements LinkedInAuth {
       ? undefined
       : { refreshToken: token.refreshToken, refreshTokenExpiresAt: refreshed.refreshTokenExpiresAt ?? token.refreshTokenExpiresAt };
     const next: StoredToken = { version: 1, ...refreshed, ...kept, member: token.member };
-    return (await this.store.replace(token.accessToken, next)) ? next : this.storedSince();
+    // The new token works also when it can't be stored, as on a full disk: the next call then refreshes the old one again.
+    const current = await this.store.replace(token.accessToken, next).catch(() => true);
+    return current ? next : this.storedSince();
   }
 
   /**
@@ -189,7 +193,8 @@ export class LocalAuth implements LinkedInAuth {
     // Not in a token stored since: the user may have signed in to another account while this member was looked up, and
     // everything they post would then name the wrong author.
     if (token?.accessToken !== session.accessToken || token.member?.id === member.id) return;
-    await this.store.replace(token.accessToken, { ...token, member });
+    // Only saves looking the member up again, so a full disk, say, mustn't fail what they are doing.
+    await this.store.replace(token.accessToken, { ...token, member }).catch(() => {});
   }
 
   status(): Promise<AuthStatus> {

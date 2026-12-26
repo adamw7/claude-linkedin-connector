@@ -97,8 +97,12 @@ describe('LocalAuth', () => {
     };
   });
 
-  const auth = (overrides: Partial<LocalConfig> = {}) =>
-    new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch });
+  /** How long the connector waited before it sent requests for a token again. */
+  let waits: number[];
+  const auth = (overrides: Partial<LocalConfig> = {}) => {
+    waits = [];
+    return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms) });
+  };
 
   it('explains how to sign in when there is no token', async () => {
     await expect(auth().getSession()).rejects.toThrow(NotAuthenticatedError);
@@ -259,6 +263,36 @@ describe('LocalAuth', () => {
     await expect(local.status()).rejects.toStrictEqual(failure);
     failing = false;
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed' });
+  });
+
+  it.each([
+    ['a connection that breaks', () => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }))],
+    ['an internal problem of LinkedIn', () => Response.json({ error: 'server_error' }, { status: 503 })],
+  ])('refreshes an expired sign-in despite %s', async (_, answer) => {
+    let failures = 2;
+    linkedin.override(({ url }) => (url.pathname === '/oauth/v2/accessToken' && failures-- > 0 ? answer() : undefined));
+    const local = auth();
+    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+    expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed' });
+    expect(waits).toEqual([500, 2000]);
+    expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(3);
+  });
+
+  it('works on when the token file cannot be written, as on a full disk', async () => {
+    const local = auth();
+    const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    const expired = token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' });
+    await local.store.write(expired);
+    const replace = vi.spyOn(local.store, 'replace').mockRejectedValue(full);
+    const session = await local.getSession();
+    expect(session).toMatchObject({ accessToken: 'li-token-refreshed' });
+    expect(await local.store.read()).toEqual(expired);
+
+    const current = token();
+    await local.store.write(current);
+    await local.rememberMember({ id: 'abc123' }, { accessToken: current.accessToken, scopes: current.scopes });
+    expect(replace).toHaveBeenCalledTimes(2);
+    expect(await local.store.read()).toEqual(current);
   });
 
   it('keeps the refresh token and its expiry when LinkedIn does not issue a new one', async () => {

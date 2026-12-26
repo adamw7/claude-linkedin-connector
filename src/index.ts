@@ -84,6 +84,9 @@ function runStdio(): void {
   if (process.stdin.isTTY) {
     log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
   }
+  // Nobody may be reading the diagnostics any more, as when the client crashed. That mustn't end the process, and with it
+  // the calls under way.
+  process.stderr.on('error', () => {});
   const calls = new Set<Promise<unknown>>();
   const track = (call: Promise<unknown>) => {
     calls.add(call);
@@ -115,9 +118,11 @@ function runStdio(): void {
     setTimeout(() => process.exit(0), 100).unref();
   };
   process.stdin.once('close', quit);
-  // Clients send one soon after closing the connection, and Ctrl+C reaches the servers Claude Code started too.
+  // Clients send one soon after closing the connection. Ctrl+C and closing the terminal reach the servers Claude Code
+  // started too.
   process.on('SIGTERM', quit);
   process.on('SIGINT', quit);
+  process.on('SIGHUP', quit);
 }
 
 /** The HTTP server logs JSON lines to stderr, for log collectors. */

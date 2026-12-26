@@ -69,6 +69,25 @@ describe('LinkedIn OAuth helpers', () => {
     expect(tokens).toMatchObject({ accessToken: 'li-token-refreshed', refreshToken: 'li-refresh-2' });
   });
 
+  it('sends a sign-in code, which LinkedIn takes only once, again just when it never arrived', async () => {
+    const failing = (code: string) => {
+      const waits: number[] = [];
+      let requests = 0;
+      const fetch: typeof globalThis.fetch = async () => {
+        if (++requests === 1) throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+        return Response.json({ access_token: 'li-token' });
+      };
+      const exchange = exchangeAuthorizationCode({ ...app, fetch, sleep: async (ms) => void waits.push(ms) }, 'li-code', 'http://localhost:8723/callback');
+      return { exchange, waits, requests: () => requests };
+    };
+    const unsent = failing('EAI_AGAIN');
+    expect(await unsent.exchange).toMatchObject({ accessToken: 'li-token' });
+    expect(unsent.waits).toEqual([500]);
+    const broken = failing('ECONNRESET');
+    await expect(broken.exchange).rejects.toThrow('fetch failed');
+    expect(broken.requests()).toBe(1);
+  });
+
   it('reports LinkedIn OAuth errors', async () => {
     const error = await exchangeAuthorizationCode(app, 'bad-code', 'http://localhost:8723/callback').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(LinkedInOAuthError);

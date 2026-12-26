@@ -1,8 +1,8 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import { LinkedInApiError, sentence, UserInputError } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
+import { retrying } from './retry.js';
 import type { ApiVersion } from './versions.js';
 
 export const LINKEDIN_API_BASE = 'https://api.linkedin.com';
@@ -72,32 +72,14 @@ interface CallOptions {
   restliMethod?: string;
   /**
    * Whether the request changes nothing the user would see: it may then stop halfway when the caller gives up, and be
-   * sent again when it fails for the moment.
+   * sent again when it fails for the moment. Others are sent again only when they can't have reached LinkedIn.
    */
   interruptible?: boolean;
 }
 
-/** Waits before a request that failed for the moment is sent again; after the last, it has failed. */
-const RETRY_DELAYS_MS = [500, 2_000];
-/** When LinkedIn asks for a longer wait than this (Retry-After), trying again is left to the user. */
-const MAX_RETRY_DELAY_MS = 5_000;
-/** Connections that broke or weren't made in time. The next may well work, unlike after a refused one or an unknown name. */
-const BROKEN_CONNECTION = new Set<string | undefined>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
-
 const UNREADABLE_ANSWER =
   "LinkedIn's answer could not be read. Something between the connector and LinkedIn, such as a proxy or a Wi-Fi sign-in page, " +
   'may have answered instead: check the internet connection and try again.';
-
-/** How long to wait before sending a request that failed with `error` again; undefined when that wouldn't help. */
-function retryDelay(error: unknown, usual: number): number | undefined {
-  if (error instanceof LinkedInApiError) {
-    if (![500, 502, 503, 504].includes(error.status)) return undefined;
-    const wait = Math.max(usual, Number(error.details.retryAfter ?? 0) * 1000);
-    return wait <= MAX_RETRY_DELAY_MS ? wait : undefined;
-  }
-  const { code } = ((error as Error).cause ?? {}) as NodeJS.ErrnoException;
-  return error instanceof TypeError && BROKEN_CONNECTION.has(code) ? usual : undefined;
-}
 
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
 export class LinkedInClient {
@@ -222,18 +204,9 @@ export class LinkedInClient {
     });
   }
 
-  /** Runs a request that is safe to repeat, again if it fails for the moment: one of a video's many parts shouldn't fail the post. */
-  private async retrying<T>(request: () => Promise<T>): Promise<T> {
-    for (const usual of RETRY_DELAYS_MS) {
-      try {
-        return await request();
-      } catch (error) {
-        const wait = retryDelay(error, usual);
-        if (wait === undefined) throw error;
-        await (this.options.sleep ?? delay)(wait);
-      }
-    }
-    return request();
+  /** Runs a request, again if it fails for the moment and, unless it is `repeatable`, can't have reached LinkedIn. */
+  private retrying<T>(request: () => Promise<T>, repeatable = true): Promise<T> {
+    return retrying(request, { repeatable, sleep: this.options.sleep });
   }
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
@@ -297,8 +270,7 @@ export class LinkedInClient {
   }
 
   private call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    const request = () => this.callOnce(method, path, options);
-    return options.interruptible ? this.retrying(request) : request();
+    return this.retrying(() => this.callOnce(method, path, options), options.interruptible === true);
   }
 
   private async callOnce(method: string, path: string, options: CallOptions): Promise<Response> {
