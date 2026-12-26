@@ -1295,6 +1295,24 @@ describe('video posts', () => {
     }
   });
 
+  it.each(['local', 'remote'] as const)('keeps the sign-in when LinkedIn refuses a part of the video, which is sent without it (%s mode)', async (mode) => {
+    const auth = mode === 'local' ? new StubLocalAuth() : new StubAuth();
+    const rejected = vi.fn(async () => true);
+    Object.assign(auth, { rejected, scopes: [...DEFAULT_SCOPES, 'w_organization_social'] });
+    const h = await harness({ auth, mode, scopes: auth.scopes });
+    let status = 401;
+    h.linkedin.override((r) => (r.method === 'PUT' ? Response.json({ message: 'Upload URL expired' }, { status }) : undefined));
+    const source = `data:video/mp4;base64,${MP4.toString('base64')}`;
+    const refusal = () => `LinkedIn refused a part of the video (HTTP ${status}): Upload URL expired. Nothing was published. Try again, which uploads the video anew.`;
+    expect(await call(h, 'linkedin_create_post', { text: 'Watch', video: { source } })).toEqual({ isError: true, data: undefined, text: refusal() });
+    // Nor is it about the member's role on the Page.
+    status = 403;
+    expect((await call(h, 'linkedin_create_post', { text: 'Watch', video: { source }, organization: '2414183' })).text).toBe(refusal());
+    expect(rejected).not.toHaveBeenCalled();
+    expect(auth.logins).toBe(0);
+    expect(h.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
+  });
+
   it('says how large a video may be, less on a remote server', async () => {
     const describedIn = async (h: Harness) => JSON.stringify((await h.client.listTools()).tools.find((t) => t.name === 'linkedin_create_post')!.inputSchema);
     expect(await describedIn(await harness())).toContain('An MP4 (max 200 MB) as a local file in');
@@ -1924,6 +1942,38 @@ describe('post history', () => {
     expect(await list()).toEqual({ matched: 1, posts: [expect.objectContaining({ text: 'Launch day' })], unconfirmed: [slides] });
   });
 
+  it('lists a post LinkedIn never confirmed as published once it refuses the same one as a duplicate of it', async () => {
+    const h = await withHistory();
+    let answer = () => Response.json({ message: 'Gateway Timeout' }, { status: 504 });
+    h.linkedin.override((r) => (r.method === 'POST' && r.url.pathname === '/rest/posts' ? answer() : undefined));
+    const publish = async () => (await call(h, 'linkedin_create_post', { text: 'Launch day' })).text;
+    const list = async () => (await call(h, 'linkedin_list_posts')).data;
+    at('2026-10-01T09:00:00Z');
+    await publish();
+    at('2026-10-02T09:00:00Z');
+    const post = { author: 'urn:li:person:abc123', text: 'Launch day', visibility: 'PUBLIC', attachment: 'none' };
+    // Without the post's URN, or with the one of its activity, which can't be used to edit or delete it, the user still has to look for it.
+    for (const message of ['Duplicate post', 'Content is a duplicate of urn:li:activity:42']) {
+      answer = () => Response.json({ message }, { status: 422 });
+      expect(await publish()).toMatch(/^LinkedIn didn't publish the post, because the same one was published before/);
+      expect(await list()).toEqual({ matched: 0, posts: [], unconfirmed: [{ ...post, attemptedAt: '2026-10-01T09:00:00.000Z' }] });
+    }
+    for (const postUrn of ['urn:li:share:42', 'urn:li:ugcPost:43']) {
+      answer = () => Response.json({ message: 'Gateway Timeout' }, { status: 504 });
+      await publish();
+      answer = () => Response.json({ message: `Content is a duplicate of ${postUrn}` }, { status: 422 });
+      await publish();
+      const { posts, unconfirmed } = (await list())!;
+      expect(posts.find((known: { postUrn: string }) => known.postUrn === postUrn)).toEqual({
+        ...post,
+        postUrn,
+        url: `https://www.linkedin.com/feed/update/${postUrn}/`,
+        publishedAt: '2026-10-02T09:00:00.000Z',
+      });
+      expect(unconfirmed).toBeUndefined();
+    }
+  });
+
   it('notes a post before sending it, as the connector may be stopped before LinkedIn answers', async () => {
     const h = await withHistory();
     at('2026-10-01T09:00:00Z');
@@ -2538,6 +2588,22 @@ describe('authentication tools', () => {
     auth.browserOpened = true;
     await call(h, 'linkedin_login');
     expect(clock.time).toBe(45_000);
+  });
+
+  it.each([
+    [600, '10 minutes'],
+    [90, '2 minutes'],
+    [89, '89 seconds'],
+    [20, '20 seconds'],
+    [1, '1 second'],
+  ])('says how long the link of a sign-in with %i seconds left is valid', async (expiresInSeconds, time) => {
+    const auth = new StubLocalAuth();
+    const login = auth.login.bind(auth);
+    auth.login = async (reopen) => ({ ...(await login(reopen)), expiresInSeconds });
+    const h = await harness({ auth });
+    for (auth.browserOpened of [true, false]) {
+      expect((await call(h, 'linkedin_login', { force: true })).data!.message).toContain(` (valid for ${time}): https://`);
+    }
   });
 
   it('opens the page of a waiting sign-in again only when the user asks to sign in', async () => {

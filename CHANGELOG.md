@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- When LinkedIn refuses a part of a video while it is uploaded, you stay signed in and Claude says that the upload failed.
+  Before, the connector could take it for a rejected sign-in and sign you out, or blame your role on the Page.
+- When LinkedIn says that a post it never confirmed is there after all, by refusing the same one as a duplicate, Claude lists
+  it among your published posts, so it can edit or delete it. Before, it stayed among those that may or may not be on LinkedIn.
+- Link previews show more characters that pages write as HTML entities, among them Polish, Romanian, Turkish, Hungarian and
+  Baltic letters, arrows and fractions. Before, a title could come out as "Za&zdot;ó&lstrok;ć".
+- A `#` within a word stays plain text after letters with marks of their own, as in Hindi, and after styled letters such as 𝐁.
+  Before, the rest of the word became a hashtag.
+- The message with a sign-in link says how many seconds are left when it is about to expire, instead of "valid for 0 minutes".
+- Remote server: `TRUST_PROXY` can be written `True` or `FALSE`, and the error for a value that makes no sense names the
+  setting. Before, the server stopped with just "invalid IP address: True".
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

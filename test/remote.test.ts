@@ -11,7 +11,8 @@ import {
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, type RemoteConfig } from '../src/config.js';
+import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, loadRemoteConfig, type RemoteConfig } from '../src/config.js';
+import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createRemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
@@ -1227,6 +1228,15 @@ describe('rate limiting', () => {
     expect(await from('2001:db8:0:1::1')).toBe(400);
     expect(await from('2001:db8:0:1:abcd::2')).toBe(429);
     expect(await from('2001:db8:0:2::1')).toBe(400);
+  });
+
+  it('names TRUST_PROXY when Express cannot make sense of it', () => {
+    const env = { PUBLIC_URL: 'http://localhost:3000', LINKEDIN_CLIENT_ID: 'id', LINKEDIN_CLIENT_SECRET: 'secret', SERVER_SECRET: 's'.repeat(32) };
+    const start = (TRUST_PROXY: string) => createRemoteApp({ config: loadRemoteConfig({ ...env, TRUST_PROXY }), version: new ApiVersion() });
+    expect(() => start('nginx')).toThrow(
+      new ConfigError('TRUST_PROXY must be true, false, the number of proxies in front, or their subnets such as "loopback, 10.0.0.0/8", got "nginx".'),
+    );
+    expect(() => start('loopback, 10.0.0.0/8')).not.toThrow();
   });
 
   it('limits MCP requests per connected account', async () => {

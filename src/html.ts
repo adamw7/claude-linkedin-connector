@@ -2,20 +2,30 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
-/** The named entities pages use in titles and descriptions: typography, symbols and letters without an accent. */
+/** The named entities pages use in titles and descriptions: typography, symbols, punctuation and letters {@link ACCENTS} doesn't make. */
 const NAMED_ENTITIES = new Map(
   Object.entries({
     amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', shy: '',
     ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', sbquo: '‚', ldquo: '“', rdquo: '”', bdquo: '„', hellip: '…',
     laquo: '«', raquo: '»', lsaquo: '‹', rsaquo: '›', bull: '•', middot: '·', iexcl: '¡', iquest: '¿', sect: '§', para: '¶',
     copy: '©', reg: '®', trade: '™', deg: '°', euro: '€', pound: '£', yen: '¥', cent: '¢', times: '×', divide: '÷',
+    ensp: ' ', emsp: ' ', thinsp: ' ', zwnj: '\u200c', zwj: '\u200d', larr: '←', uarr: '↑', rarr: '→', darr: '↓', harr: '↔', rArr: '⇒',
+    minus: '−', plusmn: '±', permil: '‰', micro: 'µ', infin: '∞', asymp: '≈', ne: '≠', le: '≤', ge: '≥', dagger: '†', Dagger: '‡',
+    frac12: '½', frac14: '¼', frac34: '¾', sup1: '¹', sup2: '²', sup3: '³', ordf: 'ª', ordm: 'º', hearts: '♥', check: '✓', star: '☆', starf: '★',
+    excl: '!', quest: '?', num: '#', dollar: '$', percnt: '%', commat: '@', comma: ',', period: '.', colon: ':', semi: ';',
+    lpar: '(', rpar: ')', lsqb: '[', rsqb: ']', sol: '/', lowbar: '_', plus: '+', equals: '=', ast: '*', vert: '|',
+    lstrok: 'ł', Lstrok: 'Ł', dstrok: 'đ', Dstrok: 'Đ', inodot: 'ı', imath: 'ı',
+    cdot: 'ċ', Cdot: 'Ċ', edot: 'ė', Edot: 'Ė', gdot: 'ġ', Gdot: 'Ġ', Idot: 'İ', zdot: 'ż', Zdot: 'Ż',
     szlig: 'ß', aelig: 'æ', AElig: 'Æ', oelig: 'œ', OElig: 'Œ', oslash: 'ø', Oslash: 'Ø', eth: 'ð', ETH: 'Ð', thorn: 'þ', THORN: 'Þ',
   }),
 );
 
 /** Accented letters are named after the letter and the accent (&eacute;, &Uuml;): the letter takes the accent's combining mark. */
 const ACCENTS = new Map(
-  Object.entries({ acute: '\u0301', grave: '\u0300', circ: '\u0302', uml: '\u0308', tilde: '\u0303', ring: '\u030a', cedil: '\u0327', caron: '\u030c' }),
+  Object.entries({
+    acute: '\u0301', grave: '\u0300', circ: '\u0302', uml: '\u0308', tilde: '\u0303', ring: '\u030a',
+    cedil: '\u0327', caron: '\u030c', ogon: '\u0328', breve: '\u0306', macr: '\u0304', dblac: '\u030b',
+  }),
 );
 
 /** Numeric references to these control codes mean the Windows-1252 character (&#146; is ’), as in browsers. */
@@ -26,13 +36,14 @@ const WINDOWS_1252 = new TextDecoder('windows-1252');
  * emoji as its two UTF-16 halves (&#55357;&#56832;), which make one character again; half of one alone becomes �, as in browsers.
  */
 export function decodeHtmlEntities(text: string): string {
-  const decoded = text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+  const decoded = text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match, entity: string) => {
     if (entity[0] === '#') {
       const code = entity[1] === 'x' || entity[1] === 'X' ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
       if (code >= 0x80 && code <= 0x9f) return WINDOWS_1252.decode(Uint8Array.of(code));
       return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
     }
-    const named = NAMED_ENTITIES.get(entity) ?? NAMED_ENTITIES.get(entity.toLowerCase());
+    // Some pages write a whole name in capitals (&AMP;); with only some, it can be another symbol: &rArr; is ⇒, &rarr; is →.
+    const named = NAMED_ENTITIES.get(entity) ?? (/[a-z]/.test(entity) ? undefined : NAMED_ENTITIES.get(entity.toLowerCase()));
     if (named !== undefined) return named;
     const accented = /^([a-z])([a-z]+)$/i.exec(entity);
     const mark = accented && ACCENTS.get(accented[2]!);

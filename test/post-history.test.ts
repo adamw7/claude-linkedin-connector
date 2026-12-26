@@ -109,6 +109,51 @@ describe('PostHistory', () => {
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list() });
   });
 
+  it('learns from the refusal of a duplicate that an earlier attempt published the post', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => clock);
+    const later = (ms: number) => (clock += ms);
+    const { postUrn, url, ...details } = post(1);
+    await history.add(post(2));
+    later(1000);
+    await history.attempt(details);
+    later(1000);
+    // Neither is the same post: other text, and another author.
+    await history.attempt({ ...details, text: 'Post 9' });
+    await history.attempt({ ...details, author: 'urn:li:organization:7' });
+    await history.add(post(3));
+    later(1000);
+    await history.duplicate(await history.attempt(details), { postUrn, url });
+    const known = [
+      { ...post(3), publishedAt: '2026-10-01T09:00:02.000Z' },
+      { ...post(1), publishedAt: '2026-10-01T09:00:01.000Z' },
+      { ...post(2), publishedAt: '2026-10-01T09:00:00.000Z' },
+    ];
+    expect(await history.list()).toEqual(known);
+    const others = (await history.unconfirmed()).map(({ author, text }) => [author, text]);
+    expect(others).toEqual([['urn:li:organization:7', 'Post 1'], ['urn:li:person:abc123', 'Post 9']]);
+
+    // It is known now, as is when it was published. A post nobody attempted from here wasn't published from here either.
+    await history.attempt(details);
+    await history.duplicate(await history.attempt(details), { postUrn, url });
+    await history.duplicate(await history.attempt({ ...details, text: 'By hand' }), post(5));
+    expect(await history.list()).toEqual(known);
+    expect(await history.unconfirmed()).toHaveLength(2);
+  });
+
+  it('remembers no more posts than usual when it learns of one', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => (clock += 1000));
+    const { postUrn, url, ...details } = post(0);
+    await history.add(post(1));
+    await history.attempt(details);
+    for (let n = 2; n <= MAX_REMEMBERED_POSTS; n++) await history.add(post(n));
+    await history.duplicate(await history.attempt(details), { postUrn, url });
+    const urns = (await history.list()).map((known) => known.postUrn);
+    expect(urns).toHaveLength(MAX_REMEMBERED_POSTS);
+    expect(urns.slice(-2)).toEqual(['urn:li:share:2', 'urn:li:share:0']);
+  });
+
   it('forgets unconfirmed posts after 30 days, and beyond 20', async () => {
     let clock = Date.parse('2026-10-01T09:00:00Z');
     const history = new PostHistory(path, () => clock);

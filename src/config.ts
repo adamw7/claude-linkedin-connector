@@ -159,8 +159,9 @@ function serverSecret(env: Env, name: string): string | undefined {
 
 /** `true`/`false`, a hop count, or the subnets Express accepts (e.g. `loopback, 10.0.0.0/8`). */
 function trustProxy(raw: string | undefined): boolean | number | string {
-  if (raw === undefined || raw === 'false') return false;
-  if (raw === 'true') return true;
+  const flag = raw?.toLowerCase();
+  if (raw === undefined || flag === 'false') return false;
+  if (flag === 'true') return true;
   return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LinkedInApiError } from '../src/errors.js';
+import { LinkedInApiError, UserInputError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, MEMBER } from './helpers/fake-linkedin.js';
@@ -119,6 +119,16 @@ describe('LinkedInClient', () => {
     await expect(client.uploadVideoPart(parts[0]!.uploadUrl, Buffer.from('abcd'))).rejects.toThrow(
       'LinkedIn accepted a part of the video but did not return its ID.',
     );
+  });
+
+  it.each([401, 403])('blames the upload, not the sign-in, when LinkedIn refuses a part of a video with HTTP %i', async (status) => {
+    linkedin.override(({ method }) => (method === 'PUT' ? Response.json({ message: 'Upload URL expired' }, { status }) : undefined));
+    const uploading = client.uploadVideoPart('https://upload.linkedin.test/videos/1/0', Buffer.from('abcd'));
+    await expect(uploading).rejects.toThrow(UserInputError);
+    await expect(uploading).rejects.toThrow(
+      `LinkedIn refused a part of the video (HTTP ${status}): Upload URL expired. Nothing was published. Try again, which uploads the video anew.`,
+    );
+    await expect(uploading).rejects.toMatchObject({ cause: expect.objectContaining({ status }) });
   });
 
   it('sends comments and reactions in the documented shapes', async () => {
