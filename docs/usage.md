@@ -142,11 +142,11 @@ thousands of connections.
 The export is a snapshot: people you connected with after requesting it aren't in it. Claude sees the date of the newest
 connection in the file and can tell you when it's time for a new export.
 
-Claude can search it by name, company (one or several), position or connection date, and count your connections at
-each company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź") and looks at the start of words ("ING"
-finds ING Bank but not Boeing). A name or position matches when it has every word you give, in any order ("Ann Smith"
-finds Ann Marie Smith, "marketing director" finds Director of Marketing), and in positions VP and Vice President, or Sr and
-Senior, are the same. Email addresses appear only for connections
+Claude can search it by name, company (one or several), position or connection date, and count your connections at each
+company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź"), takes "&" and "and" for the same, and looks
+at the start of words ("ING" finds ING Bank but not Boeing). A name or position matches when it has every word you give,
+in any order ("Ann Smith" finds Ann Marie Smith, "marketing director" finds Director of Marketing), and in positions VP
+and Vice President, Sr and Senior, or cofounder and co-founder are the same. Email addresses appear only for connections
 who allow it.
 
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).

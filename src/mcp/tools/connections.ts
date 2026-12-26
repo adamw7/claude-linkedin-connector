@@ -67,11 +67,11 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         ),
         company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
-            '"ING" finds ING Bank but not Boeing. Ignores case and accents.',
+            '"ING" finds ING Bank but not Boeing. Ignores case and accents, and "&" and "and" are the same.',
         ),
         position: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
-            'Words such as "of" don\'t count, and VP and Vice President, Sr and Senior, and Jr and Junior are the same. ' +
+            'Words such as "of" don\'t count, and VP and Vice President, Sr and Senior, and Jr and Junior are the same, as are cofounder and co-founder, or frontend and front-end. ' +
             'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). Words match from their start, ignoring case and accents.',
         ),
         connectedAfter: isoDate.optional().describe('Only connections made on or after this date (YYYY-MM-DD).'),
