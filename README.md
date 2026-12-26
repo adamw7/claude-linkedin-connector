@@ -1,5 +1,7 @@
 # claude-linkedin-connector
 
+**[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated)
+
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
 PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
