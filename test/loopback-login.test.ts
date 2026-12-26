@@ -352,7 +352,7 @@ describe('LoopbackLogin', () => {
     servers.push(busy);
     const port = new URL(busy.url).port;
     const loopback = new LoopbackLogin({
-      app: { clientId: 'c', clientSecret: 's', scopes: [] },
+      app: { clientId: 'test-client', clientSecret: 'test-secret', scopes: [], oauthBaseUrl: OAUTH_BASE, fetch: new FakeLinkedIn().fetch },
       redirectUri: `http://127.0.0.1:${port}/callback`,
       onTokens: async () => undefined,
     });

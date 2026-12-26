@@ -32,8 +32,11 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 /** A clean environment: nothing from the developer's own LinkedIn setup leaks in. */
+/** Nothing answers there: a test that needs LinkedIn brings a stand-in, and none may reach the real one. */
+const NO_LINKEDIN = { LINKEDIN_OAUTH_BASE_URL: 'http://127.0.0.1:1', LINKEDIN_API_BASE_URL: 'http://127.0.0.1:1' };
+
 function environment(env: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, ...env };
+  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, ...NO_LINKEDIN, ...env };
 }
 
 function cli(args: string[], env: Record<string, string> = {}) {
