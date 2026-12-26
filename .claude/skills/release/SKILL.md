@@ -24,7 +24,7 @@ gh api repos/$repo/releases/latest --jq '[.tag_name, (.assets | map(.name) | joi
 ```
 
 A version is out only if it is on npm **and** has a `v<version>` tag. The changelog and `package.json` don't show that:
-0.4.0 had a dated heading long before it was tagged. A release made in GitHub's web page under another tag, such as `4.0`,
+0.4.0 had a dated heading but was never published. A release made in GitHub's web page under another tag, such as `4.0`,
 starts no workflow, so it publishes nothing and has no `.mcpb`. Tell the user if these disagree.
 
 ## 2. Choose the version
