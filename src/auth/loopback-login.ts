@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ConfigError, sentence } from '../errors.js';
 import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
-import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
+import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { refusedScope, type RefusedScope } from '../linkedin/scopes.js';
 import { isLoopbackHostname } from '../net/loopback.js';
 
@@ -81,7 +81,7 @@ export class LoopbackLogin {
 
   constructor(private readonly options: LoopbackLoginOptions) {}
 
-  /** Starts a sign-in, or returns the one already waiting for the browser. */
+  /** Starts a sign-in, or returns the one already waiting for the browser. Rejects when LinkedIn refuses the app's credentials. */
   async start(): Promise<LoopbackLoginHandle> {
     if (this.active) {
       if (this.active.expiresAt > Date.now()) return this.active;
@@ -96,6 +96,7 @@ export class LoopbackLogin {
 
   private async begin(): Promise<LoopbackLoginHandle> {
     const redirect = validateLoopbackRedirect(this.options.redirectUri);
+    await checkCredentials(this.options.app);
     const state = randomBytes(32).toString('base64url');
     const timeoutMs = this.options.timeoutMs ?? 10 * 60_000;
 

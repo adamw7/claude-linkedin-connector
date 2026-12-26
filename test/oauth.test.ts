@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LinkedInOAuthError } from '../src/errors.js';
-import { buildAuthorizationUrl, exchangeAuthorizationCode, parseScopes, refreshAccessToken } from '../src/linkedin/oauth.js';
+import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, parseScopes, refreshAccessToken } from '../src/linkedin/oauth.js';
 import { FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
 
 const linkedin = new FakeLinkedIn();
@@ -110,6 +110,43 @@ describe('LinkedIn OAuth helpers', () => {
     const error = await exchangeAuthorizationCode({ ...app, fetch: async () => answer() }, 'li-code', 'http://localhost:8723/callback').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(LinkedInOAuthError);
     expect(error).toMatchObject({ error: code, description, message: description ? `${code}: ${description}` : code });
+  });
+
+  describe('checkCredentials', () => {
+    const CHECK = 'Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.';
+
+    it('asks LinkedIn about a made-up token as the app', async () => {
+      const fake = new FakeLinkedIn();
+      await expect(checkCredentials({ ...app, fetch: fake.fetch })).resolves.toBeUndefined();
+      expect(fake.requests).toHaveLength(1);
+      const { method, url, headers, body } = fake.requests[0]!;
+      expect(`${method} ${url.href}`).toBe(`POST ${OAUTH_BASE}/oauth/v2/introspectToken`);
+      expect(headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+      expect(Object.fromEntries(new URLSearchParams(String(body)))).toEqual({ token: 'credentials-check', client_id: 'test-client', client_secret: 'test-secret' });
+    });
+
+    it('throws when LinkedIn refuses the Client ID or the Client Secret', async () => {
+      const unknown = await checkCredentials({ ...app, clientId: 'mistyped' }).catch((e: unknown) => e);
+      expect(unknown).toBeInstanceOf(LinkedInOAuthError);
+      expect(unknown).toMatchObject({ status: 400, refusedCredentials: true, message: `invalid_client_id: The passed in client_id is invalid "mistyped". ${CHECK}` });
+      const wrong = await checkCredentials({ ...app, clientSecret: 'mistyped' }).catch((e: unknown) => e);
+      expect(wrong).toMatchObject({ status: 401, refusedCredentials: true, message: `invalid_client: Client authentication failed. ${CHECK}` });
+    });
+
+    it.each([
+      ['any other refusal', async () => Response.json({ error: 'invalid_request', error_description: 'No such token' }, { status: 401 })],
+      ['an error page', async () => new Response('<html>Bad gateway</html>', { status: 502 })],
+      ['no answer', async () => Promise.reject(new TypeError('fetch failed'))],
+    ])('leaves it to the sign-in after %s', async (_label, fetch) => {
+      await expect(checkCredentials({ ...app, fetch })).resolves.toBeUndefined();
+    });
+
+    it('waits at most five seconds for an answer', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      await checkCredentials(app);
+      expect(timeout.mock.calls).toEqual([[5_000]]);
+      timeout.mockRestore();
+    });
   });
 
   it("keeps LinkedIn's ID for a request it refused", async () => {

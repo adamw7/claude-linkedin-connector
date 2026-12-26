@@ -25,6 +25,7 @@ this.
    ties every app to a LinkedIn Page, a company's page rather than your own profile: pick any Page you administer.
    If you have none, create one first at [linkedin.com/company/setup/new](https://www.linkedin.com/company/setup/new/),
    of the **Company** type. Choose with care: the Page can't be changed later. You still post as yourself, not as it.
+   For the logo it asks for, any square picture will do.
 2. On the **Products** tab, add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn** (both
    approved immediately).
 3. On the **Auth** tab, add the redirect URL `http://localhost:8723/callback` (for a remote server:
@@ -35,7 +36,7 @@ this.
 | You use | Do this |
 |---|---|
 | **Claude Desktop** | Download `claude-linkedin-connector.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest), double-click it and enter the Client ID and Client Secret. |
-| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It shows the steps above (press Enter to open LinkedIn's page for them), asks for the Client ID and Client Secret, registers the connector and signs you in. If signing in fails, correct what was wrong and try again right there. |
+| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It shows the steps above (press Enter to open LinkedIn's page for them and copy the redirect URL), asks for the Client ID and Client Secret, registers the connector and signs you in. If signing in fails, correct what was wrong and try again right there. |
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then

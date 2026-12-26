@@ -81,7 +81,7 @@ const { openBrowser } = await import('../dist/auth/open-browser.js');
 const { TokenStore, defaultTokenFile } = await import('../dist/auth/token-store.js');
 const { LinkedInApiError, LinkedInOAuthError } = await import('../dist/errors.js');
 const { LINKEDIN_API_BASE, LinkedInClient } = await import('../dist/linkedin/client.js');
-const { exchangeAuthorizationCode, LINKEDIN_OAUTH_BASE } = await import('../dist/linkedin/oauth.js');
+const { checkCredentials, exchangeAuthorizationCode, LINKEDIN_OAUTH_BASE } = await import('../dist/linkedin/oauth.js');
 const { ApiVersion, DEFAULT_API_VERSION } = await import('../dist/linkedin/versions.js');
 const { describeError } = await import('../dist/mcp/errors.js');
 const { requireModernTls } = await import('../dist/net/tls.js');
@@ -243,6 +243,15 @@ async function main() {
     ).then(() => undefined, (cause) => cause);
     check(error instanceof LinkedInOAuthError, 'it did not answer with an OAuth error', error?.message ?? 'it issued a token');
     check(!error.error.startsWith('http_'), 'its answer has no "error" field', error.message);
+    note(`The connector says: ${describeError(error, 'local')}`);
+  });
+
+  await step('LinkedIn refuses a made-up Client ID before the user is sent to sign in', async () => {
+    const error = await checkCredentials({ clientId: 'live-test-unknown-app', clientSecret: 'not-a-secret', scopes: ['openid'], oauthBaseUrl: oauthBase }).then(
+      () => undefined,
+      (cause) => cause,
+    );
+    check(error instanceof LinkedInOAuthError, 'the check found nothing wrong with it, so users only learn on LinkedIn\'s page', error?.message);
     note(`The connector says: ${describeError(error, 'local')}`);
   });
 

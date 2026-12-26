@@ -508,8 +508,23 @@ describe('LocalAuth', () => {
     expect(await environment.store.read()).toMatchObject({ accessToken: 'env-token' });
   });
 
+  it("doesn't open the sign-in page with a Client Secret LinkedIn refuses", async () => {
+    const opened: string[] = [];
+    const signIn = new LocalAuth({
+      config: { ...config, clientSecret: 'mistyped-secret', redirectUri: `http://127.0.0.1:${await freePort()}/callback` },
+      version: new ApiVersion('202609'),
+      fetch: linkedin.fetch,
+      openBrowser: async (url) => opened.push(url) > 0,
+    });
+    await expect(signIn.login()).rejects.toThrow(/^invalid_client: Client authentication failed\. Check that the Client ID and Client Secret/);
+    await expect(signIn.loginAndWait((url) => opened.push(url))).rejects.toThrow(/^invalid_client: /);
+    expect(opened).toEqual([]);
+  });
+
   it('tells Claude why the last browser sign-in failed, until the next one starts', async () => {
     const port = await freePort();
+    // LinkedIn finds fault with the Client Secret only once the user has approved access.
+    linkedin.override(({ url }) => (url.pathname === '/oauth/v2/introspectToken' ? new Response(null, { status: 503 }) : undefined));
     const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri: `http://127.0.0.1:${port}/callback` });
     const start = await signIn.login();
     const state = new URL(start.authorizationUrl).searchParams.get('state')!;

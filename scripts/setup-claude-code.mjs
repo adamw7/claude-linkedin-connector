@@ -28,6 +28,8 @@ const FEATURES = {
   pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
 };
 const APPS = 'https://www.linkedin.com/developers/apps';
+/** The exit code of `login` when LinkedIn refused the Client ID or Client Secret (src/index.ts). */
+const CREDENTIALS_REFUSED = 3;
 const IS_WINDOWS = process.platform === 'win32';
 /** How to run this script again with options, for messages. */
 const SETUP = !IS_CLONE
@@ -177,6 +179,23 @@ async function confirm(question) {
   return /^y(es)?$/i.test(await ask(`${question} [y/N] `));
 }
 
+/**
+ * Puts `value` on the user's clipboard, best effort, and returns whether that worked. Over SSH it would be the clipboard
+ * of the wrong computer.
+ */
+function copyToClipboard(value) {
+  if (process.env.SSH_CONNECTION) return false;
+  const tools =
+    process.platform === 'darwin'
+      ? [['pbcopy']]
+      : IS_WINDOWS
+        ? [['clip']]
+        : [...(process.env.WAYLAND_DISPLAY ? [['wl-copy']] : []), ['xclip', '-selection', 'clipboard'], ['xsel', '--clipboard', '--input'], ['clip.exe']]; // the last in WSL
+  return tools.some(
+    ([command, ...args]) => spawnSync(command, args, { input: value, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3_000, windowsHide: true }).status === 0,
+  );
+}
+
 /** Opens a page in the user's browser, best effort, as src/auth/open-browser.ts does, which a clone may not have built yet. */
 function openPage(url) {
   const [command, args] =
@@ -262,11 +281,11 @@ function appGuide(redirectUri, communityManagement) {
     : '';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 
-  1. Open ${APPS} and choose "Create app".
-     Pressing Enter below, without a Client ID, opens that page in your browser.
+  1. Press Enter below. It opens ${APPS}
+     and copies the redirect URL for step 3. Choose "Create app" there, or your app if you have one already.
      LinkedIn asks for a Page: pick one you administer, or create one (type "Company") at
      https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as
-     yourself, not as the Page.
+     yourself, not as the Page. It also asks for a logo: any square picture will do.
   2. On the app's Products tab, add ${products.map((product) => `"${product}"`).join(' and ')}.${extra}
   3. On its Auth tab, add this redirect URL, exactly as written:
      ${redirectUri}
@@ -292,18 +311,22 @@ function credentialProblem(option, value, clientId) {
 
 /**
  * Asks until the answer can be right. `kept` is the value Enter keeps; without one, Enter opens the page that has the
- * credentials.
+ * credentials. With `redirectUri`, the user may not have an app yet, so the first Enter also copies that URL, to add to
+ * the app. Only the first, as the clipboard may hold the Client ID by the next.
  */
-async function askCredential(option, { kept, clientId } = {}) {
+async function askCredential(option, { kept, clientId, redirectUri } = {}) {
   const secret = option === 'client-secret';
   const name = secret ? 'LinkedIn Client Secret' : 'LinkedIn Client ID';
   const question = `${name}${secret ? ' (stays hidden as you paste it)' : ''}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
+  let toCopy = redirectUri;
   for (;;) {
     const answer = secret ? await askSecret(question) : await ask(question);
     if (!answer && kept) return kept;
     if (!answer) {
       openPage(APPS);
-      console.log(`Opening ${APPS} in your browser. If nothing opens, open it yourself. Then paste the ${name} from your app's Auth tab.\n`);
+      const copied = toCopy && copyToClipboard(toCopy) ? ' The redirect URL for step 3 is on your clipboard.' : '';
+      toCopy = undefined;
+      console.log(`Opening ${APPS} in your browser. If nothing opens, open it yourself.${copied} Then paste the ${name} from your app's Auth tab.\n`);
       continue;
     }
     const problem = credentialProblem(option, answer, clientId);
@@ -393,8 +416,8 @@ async function correctCredentials(name, server, configScope) {
 
 /**
  * Signs in through the browser and returns whether that worked. In a terminal, the user can correct what went wrong and
- * try again: LinkedIn finds fault with a Client Secret only after they approved access, and with a Client ID or redirect
- * URL only on its own page, which leaves the sign-in waiting until they press Ctrl+C.
+ * try again: a Client ID or Client Secret LinkedIn refuses, for which this asks at once, or a redirect URL, with which
+ * LinkedIn finds fault only on its own page, so that the sign-in waits until they press Ctrl+C.
  */
 async function signIn(name, server, configScope, interactive) {
   if (interactive) {
@@ -403,10 +426,15 @@ async function signIn(name, server, configScope, interactive) {
     process.on('SIGINT', () => {});
     console.log('To correct the Client ID or Client Secret, or to start over, press Ctrl+C here.\n');
   }
-  while (run(process.execPath, [ENTRY, 'login'], { env: server.env }).status !== 0) {
+  for (;;) {
+    const { status } = run(process.execPath, [ENTRY, 'login'], { env: server.env });
+    if (status === 0) return true;
     if (!interactive) return false;
     try {
-      const next = await askAfterFailedSignIn();
+      // Trying again with the same ones would only fail again.
+      const refused = status === CREDENTIALS_REFUSED;
+      if (refused) console.log('\nEnter them again, or press Ctrl+C to sign in later.\n');
+      const next = refused ? 'credentials' : await askAfterFailedSignIn();
       if (next === 'stop') return false;
       if (next === 'credentials') server = await correctCredentials(name, server, configScope);
     } catch (error) {
@@ -414,7 +442,6 @@ async function signIn(name, server, configScope, interactive) {
       throw error;
     }
   }
-  return true;
 }
 
 /** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
@@ -485,7 +512,7 @@ async function main() {
   }
 
   /** `kept` is the value registered now: --yes takes it without asking, and otherwise Enter does. */
-  const value = async (option, envName, kept, clientId) => {
+  const value = async (option, envName, { kept, clientId, redirectUri } = {}) => {
     const given = options[option] ?? process.env[envName];
     if (given) {
       const problem = credentialProblem(option, given.trim(), clientId);
@@ -494,18 +521,19 @@ async function main() {
     }
     if (kept && (options.yes || !interactive)) return kept;
     if (!interactive) throw new SetupError(`Pass --${option} or set ${envName}.`);
-    return askCredential(option, { kept, clientId });
+    return askCredential(option, { kept, clientId, redirectUri });
   };
+  const callback = redirectUri || DEFAULT_REDIRECT_URI;
   const knownId = options['client-id'] || process.env.LINKEDIN_CLIENT_ID || current.LINKEDIN_CLIENT_ID;
   console.log(
     interactive && !knownId
-      ? appGuide(redirectUri || DEFAULT_REDIRECT_URI, options.comments || options.pages)
+      ? appGuide(callback, options.comments || options.pages)
       : `LinkedIn app credentials are on the Auth tab of ${APPS}`,
   );
-  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', current.LINKEDIN_CLIENT_ID);
+  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', { kept: current.LINKEDIN_CLIENT_ID, redirectUri: callback });
   // The secret belongs to the app: another app's Client ID needs its own.
   const currentSecret = clientId === current.LINKEDIN_CLIENT_ID ? current.LINKEDIN_CLIENT_SECRET : undefined;
-  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', currentSecret, clientId);
+  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', { kept: currentSecret, clientId });
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
