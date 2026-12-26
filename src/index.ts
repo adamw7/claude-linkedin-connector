@@ -213,6 +213,8 @@ function runSetup(args: string[]): void {
     // The Claude Desktop extension and the Docker image.
     throw new ConfigError(`This copy of the connector can't set up Claude Code. Run "npx ${NAME} setup" instead.`);
   }
+  // Ctrl+C reaches the script too, which may go on after it: quitting here would leave it behind, still reading the terminal.
+  process.on('SIGINT', () => {});
   process.exitCode = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit' }).status ?? 1;
 }
 

@@ -18,7 +18,8 @@ extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 
 ## Quick start
 
-**1. Create a LinkedIn app** (once, about five minutes):
+**1. Create a LinkedIn app** (once, about five minutes). With Claude Code, go straight to step 2: `setup` walks you through
+this.
 
 1. At [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), choose **Create app**. LinkedIn
    ties every app to a LinkedIn Page, a company's page rather than your own profile: pick any Page you administer.
@@ -34,7 +35,7 @@ extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 | You use | Do this |
 |---|---|
 | **Claude Desktop** | Download `claude-linkedin-connector.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest), double-click it and enter the Client ID and Client Secret. |
-| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It asks for the Client ID and Client Secret (and shows the steps above again if you skipped them), registers the connector and signs you in. |
+| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It shows the steps above (press Enter to open LinkedIn's page for them), asks for the Client ID and Client Secret, registers the connector and signs you in. If signing in fails, correct what was wrong and try again right there. |
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then

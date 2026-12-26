@@ -98,6 +98,24 @@ describe('command line', () => {
     expect({ status, args: JSON.parse(stdout) }).toEqual({ status: 3, args });
   });
 
+  // Windows has no process groups to send Ctrl+C to.
+  it.skipIf(process.platform === 'win32')('stays until setup is done after Ctrl+C, which setup may go on after', async () => {
+    const installed = join(home, 'dist', 'cli.cjs');
+    mkdirSync(join(home, 'dist'));
+    mkdirSync(join(home, 'scripts'));
+    copyFileSync(ENTRY, installed);
+    const script = "process.on('SIGINT', () => { console.log('goes on'); process.exit(4); }); setTimeout(() => {}, 10_000); console.log('ready');";
+    writeFileSync(join(home, 'scripts', 'setup-claude-code.mjs'), script);
+    const child = spawn(process.execPath, [installed, 'setup'], { env: environment(), detached: true });
+    let stdout = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stdout === '') process.kill(-child.pid!, 'SIGINT');
+      stdout += chunk;
+    });
+    expect(await once(child, 'close')).toEqual([4, null]);
+    expect(stdout).toBe('ready\ngoes on\n');
+  });
+
   it('shows help for --help after a command instead of running it', () => {
     storeToken();
     for (const args of [['logout', '--help'], ['login', '-h']]) {
