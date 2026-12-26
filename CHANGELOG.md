@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
 - Link previews, and images, documents and videos behind links, work on networks where the internet can only be reached through
   a proxy. Before, only LinkedIn itself could be reached there. The [README](README.md#behind-a-company-proxy) says how to set
   the proxy up.
+- `setup` for Claude Code lets you correct a mistake without starting over. When signing in fails, or LinkedIn shows an error and you
+  press Ctrl+C, it asks whether to try again or to enter the Client ID and Client Secret again. Before, it ended, and you had to run it
+  once more.
+- While `setup` waits for the Client ID, Enter opens the LinkedIn page where you create your app or copy its credentials.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
   connector asked, `claude` when Claude did.
 
@@ -23,6 +27,7 @@ All notable changes to this project are documented here. The format follows
   own. Among these apps are all that connect to a remote server with an MCP version before 2026. For a post, the code comes with
   the preview; other actions take Claude one more call. As before, you can turn this off with **Ask before publishing** or
   `LINKEDIN_ASK_APPROVAL=false`.
+- The Claude Desktop extension's description lists the steps to create your LinkedIn app, one by one.
 - The question whether to publish names the type and size of each file, and says which preview image a link has. Before, several
   images were only counted.
 - Remote server: requests with images, documents or videos in them are read only while those under way have at most 30 MB

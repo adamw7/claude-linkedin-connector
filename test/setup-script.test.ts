@@ -2,8 +2,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort, startServer, type TestServer } from './helpers/http.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/setup-claude-code.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -15,6 +17,11 @@ const FAKE_CLAUDE = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_LOG"
 if [ "$1 $2" = "mcp get" ]; then [ -n "$FAKE_EXISTS" ]; exit $?; fi
 exit 0
+`;
+
+/** A stand-in for what opens a page in the browser, on Linux and macOS. */
+const FAKE_OPENER = `#!/bin/sh
+printf 'browser %s\\n' "$1" >> "$FAKE_LOG"
 `;
 
 /** Makes the script take its piped stdin for a terminal, so that it asks. */
@@ -29,6 +36,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     log = join(dir, 'claude.log');
     writeFileSync(join(dir, 'claude'), FAKE_CLAUDE);
     chmodSync(join(dir, 'claude'), 0o755);
+    for (const opener of ['xdg-open', 'open']) writeFileSync(join(dir, opener), FAKE_OPENER, { mode: 0o755 });
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -406,10 +414,15 @@ esac
     const ID = 'LinkedIn Client ID: ';
     const SECRET = 'LinkedIn Client Secret (stays hidden as you paste it): ';
 
-    /** Runs setup without credentials, typing each answer once its question appears; undefined ends the input (Ctrl+D). */
-    async function talk(answers: [question: string, answer: string | undefined][], args: string[] = [], env: Record<string, string> = {}) {
-      const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', '--no-login', ...args], {
+    /** What is typed: undefined ends the input (Ctrl+D). A function does something else, given the output and the process. */
+    type Answer = string | undefined | ((stdout: string, pid: number) => void);
+
+    /** Runs setup without credentials, giving each answer once its question appears. */
+    async function talk(answers: [question: string, answer: Answer][], args: string[] = [], env: Record<string, string> = {}, { login = false } = {}) {
+      const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', ...(login ? [] : ['--no-login']), ...args], {
         env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env },
+        // A process group of its own, which a terminal sends Ctrl+C to.
+        detached: true,
       });
       let stdout = '';
       let stderr = '';
@@ -422,18 +435,20 @@ esac
         if (!next || !stdout.slice(answered).endsWith(next[0])) return;
         left.shift();
         answered = stdout.length;
-        if (next[1] !== undefined) child.stdin.write(next[1]);
+        if (typeof next[1] === 'function') next[1](stdout, child.pid!);
+        else if (next[1] !== undefined) child.stdin.write(next[1]);
         // An open pipe, unlike a terminal, would keep the script running after the last answer.
         if (left.length === 0) child.stdin.end();
       });
       const status = await new Promise((resolve) => child.once('close', resolve));
       expect(left).toEqual([]);
-      const add = existsSync(log) ? readFileSync(log, 'utf8').split('\n').find((call) => call.startsWith('mcp add-json')) : undefined;
-      return { status, stdout, stderr, env: add && JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env };
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+      const envs = calls.filter((call) => call.startsWith('mcp add-json')).map((add) => JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env);
+      return { status, stdout, stderr, calls, envs, env: envs[0] };
     }
 
     it('shows how to create the LinkedIn app, and asks again after an answer that cannot be right', async () => {
-      const { status, stdout, env } = await talk([
+      const { status, stdout, env, calls } = await talk([
         [ID, '\n'],
         [ID, 'WPL_AP1.secret\n'],
         [ID, 'id-123\n'],
@@ -444,7 +459,8 @@ esac
       expect(stdout).toContain('1. Open https://www.linkedin.com/developers/apps and choose "Create app".');
       expect(stdout).toContain('exactly as written:\n     http://localhost:8723/callback\n');
       expect(stdout).not.toContain('Community Management API');
-      expect(stdout).toContain('The LinkedIn Client ID is needed to go on');
+      expect(stdout).toContain("Opening https://www.linkedin.com/developers/apps in your browser. If nothing opens, open it yourself. Then paste the LinkedIn Client ID from your app's Auth tab.");
+      expect(calls.filter((call) => call.startsWith('browser'))).toEqual(['browser https://www.linkedin.com/developers/apps']);
       expect(stdout).toContain('That is the Client Secret.');
       expect(stdout).toContain('That is the Client ID again.');
       expect(env).toMatchObject({ LINKEDIN_CLIENT_ID: 'id-123', LINKEDIN_CLIENT_SECRET: 'WPL_AP1.secret' });
@@ -477,6 +493,109 @@ esac
       expect(declined.stderr).toContain('Cancelled: nothing was changed. To set up a second server next to "linkedin", pick another name with --name.');
       const accepted = await talk([[question, 'y\n'], [ID, 'id-123\n'], [SECRET, 'secret-456\r']], [], { FAKE_EXISTS: '1' });
       expect(accepted).toMatchObject({ status: 0, env: { LINKEDIN_CLIENT_ID: 'id-123' } });
+    });
+
+    describe('when signing in fails', () => {
+      const CHOICE = 'Enter, c or s: ';
+      let linkedin: TestServer;
+      let env: Record<string, string>;
+      let waiting: string;
+
+      /** A LinkedIn that knows the app id-123 with the secret WPL_AP1.right. */
+      beforeEach(async () => {
+        linkedin = await startServer(async (req, res) => {
+          const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+          if (req.url === '/v2/userinfo') return json(200, { sub: 'ada', name: 'Ada Lovelace' });
+          const form = new URLSearchParams(await text(req));
+          if (form.get('client_id') !== 'id-123' || form.get('client_secret') !== 'WPL_AP1.right') {
+            return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
+          }
+          return json(200, { access_token: 'token', expires_in: 5_184_000, scope: 'openid,profile,email,w_member_social' });
+        });
+        const redirectUri = `http://127.0.0.1:${await freePort()}/callback`;
+        env = { LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_REDIRECT_URI: redirectUri, LINKEDIN_TOKEN_FILE: join(dir, 'token.json') };
+        waiting = `Waiting for LinkedIn to redirect to ${redirectUri} ...\n`;
+      });
+      afterEach(() => linkedin.close());
+
+      /** Approves access on the sign-in page last linked to, which sends the browser back to the connector. */
+      const approve = (stdout: string) => {
+        const link = new URL(stdout.match(/http\S+\/oauth\/v2\/authorization\S+/g)!.at(-1)!);
+        void fetch(`${link.searchParams.get('redirect_uri')}?${new URLSearchParams({ code: 'code', state: link.searchParams.get('state')! })}`);
+      };
+      const ctrlC = (_: string, pid: number) => void process.kill(-pid, 'SIGINT');
+
+      it('takes a corrected Client Secret, registers it and signs in, without starting over', async () => {
+        const { status, stdout, stderr, envs, calls } = await talk(
+          [
+            [ID, 'id-123\n'],
+            [SECRET, 'WPL_AP1.wrong\r'],
+            [waiting, approve],
+            [CHOICE, 'what?\n'],
+            [CHOICE, 'C\n'],
+            ['LinkedIn Client ID [Enter keeps id-123]: ', '\n'],
+            ['LinkedIn Client Secret (stays hidden as you paste it) [Enter keeps the current one]: ', 'WPL_AP1.right\r'],
+            [waiting, approve],
+          ],
+          [],
+          env,
+          { login: true },
+        );
+        expect(stderr).toContain('Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.');
+        expect(stdout).toContain('Signed in to LinkedIn as Ada Lovelace.');
+        expect(stdout).toContain('\nDone. Start `claude`');
+        expect(status).toBe(0);
+        expect(envs).toHaveLength(2);
+        expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_SECRET: 'WPL_AP1.right' });
+        // Claude Code refuses a name that is taken, so the first registration has to go.
+        expect(calls.filter((call) => call.startsWith('mcp')).map((call) => call.split(' {')[0])).toEqual([
+          'mcp get linkedin',
+          'mcp add-json linkedin',
+          'mcp remove linkedin --scope user',
+          'mcp remove linkedin --scope local',
+          'mcp add-json linkedin',
+        ]);
+      });
+
+      it("asks for the other app's Client Secret after a corrected Client ID", async () => {
+        const { status, envs } = await talk(
+          [
+            [ID, 'id-typo\n'],
+            [SECRET, 'WPL_AP1.right\r'],
+            [waiting, ctrlC],
+            [CHOICE, 'c\n'],
+            ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
+            [SECRET, 'WPL_AP1.right\r'],
+            [waiting, approve],
+          ],
+          [],
+          env,
+          { login: true },
+        );
+        expect(status).toBe(0);
+        expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_ID: 'id-123' });
+      });
+
+      it('goes on after Ctrl+C, which ends only the sign-in, and leaves the server registered when stopped', async () => {
+        const start: [string, Answer][] = [
+          [ID, 'id-123\n'],
+          [SECRET, 'WPL_AP1.right\r'],
+          [waiting, ctrlC],
+        ];
+        for (const stop of ['s\n', undefined]) {
+          rmSync(log, { force: true });
+          const stopped = await talk([...start, [CHOICE, stop]], [], env, { login: true });
+          expect(stopped.status).toBe(1);
+          expect(stopped.stderr).toContain('"linkedin" is registered with Claude Code: once the problem is fixed, ask Claude to "connect my LinkedIn account"');
+          expect(stopped.stderr).not.toContain('nothing was changed');
+          expect(stopped.envs).toHaveLength(1);
+        }
+        rmSync(log);
+        const retried = await talk([...start, [CHOICE, '\n'], [waiting, approve]], [], env, { login: true });
+        expect(retried).toMatchObject({ status: 0, stderr: '' });
+        expect(retried.stdout).toContain('To correct the Client ID or Client Secret, or to start over, press Ctrl+C here.');
+        expect(retried.envs).toHaveLength(1);
+      });
     });
   });
 

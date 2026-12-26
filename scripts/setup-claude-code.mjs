@@ -3,7 +3,7 @@
 //   npx claude-linkedin-connector setup       (the npm package, which has it built)
 //   npm run setup                             (a clone, which it builds first)
 // Uses only Node built-ins, so it runs before `npm ci`.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -177,6 +177,16 @@ async function confirm(question) {
   return /^y(es)?$/i.test(await ask(`${question} [y/N] `));
 }
 
+/** Opens a page in the user's browser, best effort, as src/auth/open-browser.ts does, which a clone may not have built yet. */
+function openPage(url) {
+  const [command, args] =
+    process.platform === 'darwin' ? ['open', [url]] : IS_WINDOWS ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
+  // Without a browser here, as over SSH, the user opens the link shown.
+  spawn(command, args, { stdio: 'ignore', detached: true })
+    .on('error', () => {})
+    .unref();
+}
+
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
 // (npm_config_*) and runs this script without them. `--yes` isn't checked: npm_config_yes may come from .npmrc.
 const NPM_CONFIG_OPTIONS = {
@@ -264,6 +274,7 @@ function appGuide(redirectUri, communityManagement) {
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 
   1. Open ${APPS} and choose "Create app".
+     Pressing Enter below, without a Client ID, opens that page in your browser.
      LinkedIn asks for a Page: pick one you administer, or create one (type "Company") at
      https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as
      yourself, not as the Page.
@@ -288,6 +299,44 @@ function credentialProblem(option, value, clientId) {
     return 'That is the Client ID again. The Client Secret is below it on the Auth tab.';
   }
   return undefined;
+}
+
+/**
+ * Asks until the answer can be right. `kept` is the value Enter keeps; without one, Enter opens the page that has the
+ * credentials.
+ */
+async function askCredential(option, { kept, clientId } = {}) {
+  const secret = option === 'client-secret';
+  const name = secret ? 'LinkedIn Client Secret' : 'LinkedIn Client ID';
+  const question = `${name}${secret ? ' (stays hidden as you paste it)' : ''}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
+  for (;;) {
+    const answer = secret ? await askSecret(question) : await ask(question);
+    if (!answer && kept) return kept;
+    if (!answer) {
+      openPage(APPS);
+      console.log(`Opening ${APPS} in your browser. If nothing opens, open it yourself. Then paste the ${name} from your app's Auth tab.\n`);
+      continue;
+    }
+    const problem = credentialProblem(option, answer, clientId);
+    if (!problem) return answer;
+    console.log(`${problem}\n`);
+  }
+}
+
+/** What to do about a sign-in that didn't work: 'retry', 'credentials' (enter them again) or 'stop'. */
+async function askAfterFailedSignIn() {
+  console.log(
+    '\nYou are not signed in to LinkedIn yet. Once you have fixed what went wrong:\n' +
+      '  Enter  try again\n' +
+      '  c      enter the Client ID and Client Secret again\n' +
+      '  s      stop, and sign in later',
+  );
+  for (;;) {
+    const answer = (await ask('Enter, c or s: ')).toLowerCase();
+    if (answer === '') return 'retry';
+    if (answer === 'c') return 'credentials';
+    if (answer === 's') return 'stop';
+  }
 }
 
 /**
@@ -341,6 +390,42 @@ function replaceServer(name, server, configScope, servers) {
             `Once the problem is fixed, run "${SETUP}" again with the options you want and the Client ID and Client Secret from the Auth tab of ${APPS}.`),
     );
   }
+}
+
+/** Asks for the Client ID and Client Secret again and registers the server with them. Returns its new registration. */
+async function correctCredentials(name, server, configScope) {
+  const { LINKEDIN_CLIENT_ID: oldId, LINKEDIN_CLIENT_SECRET: oldSecret } = server.env;
+  const id = await askCredential('client-id', { kept: oldId });
+  const secret = await askCredential('client-secret', { kept: id === oldId ? oldSecret : undefined, clientId: id });
+  const corrected = { ...server, env: { ...server.env, LINKEDIN_CLIENT_ID: id, LINKEDIN_CLIENT_SECRET: secret } };
+  replaceServer(name, corrected, configScope, { [configScope]: server });
+  return corrected;
+}
+
+/**
+ * Signs in through the browser and returns whether that worked. In a terminal, the user can correct what went wrong and
+ * try again: LinkedIn finds fault with a Client Secret only after they approved access, and with a Client ID or redirect
+ * URL only on its own page, which leaves the sign-in waiting until they press Ctrl+C.
+ */
+async function signIn(name, server, configScope, interactive) {
+  if (interactive) {
+    // Ctrl+C then ends the sign-in, a process of its own, but not setup. For good, as npm passes the signal on once more,
+    // which may be after the sign-in ended; the questions get Ctrl+C as a key.
+    process.on('SIGINT', () => {});
+    console.log('To correct the Client ID or Client Secret, or to start over, press Ctrl+C here.\n');
+  }
+  while (run(process.execPath, [ENTRY, 'login'], { env: server.env }).status !== 0) {
+    if (!interactive) return false;
+    try {
+      const next = await askAfterFailedSignIn();
+      if (next === 'stop') return false;
+      if (next === 'credentials') server = await correctCredentials(name, server, configScope);
+    } catch (error) {
+      if (error instanceof Cancelled) return false;
+      throw error;
+    }
+  }
+  return true;
 }
 
 /** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
@@ -411,7 +496,7 @@ async function main() {
   }
 
   /** `kept` is the value registered now: --yes takes it without asking, and otherwise Enter does. */
-  const value = async (option, envName, name, secret, kept, clientId) => {
+  const value = async (option, envName, kept, clientId) => {
     const given = options[option] ?? process.env[envName];
     if (given) {
       const problem = credentialProblem(option, given.trim(), clientId);
@@ -420,14 +505,7 @@ async function main() {
     }
     if (kept && (options.yes || !interactive)) return kept;
     if (!interactive) throw new SetupError(`Pass --${option} or set ${envName}.`);
-    const question = `${name}${secret ? ' (stays hidden as you paste it)' : ''}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
-    for (;;) {
-      const answer = secret ? await askSecret(question) : await ask(question);
-      if (!answer && kept) return kept;
-      const problem = answer ? credentialProblem(option, answer, clientId) : `The ${name} is needed to go on: paste it from the Auth tab.`;
-      if (!problem) return answer;
-      console.log(`${problem}\n`);
-    }
+    return askCredential(option, { kept, clientId });
   };
   const knownId = options['client-id'] || process.env.LINKEDIN_CLIENT_ID || current.LINKEDIN_CLIENT_ID;
   console.log(
@@ -435,10 +513,10 @@ async function main() {
       ? appGuide(redirectUri || DEFAULT_REDIRECT_URI, options.comments || options.pages)
       : `LinkedIn app credentials are on the Auth tab of ${APPS}`,
   );
-  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', 'LinkedIn Client ID', false, current.LINKEDIN_CLIENT_ID);
+  const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', current.LINKEDIN_CLIENT_ID);
   // The secret belongs to the app: another app's Client ID needs its own.
   const currentSecret = clientId === current.LINKEDIN_CLIENT_ID ? current.LINKEDIN_CLIENT_SECRET : undefined;
-  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', 'LinkedIn Client Secret', true, currentSecret, clientId);
+  const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', currentSecret, clientId);
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
@@ -486,7 +564,7 @@ async function main() {
   step('Signing in to LinkedIn');
   if (run(process.execPath, [ENTRY, 'status'], { env, quiet: true }).status === 0) {
     console.log('Already signed in.');
-  } else if (run(process.execPath, [ENTRY, 'login'], { env }).status !== 0) {
+  } else if (!(await signIn(options.name, server, configScope, interactive))) {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
         `ask Claude to "connect my LinkedIn account", or run "${SETUP}" again to change a setting (Enter keeps the current one; ` +

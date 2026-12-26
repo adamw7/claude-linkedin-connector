@@ -1,13 +1,15 @@
 # Using the LinkedIn connector
 
-From installing the connector to everyday requests. It assumes you've created a LinkedIn app as described in the
-[quick start](../README.md#quick-start); the screenshots use Claude Code, but the requests work the same in Claude
-Desktop and Claude on the web.
+From installing the connector to everyday requests. Except with Claude Code, whose `setup` walks you through it,
+create a LinkedIn app first, as described in the [quick start](../README.md#quick-start). The screenshots use Claude
+Code, but the requests work the same in Claude Desktop and Claude on the web.
 
 ## 1. Install it
 
 For Claude Code, `npx claude-linkedin-connector@latest setup` asks for your app's Client ID and Client Secret, with the
-steps to create the app if you haven't yet, registers the connector and signs you in to LinkedIn in your browser.
+steps to create the app if you haven't yet (press Enter to open LinkedIn's page for it), registers the connector and signs
+you in to LinkedIn in your browser. If signing in fails, or LinkedIn shows an error and you press Ctrl+C, setup lets you try
+again or correct the Client ID and Client Secret, without starting over.
 `claude mcp list` then shows it as connected:
 
 ![Output of npx claude-linkedin-connector@latest setup, from asking for the Client ID to signing in, then claude mcp list showing the linkedin server connected](images/setup.png)
