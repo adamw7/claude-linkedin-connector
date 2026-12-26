@@ -22,8 +22,9 @@ mutation tests run nightly (and on demand) in the `Mutation tests` workflow.
 The tests run `src/`, so they can't tell whether the npm package works. `scripts/smoke-test-package.mjs`, which CI
 runs, packs it, installs the tarball with production dependencies only and runs the installed command: `setup` with a
 stand-in for Claude Code, then, against a fake LinkedIn, signing in from the terminal, publishing a post with an image
-over stdio, and starting and stopping the remote server. It fails on a file left out of `files`, a runtime dependency
-listed under `devDependencies` or a broken `bin`. To test a release instead:
+over stdio, signing in through a stand-in browser on the way to a first post, and starting and stopping the remote server.
+It fails on a file left out of `files`, a runtime dependency listed under `devDependencies` or a broken `bin`. To test a
+release instead:
 `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
 ## Benchmarks

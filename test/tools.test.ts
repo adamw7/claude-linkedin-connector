@@ -40,10 +40,11 @@ class StubAuth implements LinkedInAuth {
   scopes = DEFAULT_SCOPES;
   missingScopes: string[] | undefined;
   logins = 0;
+  accessToken = 'li-token';
 
   async getSession(): Promise<LinkedInSession> {
     if (!this.signedIn) throw new NotAuthenticatedError(this.signedOutMessage, this.signedOutDetails);
-    return { accessToken: 'li-token', scopes: this.scopes, ...(this.member ? { memberId: this.member.id } : {}) };
+    return { accessToken: this.accessToken, scopes: this.scopes, ...(this.member ? { memberId: this.member.id, name: this.member.name } : {}) };
   }
   async rememberMember(member: MemberInfo): Promise<void> {
     this.member = member;
@@ -70,12 +71,18 @@ class StubLocalAuth extends StubAuth {
   readonly reopens: boolean[] = [];
   /** Who the next sign-in signs in, when not whoever was signed in before. */
   signsInAs: MemberInfo | undefined;
+  /** When set, the user approves the next sign-in at once, and is signed in with this. */
+  approved: Partial<Pick<StubAuth, 'accessToken' | 'scopes'>> | undefined;
   rejected?: (session: LinkedInSession) => Promise<boolean>;
 
   async login(reopen = false): Promise<LoginStart> {
     this.logins += 1;
     this.reopens.push(reopen);
     this.member = this.signsInAs ?? this.member;
+    if (this.approved) {
+      Object.assign(this, { signedIn: true, ...this.approved });
+      this.completion = Promise.resolve(this.member?.name);
+    }
     return {
       authorizationUrl: 'https://www.linkedin.com/oauth/v2/authorization?state=x',
       expiresInSeconds: 600,
@@ -387,7 +394,7 @@ describe('tool list', () => {
   it('tells Claude what to do when the user is signed out, which differs on a remote server', async () => {
     const signedOut = async (mode: 'local' | 'remote') => (await harness({ mode })).client.getInstructions()!.split('\n').at(-1);
     expect(await signedOut('local')).toBe(
-      "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser and wait for it. If a tool says the user just signed in, call it again; " +
+      "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser, wait for it and then go on. If a tool says the user just signed in, call it again; " +
         'if it gives a sign-in link instead, show the link and retry once they say they approved access.',
     );
     expect(await signedOut('remote')).toBe('If a tool says the LinkedIn authorization expired, ask the user to reconnect the connector in Claude.');
@@ -2505,18 +2512,6 @@ describe('errors', () => {
     expect(h.linkedin.requests).toHaveLength(0);
   });
 
-  it('asks Claude to call the tool again once the user finished signing in', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.completion = Promise.resolve('Ada Lovelace');
-    const h = await harness({ auth });
-    expect(await call(h, 'linkedin_create_post', { text: 'x' })).toMatchObject({
-      isError: true,
-      text: 'Signed in to LinkedIn as Ada Lovelace. Nothing was done yet: call linkedin_create_post again to continue.',
-    });
-    expect(h.linkedin.requests).toHaveLength(0);
-  });
-
   it('signs in again when LinkedIn rejects the stored token, after forgetting it', async () => {
     const auth = new StubLocalAuth();
     const rejected: LinkedInSession[] = [];
@@ -2599,6 +2594,10 @@ describe('errors', () => {
     });
     expect((await call(h, 'linkedin_login')).data).toMatchObject({ alreadySignedIn: true });
     expect(auth.logins).toBe(0);
+    // Another refusal says nothing about the token.
+    const forbidden = await harness({ auth });
+    forbidden.linkedin.override(() => Response.json({ message: 'No' }, { status: 403 }));
+    expect((await call(forbidden, 'linkedin_get_profile')).text).toMatch(/^LinkedIn denied permission for this action: No\./);
   });
 
   it('reports why the sign-in could not start', async () => {
@@ -2637,6 +2636,149 @@ describe('errors', () => {
     const result = await call(h, 'linkedin_get_profile');
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(message);
+  });
+});
+
+describe('signing in during a call', () => {
+  const ADA = { id: 'abc123', name: 'Ada Lovelace' };
+  const SIGN_IN = /^You are not signed in to LinkedIn\. The LinkedIn sign-in page is open in your browser; /;
+  const callAgain = (tool: string, name = 'Ada Lovelace') => `Signed in to LinkedIn as ${name}. Nothing was done yet: call ${tool} again to continue.`;
+
+  /** Signed out, with a user who approves the sign-in at once. */
+  function signedOut(): StubLocalAuth {
+    const auth = new StubLocalAuth();
+    auth.signedIn = false;
+    auth.signsInAs = ADA;
+    auth.approved = {};
+    return auth;
+  }
+
+  /** Signed in as Ada with a token LinkedIn no longer accepts, with a user who approves the sign-in that replaces it at once. */
+  async function revoked(options: Parameters<typeof harness>[0] = {}) {
+    const auth = new StubLocalAuth();
+    const rejected: string[] = [];
+    auth.member = ADA;
+    auth.approved = { accessToken: 'li-token-2' };
+    auth.rejected = async ({ accessToken }) => {
+      rejected.push(accessToken);
+      auth.signedIn = false;
+      return true;
+    };
+    const h = await harness({ ...options, auth });
+    h.linkedin.validTokens.clear();
+    h.linkedin.validTokens.add('li-token-2');
+    return { h, auth, rejected };
+  }
+  const tokens = ({ linkedin }: Harness) => linkedin.requests.map(({ method, url, headers }) => `${method} ${url.pathname} ${headers.get('authorization')}`);
+
+  it('goes on with what the user asked for once they have signed in', async () => {
+    const auth = signedOut();
+    const events: ToolCallEvent[] = [];
+    const h = await harness({ auth, onToolCall: (event) => events.push(event) });
+    expect(await call(h, 'linkedin_get_profile')).toMatchObject({ isError: false, data: { name: 'Ada Lovelace' } });
+    expect(auth.logins).toBe(1);
+    expect(events).toEqual([{ tool: 'linkedin_get_profile', ok: true, durationMs: expect.any(Number), error: undefined, approval: undefined }]);
+  });
+
+  it('goes on once the user has signed in to grant a feature turned on since, and asks for that only once', async () => {
+    const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed'];
+    const auth = signedOut();
+    auth.signedIn = true;
+    auth.approved = { scopes };
+    const h = await harness({ auth, scopes, askApproval: true });
+    const reaction = { post: 'urn:li:share:9' };
+    // This client can't show the connector's question, which comes with whom they signed in as.
+    expect((await call(h, 'linkedin_react_to_post', reaction)).text).toContain('React to this LinkedIn post with "like" now, as Ada Lovelace?');
+    expect(auth.logins).toBe(1);
+
+    auth.scopes = DEFAULT_SCOPES;
+    auth.approved = {};
+    expect(await call(h, 'linkedin_react_to_post', reaction)).toMatchObject({
+      isError: true,
+      text: `Your LinkedIn sign-in predates turning on "Comments and reactions" (LINKEDIN_COMMENTS), so LinkedIn doesn't allow this yet. ${SIGN_IN_HINT}`,
+    });
+    expect(auth.logins).toBe(2);
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('has Claude call a tool that publishes again when nobody else tells the user as whom', async () => {
+    const h = await harness({ auth: signedOut(), askApproval: false });
+    expect(await call(h, 'linkedin_create_post', { text: 'x' })).toEqual({ isError: true, data: undefined, text: callAgain('linkedin_create_post') });
+    expect(h.linkedin.requests).toHaveLength(0);
+    expect((await call(h, 'linkedin_create_post', { text: 'x' })).isError).toBe(false);
+  });
+
+  it('does not publish what the user approved before they signed in without telling Claude as whom', async () => {
+    const h = await harness({ auth: signedOut(), askApproval: true });
+    const { confirmation } = (await call(h, 'linkedin_preview_post', { text: 'x' })).data!;
+    expect(await call(h, 'linkedin_create_post', { text: 'x', confirmation })).toEqual({ isError: true, data: undefined, text: callAgain('linkedin_create_post') });
+    expect(h.linkedin.requests).toHaveLength(0);
+    expect((await call(h, 'linkedin_create_post', { text: 'x', confirmation })).isError).toBe(false);
+  });
+
+  it('replaces a sign-in LinkedIn rejects and goes on from there, with one sign-in for requests sent at once', async () => {
+    const { h, auth, rejected } = await revoked();
+    const images = [{ source: 'photo.png' }, { source: 'photo.png' }];
+    expect(await call(h, 'linkedin_create_post', { text: 'x', images })).toMatchObject({ isError: false, data: { author: 'urn:li:person:abc123' } });
+    expect(rejected).toEqual(['li-token']);
+    expect(auth.logins).toBe(1);
+    const sent = tokens(h);
+    expect(sent.filter((request) => request.endsWith(' Bearer li-token'))).toEqual(Array(2).fill('POST /rest/images Bearer li-token'));
+    expect(sent.filter((request) => request.startsWith('POST /rest/posts'))).toEqual(['POST /rest/posts Bearer li-token-2']);
+  });
+
+  it('does not go on as another member, or as one it cannot compare', async () => {
+    const { h, auth } = await revoked();
+    auth.signsInAs = { id: 'grace', name: 'Grace Hopper' };
+    expect(await call(h, 'linkedin_create_post', { text: 'x' })).toEqual({ isError: true, data: undefined, text: callAgain('linkedin_create_post', 'Grace Hopper') });
+    expect(tokens(h)).toEqual(['POST /rest/posts Bearer li-token']);
+
+    const unknown = await revoked();
+    unknown.auth.member = undefined;
+    unknown.auth.approved = { accessToken: 'li-token-2' };
+    expect((await call(unknown.h, 'linkedin_get_profile')).text).toBe('Signed in to LinkedIn. Nothing was done yet: call linkedin_get_profile again to continue.');
+    expect(tokens(unknown.h)).toEqual(['GET /v2/userinfo Bearer li-token']);
+  });
+
+  it('has the user sign in only once when LinkedIn rejects the new sign-in too', async () => {
+    const { h, auth, rejected } = await revoked();
+    h.linkedin.validTokens.clear();
+    expect((await call(h, 'linkedin_get_profile')).text).toMatch(/^LinkedIn rejected the access token \(it has expired or been revoked\)\. To sign in again, run the linkedin_login/);
+    expect(auth.logins).toBe(1);
+    expect(rejected).toEqual(['li-token']);
+  });
+
+  it('remembers no post as possibly published when the user does not sign in again', async () => {
+    const history = new PostHistory(join(await mkdtemp(join(tmpdir(), 'linkedin-revoked-')), 'posts.json'));
+    const { h, auth } = await revoked({ history });
+    auth.approved = undefined;
+    expect((await call(h, 'linkedin_create_post', { text: 'x' })).text).toMatch(/^LinkedIn rejected your sign-in: it has expired or been revoked\. The LinkedIn sign-in page is open/);
+    expect(await history.list()).toEqual([]);
+    expect(await history.unconfirmed()).toEqual([]);
+  });
+
+  it.each([
+    ['approves', true, ["Waiting for you to approve access on LinkedIn's sign-in page in your browser", 'Signed in to LinkedIn as Ada Lovelace.']],
+    ['has yet to approve', false, ["Waiting for you to approve access on LinkedIn's sign-in page in your browser"]],
+  ] as const)('tells the app what it waits for while the user %s', async (_what, approves, steps) => {
+    const auth = signedOut();
+    if (!approves) auth.approved = undefined;
+    const h = await harness({ auth });
+    for (const name of ['linkedin_get_profile', 'linkedin_login']) {
+      auth.signedIn = false;
+      const seen: Array<string | undefined> = [];
+      await h.client.callTool({ name }, { onprogress: ({ message }) => seen.push(message) });
+      expect(seen).toEqual(steps);
+    }
+    expect((await call(await harness({ auth: Object.assign(signedOut(), { approved: undefined }) }), 'linkedin_get_profile')).text).toMatch(SIGN_IN);
+  });
+
+  it('tells the app of no wait when the page did not open, as there is none', async () => {
+    const auth = Object.assign(signedOut(), { browserOpened: false });
+    const h = await harness({ auth });
+    const seen: Array<string | undefined> = [];
+    await h.client.callTool({ name: 'linkedin_login' }, { onprogress: ({ message }) => seen.push(message) });
+    expect(seen).toEqual([]);
   });
 });
 
@@ -2899,12 +3041,12 @@ describe('approval in the app', () => {
   type Answer = { action: 'accept' | 'decline' | 'cancel' };
 
   /** A client that can ask its user, whose `answer` it gives; notes the questions. */
-  async function asking(options: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean } = {}) {
+  async function asking(options: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; auth?: StubLocalAuth } = {}) {
     const linkedin = new FakeLinkedIn();
     const events: ToolCallEvent[] = [];
     const history = new PostHistory(join(await mkdtemp(join(tmpdir(), 'linkedin-approval-')), 'posts.json'));
-    const auth = new StubLocalAuth();
-    auth.getSession = async () => ({ accessToken: 'li-token', scopes, memberId: 'abc123', name: 'Ada Lovelace' });
+    const auth = options.auth ?? new StubLocalAuth();
+    if (!options.auth) Object.assign(auth, { scopes, member: { id: 'abc123', name: 'Ada Lovelace' } });
     const server = () => createConnectorServer({
       mode: 'local',
       auth,
@@ -2941,6 +3083,40 @@ describe('approval in the app', () => {
   const DECLINED = "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.";
 
   const CHANGED = 'This has changed since you were asked: please check it again. If it keeps changing, use a saved file, not a link.';
+
+  it.each([['2025', false], ['2026', true]])('takes one call and one answer from a user who has to sign in first, or again (%s protocol)', async (_era, modern) => {
+    const auth = new StubLocalAuth();
+    auth.signedIn = false;
+    auth.signsInAs = { id: 'abc123', name: 'Ada Lovelace' };
+    auth.approved = {};
+    const { h, questions } = await asking({ modern, auth });
+    expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(false);
+    const question = 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day';
+    expect(questions).toEqual([question]);
+
+    // LinkedIn says that the sign-in was revoked only once the user has approved the post, which still holds.
+    h.linkedin.validTokens.clear();
+    h.linkedin.validTokens.add('li-token-2');
+    auth.approved = { accessToken: 'li-token-2' };
+    auth.rejected = async () => true;
+    expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(false);
+    expect(questions).toEqual([question, question]);
+    expect(auth.logins).toBe(2);
+    expect(writes(h)).toEqual(Array(3).fill('POST /rest/posts'));
+  });
+
+  it.each([['2025', false], ['2026', true]])('is asked for once, by name, also when the member has yet to be looked up (%s protocol)', async (_era, modern) => {
+    // As with LINKEDIN_ACCESS_TOKEN, which doesn't say whose it is.
+    const { h, questions } = await asking({ modern, auth: new StubLocalAuth() });
+    expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(false);
+    expect(questions).toEqual(['Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day']);
+    expect(h.linkedin.find('GET', '/v2/userinfo')).toHaveLength(1);
+
+    const nameless = await asking({ modern, auth: new StubLocalAuth() });
+    nameless.h.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ sub: 'abc123' }) : undefined));
+    expect((await call(nameless.h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(false);
+    expect(nameless.questions).toEqual(['Publish this on LinkedIn now, as you? Anyone can see it.\n\nLaunch day']);
+  });
 
   it.each([['2025', false], ['2026', true]])('is asked for before anything is published (%s protocol)', async (_era, modern) => {
     const { h, questions, events } = await asking({ modern });
@@ -3224,13 +3400,13 @@ describe('approval through Claude', () => {
   const writes = ({ linkedin }: Harness) => linkedin.requests.filter(({ method }) => method !== 'GET');
 
   it.each<[string, Record<string, unknown>, string]>([
-    ['linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] }, 'Publish this on LinkedIn now, as you? Anyone can see it.\n\nLaunch day\n\nWith the image "photo.png" (PNG, 1 KB).'],
+    ['linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] }, 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day\n\nWith the image "photo.png" (PNG, 1 KB).'],
     ['linkedin_edit_post', { post: 'urn:li:share:42', text: 'New text' }, 'Replace the text of this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nNew text'],
     ['linkedin_delete_post', { post: 'urn:li:share:42' }, 'Delete this LinkedIn post for good, with its comments and reactions?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
-    ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as you?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done'],
-    ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate' }, 'React to this LinkedIn post with "celebrate" now, as you?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
-    ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by you on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
-    ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by you to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
+    ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done'],
+    ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate' }, 'React to this LinkedIn post with "celebrate" now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
+    ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
+    ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by Ada Lovelace to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
   ])('is needed by %s when the app cannot show the question', async (name, args, question) => {
     const events: ToolCallEvent[] = [];
     const h = await harness({ scopes, askApproval: true, onToolCall: (event) => events.push(event) });

@@ -63,6 +63,8 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
 **Calling LinkedIn**
 - `await connect()` gives `{ client, session }`. Pass the feature the call needs, `connect(PAGES)` or
   `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
+  In local mode it also signs in a user who is signed out, and the call goes on from there: call it before
+  `approve`, whose question then says as whom.
 - `actorUrn(client, session, organization)` says who acts.
 - Before the first request that changes anything on LinkedIn, `await approve(question, content)` with exactly what will happen,
   the text included, and register the tool with `approval: '…'`: what Claude has to do first, such as `Confirm with the user first.`,

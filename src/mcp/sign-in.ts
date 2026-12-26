@@ -1,8 +1,8 @@
-import type { CallToolResult } from '@modelcontextprotocol/server';
 import { otherComputerHint, signInPageHint } from '../auth/local-auth.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import { NotAuthenticatedError, sentence } from '../errors.js';
-import { describeError, duration } from './errors.js';
+import { duration } from './errors.js';
+import type { Report } from './progress.js';
 
 /** How long a tool call waits for the user to finish signing in in the browser: MCP clients often give up on a call after 60 seconds. */
 const SIGN_IN_WAIT_MS = 45_000;
@@ -20,8 +20,11 @@ export async function startSignIn(
   login: NonNullable<LinkedInAuth['login']>,
   sleep: (ms: number) => Promise<void>,
   signal: AbortSignal,
+  report: Report,
 ): Promise<SignInOutcome> {
   const start = await login();
+  // The page may have opened behind Claude's window, where nothing else would tell the user what the call is waiting for.
+  if (start.browserOpened) report("Waiting for you to approve access on LinkedIn's sign-in page in your browser");
   // A page that didn't open can't be approved while this call waits: the user needs its link now.
   const finished: SignInOutcome | undefined = start.browserOpened && !signal.aborted
     ? await Promise.race([
@@ -34,7 +37,10 @@ export async function startSignIn(
         new Promise<undefined>((resolve) => signal.addEventListener('abort', () => resolve(undefined), { once: true })),
       ])
     : undefined;
-  if (finished) return finished;
+  if (finished) {
+    report(finished.message);
+    return finished;
+  }
   // Little may be left of a sign-in that was already waiting.
   const valid = start.expiresInSeconds < 90 ? duration(start.expiresInSeconds) : `${Math.round(start.expiresInSeconds / 60)} minutes`;
   const link = start.browserOpened
@@ -44,21 +50,17 @@ export async function startSignIn(
   return { signedIn: false, authorizationUrl: start.authorizationUrl, expiresInSeconds: start.expiresInSeconds, message };
 }
 
-/** A tool found the user signed out: sign them in now, so a retry works, rather than only saying how to. */
-export async function signInFor(tool: string, error: NotAuthenticatedError, signIn: () => Promise<SignInOutcome>): Promise<CallToolResult> {
-  let text: string;
-  try {
-    const outcome = await signIn();
-    const waiting = outcome.authorizationUrl !== undefined;
-    // The sign-in is under way, so how to start one is left out. One that failed again says why itself, so the previous
-    // attempt's failure would only repeat it.
-    const reason = waiting ? error.explanation : error.reason;
-    text = outcome.signedIn
-      ? `${outcome.message} Nothing was done yet: call ${tool} again to continue.`
-      : `${reason} ${outcome.message}${waiting ? ' Once you have approved access, try again.' : ''}`;
-  } catch (cause) {
-    // E.g. missing app credentials or a busy callback port: that is what the user has to fix first.
-    text = describeError(cause, 'local');
-  }
-  return { isError: true, content: [{ type: 'text', text }] };
+/**
+ * A tool found the user signed out, as `error` says: has them sign in now, rather than only saying how to, so that the call can
+ * go on. Resolves with whom they signed in as; rejects with what they have to do if they aren't signed in yet, which ends the call.
+ */
+export async function signInFor(error: NotAuthenticatedError, signIn: () => Promise<SignInOutcome>): Promise<string> {
+  // Fails e.g. for missing app credentials or a busy callback port: that is what the user has to fix first.
+  const { signedIn, message, authorizationUrl } = await signIn();
+  if (signedIn) return message;
+  // While the sign-in is under way, how to start one is left out. One that failed again says why itself, so the previous
+  // attempt's failure would only repeat it.
+  throw new NotAuthenticatedError(
+    authorizationUrl === undefined ? `${error.reason} ${message}` : `${error.explanation} ${message} Once you have approved access, try again.`,
+  );
 }

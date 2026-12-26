@@ -69,7 +69,7 @@ export type Connect = (feature?: Feature) => Promise<{ client: LinkedInClient; s
 
 /** What a tool's handler gets besides its arguments. */
 export interface Call {
-  /** Opens the LinkedIn client, noting the session the call used. */
+  /** Opens the LinkedIn client; in local mode, has the user sign in first if they have to. */
   connect: Connect;
   /** Aborted when the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop. */
   signal: AbortSignal;
@@ -135,7 +135,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   /** Local mode: starts a browser sign-in and waits a while, unless `signal` is aborted, for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
   const login = auth.login?.bind(auth);
-  const signIn = login && ((signal: AbortSignal, reopen = false) => startSignIn(() => login(reopen), sleep, signal));
+  const signIn = login && ((signal: AbortSignal, report: Report, reopen = false) => startSignIn(() => login(reopen), sleep, signal, report));
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
@@ -155,7 +155,6 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error, approval: approved });
       const { confirmation, ...given } = input;
       const args = given as z.output<In>;
-      const used: { session?: LinkedInSession } = {};
       // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
       const cancellation = new AbortController();
       const cancel = () => cancellation.abort(new CancelledError());
@@ -163,10 +162,29 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       else ctx.mcpReq.signal.addEventListener('abort', cancel, { once: true });
       const { signal } = cancellation;
       const progress = startProgress(ctx);
+      const signInNow = signIn && ((error: NotAuthenticatedError) => signInFor(error, () => signIn(signal, progress.report)));
+      /** Ends a call although the user has just signed in, when they may not know as whom it would go on. */
+      const callAgain = (signedIn: string) => new NotAuthenticatedError(`${signedIn} Nothing was done yet: call ${name} again to continue.`);
+      // A token LinkedIn no longer accepts is as good as none once it is forgotten: have the user sign in now, rather than say
+      // how to, while status and linkedin_login would still report them signed in. A remote server has them reconnect instead.
+      const renewToken = async (session: LinkedInSession): Promise<string | undefined> => {
+        if (!(await forget(session)) || !signInNow) return undefined;
+        const signedIn = await signInNow(new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'));
+        const next = await auth.getSession();
+        // What the user approved, they approved for the account they were signed in with.
+        if (session.memberId === undefined || next.memberId !== session.memberId) throw callAgain(signedIn);
+        return next.accessToken;
+      };
       const connect: Connect = async (feature) => {
-        const connected = await openClient(feature, signal);
-        used.session = connected.session;
-        return connected;
+        try {
+          return await openClient(feature, signal, renewToken);
+        } catch (error) {
+          if (!signInNow || !(error instanceof NotAuthenticatedError)) throw error;
+          const signedIn = await signInNow(error);
+          // The connector's question, still to come, names the account. If Claude has asked the user already, it couldn't tell them which it is.
+          if (approval !== undefined && (!askApproval || confirmation !== undefined)) throw callAgain(signedIn);
+          return openClient(feature, signal, renewToken);
+        }
       };
       // What the client can do comes with each request, or in older protocol versions once, when it connects.
       const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
@@ -193,21 +211,12 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       } catch (error) {
         if (error instanceof ApprovalNeeded) return error.result;
         finished(error);
-        const signInNow = signIn && (() => signIn(signal));
-        if (signInNow && error instanceof NotAuthenticatedError) return await signInFor(name, error, signInNow);
-        if (used.session && error instanceof LinkedInApiError && error.status === 401) {
-          // A token LinkedIn no longer accepts is as good as none once it is forgotten: sign in now, as above, rather
-          // than say how to, while status and linkedin_login would still report the user signed in.
-          if ((await forget(used.session)) && signInNow) {
-            return await signInFor(name, new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'), signInNow);
-          }
-          // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
-          if ((await auth.status().catch(() => undefined))?.source === 'environment') {
-            return errorResult(
-              new NotAuthenticatedError('LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked).', { hint: ACCESS_TOKEN_HINT }),
-              mode,
-            );
-          }
+        // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
+        if (error instanceof LinkedInApiError && error.status === 401 && (await auth.status().catch(() => undefined))?.source === 'environment') {
+          return errorResult(
+            new NotAuthenticatedError('LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked).', { hint: ACCESS_TOKEN_HINT }),
+            mode,
+          );
         }
         return errorResult(error, mode);
       } finally {
@@ -230,8 +239,15 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** Forgets a token LinkedIn rejected; false when that didn't happen (so the user is told how to replace it). */
   const forget = (session: LinkedInSession): Promise<boolean> => auth.rejected?.(session).catch(() => false) ?? Promise.resolve(false);
 
-  /** The client for the signed-in member; `feature` is one the call needs, which a sign-in from before it was turned on lacks. */
-  const openClient = async (feature: Feature | undefined, signal: AbortSignal): ReturnType<Connect> => {
+  /**
+   * The client for the signed-in member; `feature` is one the call needs, which a sign-in from before it was turned on lacks.
+   * `renewToken` gets a token to go on with when LinkedIn rejects the session's.
+   */
+  const openClient = async (
+    feature: Feature | undefined,
+    signal: AbortSignal,
+    renewToken: (session: LinkedInSession) => Promise<string | undefined>,
+  ): ReturnType<Connect> => {
     const session = await auth.getSession();
     if (feature && !session.scopes.includes(feature.scope)) {
       // Local mode signs the user in again on this error, which also says if the LinkedIn app lacks the product.
@@ -243,7 +259,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       );
     }
     const { version, apiBaseUrl, fetch } = options;
-    return { client: new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal, sleep }), session };
+    const client = new LinkedInClient({ accessToken: session.accessToken, version, apiBaseUrl, fetch, signal, sleep, renewToken: () => renewToken(session) });
+    return { client, session };
   };
 
   const memberUrn = async (client: LinkedInClient, session: LinkedInSession): Promise<string> => {
@@ -251,6 +268,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     try {
       const info = await client.getUserInfo();
       await auth.rememberMember({ id: info.sub, name: info.name, email: info.email }, session);
+      // For the question to the user, which must read the same when the call comes again with the answer: they'd be asked twice otherwise.
+      session.name = info.name;
       return personUrn(info.sub);
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 403) {

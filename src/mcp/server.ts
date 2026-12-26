@@ -35,7 +35,7 @@ function instructions(mode: Mode, engagement: boolean, history: boolean, folders
         ? `Ask the user to save the file in one of the folders local files may come from (${folders}) and pass its name or path.`
         : 'Ask the user for a link to the file itself.'),
     mode === 'local'
-      ? "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser and wait for it. If a tool says the user just signed in, call it again; if it gives a sign-in link instead, show the link and retry once they say they approved access."
+      ? "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser, wait for it and then go on. If a tool says the user just signed in, call it again; if it gives a sign-in link instead, show the link and retry once they say they approved access."
       : 'If a tool says the LinkedIn authorization expired, ask the user to reconnect the connector in Claude.',
   ].join('\n');
 }

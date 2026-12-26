@@ -385,6 +385,69 @@ describe('LinkedInClient', () => {
     });
   });
 
+  describe('an access token LinkedIn rejects', () => {
+    /** A client with a rejected token, and what `renewToken` gives in its place. */
+    function rejected(renewToken?: () => Promise<string | undefined>) {
+      linkedin.validTokens.clear();
+      linkedin.validTokens.add('new-token');
+      const renew = vi.fn(renewToken);
+      const options = { accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch, sleep: async () => {} };
+      return { renew, client: new LinkedInClient(renewToken ? { ...options, renewToken: renew } : options) };
+    }
+    const sent = () => linkedin.requests.map(({ method, url, headers }) => `${method} ${url.pathname} ${headers.get('authorization')}`);
+    const revoked = { name: 'LinkedInApiError', status: 401 };
+
+    it('is replaced once, for the request and the ones after it', async () => {
+      const { client, renew } = rejected(async () => 'new-token');
+      expect(await client.getUserInfo()).toEqual(MEMBER);
+      await client.deletePost('urn:li:share:1');
+      expect(sent()).toEqual(['GET /v2/userinfo Bearer li-token', 'GET /v2/userinfo Bearer new-token', 'DELETE /rest/posts/urn%3Ali%3Ashare%3A1 Bearer new-token']);
+      expect(renew).toHaveBeenCalledTimes(1);
+    });
+
+    it('is replaced once for requests sent at once, also for uploads', async () => {
+      const { client, renew } = rejected(async () => 'new-token');
+      linkedin.override(({ method, headers }) =>
+        method === 'PUT' && headers.get('authorization') !== 'Bearer new-token' ? Response.json({ message: 'Unauthorized' }, { status: 401 }) : undefined,
+      );
+      await Promise.all([client.upload('https://upload.linkedin.test/images/1', PNG), client.upload('https://upload.linkedin.test/images/2', PNG)]);
+      expect(sent()).toEqual([1, 2, 1, 2].map((n, index) => `PUT /images/${n} Bearer ${index < 2 ? 'li-token' : 'new-token'}`));
+      expect(linkedin.requests[2]!.body).toEqual(PNG);
+      expect(renew).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails the request when there is no other, or that is rejected too', async () => {
+      await expect(rejected().client.getUserInfo()).rejects.toMatchObject(revoked);
+      const none = rejected(async () => undefined);
+      await expect(none.client.getUserInfo()).rejects.toMatchObject(revoked);
+      await expect(none.client.getUserInfo()).rejects.toMatchObject(revoked);
+      expect(none.renew).toHaveBeenCalledTimes(1);
+      linkedin.requests.length = 0;
+      const again = rejected(async () => 'newer-token');
+      await expect(again.client.getUserInfo()).rejects.toMatchObject(revoked);
+      await expect(again.client.getUserInfo()).rejects.toMatchObject(revoked);
+      expect(again.renew).toHaveBeenCalledTimes(1);
+      expect(sent()).toEqual(['li-token', 'newer-token', 'newer-token'].map((token) => `GET /v2/userinfo Bearer ${token}`));
+    });
+
+    it('fails the request, and the ones after it, with why it could not be replaced', async () => {
+      const { client, renew } = rejected(async () => {
+        throw new UserInputError('Not signed in yet.');
+      });
+      await expect(client.getUserInfo()).rejects.toThrow('Not signed in yet.');
+      await expect(client.getUserInfo()).rejects.toThrow('Not signed in yet.');
+      expect(sent()).toEqual(['GET /v2/userinfo Bearer li-token']);
+      expect(renew).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([403, 500])('is not what HTTP %i is about', async (status) => {
+      const { client, renew } = rejected(async () => 'new-token');
+      linkedin.override(() => Response.json({ message: 'No' }, { status }));
+      await expect(client.deletePost('urn:li:share:1')).rejects.toMatchObject({ status });
+      expect(renew).not.toHaveBeenCalled();
+    });
+  });
+
   it('turns error responses into LinkedInApiError', async () => {
     const revoked = new LinkedInClient({ accessToken: 'nope', version: new ApiVersion(), apiBaseUrl: API_BASE, fetch: linkedin.fetch });
     const error = await revoked.getUserInfo().catch((e: unknown) => e);
