@@ -233,24 +233,19 @@ async function main() {
 
   // ---------------------------------------------------------------- no sign-in needed
 
+  const unknownApp = { clientId: 'live-test-unknown-app', clientSecret: 'not-a-secret', scopes: ['openid'], oauthBaseUrl: oauthBase };
+
   await step("LinkedIn's token endpoint refuses made-up app credentials in the format the connector reads", async () => {
-    const form = { grant_type: 'authorization_code', code: 'not-a-code', redirect_uri: 'http://localhost:8723/callback', client_id: 'live-test-unknown-app', client_secret: 'not-a-secret' };
+    const form = { grant_type: 'authorization_code', code: 'not-a-code', redirect_uri: 'http://localhost:8723/callback', client_id: unknownApp.clientId, client_secret: unknownApp.clientSecret };
     note(`POST /oauth/v2/accessToken: ${await summarize(await fetch(`${oauthBase}/oauth/v2/accessToken`, { method: 'POST', body: new URLSearchParams(form) }))}`);
-    const error = await exchangeAuthorizationCode(
-      { clientId: 'live-test-unknown-app', clientSecret: 'not-a-secret', scopes: ['openid'], oauthBaseUrl: oauthBase },
-      'not-a-code',
-      'http://localhost:8723/callback',
-    ).then(() => undefined, (cause) => cause);
+    const error = await exchangeAuthorizationCode(unknownApp, 'not-a-code', 'http://localhost:8723/callback').then(() => undefined, (cause) => cause);
     check(error instanceof LinkedInOAuthError, 'it did not answer with an OAuth error', error?.message ?? 'it issued a token');
     check(!error.error.startsWith('http_'), 'its answer has no "error" field', error.message);
     note(`The connector says: ${describeError(error, 'local')}`);
   });
 
   await step('LinkedIn refuses a made-up Client ID before the user is sent to sign in', async () => {
-    const error = await checkCredentials({ clientId: 'live-test-unknown-app', clientSecret: 'not-a-secret', scopes: ['openid'], oauthBaseUrl: oauthBase }).then(
-      () => undefined,
-      (cause) => cause,
-    );
+    const error = await checkCredentials(unknownApp).catch((cause) => cause);
     check(error instanceof LinkedInOAuthError, 'the check found nothing wrong with it, so users only learn on LinkedIn\'s page', error?.message);
     note(`The connector says: ${describeError(error, 'local')}`);
   });

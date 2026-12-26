@@ -189,9 +189,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     client !== undefined && client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri));
 
   /** Turns down a request to /token or /revoke; `clientId` is the client's, once it is known. */
-  const fail = (req: Request, res: Response, error: string, description: string, clientId?: string, status = 400) => {
+  const turnDown = (req: Request, res: Response, error: string, description: string, clientId?: string) => {
     refused(req, error, description, clientId);
-    res.status(status).set(NO_STORE).json({ error, error_description: description });
+    res.status(error === 'invalid_client' ? 401 : 400).set(NO_STORE).json({ error, error_description: description });
   };
 
   /** The client that sends a request to /token or /revoke; undefined once it was answered that it isn't known. */
@@ -200,12 +200,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const basic = parseBasicAuth(req.headers.authorization);
     const bodyClientId = str(body.client_id);
     if (basic && bodyClientId && bodyClientId !== basic.id) {
-      return void fail(req, res, 'invalid_request', 'client_id does not match the Authorization header.');
+      return void turnDown(req, res, 'invalid_request', 'client_id does not match the Authorization header.');
     }
     const clientId = basic?.id ?? bodyClientId;
     const client = clientId ? await clients.resolve(clientId) : undefined;
     if (client && clients.authenticate(client, basic?.secret ?? str(body.client_secret))) return client;
-    return void fail(req, res, 'invalid_client', 'Client authentication failed.', undefined, 401);
+    return void turnDown(req, res, 'invalid_client', 'Client authentication failed.');
   };
 
   const router = express.Router();
@@ -352,10 +352,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   router.post('/token', formBody, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (body.grant_type !== 'authorization_code') return fail(req, res, 'unsupported_grant_type', 'Only the authorization_code grant is supported.');
+    if (body.grant_type !== 'authorization_code') return turnDown(req, res, 'unsupported_grant_type', 'Only the authorization_code grant is supported.');
     const client = await authenticated(req, res);
     if (!client) return;
-    const refuse = (error: string, description: string) => fail(req, res, error, description, client.clientId);
+    const refuse = (error: string, description: string) => turnDown(req, res, error, description, client.clientId);
     const code = str(body.code);
     const payload = code ? sealer.unseal<CodePayload>('code', code) : undefined;
     if (!payload || payload.exp < nowSeconds() || payload.req.cid !== client.clientId) {
@@ -389,9 +389,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     if (!client) return;
     const { clientId } = client;
     const token = str(((req.body ?? {}) as Record<string, unknown>).token);
-    if (!token) return fail(req, res, 'invalid_request', 'token is missing.', clientId);
+    if (!token) return turnDown(req, res, 'invalid_request', 'token is missing.', clientId);
     const payload = sealer.unseal<AccessTokenPayload>('access', token);
-    if (payload && payload.cid !== clientId) return fail(req, res, 'invalid_grant', 'The token was issued to another client.', clientId);
+    if (payload && payload.cid !== clientId) return turnDown(req, res, 'invalid_grant', 'The token was issued to another client.', clientId);
     // One that isn't valid needs no revoking, which the client is told is done.
     if (payload) {
       revocations.add(identity(payload), payload.exp);

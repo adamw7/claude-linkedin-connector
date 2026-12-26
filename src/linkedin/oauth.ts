@@ -1,4 +1,4 @@
-import { LinkedInOAuthError, sentence } from '../errors.js';
+import { LinkedInOAuthError, refusesCredentials, sentence } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
@@ -65,8 +65,7 @@ export function refreshAccessToken(app: LinkedInOAuthApp, refreshToken: string):
  */
 export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
   const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000).catch(() => undefined);
-  const refusal = answer && refusalFrom(answer);
-  if (refusal?.refusedCredentials) throw refusal;
+  if (answer && refusesCredentials(answer.json.error)) throw refusalFrom(answer);
 }
 
 interface OAuthAnswer {
@@ -90,12 +89,12 @@ async function post(app: LinkedInOAuthApp, path: string, params: Record<string, 
 function refusalFrom({ response, text, json }: OAuthAnswer): LinkedInOAuthError {
   const code = typeof json.error === 'string' ? json.error : undefined;
   // Without a code or description (a proxy's error page, say) the body is all there is to go on.
-  const description = typeof json.error_description === 'string' ? json.error_description : code ? undefined : [...text].slice(0, 300).join('') || undefined;
-  const refusal = new LinkedInOAuthError(code ?? `http_${response.status}`, description, response.status, requestIdFrom(response.headers));
-  if (!refusal.refusedCredentials) return refusal;
+  const said = typeof json.error_description === 'string' ? json.error_description : code ? undefined : [...text].slice(0, 300).join('') || undefined;
   // Usually mistyped, or a regenerated Client Secret; LinkedIn's own description doesn't say where to look.
-  const help = `${sentence(description ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`;
-  return new LinkedInOAuthError(refusal.error, help, refusal.status, refusal.requestId);
+  const description = refusesCredentials(code)
+    ? `${sentence(said ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`
+    : said;
+  return new LinkedInOAuthError(code ?? `http_${response.status}`, description, response.status, requestIdFrom(response.headers));
 }
 
 async function requestToken(app: LinkedInOAuthApp, params: Record<string, string>): Promise<LinkedInTokens> {
