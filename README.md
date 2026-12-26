@@ -61,8 +61,8 @@ walks through this with screenshots, lists more requests to try and explains wha
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
 | `linkedin_logout` | Deletes the stored token | local mode only |
 
-Claude shows you the exact text and asks for your approval before publishing, editing, commenting, reacting or deleting.
-In apps that can show a question from a connector, [the connector asks too](docs/usage.md#what-to-expect-when-posting).
+Nothing is published, edited, commented on, reacted to or deleted before you approve it. You are asked once, with the exact
+text: by the connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#what-to-expect-when-posting).
 
 **Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
 grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the

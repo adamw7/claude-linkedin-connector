@@ -10,7 +10,7 @@ import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
-import { digest } from '../approval.js';
+import { digest, withNotes } from '../approval.js';
 import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
@@ -75,6 +75,10 @@ function duplicateOf(error: unknown): { existing?: string; message: string } | u
   if (!REFUSED_CONTENT.has(status) || !/duplicate/i.test(`${details.code ?? ''} ${message}`)) return undefined;
   return { existing: /urn:li:(?:share|ugcPost|activity):\d+/.exec(message)?.[0], message };
 }
+
+/** For a post without an attachment: LinkedIn's own editor turns a link pasted into the text into the post's article, its API doesn't. */
+const NO_CARD = 'The text has a link, but LinkedIn shows no preview card for links in the text.';
+const hasLink = (text: string) => /https?:\/\/\S/i.test(text);
 
 /** A post's attachments, loaded and checked, ready to upload. */
 interface PreparedPost {
@@ -247,10 +251,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { attachment: 'repost', repostOf, warnings };
     }
     if (!args.article) {
-      // LinkedIn's own editor turns a pasted link into the post's article; through the API, a link in the text gets no card.
-      if (/https?:\/\/\S/i.test(args.text)) {
-        warnings.push('The text has a link, but LinkedIn shows no preview card for links in the text. To show one, also pass the link as article.url.');
-      }
+      if (hasLink(args.text)) warnings.push(`${NO_CARD} To show one, also pass the link as article.url.`);
       return { attachment: 'none', warnings };
     }
 
@@ -348,7 +349,10 @@ export function registerPostTools(toolkit: Toolkit): void {
       title: 'Preview a LinkedIn post',
       description:
         'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, and warns about text LinkedIn would show literally, such as Markdown. ' +
-        'Takes the same arguments as linkedin_create_post. Call it before asking the user to approve a post, and tell them about the preview card and any warnings.',
+        'Takes the same arguments as linkedin_create_post. ' +
+        (askApproval
+          ? 'Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings.'
+          : 'Call it before asking the user to approve a post, and tell them about the preview card and any warnings.'),
       inputSchema: createPostInput,
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
@@ -411,7 +415,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       description:
         'Publishes a post to LinkedIn immediately, as the signed-in member' +
         (organizations ? ' or a LinkedIn Page they administer' : '') +
-        ". It can't be scheduled or saved as a draft. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Check it with linkedin_preview_post first, and only call this after the user has approved the exact text and attachments. Returns the post URN and URL.",
+        ". It can't be scheduled or saved as a draft. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
+        `Check it with linkedin_preview_post first${askApproval ? ', unless it is only text without links or company tags' : ''}.`,
       inputSchema: createPostInput,
       outputSchema: z.object({
         postUrn: z.string(),
@@ -425,7 +430,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('linkedin_edit_post can change the text.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      approval: true,
+      approval: 'Only call this after the user has approved the exact text and attachments.',
     },
     async (args, call) => {
       const { connect, report } = call;
@@ -438,7 +443,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment } = post;
       const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
       const extra = describeAttachment(post);
-      await call.approve(`Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`, () => attachedContent(post));
+      const question = `Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
+      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : [])];
+      await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         let content: PostContent | undefined;
@@ -551,7 +558,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     'linkedin_edit_post',
     {
       title: 'Edit a LinkedIn post',
-      description: `Replaces the text of a post the signed-in member (or their Page) authored. LinkedIn only lets the text change: for another visibility or attachment, the post has to be deleted and published again, which loses its comments and reactions. ${findPost} Only call this after the user has approved the new text.`,
+      description: `Replaces the text of a post the signed-in member (or their Page) authored. LinkedIn only lets the text change: for another visibility or attachment, the post has to be deleted and published again, which loses its comments and reactions. ${findPost}`,
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
@@ -564,14 +571,14 @@ export function registerPostTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('another edit can fix it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      approval: true,
+      approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
       const urn = await onOwnPost(
         call,
         args.post,
         'edit',
-        (urn) => `Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${args.text}`,
+        (urn) => withNotes(`Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${args.text}`, textWarnings(args.text, 'post')),
         (client, urn) => client.updatePostText(urn, escapePostText(args.text)),
       );
       await remember((history) => history.edited(urn, args.text));
@@ -583,7 +590,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     'linkedin_delete_post',
     {
       title: 'Delete a LinkedIn post',
-      description: `Permanently deletes a post the signed-in member (or their Page) authored. ${findPost} Confirm with the user first.`,
+      description: `Permanently deletes a post the signed-in member (or their Page) authored. ${findPost}`,
       // Strict: with something like a dry run dropped, the post would really be deleted.
       inputSchema: z.strictObject({ post: ownPostField }),
       outputSchema: z.object({
@@ -592,7 +599,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         text: z.string().optional().describe('What the post said, if it was published from this computer, in case the user wants it back.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      approval: true,
+      approval: 'Confirm with the user first.',
     },
     async (args, call) => {
       // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.

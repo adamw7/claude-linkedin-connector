@@ -22,6 +22,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- In apps that show the connector's question, you approve a post, edit, comment, reaction or deletion once instead of twice:
+  Claude no longer asks in the chat before the connector does. In other apps, and with **Ask before publishing** turned off,
+  Claude asks as before.
+- A post of only text goes out with one step less: Claude no longer has to check it separately first. What LinkedIn would show
+  differently than you may expect, such as Markdown, an `@mention` or a link without a preview card, is now in the question
+  whether to publish.
 - In apps that can't show the connector's question, publishing, editing and deleting now takes a code that Claude gets for exactly
   what would happen, and may pass on only once you have approved it. Before, the connector went ahead there without a check of its
   own. Among these apps are all that connect to a remote server with an MCP version before 2026. For a post, the code comes with

@@ -38,6 +38,23 @@ export const confirmationField = z
 /** Tells the user why they are asked twice; kept short, as the apps limit the length of a question. */
 const CHANGED = 'This has changed since you were asked: please check it again. If it keeps changing, use a saved file, not a link.';
 
+/** The most characters of a question that Claude's apps show. */
+const MAX_QUESTION_CHARACTERS = 4000;
+
+/**
+ * `question` with `notes` under it on what would come out differently than the user may expect: nobody else may have told them.
+ * Leaves out the ones there is no room for, also when the question comes again as {@link CHANGED}.
+ */
+export function withNotes(question: string, notes: string[]): string {
+  let text = question;
+  for (const note of notes) {
+    const longer = `${text}\n\nNote: ${note}`;
+    if (`${CHANGED}\n\n${longer}`.length > MAX_QUESTION_CHARACTERS) break;
+    text = longer;
+  }
+  return text;
+}
+
 /** Long enough that nobody can find other content with the same code, short enough for Claude to repeat it without a mistake. */
 const CODE_CHARACTERS = 16;
 
