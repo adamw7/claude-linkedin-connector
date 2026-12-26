@@ -35,15 +35,15 @@ walks through this with screenshots, lists more requests to try and explains wha
 | Tool | What it does | Needs |
 |---|---|---|
 | `linkedin_get_profile` | Your name, email, photo, locale and member URN | default scopes |
-| `linkedin_read_connections` | Searches your connections in LinkedIn's data export (the zip archive or its `Connections.csv`) | no sign-in |
+| `linkedin_read_connections` | Searches your connections in LinkedIn's data export (the zip archive or its `Connections.csv`) by name, company, position, date or profile address | no sign-in |
 | `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows its link preview card, warns about Markdown and `@mentions` | no sign-in |
 | `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
-| `linkedin_edit_post` | Replaces the text of a post you authored (by URN or URL) | default scopes |
-| `linkedin_delete_post` | Deletes a post you authored (by URN or URL) | default scopes |
+| `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
+| `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
 | `linkedin_comment_on_post` | Comments on a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_delete_comment` | Deletes a comment you made | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_delete_comment` | Deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | |
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
@@ -66,6 +66,9 @@ features you haven't turned on aren't offered to Claude.
   `npx -y claude-linkedin-connector` runs it without installing ([npm page](https://www.npmjs.com/package/claude-linkedin-connector)).
   Releases are built by GitHub Actions with [provenance](https://docs.npmjs.com/generating-provenance-statements)
   (`npm audit signatures` checks it).
+- **From the MCP Registry:** apps that install connectors from the official
+  [MCP Registry](https://registry.modelcontextprotocol.io) find it as `io.github.adamw7/claude-linkedin-connector`. They
+  run the npm package, so they need Node.js 24 or later too.
 - **Claude Code, from a clone:** `git clone https://github.com/adamw7/claude-linkedin-connector.git`, then
   `npm run setup` in it. It builds the connector and takes the same options as the npm package's `setup`, after `--`.
 - **Claude Code, by hand:** `npm ci` in a clone builds `dist/`, then
@@ -165,6 +168,7 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
   Claude's text into LinkedIn's own post editor and use its clock icon.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
   video, a poll or a repost. A poll can't be changed once published.
+- Comments can only be written on posts: Claude can't reply to a comment, react to one or edit one.
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
 - In remote mode, media sent as `data:` URIs is limited to about 20 MB per request; pass larger files as URLs.
