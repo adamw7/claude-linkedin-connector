@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCESS_TOKEN_HINT, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, otherComputerHint, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
 import { CancelledError, ConfigError, DeclinedError, NotAuthenticatedError } from '../src/errors.js';
@@ -19,6 +19,8 @@ import { zipArchive } from './helpers/zip.js';
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
 /** What a sign-in that is still waiting says to check, should LinkedIn show an error page instead. */
 const CHECK_APP = signInPageHint('http://localhost:8723/callback');
+/** What a sign-in page that didn't open says too, as the user's browser may be on another computer. */
+const OTHER_COMPUTER = otherComputerHint('http://localhost:8723/callback');
 const PAGES_OFF =
   'Acting as a Page needs "Post as LinkedIn Pages" (LINKEDIN_PAGES) turned on for this connector (Community Management API). Leave out "organization" to act as yourself.';
 
@@ -396,7 +398,7 @@ describe('linkedin_read_connections', () => {
     expect(await names({ company: "L'Oreal" })).toEqual(['Jean-Luc O’Brien']);
     expect(await names({ company: 'Coca Cola' })).toEqual(['Ann Marie Smith']);
     expect(await names({ query: 'Ann Smith' })).toEqual(['Ann Marie Smith']);
-    expect(await names({ query: 'Smith, Ann' })).toEqual([]);
+    expect(await names({ query: 'Smith, Ann' })).toEqual(['Ann Marie Smith']);
     expect(await names({ query: 'smith joanna' })).toEqual(['Joanna Smithson']);
     // Only names: other text is still searched as a phrase.
     expect(await names({ query: 'VP Sales' })).toEqual(['Ann Marie Smith']);
@@ -486,6 +488,64 @@ describe('linkedin_read_connections', () => {
     expect(await names({ company: ['ey', 'boeing'] })).toEqual(['Joanna Boe', 'Ewa Young']);
     expect(await names({ query: 'ann' })).toEqual(['Anna Bank']);
     expect(await names({ query: 'ey' })).toEqual(['Ewa Young']);
+  });
+
+  it('finds the words of a query in different fields when nobody matches it as a phrase', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,https://www.linkedin.com/in/annsmith,ann@acme.com,Acme Corp,VP of Engineering,05 Oct 2026',
+      'Bob,Jones,https://www.linkedin.com/in/bobjones,,Google,Software Engineer,04 Oct 2026',
+      'Cy,Lee,https://www.linkedin.com/in/cylee,,Google,Software Sales,03 Oct 2026',
+      'Dan,Poe,https://www.linkedin.com/in/danpoe,,Engineer Software Google,,02 Oct 2026',
+    ]);
+    expect(await names({ query: 'ann acme' })).toEqual(['Ann Smith']);
+    expect(await names({ query: 'Software Engineer at Google' })).toEqual(['Bob Jones', 'Dan Poe']);
+    expect(await names({ query: 'vice president acme' })).toEqual(['Ann Smith']);
+    // Every word counts.
+    expect(await names({ query: 'software engineer at acme' })).toEqual([]);
+    // Someone matches the phrase, so the words on their own don't count, even when another filter leaves that someone out.
+    expect(await names({ query: 'software engineer' })).toEqual(['Bob Jones']);
+    expect(await names({ query: 'software engineer', connectedBefore: '2026-10-02' })).toEqual([]);
+    // The other filters apply to what the words find too.
+    expect(await names({ query: 'google engineer', connectedBefore: '2026-10-03' })).toEqual(['Dan Poe']);
+  });
+
+  it('tells by the address of a profile whether that person is a connection', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,https://www.linkedin.com/in/annsmith,,Acme,,05 Oct 2026',
+      'Łukasz,Żak,https://www.linkedin.com/in/%C5%82ukasz-%C5%BCak-1a2b,,LinkedIn,,04 Oct 2026',
+      'No,Address,,,Acme,,03 Oct 2026',
+    ]);
+    for (const query of [
+      'https://www.linkedin.com/in/annsmith',
+      // As browsers show it, and with what links from LinkedIn's own pages add.
+      'https://www.linkedin.com/in/annsmith/',
+      ' https://pl.linkedin.com/in/AnnSmith/?originalSubdomain=pl ',
+      'http://linkedin.com/in/annsmith/details/experience/',
+      'linkedin.com/in/annsmith#about',
+      'Ann Smith, linkedin.com/in/annsmith',
+    ]) {
+      expect(await names({ query }), query).toEqual(['Ann Smith']);
+    }
+    for (const query of ['https://www.linkedin.com/in/łukasz-żak-1a2b/', 'https://www.linkedin.com/in/%c5%82ukasz-%c5%bcak-1a2b/']) {
+      expect(await names({ query }), query).toEqual(['Łukasz Żak']);
+    }
+    // Someone else, whose address starts the same.
+    expect(await names({ query: 'https://www.linkedin.com/in/ann' })).toEqual([]);
+    expect(await names({ query: 'https://www.linkedin.com/in/annsmith2' })).toEqual([]);
+    // What names the member can be searched for as well, but not the rest of the address, which everyone has.
+    expect(await names({ query: 'annsmith' })).toEqual(['Ann Smith']);
+    expect(await names({ query: 'LinkedIn' })).toEqual(['Łukasz Żak']);
+  });
+
+  it('says how to write a date it cannot read', async () => {
+    const h = await harness();
+    for (const connectedAfter of ['December 2026', '2026-02-30']) {
+      expect(await call(h, 'linkedin_read_connections', { csv: CONNECTIONS_CSV, connectedAfter })).toEqual({
+        isError: true,
+        data: undefined,
+        text: `Input validation error: Invalid arguments for tool linkedin_read_connections: connectedAfter: "${connectedAfter}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.`,
+      });
+    }
   });
 
   it('finds positions by their words in any order, for any of several names of the job', async () => {
@@ -1476,10 +1536,25 @@ describe('links to comments', () => {
 
   it('still name both the comment to delete and its post', async () => {
     const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
-    expect((await call(h, 'linkedin_delete_comment', { post: comment, comment })).isError).toBe(false);
-    expect(h.linkedin.requests.filter(({ method }) => method === 'DELETE').map(({ url }) => url.pathname)).toEqual([
-      '/rest/socialActions/urn%3Ali%3Aactivity%3A7123456789012345678/comments/42',
-    ]);
+    // The link alone will do: Claude sometimes passes "" for an argument it leaves out.
+    for (const args of [{ post: comment, comment }, { comment }, { post: '', comment }]) {
+      expect((await call(h, 'linkedin_delete_comment', args)).data).toMatchObject({ deleted: true, postUrn: 'urn:li:activity:7123456789012345678', commentId: '42' });
+    }
+    expect(h.linkedin.requests.filter(({ method }) => method === 'DELETE').map(({ url }) => url.pathname)).toEqual(
+      Array.from({ length: 3 }, () => '/rest/socialActions/urn%3Ali%3Aactivity%3A7123456789012345678/comments/42'),
+    );
+  });
+
+  it('are needed when the post is left out: the number of a comment does not say which post it is on', async () => {
+    const h = await harness({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    for (const comment of ['42', ' 42 ']) {
+      expect(await call(h, 'linkedin_delete_comment', { comment })).toEqual({
+        isError: true,
+        data: undefined,
+        text: 'Comment 42 can be on any post. Pass the URN or URL of the post it is on as post, or a link to the comment as comment.',
+      });
+    }
+    expect(h.linkedin.requests).toEqual([]);
   });
 });
 
@@ -2575,13 +2650,13 @@ describe('authentication tools', () => {
     auth.browserOpened = false;
     const h = await harness({ auth, clock });
     expect((await call(h, 'linkedin_login')).data!.message).toBe(
-      `Open this link to sign in to LinkedIn and approve access (valid for 10 minutes): https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP}`,
+      `Open this link to sign in to LinkedIn and approve access (valid for 10 minutes): https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} ${OTHER_COMPUTER}`,
     );
     expect(await call(h, 'linkedin_get_profile')).toMatchObject({
       isError: true,
       text:
         'You are not signed in to LinkedIn. Open this link to sign in to LinkedIn and approve access (valid for 10 minutes): ' +
-        `https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} Once you have approved access, try again.`,
+        `https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} ${OTHER_COMPUTER} Once you have approved access, try again.`,
     });
     // Nobody can approve a page that didn't open, so there was nothing to wait for; one that opened gets 45 seconds.
     expect(clock.time).toBe(0);

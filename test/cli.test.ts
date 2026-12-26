@@ -243,6 +243,11 @@ describe('login command', () => {
       expect(login.output).toContain(`Signed in to LinkedIn as Ada Lovelace. Token saved to ${tokenFile}`);
       expect(JSON.parse(readFileSync(tokenFile, 'utf8'))).toMatchObject({ accessToken: 'li-token', member: { id: 'abc123', name: 'Ada Lovelace' } });
       expect(existsSync(browserLog)).toBe(false);
+      // The browser may be on another computer, where LinkedIn's redirect to this one would lead nowhere.
+      expect(login.output).toContain(
+        `If your browser is on another computer than the connector, for example because you use Claude over SSH, first run "ssh -L ${login.port}:127.0.0.1:${login.port} <server>" there and leave it open. ` +
+          `Otherwise approving access ends on a page at 127.0.0.1:${login.port} that can't be reached, and you stay signed out.\n`,
+      );
       expect(login.output).not.toContain('already signed in with');
       expect(login.errors).toBe('');
     } finally {
@@ -299,6 +304,11 @@ describe('login command', () => {
     const login = await startLogin([]);
     try {
       await expect.poll(() => existsSync(browserLog) && readFileSync(browserLog, 'utf8'), { timeout: 5_000 }).toBe(`${login.authorization.href}\n`);
+      const state = login.authorization.searchParams.get('state')!;
+      await fetch(`http://127.0.0.1:${login.port}/callback?code=li-code&state=${encodeURIComponent(state)}`);
+      expect(await login.exited).toEqual([0, null]);
+      // It opened here, so it isn't on another computer.
+      expect(login.output).not.toContain('ssh -L');
     } finally {
       login.child.kill();
     }

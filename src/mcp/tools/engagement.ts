@@ -4,7 +4,7 @@ import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseCommentId, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
-import { limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
+import { given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
 
@@ -113,7 +113,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       description:
         "Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post. Confirm with the user first.",
       inputSchema: withOrganization({
-        post: z.string().describe('URN or URL of the post the comment is on.'),
+        post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment, which names the post too.'),
         comment: z.string().describe('The commentId linkedin_comment_on_post returned, or a link to the comment.'),
       }),
       outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
@@ -121,7 +121,13 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const commentId = parseCommentId(args.comment);
-      const { client, target, actor, as, act } = await engage(call, args, 'delete a comment on');
+      const post = given(args.post) ?? args.comment;
+      if (post.trim() === commentId) {
+        throw new UserInputError(
+          `Comment ${commentId} can be on any post. Pass the URN or URL of the post it is on as post, or a link to the comment as comment.`,
+        );
+      }
+      const { client, target, actor, as, act } = await engage(call, { ...args, post }, 'delete a comment on');
       await call.approve(`Delete comment ${commentId} by ${as} on this LinkedIn post for good?\n${postUrl(target)}`);
       await act(() => client.deleteComment(target, commentId, isOrganizationUrn(actor) ? actor : undefined));
       return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor };

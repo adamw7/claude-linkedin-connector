@@ -6,13 +6,13 @@ import {
   findConnectionsExports,
   foldPosition,
   foldText,
-  matchesWords,
   matchesWordStart,
   MAX_CONNECTIONS_BYTES,
   MAX_EXPORT_BYTES,
   NoConnectionsCsvError,
   parseConnections,
   positionWords,
+  searchConnections,
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
 import { DamagedZipError } from '../../linkedin/zip.js';
@@ -63,11 +63,13 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${mediaSources}.`),
         csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
         query: filterText.optional().describe(
-          'Text that must start a word in the name, company, position, email or profile URL ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. Ignores case and accents.',
+          'Text that must start a word in the name, company, position or email ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. ' +
+            'If that finds nobody in the whole file, those with every word in any of these fields are found ("engineer at google"). ' +
+            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case and accents.",
         ),
         company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
-            '"ING" finds ING Bank but not Boeing. Ignores case and accents, and "&" and "and" are the same.',
+            '"ING" finds ING Bank but not Boeing. Leave out Inc., Ltd, GmbH and the like, as people often do on LinkedIn. Ignores case and accents, and "&" and "and" are the same.',
         ),
         position: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
@@ -165,7 +167,6 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       } else {
         all = file !== undefined ? await read(file) : parseConnections(csv!);
       }
-      const query = args.query === undefined ? '' : foldText(args.query);
       const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().map(foldText).filter(Boolean);
       const companies = anyOf(args.company);
       const positions = anyOf(args.position).map(positionWords);
@@ -178,18 +179,12 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         const folded = foldPosition(position ?? '');
         return positions.some((words) => words.every((word) => matchesWordStart(folded, word)));
       };
-      const matches = all.filter(({ name, company, position, email, profileUrl, connectedOn }) => {
-        const found =
-          !query ||
-          matchesWords(foldText(name), query) ||
-          [company, position, email, profileUrl].some((field) => field && matchesWordStart(foldText(field), query));
-        return (
-          found &&
+      const matches = searchConnections(all, args.query ?? '').filter(
+        ({ company, position, connectedOn }) =>
           (companies.length === 0 || inCompany(company)) &&
           (positions.length === 0 || inPosition(position)) &&
-          inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore)
-        );
-      });
+          inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore),
+      );
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
       const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
       const latest = all.map(({ connectedOn }) => dated(connectedOn) ?? '').reduce((newest, date) => (date > newest ? date : newest), '');

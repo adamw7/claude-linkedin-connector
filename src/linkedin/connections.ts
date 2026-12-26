@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
+import { decodePercent } from '../html.js';
 import { newestFiles } from '../paths.js';
 import { straightApostrophes } from './text.js';
 import { extractZipEntry, isZip } from './zip.js';
@@ -257,6 +258,41 @@ export function foldPosition(position: string): string {
 export function positionWords(title: string): string[] {
   const words = commonSpelling(title).split(/[\s,;|()/]+/).filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
   return words.length > 0 ? words : [title];
+}
+
+/** The part of a profile's address that names the member; the rest differs from link to link, as in pl.linkedin.com/in/ada/?locale=pl. */
+const PROFILE_URL = /linkedin\.com\/in\/([^/?#\s]+)/i;
+
+/** Which member the profile whose address is in `text` belongs to, such as "ada-lovelace"; undefined without one. */
+function profileName(text: string): string | undefined {
+  const name = PROFILE_URL.exec(text)?.[1];
+  return name && (decodePercent(name) ?? name).normalize('NFC').toLowerCase();
+}
+
+/**
+ * The connections a search for `query` finds. The address of a profile finds only that member: another whose address
+ * starts the same is someone else. Other text is looked for as it is written, names word by word; when that finds nobody
+ * among all `connections`, each of its words may be in another field, as in "software engineer at google".
+ */
+export function searchConnections(connections: Connection[], query: string): Connection[] {
+  const text = foldText(query);
+  if (!text) return connections;
+  const member = profileName(query);
+  if (member !== undefined) return connections.filter(({ profileUrl }) => profileUrl !== undefined && profileName(profileUrl) === member);
+  // Of the address, only what names the member: "linkedin" is in everyone's.
+  const others = ({ company, email, profileUrl }: Connection) => [company, email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []);
+  const asWritten = connections.filter(
+    (connection) =>
+      matchesWords(foldText(connection.name), text) ||
+      others(connection).concat(connection.position ?? []).some((field) => matchesWordStart(foldText(field), text)),
+  );
+  if (asWritten.length > 0) return asWritten;
+  const words = positionWords(text);
+  return connections.filter((connection) => {
+    const { name, position } = connection;
+    const fields = [name, ...others(connection)].map(foldText).concat(position ? foldPosition(position) : []);
+    return words.every((word) => fields.some((field) => matchesWordStart(field, word)));
+  });
 }
 
 export interface CompanyCount {

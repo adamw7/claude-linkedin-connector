@@ -32,7 +32,8 @@ export function limitedText(max: number, noun: string) {
   });
 }
 
-export const isoDate = z.iso.date();
+/** A day; the message says how to write one, as zod's own is just "Invalid ISO date". */
+export const isoDate = z.iso.date({ error: (issue) => `"${issue.input}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
 
 /** For results of publishing `text`: what LinkedIn shows differently than meant, in case nobody checked it before. */
 export const shownLiterally = (text: string, kind: 'post' | 'comment'): { warnings?: string[] } => {
