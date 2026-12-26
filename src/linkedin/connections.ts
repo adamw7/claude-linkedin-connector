@@ -77,13 +77,12 @@ export function* parseCsv(text: string): Generator<string[]> {
       if (close < 0) close = text.length;
       append(text.slice(at, close).replaceAll('""', '"'));
       at = close + 1;
-    } else if (char === ',') {
-      row.push(cell);
-      cell = '';
-      blank = true;
-    } else if (char !== undefined && (cell !== '' || row.length > 0)) {
-      yield [...row, cell];
-      row = [];
+    } else if (char !== undefined) {
+      if (char === ',') row.push(cell);
+      else if (cell !== '' || row.length > 0) {
+        yield [...row, cell];
+        row = [];
+      }
       cell = '';
       blank = true;
     }
@@ -295,16 +294,11 @@ export function searchConnections(connections: Connection[], query: string): Con
   });
 }
 
-export interface CompanyCount {
-  company: string;
-  count: number;
-}
-
 /**
  * Counts connections per company, most first. Spellings that differ only in case, accents, spacing or hyphens are
  * one company, shown under its most common spelling. Connections without a company are not counted.
  */
-export function countCompanies(connections: Connection[]): CompanyCount[] {
+export function countCompanies(connections: Connection[]): Array<{ company: string; count: number }> {
   const names = connections.flatMap(({ company }) => company || []);
   return [...Map.groupBy(names, (name) => foldText(name)).values()]
     .map((group) => {

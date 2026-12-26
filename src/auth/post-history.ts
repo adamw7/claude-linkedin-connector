@@ -35,15 +35,10 @@ interface Remembered {
   unconfirmed: UnconfirmedPost[];
 }
 
-function isPublishedPost(value: unknown): value is PublishedPost {
-  const post = value as Partial<PublishedPost> | null | undefined;
-  return typeof post?.postUrn === 'string' && typeof post.text === 'string' && typeof post.publishedAt === 'string';
-}
-
-function isUnconfirmedPost(value: unknown): value is UnconfirmedPost {
-  const post = value as Partial<UnconfirmedPost> | null | undefined;
-  return typeof post?.id === 'string' && typeof post.text === 'string' && typeof post.attemptedAt === 'string';
-}
+/** Recognizes a `T` in what the file holds by the text it has in each of `keys`. */
+const having = <T>(...keys: Array<keyof T>) => (value: unknown): value is T => keys.every((key) => typeof (value as T | null | undefined)?.[key] === 'string');
+const isPublishedPost = having<PublishedPost>('postUrn', 'text', 'publishedAt');
+const isUnconfirmedPost = having<UnconfirmedPost>('id', 'text', 'attemptedAt');
 
 /**
  * The posts published from this computer, newest first, kept in a JSON file readable only by the user.
@@ -80,8 +75,7 @@ export class PostHistory {
    */
   async attempt(post: Omit<UnconfirmedPost, 'id' | 'attemptedAt'>): Promise<string> {
     const id = randomUUID();
-    await this.update(({ posts, unconfirmed }) => ({
-      posts,
+    await this.update(({ unconfirmed }) => ({
       unconfirmed: [{ id, ...post, attemptedAt: this.timestamp() }, ...unconfirmed].slice(0, MAX_UNCONFIRMED_POSTS),
     }));
     return id;
@@ -89,7 +83,7 @@ export class PostHistory {
 
   /** Forgets an attempt that LinkedIn turned down. */
   refused(id: string): Promise<void> {
-    return this.update(({ posts, unconfirmed }) => ({ posts, unconfirmed: unconfirmed.filter((attempt) => attempt.id !== id) }));
+    return this.update(({ unconfirmed }) => ({ unconfirmed: unconfirmed.filter((attempt) => attempt.id !== id) }));
   }
 
   /**
@@ -101,7 +95,7 @@ export class PostHistory {
       const refused = unconfirmed.find((attempt) => attempt.id === id);
       const same = (attempt: UnconfirmedPost) => attempt.author === refused?.author && attempt.text === refused.text;
       const earlier = unconfirmed.find((attempt) => attempt.id !== id && same(attempt));
-      const settled = { posts, unconfirmed: unconfirmed.filter((attempt) => !same(attempt)) };
+      const settled = { unconfirmed: unconfirmed.filter((attempt) => !same(attempt)) };
       if (!earlier || posts.some(({ postUrn }) => postUrn === published.postUrn)) return settled;
       const { id: _id, attemptedAt, ...post } = earlier;
       // Newest first, and other posts may have been published since; the times are all in one format, so they sort as text.
@@ -120,17 +114,17 @@ export class PostHistory {
   }
 
   edited(postUrn: string, text: string): Promise<void> {
-    return this.update(({ posts, unconfirmed }) =>
+    return this.update(({ posts }) =>
       posts.some((post) => post.postUrn === postUrn)
-        ? { posts: posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post)), unconfirmed }
+        ? { posts: posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post)) }
         : undefined,
     );
   }
 
   deleted(postUrn: string): Promise<void> {
-    return this.update(({ posts, unconfirmed }) => {
+    return this.update(({ posts }) => {
       const remaining = posts.filter((post) => post.postUrn !== postUrn);
-      return remaining.length < posts.length ? { posts: remaining, unconfirmed } : undefined;
+      return remaining.length < posts.length ? { posts: remaining } : undefined;
     });
   }
 
@@ -144,15 +138,16 @@ export class PostHistory {
     });
   }
 
-  /** Applies `change` to the stored posts; it returns undefined when there is nothing to write. */
-  private update(change: (known: Remembered) => Remembered | undefined): Promise<void> {
+  /** Applies `change` to the stored posts; it returns what is new, or undefined when there is nothing to write. */
+  private update(change: (known: Remembered) => Partial<Remembered> | undefined): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const changed = change(known ?? { posts: [], unconfirmed: [] });
+      const before = known ?? { posts: [], unconfirmed: [] };
+      const changed = change(before);
       if (!changed) return;
       // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
       if (!known) await this.setAside();
-      const { posts, unconfirmed } = changed;
+      const { posts, unconfirmed } = { ...before, ...changed };
       await writePrivateJsonFile(this.path, { version: 1, posts, ...(unconfirmed.length > 0 ? { unconfirmed } : {}) });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));

@@ -26,7 +26,7 @@ interface RegisteredClientPayload {
   n?: string;
 }
 
-const AUTH_METHODS: ClientAuthMethod[] = ['none', 'client_secret_post', 'client_secret_basic'];
+export const AUTH_METHODS: ClientAuthMethod[] = ['none', 'client_secret_post', 'client_secret_basic'];
 const METADATA_CACHE_MS = 5 * 60_000;
 const METADATA_CACHE_LIMIT = 500;
 
@@ -34,6 +34,9 @@ function clientName(value: unknown): string | undefined {
   // Cut whole characters: half an emoji would show as � on the consent page.
   return typeof value === 'string' && value.trim() ? [...value.trim().toWellFormed()].slice(0, 100).join('') : undefined;
 }
+
+/** Whether client metadata names what it wants to use, but not `needed`, the one the server has. */
+const lacks = (names: unknown, needed: string) => names !== undefined && !(Array.isArray(names) && names.includes(needed));
 
 function isLoopbackUrl(url: URL): boolean {
   return url.protocol === 'http:' && isLoopbackHostname(url.hostname);
@@ -123,12 +126,8 @@ export class ClientRegistry {
     if (typeof method !== 'string' || !AUTH_METHODS.includes(method as ClientAuthMethod)) {
       return fail('invalid_client_metadata', `Unsupported token_endpoint_auth_method. Use one of: ${AUTH_METHODS.join(', ')}.`);
     }
-    if (m.grant_types !== undefined && !(Array.isArray(m.grant_types) && m.grant_types.includes('authorization_code'))) {
-      return fail('invalid_client_metadata', 'Only the authorization_code grant is supported.');
-    }
-    if (m.response_types !== undefined && !(Array.isArray(m.response_types) && m.response_types.includes('code'))) {
-      return fail('invalid_client_metadata', 'Only the "code" response type is supported.');
-    }
+    if (lacks(m.grant_types, 'authorization_code')) return fail('invalid_client_metadata', 'Only the authorization_code grant is supported.');
+    if (lacks(m.response_types, 'code')) return fail('invalid_client_metadata', 'Only the "code" response type is supported.');
     const name = clientName(m.client_name);
     const clientId = this.sealer.sign('client', { v: 1, r: redirectUris, m: method as ClientAuthMethod, n: name } satisfies RegisteredClientPayload);
     return {
@@ -170,10 +169,7 @@ export class ClientRegistry {
     const cached = this.metadataCache.get(clientId);
     if (cached && cached.expiresAt > this.now()) return cached.client;
     const client = await this.fetchMetadataDocument(clientId);
-    if (this.metadataCache.size >= METADATA_CACHE_LIMIT) {
-      const oldest = this.metadataCache.keys().next().value;
-      if (oldest !== undefined) this.metadataCache.delete(oldest);
-    }
+    if (this.metadataCache.size >= METADATA_CACHE_LIMIT) this.metadataCache.delete(this.metadataCache.keys().next().value!);
     this.metadataCache.set(clientId, { client, expiresAt: this.now() + (client ? METADATA_CACHE_MS : 30_000) });
     return client;
   }

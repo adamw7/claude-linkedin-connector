@@ -1,7 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -16,6 +14,7 @@ import { createRemoteApp } from '../../src/remote/app.js';
 import { pkceChallenge } from '../../src/remote/crypto.js';
 import { jsonLogger, type Logger } from '../../src/remote/logger.js';
 import { API_BASE, FakeLinkedIn, MEMBER, OAUTH_BASE } from '../../test/helpers/fake-linkedin.js';
+import { startServer } from '../../test/helpers/http.js';
 
 /** The LinkedIn app settings both modes are configured with, pointed at the fake LinkedIn. */
 const APP = {
@@ -101,13 +100,10 @@ export interface Remote {
 
 /** The connector as `claude-linkedin-connector http` composes it, listening on loopback, logging as in production but to nowhere. */
 export async function startRemote(): Promise<Remote> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
+  const server = await startServer((req, res) => remote.app(req, res));
   const config = loadRemoteConfig({
     ...APP,
-    PUBLIC_URL: `http://127.0.0.1:${port}`,
-    PORT: String(port),
+    PUBLIC_URL: server.url,
     SERVER_SECRET: 'bench-secret-that-is-at-least-32-characters-long',
     // The benchmarks send many times more requests a minute than the limits allow anyone.
     RATE_LIMIT_OAUTH: '0',
@@ -121,7 +117,6 @@ export async function startRemote(): Promise<Remote> {
     production(level, event, fields);
   };
   const remote = createRemoteApp({ config, version: new ApiVersion(VERSION), fetch: linkedin.fetch, allowPrivateNetwork: true, logger });
-  server.on('request', remote.app);
   return {
     base: config.publicUrl.origin,
     mcpUrl: remote.mcpUrl,
@@ -129,8 +124,7 @@ export async function startRemote(): Promise<Remote> {
     problems,
     close: async () => {
       await remote.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await server.close();
     },
   };
 }

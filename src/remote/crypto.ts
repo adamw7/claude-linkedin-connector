@@ -10,10 +10,8 @@ interface Keys {
 }
 
 function deriveKeys(secret: string): Keys {
-  return {
-    encryption: Buffer.from(hkdfSync('sha256', secret, 'claude-linkedin-connector', 'encryption', 32)),
-    signing: Buffer.from(hkdfSync('sha256', secret, 'claude-linkedin-connector', 'signing', 32)),
-  };
+  const derive = (use: string) => Buffer.from(hkdfSync('sha256', secret, 'claude-linkedin-connector', use, 32));
+  return { encryption: derive('encryption'), signing: derive('signing') };
 }
 
 function hmac(key: Buffer, purpose: string, value: string): string {

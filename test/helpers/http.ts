@@ -25,11 +25,9 @@ export async function startServer(handler: (req: IncomingMessage, res: ServerRes
 
 /** A loopback port that was free a moment ago (for code that needs a fixed port up front). */
 export async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
+  const { url, close } = await startServer(() => {});
+  await close();
+  return Number(new URL(url).port);
 }
 
 /** 1x1 transparent PNG. */

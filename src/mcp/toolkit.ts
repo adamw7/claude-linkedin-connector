@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { ACCESS_TOKEN_HINT, SIGN_IN_HINT } from '../auth/local-auth.js';
 import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
-import { CancelledError, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
+import { CancelledError, explained, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
 import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
 import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.js';
 import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
@@ -254,9 +254,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       return personUrn(info.sub);
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 403) {
-        throw new UserInputError(
+        throw explained(
+          error,
           'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again.',
-          { cause: error },
         );
       }
       throw error;
@@ -281,14 +281,13 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       if (!(error instanceof LinkedInApiError) || error.status !== 403) throw error;
       const detail = sentence(error.message);
       if (isOrganizationUrn(actor)) {
-        throw new UserInputError(
+        throw explained(
+          error,
           `LinkedIn didn't let you act as the Page ${actor}: ${detail} ` +
             "Only a Page's super admins and content admins can post, comment and react as it: check your role on the Page, and that it is the right Page.",
-          { cause: error },
         );
       }
-      if (refusal) throw new UserInputError(refusal(detail), { cause: error });
-      throw error;
+      throw refusal ? explained(error, refusal(detail)) : error;
     }
   };
 
