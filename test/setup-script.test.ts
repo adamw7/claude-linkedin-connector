@@ -24,6 +24,11 @@ const FAKE_OPENER = `#!/bin/sh
 printf 'browser %s\\n' "$1" >> "$FAKE_LOG"
 `;
 
+/** A stand-in for what fills the clipboard, on Linux and macOS. */
+const FAKE_CLIPBOARD = `#!/bin/sh
+printf 'clipboard %s\\n' "$(cat)" >> "$FAKE_LOG"
+`;
+
 /** Makes the script take its piped stdin for a terminal, so that it asks. */
 const FAKE_TERMINAL = `data:text/javascript,${encodeURIComponent('process.stdin.isTTY = true; process.stdin.setRawMode = () => process.stdin;')}`;
 
@@ -37,6 +42,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     writeFileSync(join(dir, 'claude'), FAKE_CLAUDE);
     chmodSync(join(dir, 'claude'), 0o755);
     for (const opener of ['xdg-open', 'open']) writeFileSync(join(dir, opener), FAKE_OPENER, { mode: 0o755 });
+    for (const tool of ['xclip', 'pbcopy']) writeFileSync(join(dir, tool), FAKE_CLIPBOARD, { mode: 0o755 });
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -450,17 +456,26 @@ esac
     it('shows how to create the LinkedIn app, and asks again after an answer that cannot be right', async () => {
       const { status, stdout, env, calls } = await talk([
         [ID, '\n'],
+        [ID, '\n'],
         [ID, 'WPL_AP1.secret\n'],
         [ID, 'id-123\n'],
         [SECRET, 'id-123\r'],
         [SECRET, 'WPL_AP1.secret\r'],
       ]);
       expect(status).toBe(0);
-      expect(stdout).toContain('1. Open https://www.linkedin.com/developers/apps and choose "Create app".');
+      expect(stdout).toContain('1. Press Enter below. It opens https://www.linkedin.com/developers/apps\n     and copies the redirect URL for step 3.');
       expect(stdout).toContain('exactly as written:\n     http://localhost:8723/callback\n');
       expect(stdout).not.toContain('Community Management API');
-      expect(stdout).toContain("Opening https://www.linkedin.com/developers/apps in your browser. If nothing opens, open it yourself. Then paste the LinkedIn Client ID from your app's Auth tab.");
-      expect(calls.filter((call) => call.startsWith('browser'))).toEqual(['browser https://www.linkedin.com/developers/apps']);
+      expect(stdout).toContain(
+        'Opening https://www.linkedin.com/developers/apps in your browser. If nothing opens, open it yourself. ' +
+          "The redirect URL for step 3 is on your clipboard. Then paste the LinkedIn Client ID from your app's Auth tab.\n",
+      );
+      // By the second time, the clipboard may hold the Client ID.
+      expect(stdout).toContain(
+        "Opening https://www.linkedin.com/developers/apps in your browser. If nothing opens, open it yourself. Then paste the LinkedIn Client ID from your app's Auth tab.\n",
+      );
+      expect(calls.filter((call) => call.startsWith('browser'))).toEqual(Array(2).fill('browser https://www.linkedin.com/developers/apps'));
+      expect(calls.filter((call) => call.startsWith('clipboard'))).toEqual(['clipboard http://localhost:8723/callback']);
       expect(stdout).toContain('That is the Client Secret.');
       expect(stdout).toContain('That is the Client ID again.');
       expect(env).toMatchObject({ LINKEDIN_CLIENT_ID: 'id-123', LINKEDIN_CLIENT_SECRET: 'WPL_AP1.secret' });
@@ -470,6 +485,34 @@ esac
       const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
       expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
       expect(stdout).toContain('--comments and --pages also need "Community Management API"');
+    });
+
+    it('copies the redirect URL given, and says so only when it is on the clipboard of this computer', async () => {
+      const redirect = ['--redirect-uri', 'http://localhost:9000/cb'];
+      const start: [string, Answer][] = [
+        [ID, '\n'],
+        [ID, undefined],
+      ];
+      const copied = 'The redirect URL for step 3 is on your clipboard.';
+      const local = await talk(start, redirect);
+      expect(local.calls).toContain('clipboard http://localhost:9000/cb');
+      expect(local.stdout).toContain(copied);
+      rmSync(log);
+      const overSsh = await talk(start, redirect, { SSH_CONNECTION: '192.0.2.1 50000 192.0.2.2 22' });
+      expect(overSsh.calls.filter((call) => call.startsWith('clipboard'))).toEqual([]);
+      expect(overSsh.stdout).not.toContain(copied);
+      for (const tool of ['xclip', 'pbcopy', 'xsel', 'clip.exe']) writeFileSync(join(dir, tool), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      const failed = await talk(start, redirect);
+      expect(failed.stdout).toContain('Opening https://www.linkedin.com/developers/apps in your browser.');
+      expect(failed.stdout).not.toContain(copied);
+    });
+
+    it('copies nothing for a missing Client Secret', async () => {
+      const { stdout, calls } = await talk([[SECRET, '\r'], [SECRET, '\u0003']], ['--client-id', 'id-123']);
+      expect(stdout).toContain("If nothing opens, open it yourself. Then paste the LinkedIn Client Secret from your app's Auth tab.");
+      // The browser is a process of its own, which setup doesn't wait for.
+      await expect.poll(() => readFileSync(log, 'utf8').split('\n')).toContain('browser https://www.linkedin.com/developers/apps');
+      expect(calls.filter((call) => call.startsWith('clipboard'))).toEqual([]);
     });
 
     it('leaves out how to create an app for someone who has one', async () => {
@@ -500,13 +543,21 @@ esac
       let linkedin: TestServer;
       let env: Record<string, string>;
       let waiting: string;
+      /** Whether LinkedIn finds fault with the credentials before the user has approved access. */
+      let checks: boolean;
 
       /** A LinkedIn that knows the app id-123 with the secret WPL_AP1.right. */
       beforeEach(async () => {
+        checks = true;
         linkedin = await startServer(async (req, res) => {
           const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
           if (req.url === '/v2/userinfo') return json(200, { sub: 'ada', name: 'Ada Lovelace' });
           const form = new URLSearchParams(await text(req));
+          if (req.url === '/oauth/v2/introspectToken') {
+            if (!checks) return json(503, {});
+            if (form.get('client_id') !== 'id-123') return json(400, { error: 'invalid_client_id', error_description: 'The passed in client_id is invalid' });
+            if (form.get('client_secret') === 'WPL_AP1.right') return json(200, { active: false });
+          }
           if (form.get('client_id') !== 'id-123' || form.get('client_secret') !== 'WPL_AP1.right') {
             return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
           }
@@ -525,14 +576,16 @@ esac
       };
       const ctrlC = (_: string, pid: number) => void process.kill(-pid, 'SIGINT');
 
-      it('takes a corrected Client Secret, registers it and signs in, without starting over', async () => {
+      it.each([
+        ['before the user signs in', true],
+        ['once the user has approved access', false],
+      ])('asks for a Client Secret LinkedIn refuses %s again, registers it and signs in', async (_label, early) => {
+        checks = early;
         const { status, stdout, stderr, envs, calls } = await talk(
           [
             [ID, 'id-123\n'],
             [SECRET, 'WPL_AP1.wrong\r'],
-            [waiting, approve],
-            [CHOICE, 'what?\n'],
-            [CHOICE, 'C\n'],
+            ...(early ? [] : [[waiting, approve] satisfies [string, Answer]]),
             ['LinkedIn Client ID [Enter keeps id-123]: ', '\n'],
             ['LinkedIn Client Secret (stays hidden as you paste it) [Enter keeps the current one]: ', 'WPL_AP1.right\r'],
             [waiting, approve],
@@ -542,6 +595,8 @@ esac
           { login: true },
         );
         expect(stderr).toContain('Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.');
+        expect(stdout).toContain('\nEnter them again, or press Ctrl+C to sign in later.\n');
+        expect(stdout.split(waiting)).toHaveLength(early ? 2 : 3);
         expect(stdout).toContain('Signed in to LinkedIn as Ada Lovelace.');
         expect(stdout).toContain('\nDone. Start `claude`');
         expect(status).toBe(0);
@@ -562,8 +617,34 @@ esac
           [
             [ID, 'id-typo\n'],
             [SECRET, 'WPL_AP1.right\r'],
+            ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
+            [SECRET, 'WPL_AP1.right\r'],
+            [waiting, approve],
+          ],
+          [],
+          env,
+          { login: true },
+        );
+        expect(status).toBe(0);
+        expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_ID: 'id-123' });
+      });
+
+      it('leaves the server registered when stopped instead of correcting the credentials', async () => {
+        const stopped = await talk([[ID, 'id-typo\n'], [SECRET, 'WPL_AP1.right\r'], ['LinkedIn Client ID [Enter keeps id-typo]: ', undefined]], [], env, { login: true });
+        expect(stopped.status).toBe(1);
+        expect(stopped.stderr).toContain('"linkedin" is registered with Claude Code: once the problem is fixed');
+        expect(stopped.envs).toHaveLength(1);
+      });
+
+      it('lets the user correct the credentials after Ctrl+C, for when LinkedIn shows an error on its own page', async () => {
+        checks = false;
+        const { status, envs } = await talk(
+          [
+            [ID, 'id-typo\n'],
+            [SECRET, 'WPL_AP1.right\r'],
             [waiting, ctrlC],
-            [CHOICE, 'c\n'],
+            [CHOICE, 'what?\n'],
+            [CHOICE, 'C\n'],
             ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
             [SECRET, 'WPL_AP1.right\r'],
             [waiting, approve],

@@ -13,10 +13,14 @@ All notable changes to this project are documented here. The format follows
 - Link previews, and images, documents and videos behind links, work on networks where the internet can only be reached through
   a proxy. Before, only LinkedIn itself could be reached there. The [README](README.md#behind-a-company-proxy) says how to set
   the proxy up.
+- A wrong Client ID or Client Secret is reported before LinkedIn's sign-in page opens, and `setup` for Claude Code asks for them
+  again right away. Before, a wrong Client ID only showed as an error on LinkedIn's page, with Claude or `setup` still waiting, and a
+  wrong Client Secret only after you had approved access.
 - `setup` for Claude Code lets you correct a mistake without starting over. When signing in fails, or LinkedIn shows an error and you
   press Ctrl+C, it asks whether to try again or to enter the Client ID and Client Secret again. Before, it ended, and you had to run it
   once more.
-- While `setup` waits for the Client ID, Enter opens the LinkedIn page where you create your app or copy its credentials.
+- While `setup` waits for the Client ID, Enter opens the LinkedIn page where you create your app or copy its credentials, and puts
+  the redirect URL your app needs on the clipboard.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
   connector asked, `claude` when Claude did.
 

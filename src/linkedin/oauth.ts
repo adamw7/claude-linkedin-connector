@@ -57,31 +57,51 @@ export function refreshAccessToken(app: LinkedInOAuthApp, refreshToken: string):
   return retrying(() => requestToken(app, { grant_type: 'refresh_token', refresh_token: refreshToken }), { repeatable: true, sleep: app.sleep });
 }
 
-async function requestToken(app: LinkedInOAuthApp, params: Record<string, string>): Promise<LinkedInTokens> {
+/**
+ * Throws if LinkedIn refuses the app's Client ID or Client Secret, before the user is sent to sign in: otherwise it says
+ * so only on its own page, or once they have approved access. Asks about a made-up token, for which LinkedIn looks at the
+ * app first; for a made-up code, it only says that there is no such code. Any other answer, or none, says nothing
+ * against the credentials, so the sign-in goes on and shows.
+ */
+export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
+  const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000).catch(() => undefined);
+  const refusal = answer && refusalFrom(answer);
+  if (refusal?.refusedCredentials) throw refusal;
+}
+
+interface OAuthAnswer {
+  response: Response;
+  text: string;
+  json: Record<string, unknown>;
+}
+
+async function post(app: LinkedInOAuthApp, path: string, params: Record<string, string>, timeoutMs: number): Promise<OAuthAnswer> {
   const fetchImpl = app.fetch ?? globalThis.fetch;
-  const response = await fetchImpl(oauthUrl(app, '/oauth/v2/accessToken'), {
+  const response = await fetchImpl(oauthUrl(app, path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': USER_AGENT },
     body: new URLSearchParams({ ...params, client_id: app.clientId, client_secret: app.clientSecret }),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await response.text();
-  const json = (parseJson(text) ?? {}) as Record<string, unknown>;
-  if (!response.ok || typeof json.access_token !== 'string') {
-    const code = typeof json.error === 'string' ? json.error : undefined;
-    const error = code ?? `http_${response.status}`;
-    // Without a code or description (a proxy's error page, say) the body is all there is to go on.
-    const description = typeof json.error_description === 'string' ? json.error_description : code ? undefined : [...text].slice(0, 300).join('') || undefined;
-    throw new LinkedInOAuthError(
-      error,
-      // Usually a mistyped or regenerated Client Secret; LinkedIn's own description doesn't say which setting is wrong.
-      error === 'invalid_client'
-        ? `${sentence(description ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`
-        : description,
-      response.status,
-      requestIdFrom(response.headers),
-    );
-  }
+  return { response, text, json: (parseJson(text) ?? {}) as Record<string, unknown> };
+}
+
+function refusalFrom({ response, text, json }: OAuthAnswer): LinkedInOAuthError {
+  const code = typeof json.error === 'string' ? json.error : undefined;
+  // Without a code or description (a proxy's error page, say) the body is all there is to go on.
+  const description = typeof json.error_description === 'string' ? json.error_description : code ? undefined : [...text].slice(0, 300).join('') || undefined;
+  const refusal = new LinkedInOAuthError(code ?? `http_${response.status}`, description, response.status, requestIdFrom(response.headers));
+  if (!refusal.refusedCredentials) return refusal;
+  // Usually mistyped, or a regenerated Client Secret; LinkedIn's own description doesn't say where to look.
+  const help = `${sentence(description ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`;
+  return new LinkedInOAuthError(refusal.error, help, refusal.status, refusal.requestId);
+}
+
+async function requestToken(app: LinkedInOAuthApp, params: Record<string, string>): Promise<LinkedInTokens> {
+  const answer = await post(app, '/oauth/v2/accessToken', params, 30_000);
+  const { json } = answer;
+  if (!answer.response.ok || typeof json.access_token !== 'string') throw refusalFrom(answer);
   const expiry = (seconds: unknown) => (typeof seconds === 'number' ? Date.now() + seconds * 1000 : undefined);
   const scopes = parseScopes(typeof json.scope === 'string' ? json.scope : undefined);
   return {

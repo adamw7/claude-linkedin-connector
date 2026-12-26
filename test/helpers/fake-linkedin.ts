@@ -96,6 +96,14 @@ export class FakeLinkedIn {
       return json(400, { error: 'invalid_grant', error_description: 'Unable to retrieve access token: appid/redirect uri/code verifier does not match authorization code' });
     }
 
+    if (url.origin === OAUTH_BASE && path === '/oauth/v2/introspectToken' && method === 'POST') {
+      // LinkedIn looks at the app before the token.
+      const form = new URLSearchParams(String(request.body));
+      if (form.get('client_id') !== 'test-client') return json(400, { error: 'invalid_client_id', error_description: `The passed in client_id is invalid "${form.get('client_id')}"` });
+      if (form.get('client_secret') !== 'test-secret') return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
+      return json(200, { active: false });
+    }
+
     if (url.origin === UPLOAD_BASE && method === 'PUT') {
       if (path.startsWith('/videos/')) {
         // Signed URLs, which take no access token.

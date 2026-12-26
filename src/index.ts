@@ -9,7 +9,7 @@ import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWI
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
-import { ConfigError } from './errors.js';
+import { ConfigError, LinkedInOAuthError } from './errors.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
 import { requireModernTls } from './net/tls.js';
@@ -253,8 +253,11 @@ async function main(argv: string[]): Promise<void> {
   return values.help ? console.log(HELP) : entry.run(values);
 }
 
+/** The exit code when LinkedIn refused the Client ID or Client Secret, by which `setup` asks for them again. */
+const CREDENTIALS_REFUSED = 3;
+
 requireModernTls();
 main(process.argv.slice(2)).catch((error: unknown) => {
   log(error instanceof ConfigError ? error.message : `Error: ${(error as Error).message ?? String(error)}`);
-  process.exit(1);
+  process.exit(error instanceof LinkedInOAuthError && error.refusedCredentials ? CREDENTIALS_REFUSED : 1);
 });

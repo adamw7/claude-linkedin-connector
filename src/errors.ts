@@ -30,6 +30,11 @@ export class LinkedInOAuthError extends Error {
   ) {
     super(description ? `${error}: ${description}` : error);
   }
+
+  /** Whether LinkedIn refused the app's Client ID or Client Secret, so that signing in fails until they are corrected. */
+  get refusedCredentials(): boolean {
+    return this.error === 'invalid_client' || this.error === 'invalid_client_id';
+  }
 }
 
 /** LinkedIn's ID for the request that failed, also when that is only the cause of `error`; undefined when LinkedIn gave none. */
