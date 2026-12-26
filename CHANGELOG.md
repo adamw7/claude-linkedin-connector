@@ -32,6 +32,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Asking for something before you are signed in, or once your sign-in has expired, takes one step less: when you approve access on
+  LinkedIn's page, the connector goes on with what you asked for. Before, it reported an error, and Claude had to start again,
+  for which it could need your permission once more. If you approved a post in the chat before you signed in, Claude still starts
+  again before it goes out, as it learns only then as whom. In apps that show progress, the connector says that it is waiting for
+  you to approve access in your browser.
 - In apps that show the connector's question, you approve a post, edit, comment, reaction or deletion once instead of twice:
   Claude no longer asks in the chat before the connector does. In other apps, and with **Ask before publishing** turned off,
   Claude asks as before.
@@ -55,6 +60,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When LinkedIn has ended your sign-in, which shows only once you have approved a post, that approval still counts after you sign in
+  again with the same account. Before, you had to approve the post a second time.
+- With `LINKEDIN_ACCESS_TOKEN`, the first post, comment or reaction in each session is asked about once, and by the name of the
+  account. Before, the question said "as you", then came again as if something had changed.
 - What you approve is what gets published, also when the file behind a link changes in between: you are then asked again. Before, the
   connector loaded it again after your OK and noticed only a new name or title.
 - Link previews, and images, documents and videos behind links, work with sites that send everything compressed. Before, the

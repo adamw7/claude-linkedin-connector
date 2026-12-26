@@ -34,9 +34,9 @@ again after a minute and it opens anew). Approve access, and the browser lands o
 ![Browser page reading "Connected to LinkedIn as Ada Lovelace. You can close this tab and return to Claude."](images/signed-in.png)
 
 Claude notices by itself and carries on. Asking for something that needs LinkedIn before signing in starts the same
-sign-in. "Am I connected to LinkedIn?" shows who you're signed in as and when the sign-in expires (after 60 days).
-LinkedIn signs in whoever is signed in to linkedin.com in your browser, so to switch accounts, sign out there first,
-then ask Claude to sign you in again.
+sign-in, and Claude goes on with what you asked for once you have approved access. "Am I connected to LinkedIn?" shows who
+you're signed in as and when the sign-in expires (after 60 days). LinkedIn signs in whoever is signed in to linkedin.com in
+your browser, so to switch accounts, sign out there first, then ask Claude to sign you in again.
 
 If you use Claude Code on another computer over SSH, run `ssh -L 8723:localhost:8723 <server>` on your own computer first and
 leave it open: LinkedIn sends your browser back to `localhost`, which this connects to the connector.

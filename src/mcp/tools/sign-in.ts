@@ -52,7 +52,7 @@ export function registerSignInTools(toolkit: Toolkit): void {
         }),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
-      async (args, { signal }) => {
+      async (args, { signal, report }) => {
         const before = await auth.status().catch((error: unknown) => {
           // A stored sign-in that can't be refreshed now mustn't stop the new one the user asked for.
           if (args.force) return undefined;
@@ -61,7 +61,7 @@ export function registerSignInTools(toolkit: Toolkit): void {
         if (!args.force && before?.authenticated && !before.missingScopes) return { alreadySignedIn: true, signedIn: true, message: before.message };
         // The sign-in would succeed, and the tools would go on using LINKEDIN_ACCESS_TOKEN.
         if (before?.source === 'environment') throw new UserInputError(`The connector uses the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`);
-        const outcome = await signIn!(signal, true);
+        const outcome = await signIn!(signal, report, true);
         // Users force a sign-in to switch accounts, but LinkedIn keeps whoever is signed in to linkedin.com in the browser.
         if (args.force && outcome.signedIn && before?.memberUrn !== undefined && (await auth.status()).memberUrn === before.memberUrn) {
           outcome.message += ` That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`;

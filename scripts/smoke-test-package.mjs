@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Packs the npm package, installs it the way `npm install -g` does (production dependencies only) and runs the
 // installed command against a fake LinkedIn on loopback: registering it with a stand-in for Claude Code, signing in
-// from the terminal, an MCP session over stdio that
-// publishes a post with an image, and the remote server's startup and shutdown. Catches what the tests, which run
-// src/, can't: a file left out of "files", a runtime dependency listed under devDependencies, a broken bin.
+// from the terminal, an MCP session over stdio that publishes a post with an image, another that starts signed out and
+// signs in through a stand-in browser on the way to its first post, and the remote server's startup and shutdown.
+// Catches what the tests, which run src/, can't: a file left out of "files", a runtime dependency listed under
+// devDependencies, a broken bin.
 //
 // Usage: node scripts/smoke-test-package.mjs [package]   (after npm ci; Linux and macOS)
 //   package: anything `npm pack` takes; default: this checkout. E.g. claude-linkedin-connector@0.3.0 tests a release.
@@ -115,6 +116,17 @@ function run(bin, args, env, onOutput) {
   });
 }
 
+/** Starts the installed command as Claude does and connects to it. `stderr` returns what it wrote there so far. */
+async function connect(bin, env, onQuestion) {
+  const transport = new StdioClientTransport({ command: bin, args: [], env, cwd: work, stderr: 'pipe' });
+  let stderr = '';
+  transport.stderr?.on('data', (chunk) => (stderr += chunk));
+  const client = new Client({ name: 'package-smoke-test', version: '1.0.0' }, { capabilities: onQuestion ? { elicitation: { form: {} } } : {} });
+  if (onQuestion) client.setRequestHandler('elicitation/create', ({ params }) => onQuestion(params.message));
+  await client.connect(transport).catch((error) => check(false, `the MCP server did not start (${error.message})`, stderr));
+  return { client, stderr: () => stderr };
+}
+
 async function main() {
   console.log(`Packs ${spec ?? ROOT}`);
   const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : ROOT));
@@ -176,11 +188,7 @@ async function main() {
     check(login.status === 0 && login.stdout.includes('Signed in to LinkedIn as Ada Lovelace.'), 'login --no-browser did not sign in', login);
 
     console.log('Publishes a post with an image over stdio');
-    const transport = new StdioClientTransport({ command: bin, args: [], env: local, cwd: work, stderr: 'pipe' });
-    let stderr = '';
-    transport.stderr?.on('data', (chunk) => (stderr += chunk));
-    const client = new Client({ name: 'package-smoke-test', version: '1.0.0' });
-    await client.connect(transport).catch((error) => check(false, `the MCP server did not start (${error.message})`, stderr));
+    const { client, stderr } = await connect(bin, local);
     check(client.getServerVersion()?.version === pack.version, `the MCP server does not report version ${pack.version}`, client.getServerVersion());
     const { tools } = await client.listTools();
     check(tools.some((tool) => tool.name === 'linkedin_create_post'), 'linkedin_create_post is not offered', tools.map((tool) => tool.name));
@@ -190,7 +198,7 @@ async function main() {
     check(unapproved.isError && !linkedin.requests.some(({ method, path }) => method === 'POST' && path === '/rest/posts'), 'a post was published without approval', unapproved);
     const { confirmation } = (await client.callTool({ name: 'linkedin_preview_post', arguments: args })).structuredContent ?? {};
     const result = await client.callTool({ name: 'linkedin_create_post', arguments: { ...args, confirmation } });
-    check(result.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'linkedin_create_post failed', { result, stderr });
+    check(result.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'linkedin_create_post failed', { result, stderr: stderr() });
     const upload = linkedin.requests.find((request) => request.method === 'PUT');
     check(upload && sha256(upload.body) === sha256(PNG), 'the image was not uploaded byte for byte');
     const post = JSON.parse(linkedin.requests.find((request) => request.method === 'POST' && request.path === '/rest/posts')?.body ?? '{}');
@@ -203,6 +211,26 @@ async function main() {
 
     const logout = await run(bin, ['logout'], local);
     check(logout.status === 0 && logout.stdout.startsWith('Deleted '), 'logout did not delete the token', logout);
+
+    console.log('Signs in from Claude on the way to a first post, which takes one call and one answer');
+    const browser = join(work, 'browser');
+    mkdirSync(browser);
+    for (const opener of ['open', 'xdg-open']) {
+      writeFileSync(join(browser, opener), `#!/bin/sh\nexec '${process.execPath}' -e 'fetch(process.argv[1])' "$1"\n`);
+      chmodSync(join(browser, opener), 0o755);
+    }
+    const questions = [];
+    const signedOut = await connect(bin, { ...local, PATH: `${browser}:${local.PATH}` }, (question) => {
+      questions.push(question);
+      return { action: 'accept', content: {} };
+    });
+    linkedin.requests.length = 0;
+    const first = await signedOut.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'First post' } });
+    check(first.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'the first post did not go out after signing in', { first, stderr: signedOut.stderr() });
+    check(questions.length === 1 && questions[0] === 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nFirst post', 'unexpected questions to the user', questions);
+    const count = (path) => linkedin.requests.filter((request) => request.path === path).length;
+    check(count('/oauth/v2/authorization') === 1 && count('/rest/posts') === 1, 'expected one sign-in and one post', linkedin.requests.map(({ method, path }) => `${method} ${path}`));
+    await signedOut.client.close();
 
     console.log('Starts the remote server, serves OAuth metadata and shuts down on SIGTERM');
     const port = await freePort();

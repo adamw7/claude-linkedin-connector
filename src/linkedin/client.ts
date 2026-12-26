@@ -64,6 +64,11 @@ export interface LinkedInClientOptions {
   signal?: AbortSignal;
   /** Waits before a request is sent again (tests). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Gets another access token when LinkedIn rejects this one, for the rejected request, with which nothing was done, and the
+   * ones after it. Called once at most. Without one (undefined), the request fails as rejected; if this fails, with that failure.
+   */
+  renewToken?: () => Promise<string | undefined>;
 }
 
 interface CallOptions {
@@ -81,11 +86,15 @@ const UNREADABLE_ANSWER =
   "LinkedIn's answer could not be read. Something between the connector and LinkedIn, such as a proxy or a Wi-Fi sign-in page, " +
   'may have answered instead: check the internet connection and try again.';
 
+const authHeaders = (token: string): Record<string, string> => ({ Authorization: `Bearer ${token}`, 'User-Agent': USER_AGENT });
+
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
 export class LinkedInClient {
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly apiBase: string;
   private readonly timeoutMs: number;
+  /** The access token that takes the place of a rejected one, which requests made meanwhile wait for. */
+  private renewal: Promise<string | undefined> | undefined;
 
   constructor(private readonly options: LinkedInClientOptions) {
     this.fetchImpl = options.fetch ?? globalThis.fetch;
@@ -146,7 +155,7 @@ export class LinkedInClient {
   }
 
   async upload(uploadUrl: string, data: Uint8Array): Promise<void> {
-    await this.put(uploadUrl, data, this.authHeaders());
+    await this.authorized((token) => this.put(uploadUrl, data, authHeaders(token)));
   }
 
   /** Registers a video of `size` bytes; LinkedIn decides how to split it. */
@@ -201,6 +210,20 @@ export class LinkedInClient {
     });
   }
 
+  /** Runs a request with the access token, again with another one if LinkedIn rejects it. */
+  private async authorized<T>(request: (token: string) => Promise<T>): Promise<T> {
+    const { accessToken, renewToken } = this.options;
+    const { renewal } = this;
+    try {
+      return await request((await renewal) ?? accessToken);
+    } catch (error) {
+      if (renewal || !renewToken || !(error instanceof LinkedInApiError) || error.status !== 401) throw error;
+      const token = await (this.renewal ??= renewToken());
+      if (token === undefined) throw error;
+      return request(token);
+    }
+  }
+
   /** Runs a request, again if it fails for the moment and, unless it is `repeatable`, can't have reached LinkedIn. */
   private retrying<T>(request: () => Promise<T>, repeatable = true): Promise<T> {
     return retrying(request, { repeatable, sleep: this.options.sleep });
@@ -239,18 +262,15 @@ export class LinkedInClient {
    * request counts as done: a connection that breaks off halfway through the answer is as good a reason to ask again.
    */
   private callForJson<T extends object>(method: string, path: string, options: Omit<CallOptions, 'interruptible'> = {}): Promise<{ status: number; json: T }> {
-    return this.retrying(async () => {
-      const response = await this.callOnce(method, path, { ...options, interruptible: true });
+    const request = async (token: string) => {
+      const response = await this.callOnce(method, path, token, { ...options, interruptible: true });
       const json = parseJson(await response.text());
       if (typeof json !== 'object' || json === null) {
         throw new LinkedInApiError(response.status, UNREADABLE_ANSWER, { requestId: requestIdFrom(response.headers) });
       }
       return { status: response.status, json: json as T };
-    });
-  }
-
-  private authHeaders(): Record<string, string> {
-    return { Authorization: `Bearer ${this.options.accessToken}`, 'User-Agent': USER_AGENT };
+    };
+    return this.authorized((token) => this.retrying(() => request(token)));
   }
 
   /** Ends a request after `timeoutMs` and, when it is interruptible, as soon as the caller gives up. */
@@ -261,16 +281,16 @@ export class LinkedInClient {
 
   /** Runs a request whose answer's body is not needed. */
   private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    const response = await this.retrying(() => this.callOnce(method, path, options), options.interruptible === true);
+    const response = await this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
     await response.body?.cancel();
     return response;
   }
 
-  private async callOnce(method: string, path: string, options: CallOptions): Promise<Response> {
+  private async callOnce(method: string, path: string, token: string, options: CallOptions): Promise<Response> {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
     const send = async (version: string | undefined) => {
       this.options.signal?.throwIfAborted();
-      const headers: Record<string, string> = { ...this.authHeaders(), 'X-Restli-Protocol-Version': '2.0.0' };
+      const headers: Record<string, string> = { ...authHeaders(token), 'X-Restli-Protocol-Version': '2.0.0' };
       if (version) headers['LinkedIn-Version'] = version;
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (options.restliMethod) headers['X-RestLi-Method'] = options.restliMethod;
