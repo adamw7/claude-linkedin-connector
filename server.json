@@ -3,7 +3,7 @@
   "name": "io.github.adamw7/claude-linkedin-connector",
   "title": "LinkedIn Connector",
   "description": "Unofficial LinkedIn connector: publish and manage posts, read your profile, search connections.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "websiteUrl": "https://github.com/adamw7/claude-linkedin-connector#readme",
   "repository": {
     "url": "https://github.com/adamw7/claude-linkedin-connector",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "claude-linkedin-connector",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
