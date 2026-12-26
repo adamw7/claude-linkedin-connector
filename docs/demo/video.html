@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Demo video</title>
+<style>
+  /* Colours from the connector's own pages (src/html.ts): light for the stage, dark for the terminal. */
+  :root {
+    --fg: #1d2226; --muted: #56636d; --bg: #f4f2ee; --card: #fff; --accent: #0a66c2; --border: #d9dde1; --success: #057642;
+    --t-bg: #1b1f23; --t-bar: #262b31; --t-line: #3a4148; --t-fg: #e9edf0; --t-text: #c9d0d6; --t-muted: #94a0a9; --t-green: #6cc792; --t-blue: #70b5f9;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: "Inter Display", Inter, sans-serif; }
+  .abs { position: absolute; }
+  .headline { left: 120px; top: 64px; font-size: 62px; line-height: 74px; font-weight: 650; letter-spacing: -.022em; white-space: nowrap; }
+
+  #title { left: 120px; top: 188px; width: 1680px; }
+  #title h1 { font-size: 168px; line-height: .98; letter-spacing: -.04em; font-weight: 700; }
+  #title p { margin-top: 44px; font-size: 44px; line-height: 1.35; color: var(--muted); letter-spacing: -.01em; }
+
+  .window { overflow: hidden; background: var(--t-bg); border-radius: 18px; box-shadow: 0 2px 4px #0000001f, 0 24px 60px #1d222633; }
+  .bar { height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 12px; background: var(--t-bar); font: 500 22px Inter, sans-serif; color: var(--t-muted); }
+  .bar i { width: 14px; height: 14px; border-radius: 50%; background: #4a525a; }
+  .bar span { margin-left: 12px; }
+  .screen { position: absolute; left: 0; right: 0; top: 56px; bottom: 0; overflow: hidden; }
+  .lines { position: absolute; left: 0; top: 0; padding: 32px 40px; font: 400 28px/42px "JetBrains Mono", "DejaVu Sans Mono", monospace; font-variant-ligatures: none; color: var(--t-text); white-space: pre-wrap; }
+  .lines > div { min-height: 42px; }
+  .narrow .lines { font-size: 25px; line-height: 38px; padding: 28px 36px; }
+  .narrow .lines > div { min-height: 38px; }
+  .lines b { color: var(--t-fg); font-weight: 700; }
+  .lines .dim { color: var(--t-muted); } .lines .green { color: var(--t-green); } .lines .blue { color: var(--t-blue); }
+  .ask { position: relative; padding-left: 1.2em; color: var(--t-fg); font-weight: 700; }
+  .ask::before { content: ">"; position: absolute; left: 0; color: var(--t-muted); font-weight: 400; }
+  .says { position: relative; padding-left: 1.2em; }
+  .says .dot { position: absolute; left: 1px; top: 15px; width: 13px; height: 13px; border-radius: 50%; background: var(--t-text); }
+  .narrow .says .dot { top: 13px; width: 12px; height: 12px; }
+  .got { position: relative; padding-left: 2.9em; color: var(--t-muted); }
+  .got::before { content: ""; position: absolute; left: 1.35em; top: 0; width: .75em; height: .72em; border: solid var(--t-muted); border-width: 0 0 2px 2px; }
+  .person { display: grid; grid-template-columns: 330px 420px 1fr; padding-left: 1.2em; }
+  .quote { margin-left: 1.2em; padding-left: 22px; border-left: 3px solid var(--t-line); }
+  .cursor { display: inline-block; width: .56em; height: 1.1em; margin-right: -.56em; vertical-align: -.2em; background: var(--t-fg); }
+  .approval { margin-top: 16px; padding: 20px 26px 24px; overflow-wrap: anywhere; border: 2px solid var(--t-blue); border-radius: 12px; font-size: 23px; line-height: 33px; }
+  .approval .who { color: var(--t-blue); font-weight: 700; }
+  .buttons { display: flex; gap: 14px; margin-top: 18px; }
+  .buttons span { padding: 6px 24px; border: 2px solid var(--t-line); border-radius: 8px; color: var(--t-fg); }
+
+  #prompt { left: 40px; right: 40px; top: 0; bottom: 0; display: flex; align-items: center; font: 700 40px "JetBrains Mono", monospace; color: var(--t-fg); }
+  #prompt > div { position: absolute; }
+  #prompt .gt { color: var(--t-muted); font-weight: 400; margin-right: .6em; }
+
+  #browser { left: 900px; top: 452px; width: 860px; height: 500px; background: var(--card); border: 1px solid #c6ccd1; border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px #000a; }
+  #browser .bar { background: #e6e9ec; color: var(--muted); font-size: 20px; }
+  #browser .bar i { background: #c0c7cd; }
+  #browser .bar span { flex: 1; padding: 6px 18px; border-radius: 8px; background: #fff; }
+  #browser iframe, #waiting { position: absolute; left: 0; top: 56px; width: 860px; height: 444px; border: 0; }
+  #browser iframe { width: 594px; height: 307px; transform: scale(1.45); transform-origin: 0 0; }
+  #waiting { display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; font-size: 34px; font-weight: 600; background: #fff; }
+  #waiting small { font-size: 24px; font-weight: 400; color: var(--muted); }
+
+  #side { left: 1190px; top: 176px; width: 610px; }
+  #side .label { font-size: 26px; font-weight: 600; color: var(--muted); height: 48px; }
+  .empty { position: absolute; top: 48px; left: 0; width: 610px; height: 420px; border: 3px dashed #c3c8cc; border-radius: 18px; display: grid; place-content: center; font-size: 30px; color: var(--muted); }
+  .post { background: var(--card); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; box-shadow: 0 2px 4px #0000000f, 0 18px 44px #1d22261f; font-family: Inter, sans-serif; }
+  .post header { display: flex; gap: 16px; align-items: center; padding: 22px 26px 14px; }
+  .avatar { width: 60px; height: 60px; border-radius: 50%; display: grid; place-content: center; background: #e2dccf; font-weight: 650; font-size: 23px; }
+  .post header strong { display: block; font-size: 25px; font-weight: 650; }
+  .post header small { font-size: 20px; color: var(--muted); }
+  .post .text { padding: 0 26px 20px; font-size: 24px; line-height: 33px; white-space: pre-wrap; }
+  .post .tag { color: var(--accent); font-weight: 600; }
+  .post img { display: block; width: 100%; }
+  #day { position: relative; display: inline-block; white-space: nowrap; border-radius: 5px; }
+  #published { position: absolute; top: 48px; left: 0; width: 610px; }
+
+  .more { width: 536px; top: 200px; }
+  .more .req { height: 116px; padding: 0 26px; display: flex; align-items: center; border-radius: 14px; background: var(--t-bg); color: var(--t-fg); font: 700 25px/34px "JetBrains Mono", monospace; }
+  .more .req::before { content: ">"; margin-right: 16px; color: var(--t-muted); font-weight: 400; }
+  .more .post { margin-top: 24px; padding-bottom: 26px; }
+  .more .post header { padding-bottom: 10px; }
+  .pages { position: relative; height: 446px; margin-bottom: -26px; background: #dfe2e5; overflow: hidden; }
+  .pages img { position: absolute; top: 24px; left: 0; width: 318px; border-radius: 6px; box-shadow: 0 6px 20px #0003; }
+  .poll { margin: 0 26px; padding: 24px; border: 1px solid var(--border); border-radius: 14px; }
+  .poll strong { font-size: 27px; font-weight: 650; }
+  .poll div { margin-top: 16px; padding: 12px; border: 2px solid var(--accent); border-radius: 999px; text-align: center; color: var(--accent); font-size: 23px; font-weight: 600; }
+  .poll small, .link small { display: block; font-size: 21px; color: var(--muted); }
+  .poll small { margin-top: 20px; }
+  .link { margin: 0 26px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .link div { padding: 20px 22px 22px; }
+  .link strong { display: block; margin-bottom: 8px; font-size: 26px; line-height: 32px; font-weight: 650; }
+
+  #end { left: 120px; top: 150px; width: 1680px; }
+  #end h2 { font-size: 104px; line-height: 1.02; letter-spacing: -.035em; font-weight: 700; }
+  .ways { margin-top: 64px; }
+  .ways > div { display: grid; grid-template-columns: 420px 1fr; align-items: center; height: 108px; border-top: 2px solid #d8d5ce; font-size: 36px; }
+  .ways strong { font-weight: 650; }
+  .ways code { font: 500 34px "JetBrains Mono", monospace; }
+  .ways span { color: var(--muted); }
+  #repo { margin-top: 10px; padding-top: 44px; border-top: 2px solid #d8d5ce; font-size: 52px; font-weight: 650; letter-spacing: -.02em; color: var(--accent); }
+  #note { left: 120px; top: 986px; width: 1680px; font: 400 22px/32px Inter, sans-serif; color: var(--muted); }
+</style>
+<body>
+<div class="abs" id="title">
+  <h1>LinkedIn connector<br>for Claude</h1>
+  <p>Write, check and publish posts. Search the people you know.</p>
+</div>
+
+<div class="abs window" id="terminal">
+  <div class="bar"><i></i><i></i><i></i><span id="app"></span></div>
+  <div class="screen"></div>
+  <div class="abs" id="prompt"></div>
+</div>
+
+<div class="abs" id="browser">
+  <div class="bar"><i></i><i></i><i></i><span id="address"></span></div>
+  <div id="waiting">Approve access on LinkedIn<small>LinkedIn’s own sign-in page opens here</small></div>
+  <iframe></iframe>
+</div>
+
+<div class="abs" id="side">
+  <div class="label">On LinkedIn</div>
+  <div class="empty">Nothing published yet</div>
+  <div class="post" id="published"></div>
+</div>
+
+<div class="abs" id="end">
+  <h2>Free and open source</h2>
+  <div class="ways">
+    <div><strong>Claude Desktop</strong><span>Download the extension and double-click it</span></div>
+    <div><strong>Claude Code</strong><code>npx claude-linkedin-connector@latest setup</code></div>
+    <div><strong>Web and phone</strong><span>Run the remote server on a host of your own</span></div>
+  </div>
+  <div id="repo">github.com/adamw7/claude-linkedin-connector</div>
+</div>
+<div class="abs" id="note">Unofficial: not affiliated with, endorsed by, or sponsored by LinkedIn. Shown with made-up people and a stand-in for LinkedIn: the connector’s answers are recorded and shortened, Claude’s replies are scripted, and the voice is synthetic.</div>
+
+<script type="module">
+  // The whole video as a function of time: window.seek(seconds) draws one frame, and render.mjs photographs them all.
+  // What the connector says comes from recording.json, and when things happen from voice.json, which has every word's time.
+  const { recording, voice } = window.DATA ?? {
+    recording: await (await fetch('recording.json')).json(),
+    voice: await (await fetch('build/voice/voice.json')).json(),
+  };
+  const { calls } = recording;
+  const $ = (selector) => document.querySelector(selector);
+
+  // ---- When each line of the narration starts: after the one before, and a pause ----
+  const PAUSES = { title: 0.7, setup: 1.1, connections: 1.3, draft: 1.9, approve: 1.0, published: 1.2, edit: 2.0, more: 2.6, end: 1.7 };
+  const START = {};
+  let clock = 0;
+  for (const [id, pause] of Object.entries(PAUSES)) {
+    START[id] = clock + pause;
+    clock = START[id] + voice[id].seconds;
+  }
+  const DURATION = clock + 2.6;
+  const ends = (id) => START[id] + voice[id].seconds;
+  /** When the narrator says this word in this line: the first time, or the nth. */
+  const said = (id, word, nth = 1) => {
+    const found = voice[id].words.filter((spoken) => spoken.word.toLowerCase() === word.toLowerCase())[nth - 1];
+    if (!found) throw new Error(`The narrator doesn't say "${word}" in "${id}"`);
+    return START[id] + found.start;
+  };
+
+  // ---- Animation ----
+  const clamp = (x) => Math.min(1, Math.max(0, x));
+  const out = (x) => 1 - (1 - clamp(x)) ** 4;
+  const inOut = (x) => ((x = clamp(x)) < 0.5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2);
+  const mix = (a, b, x) => a + (b - a) * x;
+  /** What to draw at a time; each function sets the styles of its own elements. */
+  const drawings = [];
+  const draw = (drawing) => drawings.push(drawing);
+  /** Shows an element from one time to another, rising a little as it comes. */
+  const show = (element, from, to = Infinity, { rise = 18, enter = 0.45, leave = 0.25 } = {}) =>
+    draw((t) => {
+      const shown = from <= 0 ? 1 : out((t - from) / enter);
+      const gone = clamp((t - to) / leave);
+      element.style.visibility = (from > 0 && t < from) || gone === 1 ? 'hidden' : 'visible';
+      element.style.opacity = shown * (1 - gone);
+      element.style.transform = rise ? `translateY(${(1 - shown) * rise}px)` : '';
+    });
+  const html = (markup) => Object.assign(document.createElement('div'), { innerHTML: markup }).firstElementChild;
+  const escape = (text) => text.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  /** Text that is typed from `at`, `speed` characters a second, or to end at `until`; takes up its space from the start. */
+  function type(element, text, at, { speed = 34, until, cursorUntil = Infinity } = {}) {
+    const spans = [...text].map((character) => Object.assign(document.createElement('span'), { textContent: character }));
+    const cursor = Object.assign(document.createElement('span'), { className: 'cursor' });
+    element.append(...spans);
+    const rate = until ? text.length / (until - at) : speed;
+    const done = at + text.length / rate;
+    draw((t) => {
+      const count = Math.floor(clamp((t - at) / (done - at)) * spans.length);
+      spans.forEach((span, index) => (span.style.visibility = index < count ? 'inherit' : 'hidden'));
+      const typing = t >= at && t < done;
+      const on = t >= at - 0.4 && t < cursorUntil && (typing || Math.floor(t * 1.9) % 2 === 0);
+      if (on) (spans[count] ? spans[count].before(cursor) : element.append(cursor));
+      else cursor.remove();
+    });
+    return done;
+  }
+
+  function headline(text, from, to) {
+    const element = html(`<div class="abs headline">${text}</div>`);
+    document.body.append(element);
+    show(element, from, to, { rise: 14, enter: 0.5, leave: 0.2 });
+  }
+
+  // ---- The terminal: sessions, each a list of blocks that appear, scrolling up when they don't fit ----
+  const terminal = $('#terminal');
+  const FULL = { x: 120, y: 176, w: 1680, h: 824 };
+  const NARROW = { ...FULL, w: 1010 };
+
+  function session({ from, to, box, app }) {
+    const screen = $('#terminal .screen');
+    const pane = html(`<div class="${box === NARROW ? 'narrow' : ''}"><div class="lines" style="width:${box.w}px"></div></div>`);
+    const lines = pane.firstElementChild;
+    screen.append(pane);
+    const blocks = [];
+    const add = (markup, at) => {
+      const element = html(markup);
+      lines.append(element);
+      blocks.push({ element, at });
+      return element;
+    };
+    draw((t) => {
+      const visible = t >= from && t < to;
+      pane.style.display = visible ? 'block' : 'none';
+      if (!visible) return;
+      $('#app').textContent = app;
+      const height = FULL.h - 56;
+      let scroll = 0;
+      for (const { element, at } of blocks) {
+        element.style.visibility = t >= at ? 'visible' : 'hidden';
+        const bottom = element.offsetTop + element.offsetHeight + 28;
+        scroll = mix(scroll, Math.max(scroll, bottom - height), out((t - at) / 0.4));
+      }
+      lines.style.transform = `translateY(${-scroll}px)`;
+    });
+    return {
+      line: (markup, at) => add(`<div>${markup || ' '}</div>`, at),
+      gap: (at) => add('<div> </div>', at),
+      ask: (text, at, options) => type(add('<div class="ask"></div>', at - 0.4), text, at, options),
+      says: (markup, at) => add(`<div class="says"><span class="dot"></span>${markup}</div>`, at),
+      quote: (text, at) => add(`<div class="quote">${escape(text)}</div>`, at),
+      person: ({ name, position, connectedOn }, at) =>
+        add(`<div class="person"><b>${escape(name)}</b><span>${escape(position)}</span><span class="dim">connected ${day(connectedOn)}</span></div>`, at),
+      /** A tool call, whose dot blinks until its result is there. */
+      tool: ({ tool }, args, at, resultAt, result) => {
+        const element = add(`<div class="says"><span class="dot"></span><b>linkedin - ${tool}</b> <span class="dim">(MCP)</span>${escape(args)}</div>`, at);
+        const dot = element.querySelector('.dot');
+        draw((t) => {
+          dot.style.background = t >= resultAt ? 'var(--t-green)' : 'var(--t-muted)';
+          dot.style.opacity = t >= resultAt || Math.floor((t - at) * 4) % 2 === 0 ? 1 : 0.25;
+        });
+        add(`<div class="got">${result}</div>`, resultAt);
+      },
+      /** The connector's question to the user, in its own words, answered at `accepted`. */
+      approval: ({ question }, at, accepted, mark = (text) => text) => {
+        const element = add(
+          `<div class="approval"><div class="who">linkedin asks</div><div>${mark(escape(question))}</div><div class="buttons"><span class="yes">Accept</span><span>Decline</span></div></div>`,
+          at,
+        );
+        const yes = element.querySelector('.yes');
+        draw((t) => {
+          const focused = t >= at + 0.3;
+          yes.style.borderColor = focused ? 'var(--t-green)' : '';
+          yes.style.background = t >= accepted ? 'var(--t-green)' : '';
+          yes.style.color = t >= accepted ? 'var(--t-bg)' : '';
+          yes.style.transform = `scale(${1 - 0.06 * Math.sin(Math.PI * clamp((t - accepted) / 0.22))})`;
+        });
+      },
+    };
+  }
+
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const day = (iso) => {
+    const [year, month, date] = iso.split('-').map(Number);
+    return `${date} ${MONTHS[month - 1]} ${year}`;
+  };
+  /** A line `setup` really printed. */
+  const printed = (text) => {
+    if (!recording.printed.includes(text)) throw new Error(`setup didn't print: ${text}`);
+    return escape(text);
+  };
+
+  // ---- 1. Title, over a prompt that grows into the terminal ----
+  const opens = ends('title') + 0.25;
+  show($('#title'), 0, opens, { rise: 0 });
+  const BAR = { x: 120, y: 800, w: 1680, h: 128 };
+  const wishes = [
+    ['Write a post about our launch', said('title', 'write'), said('title', 'search') - 0.15],
+    ['Who do I know at Orbital Labs?', said('title', 'search'), opens],
+  ];
+  const idle = html('<div><span class="gt">&gt;</span></div>');
+  $('#prompt').append(idle);
+  draw((t) => (idle.style.visibility = t < wishes[0][1] ? 'visible' : 'hidden'));
+  type(idle, ' ', 0.4, { cursorUntil: wishes[0][1] });
+  for (const [text, from, to] of wishes) {
+    const element = html('<div><span class="gt">&gt;</span></div>');
+    $('#prompt').append(element);
+    draw((t) => (element.style.visibility = t >= from && t < to ? 'visible' : 'hidden'));
+    type(element, text, from, { speed: 26, cursorUntil: to });
+  }
+
+  // ---- 2. Setting up ----
+  const setupEnds = ends('setup') + 0.95;
+  headline('One command to set it up', opens + 0.3, setupEnds);
+  const setup = session({ from: opens, to: setupEnds, box: FULL, app: 'Terminal' });
+  const command = html('<span></span>');
+  setup.line('<span class="green">$</span> ', opens + 0.35).append(command);
+  const ran = type(command, 'npx claude-linkedin-connector@latest setup', START.setup, { until: said('setup', 'sets'), cursorUntil: said('setup', 'sets') + 0.2 });
+  setup.line(printed('The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.'), ran + 0.35);
+  setup.line('<span class="dim">… (how to create it, step by step)</span>', ran + 0.35);
+  setup.gap(ran + 0.35);
+  const idAsked = said('setup', 'Enter') - 0.1;
+  const id = html('<span></span>');
+  setup.line(printed('LinkedIn Client ID: '), idAsked).append(id);
+  const idTyped = type(id, '86abcdefgh1234', idAsked + 0.2, { speed: 40, cursorUntil: said('setup', 'secret') - 0.05 });
+  setup.line(printed('LinkedIn Client Secret (stays hidden as you paste it):'), Math.max(said('setup', 'secret'), idTyped));
+  setup.gap(said('setup', 'own') - 0.05);
+  setup.line(`<span class="blue">${printed('==> Registering "linkedin" with Claude Code (user scope)')}</span>`, said('setup', 'own'));
+  setup.line(printed('Added. `claude mcp get linkedin` shows it.'), said('setup', 'app'));
+  setup.gap(said('setup', 'app') + 0.1);
+  setup.line(`<span class="blue">${printed('==> Signing in to LinkedIn')}</span>`, said('setup', 'approve') - 0.1);
+  const signedIn = said('setup', "you're");
+  setup.line(printed('Signed in to LinkedIn as Ada Lovelace.'), signedIn + 0.1);
+  setup.gap(signedIn + 0.35);
+  setup.line(`<b>${printed('Done.')}</b>`, signedIn + 0.35);
+
+  const browser = $('#browser');
+  const frame = browser.querySelector('iframe');
+  frame.srcdoc = recording.signedInPage.replace('</head>', '<style>:root { color-scheme: light } body { font-family: Inter, sans-serif !important }</style></head>');
+  show(browser, said('setup', 'approve'), setupEnds - 0.3, { rise: 60, enter: 0.6 });
+  draw((t) => {
+    $('#address').textContent = t < signedIn ? 'linkedin.com' : 'localhost:8723';
+    frame.style.visibility = t >= signedIn && t < setupEnds ? 'visible' : 'hidden';
+  });
+
+  // ---- 3. Connections ----
+  const connectionsEnds = ends('connections') + 1.5;
+  headline('Ask who you know', setupEnds + 0.1, connectionsEnds);
+  const people = session({ from: setupEnds, to: connectionsEnds, box: FULL, app: 'Claude Code' });
+  const asked = people.ask('Who do I know at Orbital Labs?', said('connections', 'Who'), { until: said('connections', 'Labs') + 0.4, cursorUntil: said('connections', 'Claude') });
+  const { matched, total, connections, latestConnectedOn } = calls.connections.result;
+  people.gap(asked + 0.2);
+  people.tool(calls.connections, `(company: "${calls.connections.args.company}")`, Math.max(asked + 0.2, said('connections', 'Claude')), said('connections', 'LinkedIn') + 0.2, `${matched} of ${total} connections matched`);
+  const told = said('connections', 'tells');
+  people.gap(told);
+  people.says('Four people, going by the export in your Downloads folder:', told);
+  people.gap(told + 0.1);
+  connections.forEach((connection, index) => people.person(connection, said('connections', 'who', 2) + index * 0.24));
+  people.gap(ends('connections') - 0.7);
+  people.says(`<span class="dim">The export ends on ${day(latestConnectedOn)}, so later connections aren’t in it.</span>`, ends('connections') - 0.7);
+
+  // ---- 4. A post, with the user's approval ----
+  const postEnds = ends('published') + 1.45;
+  const accepted = ends('approve') + 0.15;
+  const live = said('published', 'LinkedIn') - 0.25;
+  headline('Ask for a post', connectionsEnds + 0.1, START.approve - 0.15);
+  headline('Nothing goes out until you accept', START.approve - 0.05, live);
+  headline('Published', live + 0.1, postEnds);
+  const post = session({ from: connectionsEnds, to: postEnds, box: NARROW, app: 'Claude Code' });
+  const requested = post.ask('Write a LinkedIn post: Analytical Engine 2.0 is out, 3x faster and with loops. Demo on Tuesday, 10:00, London. Use launch.png.', START.draft - 0.55, {
+    until: said('draft', 'Claude') - 0.1,
+    cursorUntil: said('draft', 'Claude'),
+  });
+  post.gap(requested);
+  post.says('Here’s a draft:', said('draft', 'writes'));
+  post.gap(said('draft', 'writes'));
+  post.quote(calls.create.args.text, said('draft', 'writes') + 0.25);
+  const { characters, images, warnings } = calls.preview.result;
+  post.gap(said('draft', 'checks') - 0.1);
+  post.tool(calls.preview, '', said('draft', 'checks') - 0.1, said('draft', 'image') + 0.2, `${characters} characters, ${images} image, ${warnings.length || 'no'} warnings`);
+  post.approval(calls.create, START.approve - 0.25, accepted);
+  post.gap(accepted + 0.35);
+  post.tool(calls.create, '', accepted + 0.35, live, calls.create.result.url.replace('https://www.', ''));
+
+  // ---- 5. An edit, in another conversation ----
+  const editEnds = ends('edit') + 2.25;
+  const editAccepted = ends('edit') + 0.3;
+  const edited = editAccepted + 0.45;
+  headline('Fix it later, from any conversation', postEnds + 0.1, editEnds);
+  const edit = session({ from: postEnds, to: editEnds + 0.6, box: NARROW, app: 'Claude Code' });
+  const wished = edit.ask('In my post about Analytical Engine, change Tuesday to Wednesday.', START.edit - 0.2, { until: said('edit', 'so') + 0.2, cursorUntil: said('edit', 'Claude') });
+  edit.gap(wished);
+  edit.tool(calls.list, '', said('edit', 'Claude') - 0.05, said('edit', 'post'), `${calls.list.result.matched} post found`);
+  edit.approval(calls.edit, said('edit', 'corrects') - 0.1, editAccepted, (text) => text.replace('Wednesday', '<b class="green">Wednesday</b>'));
+  edit.gap(editAccepted + 0.2);
+  edit.tool(calls.edit, '', editAccepted + 0.2, edited, 'Updated');
+
+  const side = $('#side');
+  const card = $('#published');
+  const author = (when) => `<header><div class="avatar">AL</div><div><strong>Ada Lovelace</strong><small>${when} · Anyone</small></div></header>`;
+  const tagged = (text) => escape(text).replace(/#\w+/g, '<span class="tag">$&</span>');
+  card.innerHTML = `${author('Now')}<div class="text">${tagged(calls.create.args.text).replace('Tuesday', '<span id="day">Tuesday</span>')}</div><img src="assets/launch.png" alt="">`;
+  show(side, connectionsEnds + 0.35, editEnds, { rise: 0 });
+  show(side.querySelector('.empty'), connectionsEnds + 0.35, live - 0.15, { rise: 0, leave: 0.15 });
+  show(card, live, Infinity, { rise: 70, enter: 0.7 });
+  draw((t) => {
+    const word = $('#day');
+    word.textContent = t < edited ? 'Tuesday' : 'Wednesday';
+    const flash = t < edited ? 0 : 1 - 0.55 * clamp((t - edited - 0.9) / 0.6);
+    word.style.background = `rgb(108 199 146 / ${flash * 0.55})`;
+    word.style.boxShadow = `0 0 0 4px rgb(108 199 146 / ${flash * 0.55})`;
+    $('#published small').textContent = t < postEnds ? 'Now · Anyone' : t < edited ? '1d · Anyone' : '1d · Edited · Anyone';
+  });
+
+  // ---- The terminal's place on the stage ----
+  const moves = [
+    [opens - 0.1, BAR, FULL, 0.7],
+    [connectionsEnds - 0.05, FULL, NARROW, 0.6],
+  ];
+  draw((t) => {
+    let box = BAR;
+    for (const [at, from, to, seconds] of moves) {
+      if (t < at) continue;
+      const x = inOut((t - at) / seconds);
+      box = Object.fromEntries(Object.keys(from).map((key) => [key, mix(from[key], to[key], x)]));
+    }
+    const leaving = inOut((t - editEnds) / 0.5);
+    Object.assign(terminal.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+    terminal.style.transform = `translateX(${-leaving * 1200}px)`;
+    terminal.style.visibility = leaving === 1 ? 'hidden' : 'visible';
+    terminal.querySelector('.bar').style.opacity = clamp((t - opens - 0.1) / 0.3);
+  });
+
+  // ---- 6. More kinds of posts ----
+  const moreEnds = ends('more') + 1.05;
+  headline('Carousels, polls and link previews', editEnds + 0.25, moreEnds);
+  const { poll } = calls.poll.args;
+  const { article } = calls.link.args;
+  const kinds = [
+    [said('more', 'documents'), 'Post handbook.pdf as a carousel', `<div class="text">${escape(calls.document.args.text)}</div><div class="pages">${[1, 2, 3].map((page) => `<img src="assets/handbook-${page}.png" alt="">`).join('')}</div>`],
+    [said('more', 'run'), 'Ask in a poll: tabs or spaces? For 3 days', `<div class="text">${escape(calls.poll.args.text)}</div><div class="poll"><strong>${escape(poll.question)}</strong>${poll.options.map((option) => `<div>${escape(option)}</div>`).join('')}<small>0 votes · ${poll.days} days left</small></div>`],
+    [said('more', 'share'), 'Share our blog post about loops', `<div class="text">${escape(calls.link.args.text)}</div><div class="link"><img src="assets/cover.png" alt=""><div><strong>${escape(article.title)}</strong><small>${new URL(article.url).hostname}</small></div></div>`],
+  ];
+  kinds.forEach(([at, request, body], index) => {
+    const element = html(`<div class="abs more" style="left:${120 + index * 572}px"><div class="req">${request}</div><div class="post">${author('Now')}${body}</div></div>`);
+    document.body.append(element);
+    show(element.firstElementChild, editEnds + 0.4 + index * 0.1, moreEnds, { rise: 24 });
+    show(element.lastElementChild, at, moreEnds, { rise: 60, enter: 0.65 });
+  });
+  const pages = [...document.querySelectorAll('.pages img')];
+  draw((t) => {
+    const turned = inOut((t - kinds[0][0] - 1.3) / 0.6) + inOut((t - kinds[0][0] - 3) / 0.6);
+    pages.forEach((page, index) => (page.style.transform = `translateX(${109 + (index - turned) * 342}px)`));
+  });
+
+  // ---- 7. Where to get it ----
+  show($('#end h2'), moreEnds + 0.2, Infinity, { rise: 24 });
+  const ways = [...document.querySelectorAll('.ways > div')];
+  ['Desktop', 'Code', 'run'].forEach((word, index) => show(ways[index], said('end', word) - 0.25, Infinity, { rise: 24 }));
+  show($('#repo'), said('end', "You'll") - 0.05, Infinity, { rise: 24 });
+  show($('#note'), moreEnds + 0.5, Infinity, { rise: 0 });
+  draw((t) => ($('#end').style.visibility = t >= moreEnds ? 'visible' : 'hidden'));
+
+  await Promise.all([document.fonts.ready, ...[...document.images].map((image) => image.decode()), new Promise((loaded) => (frame.contentDocument?.readyState === 'complete' ? loaded() : (frame.onload = loaded)))]);
+  for (const weight of [400, 500, 700]) await document.fonts.load(`${weight} 28px "JetBrains Mono"`);
+  window.seek = (t) => drawings.forEach((drawing) => drawing(t));
+  window.TIMELINE = { duration: DURATION, starts: START, voice };
+  // Opened in a browser, it plays, without the voice; ?t=12.5 shows one moment.
+  const at = new URLSearchParams(location.search).get('t');
+  window.seek(Number(at ?? 0));
+  if (at === null && !window.DATA) {
+    const began = performance.now();
+    const play = () => {
+      window.seek(((performance.now() - began) / 1000) % DURATION);
+      requestAnimationFrame(play);
+    };
+    play();
+  }
+</script>
+</body>
+</html>
