@@ -99,6 +99,27 @@ jobs:
           "$bin" --help | grep -q '^Usage: claude-linkedin-connector' || { echo "::error::no help from the published package"; exit 1; }
           npm audit signatures --prefix "$dir"
 
+  # Lists the npm package in the official MCP Registry (registry.modelcontextprotocol.io), as server.json describes it.
+  registry:
+    needs: [release, npm]
+    # Also when the npm job failed, as it can after publishing, when npm is slow to serve the version: this job can then be
+    # run again on its own, which publishes nothing to npm. Not for pre-releases (1.2.0-rc.1), which nobody should be offered.
+    if: ${{ !cancelled() && needs.release.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # signs in to the registry as this repository, whose owner's names start with io.github.adamw7/
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish to the MCP Registry
+        run: |
+          # Built from source, which Go checks against its public checksum database.
+          GOBIN="$RUNNER_TEMP" go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.41
+          "$RUNNER_TEMP/publisher" validate server.json
+          "$RUNNER_TEMP/publisher" login github-oidc
+          "$RUNNER_TEMP/publisher" publish server.json
+
   # After the release job, so an image is only published for a version whose tests passed.
   image:
     needs: release

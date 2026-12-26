@@ -1,6 +1,6 @@
 ---
 name: release
-description: How to release a new version of this connector to GitHub (with the Claude Desktop .mcpb), npm and the Docker registry - choosing the version, moving the changelog notes, tagging, watching the Release workflow, checking what was published, and recovering from a failed release. Use when the user asks to release, publish, ship, cut, tag or bump a version, to prepare a release or release candidate, asks what is unreleased or whether a version is really out, or when the Release workflow failed or npm, Docker or the .mcpb download is behind.
+description: How to release a new version of this connector to GitHub (with the Claude Desktop .mcpb), npm, the Docker registry and the MCP Registry - choosing the version, moving the changelog notes, tagging, watching the Release workflow, checking what was published, and recovering from a failed release. Use when the user asks to release, publish, ship, cut, tag or bump a version, to prepare a release or release candidate, asks what is unreleased or whether a version is really out, or when the Release workflow failed or npm, Docker or the .mcpb download is behind.
 ---
 
 # Releasing
@@ -43,13 +43,14 @@ tests and development tools don't.
 
 On a branch from `origin/main`:
 
-1. Set the version, unless it is there already. `test/release.test.ts` compares the four files.
+1. Set the version, unless it is there already. `test/release.test.ts` compares the five files.
 
    ```bash
    version=0.5.0
    npm version --no-git-tag-version "$version"    # package.json and package-lock.json
    sed -i -E "s/^(export const VERSION = ').*(';)/\1$version\2/" src/version.ts
    sed -i -E "s/^(  \"version\": \").*(\",)/\1$version\2/" mcpb/manifest.json
+   sed -i -E "s/^( +\"version\": \").*(\",)/\1$version\2/" server.json    # the listing's and the package's
    ```
 
 2. In `CHANGELOG.md`, move the notes under `## [<version>] - <YYYY-MM-DD>` and leave `## [Unreleased]` empty above it.
@@ -84,7 +85,7 @@ git log --oneline -5 origin/main
 If something else was merged after the release commit, tag the release commit rather than the tip of `main`, or its
 changes ship without notes.
 
-**Ask:** name the version and the commit, and say that the tag publishes to npm, the Docker registry and GitHub. Then:
+**Ask:** name the version and the commit, and say that the tag publishes to npm, the Docker registry, GitHub and the MCP Registry. Then:
 
 ```bash
 git tag "v$version" <commit> && git push origin "v$version"
@@ -100,12 +101,14 @@ gh api "repos/$repo/actions/workflows/release.yml/runs?per_page=1" --jq '.workfl
 gh api "repos/$repo/actions/runs/<id>/jobs" --jq '.jobs[] | [.name, .status, .conclusion] | @tsv'
 ```
 
-`release` runs first, then `npm` and `image` side by side. When all three have passed, run the last two commands of step 1
-again:
+`release` runs first, then `npm` and `image` side by side, and `registry` after `npm` (skipped for a release candidate). When
+all have passed, run the last two commands of step 1 again, and
+`curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.adamw7/claude-linkedin-connector&version=latest"`:
 
 - npm's `latest` is the new version (`next` for a release candidate).
 - GitHub's latest release is `v<version>` with `claude-linkedin-connector.mcpb`. The README sends Claude Desktop users
   to that page, so if it names another release, tell the user: they can set the right one as latest on GitHub.
+- The MCP Registry lists the new version (still the one before for a release candidate).
 
 Then tell the user what is out, with the link to the release.
 
@@ -121,6 +124,7 @@ Read the failed job's log first: `gh api repos/$repo/actions/jobs/<job id>/logs`
 | `npm` job, before publishing, e.g. an expired `NPM_TOKEN` | The user renews the secret; re-run the failed jobs |
 | `npm` job, after publishing, with "never became installable" | npm was slow: 0.5.0 was fine minutes later. Once `npm view` shows the version, install it and check `--version` and `--help`. Don't re-run the job, which would publish again |
 | `npm` job, after publishing, for another reason | That version is used up. Release a new patch version, and suggest `npm deprecate` for the broken one |
+| `registry` job | Nothing else depends on it. If the `npm` job passed, re-run the failed jobs. If that failed after publishing, wait until `npm view` shows the version, then run only this job again: `gh api -X POST repos/$repo/actions/jobs/<job id>/rerun` |
 | `image` job, "is private" | The user makes the package public in its settings on GitHub; re-run the failed jobs |
 
 Re-run only the failed jobs, never the whole workflow, which would try to publish to npm again:

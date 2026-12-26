@@ -91,7 +91,7 @@ Actions updates, which then wait for a person, and its merges start no workflow,
 ## Releasing
 
 1. Set the new version in `package.json` (`npm version --no-git-tag-version <version>` also updates
-   `package-lock.json`), `mcpb/manifest.json` and `src/version.ts`; a test fails if they disagree.
+   `package-lock.json`), `mcpb/manifest.json`, `src/version.ts` and, twice, `server.json`; a test fails if they disagree.
 2. Move the `Unreleased` notes in [`CHANGELOG.md`](../CHANGELOG.md) under a `## [<version>] - <date>` heading.
 3. Merge to `main`, then tag and push: `git tag v<version> && git push origin v<version>`. Only a tag that starts with `v`
    starts the workflow: a release made on GitHub's web page as `4.0`, say, publishes nothing and has no `.mcpb`.
@@ -111,6 +111,12 @@ in parallel, it:
   published version, checks `--version` and `--help` and runs `npm audit signatures`. A version can only be
   published once: to fix a broken release, release a new version (and `npm deprecate
   claude-linkedin-connector@<version> "<reason>"` the broken one) rather than re-running the job.
+
+After the npm job, it lists the version in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
+`io.github.adamw7/claude-linkedin-connector`, unless it is a pre-release. `server.json` is the listing; its settings are
+those of the `.mcpb`, which a test compares. The job signs in as this repository, so it needs no secret, and the registry
+checks that `mcpName` in the published npm package is the listing's name. A listed version can't be changed. The version
+of the registry's publisher in the workflow is updated by hand, as Renovate doesn't look there.
 
 ## Dependencies
 

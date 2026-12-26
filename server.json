@@ -1,0 +1,62 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.adamw7/claude-linkedin-connector",
+  "title": "LinkedIn Connector",
+  "description": "Unofficial LinkedIn connector: publish and manage posts, read your profile, search connections.",
+  "version": "0.5.0",
+  "websiteUrl": "https://github.com/adamw7/claude-linkedin-connector#readme",
+  "repository": {
+    "url": "https://github.com/adamw7/claude-linkedin-connector",
+    "source": "github",
+    "id": "1423075250"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "claude-linkedin-connector",
+      "version": "0.5.0",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "LINKEDIN_CLIENT_ID",
+          "description": "Client ID of your LinkedIn developer app (Auth tab at linkedin.com/developers/apps).",
+          "isRequired": true
+        },
+        {
+          "name": "LINKEDIN_CLIENT_SECRET",
+          "description": "Primary Client Secret of your LinkedIn developer app.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "LINKEDIN_REDIRECT_URI",
+          "description": "Local sign-in callback. Must exactly match an authorized redirect URL in your LinkedIn app.",
+          "default": "http://localhost:8723/callback"
+        },
+        {
+          "name": "LINKEDIN_COMMENTS",
+          "description": "Let Claude comment on and react to posts. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "LINKEDIN_PAGES",
+          "description": "Let Claude post, comment and react as LinkedIn Pages you administer. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "LINKEDIN_ASK_APPROVAL",
+          "description": "Have the connector itself ask for your OK before it publishes, edits or deletes anything, where the app can show its question. Turned off, only Claude asks.",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "LINKEDIN_FILE_DIRS",
+          "description": "Comma-separated folders Claude may read images, documents, videos and Connections.csv from, instead of Downloads, Desktop and Pictures: list those too to keep them. Leave empty for the defaults."
+        }
+      ]
+    }
+  ]
+}

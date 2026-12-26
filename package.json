@@ -1,6 +1,7 @@
 {
   "name": "claude-linkedin-connector",
   "version": "0.5.0",
+  "mcpName": "io.github.adamw7/claude-linkedin-connector",
   "description": "MCP connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
   "keywords": [
     "mcp",
