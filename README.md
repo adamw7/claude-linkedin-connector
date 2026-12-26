@@ -2,6 +2,15 @@
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated)
 
+Two things it says depend on how you use the connector:
+
+- *"Nothing goes out until you accept"*: the connector itself asks only in apps that can show its question, as Claude Code
+  does in the video, and only while `LINKEDIN_ASK_APPROVAL` is on. Elsewhere, [asking is up to
+  Claude](docs/usage.md#what-to-expect-when-posting).
+- *"Fix it later, from any conversation"*: Claude finds the last 100 posts published with the connector on the same
+  computer. For other posts, or with a remote server, give it the URL Claude gave you when it published the post, or the
+  code from the post's **Embed this post** menu item on LinkedIn.
+
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
 PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
