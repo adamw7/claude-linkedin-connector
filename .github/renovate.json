@@ -22,8 +22,10 @@
       "enabled": false
     },
     {
+      "description": "Actions stay on their major version tag (actions/checkout@v7), whatever the self-hosted Renovate's own settings say about pinning.",
       "matchManagers": ["github-actions"],
-      "groupName": "GitHub Actions"
+      "groupName": "GitHub Actions",
+      "pinDigests": false
     },
     {
       "description": "Keep the digest-pinned base image current, but move to the next Node.js LTS on purpose, together with engines and CI.",

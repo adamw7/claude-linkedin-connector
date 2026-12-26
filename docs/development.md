@@ -135,6 +135,9 @@ major versions of the base image and `@types/node` alone, so moving those is a d
 `engines` and `CI`. Renovate does propose new majors for the `node-version` of the workflows, as part of its GitHub
 Actions updates.
 
+Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
+`test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
+
 The `Audit` workflow runs `npm audit --omit=dev --audit-level=high` on every push to `main`, every pull request and
 every day, so an advisory published since the last push shows up without one. It fails when a dependency that ships
 in the npm package, the `.mcpb` or the Docker image has a known high or critical vulnerability; development tools
