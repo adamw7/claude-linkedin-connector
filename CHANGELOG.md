@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The connector is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
+  `io.github.adamw7/claude-linkedin-connector`, so apps that install connectors from there can find it.
+
 ### Fixed
 
 - When LinkedIn refuses a part of a video while it is uploaded, you stay signed in and Claude says that the upload failed.
