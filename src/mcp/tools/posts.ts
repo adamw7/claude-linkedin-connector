@@ -7,7 +7,7 @@ import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
 import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
+import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChanges } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
@@ -131,6 +131,30 @@ function describeAttachment({ images, document, video, poll, repostOf, article }
     return `With a link to ${article.url}, titled "${article.title}", and ${image}.`;
   }
   return '';
+}
+
+/** With more changes, or longer ones, the text is as good as new, and a list of them no help in checking it. */
+const MAX_LISTED_CHANGES = 5;
+const MAX_CHANGES_CHARACTERS = 400;
+
+/**
+ * What an edit changes, for the question whether to make it: in a long text, nobody finds the one word that is different.
+ * `before` is only what the connector knows the post to say, as it may have been edited on LinkedIn since. Empty when that
+ * is nothing, or too much changes.
+ */
+function describeChanges(before: string | undefined, after: string): string {
+  if (before === undefined) return '';
+  const changes = wordChanges(before, after);
+  const listed = changes.map(({ removed, added }) => (!removed ? `added "${added}"` : !added ? `removed "${removed}"` : `"${removed}" → "${added}"`)).join(', ');
+  if (changes.length > MAX_LISTED_CHANGES || listed.length > MAX_CHANGES_CHARACTERS) return '';
+  return `Changes to the text last published here: ${listed || (before === after ? 'none' : 'only spaces or line breaks')}.\n\n`;
+}
+
+/** What the images are described as to those who can't see them: published too, and written by Claude, so the user should know. */
+function altTexts({ images = [] }: PreparedPost): string[] {
+  return images.flatMap(({ altText }, index) =>
+    altText ? [`${images.length === 1 ? 'The image' : `Image ${index + 1}`} is described to screen readers as "${altText}".`] : [],
+  );
 }
 
 /** What a post would have that its arguments only point to, such as the files behind links, which can change until it is published. */
@@ -310,6 +334,9 @@ export function registerPostTools(toolkit: Toolkit): void {
   const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> =>
     history && (await update(history).catch(() => undefined));
 
+  /** What a post says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody could restore it. */
+  const rememberedText = async (urn: string) => (await remember((history) => history.list()))?.find((post) => post.postUrn === urn)?.text;
+
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
     error: unknown,
@@ -441,7 +468,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
       const extra = describeAttachment(post);
       const question = `Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
-      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : [])];
+      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...altTexts(post)];
       await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
@@ -562,21 +589,26 @@ export function registerPostTools(toolkit: Toolkit): void {
         updated: z.boolean(),
         postUrn: z.string(),
         url: z.string(),
+        previousText: z.string().optional().describe(
+          'What the post said before, as last published or edited from this computer, in case the user wants it back: another edit can restore it.',
+        ),
         warnings: publishedWarnings('another edit can fix it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
-      const urn = await onOwnPost(
-        call,
-        args.post,
-        'edit',
-        (urn) => withNotes(`Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${args.text}`, textWarnings(args.text, 'post')),
-        (client, urn) => client.updatePostText(urn, escapePostText(args.text)),
-      );
+      let previousText: string | undefined;
+      const question = async (urn: string) => {
+        previousText = await rememberedText(urn);
+        return withNotes(
+          `Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${describeChanges(previousText, args.text)}${args.text}`,
+          textWarnings(args.text, 'post'),
+        );
+      };
+      const urn = await onOwnPost(call, args.post, 'edit', question, (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
       await remember((history) => history.edited(urn, args.text));
-      return { updated: true, postUrn: urn, url: postUrl(urn), ...shownLiterally(args.text, 'post') };
+      return { updated: true, postUrn: urn, url: postUrl(urn), previousText, ...shownLiterally(args.text, 'post') };
     },
   );
 
@@ -596,10 +628,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
-      // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.
       let text: string | undefined;
       const question = async (urn: string) => {
-        text = (await remember((history) => history.list()))?.find((post) => post.postUrn === urn)?.text;
+        text = await rememberedText(urn);
         return `Delete this LinkedIn post for good, with its comments and reactions?\n${postUrl(urn)}${text === undefined ? '' : `\n\n${text}`}`;
       };
       const urn = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));

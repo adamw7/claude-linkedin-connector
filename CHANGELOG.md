@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format follows
   once more.
 - While `setup` waits for the Client ID, Enter opens the LinkedIn page where you create your app or copy its credentials, and puts
   the redirect URL your app needs on the clipboard.
+- The question whether to edit a post published from Claude on your computer lists the words that change, unless there are many,
+  such as "Tuesday" → "Wednesday". Before, it had only the whole new text, in which you had to find them.
+- You can undo an edit of such a post: Claude gets the text it had before, as it already does when it deletes one.
+- The question whether to publish shows how Claude describes your images to screen readers, which is published with them.
+- `setup --no-ask-approval` turns off **Ask before publishing** in Claude Code, and `--ask-approval` turns it on again. Before,
+  only the Claude Desktop extension had a setting for it.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
   connector asked, `claude` when Claude did.
 
@@ -40,6 +46,8 @@ All notable changes to this project are documented here. The format follows
 - The Claude Desktop extension's description lists the steps to create your LinkedIn app, one by one.
 - The question whether to publish names the type and size of each file, and says which preview image a link has. Before, several
   images were only counted.
+- Remote server: when required settings are missing, the error at startup names all of them. Before, it named some, and the next one
+  only once those were set.
 - Remote server: requests with images, documents or videos in them are read only while those under way have at most 30 MB
   together, so that many at once can no longer use up the server's memory. The others wait, and get `503` after 20 seconds; an
   account that has more than 30 MB under way or waiting gets `429`. A request of more than 256 KB has to say its size

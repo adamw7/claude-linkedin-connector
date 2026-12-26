@@ -194,7 +194,11 @@ describe('configuration', () => {
   });
 
   it('requires an explicit member allowlist unless the server is only on localhost', () => {
-    expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_ALLOWED_MEMBERS: undefined })).toThrow(/LINKEDIN_ALLOWED_MEMBERS is required/);
+    expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_ALLOWED_MEMBERS: undefined })).toThrow(
+      new ConfigError(
+        'LINKEDIN_ALLOWED_MEMBERS is required unless PUBLIC_URL is localhost: list the LinkedIn emails or member IDs allowed to connect, or set it to * to allow anyone.',
+      ),
+    );
     expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_ALLOWED_MEMBERS: ' , ' })).toThrow(/LINKEDIN_ALLOWED_MEMBERS/);
     const local = loadRemoteConfig({ ...remoteEnv, LINKEDIN_ALLOWED_MEMBERS: undefined, PUBLIC_URL: 'http://localhost:3000' });
     expect(local.allowedMembers).toEqual(['*']);
@@ -229,7 +233,9 @@ describe('configuration', () => {
 
   it('requires SERVER_SECRET unless the server is only on localhost, where it generates one with a warning', () => {
     expect(() => loadRemoteConfig({ ...remoteEnv, SERVER_SECRET: undefined })).toThrow(
-      'SERVER_SECRET is required: set it to at least 32 characters (try: openssl rand -base64 32) and keep it across restarts.',
+      new ConfigError(
+        'SERVER_SECRET is required unless PUBLIC_URL is localhost: set it to at least 32 characters (try: openssl rand -base64 32) and keep it across restarts.',
+      ),
     );
     const warnings: string[] = [];
     const env = { ...remoteEnv, PUBLIC_URL: 'http://localhost:3000', SERVER_SECRET: undefined, LINKEDIN_ALLOWED_MEMBERS: 'Ada@Example.com, abc123' };
@@ -237,6 +243,24 @@ describe('configuration', () => {
     expect(config.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(warnings).toEqual(['SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.']);
     expect(config.allowedMembers).toEqual(['ada@example.com', 'abc123']);
+  });
+
+  it('names everything that is missing at once', () => {
+    const missing = (env: NodeJS.ProcessEnv) => {
+      try {
+        loadRemoteConfig(env);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        return (error as Error).message.split('\n').map((line) => line.split(':')[0]);
+      }
+      return [];
+    };
+    const [secret, members] = ['SERVER_SECRET is required unless PUBLIC_URL is localhost', 'LINKEDIN_ALLOWED_MEMBERS is required unless PUBLIC_URL is localhost'];
+    expect(() => loadRemoteConfig({})).toThrow('Missing required environment variables: LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, PUBLIC_URL.\n');
+    expect(missing({})).toEqual(['Missing required environment variables', secret, members]);
+    expect(missing({ ...remoteEnv, SERVER_SECRET: '', LINKEDIN_ALLOWED_MEMBERS: '' })).toEqual([secret, members]);
+    expect(missing({ PUBLIC_URL: 'http://localhost:3000' })).toEqual(['Missing required environment variables']);
+    expect(missing(remoteEnv)).toEqual([]);
   });
 
   it('accepts the previous SERVER_SECRET during a rotation', () => {

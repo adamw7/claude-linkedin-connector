@@ -215,6 +215,17 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(both.env).toBeUndefined();
     });
 
+    it('leaves asking before something is published to Claude, and has the connector ask again', () => {
+      const off = { ...CURRENT, LINKEDIN_ASK_APPROVAL: 'false' };
+      expect(change(inUserScope(CURRENT), ['--yes', '--no-ask-approval']).env).toEqual(off);
+      // Until it is turned on again, like the other settings.
+      expect(change(inUserScope(off), ['--yes']).env).toEqual(off);
+      expect(change(inUserScope(off), ['--yes', '--ask-approval']).env).toEqual(CURRENT);
+      const both = change(inUserScope(CURRENT), ['--yes', '--ask-approval', '--no-ask-approval']);
+      expect(both.stderr).toContain('Pass either --ask-approval or --no-ask-approval, not both.');
+      expect(both.env).toBeUndefined();
+    });
+
     it('keeps the config scope, whose settings are the ones in use, unless another is given', () => {
       const config = { ...inUserScope({ ...CURRENT, LINKEDIN_CLIENT_ID: 'other' }), ...inLocalScope(CURRENT) };
       expect(change(config, ['--yes'])).toMatchObject({ env: CURRENT, scope: 'local' });
@@ -341,6 +352,8 @@ esac
     expect(kept.stderr).toContain('npm kept --scope, --no-login for itself');
     expect(kept.stderr).toContain('npm run setup -- <options>');
     expect(kept.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+    // npm keeps --no-ask-approval under this name.
+    expect(setup([], { npm_lifecycle_event: 'setup', npm_config_ask_approval: '' }).stderr).toContain('npm kept --ask-approval for itself');
     // An npm scope, e.g. from .npmrc, is npm's own.
     expect(setup([], { npm_lifecycle_event: 'setup', npm_config_scope: '@acme' }).status).toBe(0);
   });

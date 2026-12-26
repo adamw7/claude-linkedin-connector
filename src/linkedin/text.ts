@@ -56,6 +56,29 @@ export function straightApostrophes(text: string): string {
   return text.replace(/[\u2018\u2019\u02bc]/g, "'");
 }
 
+/** What turns `before` into `after`, in order: the words replaced, added or removed in each place. How they are spaced doesn't count. */
+export function wordChanges(before: string, after: string): Array<{ removed: string; added: string }> {
+  const words = (text: string) => text.split(/\s+/).filter(Boolean);
+  const [from, to] = [words(before), words(after)];
+  // For each pair of places, the most words the rest of both texts have in common in the same order.
+  const common = Array.from({ length: from.length + 1 }, () => new Uint16Array(to.length + 1));
+  for (let i = from.length - 1; i >= 0; i--) {
+    for (let j = to.length - 1; j >= 0; j--) {
+      common[i]![j] = from[i] === to[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+    }
+  }
+  const changes: Array<{ removed: string; added: string }> = [];
+  for (let i = 0, j = 0; i < from.length || j < to.length; i++, j++) {
+    const [start, startAfter] = [i, j];
+    while ((i < from.length || j < to.length) && from[i] !== to[j]) {
+      if (j === to.length || (i < from.length && common[i + 1]![j]! >= common[i]![j + 1]!)) i++;
+      else j++;
+    }
+    if (i > start || j > startAfter) changes.push({ removed: from.slice(start, i).join(' '), added: to.slice(startAfter, j).join(' ') });
+  }
+  return changes;
+}
+
 /** Markdown, and what to say about it. */
 const MARKDOWN: Array<[RegExp, string]> = [
   // As in Markdown, the asterisks must hug the text: "x ** 2 + y ** 2" is arithmetic, not bold.
