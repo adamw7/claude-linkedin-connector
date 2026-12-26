@@ -183,13 +183,14 @@ const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
 const ASCII = /^[\0-\x7f]*$/;
 
 /**
- * Lowercases text, strips accents ("Łódź" → "lodz"), straightens apostrophes and takes hyphenated words apart
- * ("Coca-Cola" → "coca cola") so searches match however names are typed.
+ * Lowercases text, strips accents ("Łódź" → "lodz"), straightens apostrophes, takes hyphenated words apart
+ * ("Coca-Cola" → "coca cola") and writes out "&" between words ("Marks & Spencer" → "marks and spencer") so searches
+ * match however names are typed.
  */
 export function foldText(text: string): string {
   // Only a shortcut: the steps it skips leave ASCII as it is, but take most of the time a search does.
   const plain = ASCII.test(text) ? text.toLowerCase() : withoutAccents(text);
-  return plain.replace(JOINING_DASH, ' ').replace(/\s+/g, ' ').trim();
+  return plain.replace(JOINING_DASH, ' ').replace(/\s+/g, ' ').trim().replace(/ &(?= |$)/g, ' and');
 }
 
 function withoutAccents(text: string): string {
@@ -239,6 +240,8 @@ const TITLE_SPELLINGS: Array<[RegExp, string]> = [
   [/\bvice presidents?\b|\bv\.p\b\.?/g, 'vp '],
   [/\bsr\b\.?/g, 'senior '],
   [/\bjr\b\.?/g, 'junior '],
+  // Written as one word or, once a hyphen is folded, as two; as two, "founder" finds a cofounder as well.
+  [/\b(co(?=founder)|(?:front|back)(?=end\b)|full(?=stack\b))/g, '$1 '],
 ];
 
 const commonSpelling = (title: string) => TITLE_SPELLINGS.reduce((text, [spelling, common]) => text.replace(spelling, common), title);

@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
   Baltic letters, arrows and fractions. Before, a title could come out as "Za&zdot;ó&lstrok;ć".
 - A `#` within a word stays plain text after letters with marks of their own, as in Hindi, and after styled letters such as 𝐁.
   Before, the rest of the word became a hashtag.
+- Searching your connections for "cofounder" finds Co-Founder too, and the other way round; so do "frontend", "backend" and
+  "fullstack" with and without a hyphen. "Founder" now also finds Cofounder.
+- Searching your connections for "Johnson and Johnson" finds Johnson & Johnson, and the two count as one company. Before, "&"
+  and "and" were taken for different names.
 - The message with a sign-in link says how many seconds are left when it is about to expire, instead of "valid for 0 minutes".
 - Remote server: `TRUST_PROXY` can be written `True` or `FALSE`, and the error for a value that makes no sense names the
   setting. Before, the server stopped with just "invalid IP address: True".

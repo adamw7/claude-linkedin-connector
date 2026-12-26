@@ -237,7 +237,7 @@ describe('loadMedia', () => {
     ['talk.odp', Buffer.from(`PK\x03\x04${'.'.repeat(26)}mimetypeapplication/vnd.oasis.opendocument.presentation`), 'document', 'is an OpenDocument file, not a PDF'],
     ['sheet.xlsx', Buffer.from('PK\x03\x04....[Content_Types].xml....xl/workbook.xml'), 'document', 'is an Excel spreadsheet, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
     ['photos.zip', Buffer.from('PK\x03\x04....photo.jpg'), 'image', 'is a zip archive, not a JPEG, PNG or GIF image. Extract the file from it first.'],
-  ] as const)('says what %s is and what to do instead', async (name, data, kind, message) => {
+  ] as const)('says what %s is and what to do instead', async (_name, data, kind, message) => {
     await expect(loadMedia(`data:application/octet-stream;base64,${data.toString('base64')}`, kind, {})).rejects.toThrow(message);
   });
 

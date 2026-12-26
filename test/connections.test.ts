@@ -195,6 +195,15 @@ describe('positions', () => {
     ['Director of Engineering', 'Engineering Director'],
     ['President', 'Vice President'],
     ['C++ developer', 'Developer, C++'],
+    ['cofounder', 'CEO & Co-Founder'],
+    ['co-founders', 'Cofounders'],
+    ['founder', 'Cofounder & CTO'],
+    ['frontend engineer', 'Front-End Engineer'],
+    ['front-end engineer', 'Senior Frontend Engineer'],
+    ['backend developer', 'Back End Developer'],
+    ['back-end developer', 'Backend Developer'],
+    ['fullstack', 'Full-Stack Developer'],
+    ['full stack', 'Fullstack Developer'],
   ])('finds "%s" in "%s"', (title, position) => expect(finds(title, position)).toBe(true));
 
   it.each([
@@ -202,11 +211,16 @@ describe('positions', () => {
     ['Vice President', 'President and Vice Chair'],
     ['Sr Engineer', 'SRE Engineer'],
     ['VP of Engineering', 'VP Sales'],
+    ['end', 'Backendless Developer'],
+    ['stack', 'Fullstacked Shelves'],
+    ['founder', 'Discofounder'],
+    ['end', 'Playbackend'],
   ])('does not find "%s" in "%s"', (title, position) => expect(finds(title, position)).toBe(false));
 
   it('keeps a title that has one spelling as it is', () => {
     expect(foldPosition('Director, Łódź')).toBe('director, lodz');
     expect(foldPosition('Sr. Engineer')).toBe('sr. engineer senior  engineer');
+    expect(foldPosition('Cofounder')).toBe('cofounder co founder');
   });
 });
 
@@ -222,6 +236,15 @@ describe('foldText', () => {
     expect(foldText('Coca-Cola Rolls‑Royce 2024–2025')).toBe('coca cola rolls royce 2024 2025');
     expect(foldText('Acme - Labs -')).toBe('acme - labs -');
     expect(foldText(' Coca-Cola \t HBC\n')).toBe('coca cola hbc');
+  });
+
+  it('writes out an ampersand between words, but not one within a word or on its own', () => {
+    expect(foldText('Johnson & Johnson')).toBe('johnson and johnson');
+    expect(foldText('Foo &  Bar ＆ Bąz')).toBe('foo and bar and baz');
+    // The start of a name still finds the whole.
+    expect(foldText('Johnson & ')).toBe('johnson and');
+    expect(foldText('AT&T, R &D')).toBe('at&t, r &d');
+    expect(foldText('&')).toBe('&');
   });
 
   it('ignores case, accents and spacing, including letters Unicode does not decompose', () => {
@@ -319,6 +342,7 @@ describe('countCompanies', () => {
     ]);
     // Equally common spellings: the first one seen.
     expect(countCompanies([at('Łódź Labs'), at('Lodz Labs')])).toEqual([{ company: 'Łódź Labs', count: 2 }]);
+    expect(countCompanies([at('Marks & Spencer'), at('Marks and Spencer')])).toEqual([{ company: 'Marks & Spencer', count: 2 }]);
   });
 });
 

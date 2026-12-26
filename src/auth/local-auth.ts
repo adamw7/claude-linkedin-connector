@@ -148,21 +148,21 @@ export class LocalAuth implements LinkedInAuth {
       if (!(error instanceof LinkedInOAuthError)) throw error;
       const { status } = error;
       if (status !== undefined && (status === 429 || status >= 500)) throw new LinkedInApiError(status, error.description ?? error.error);
-      return this.storedSince(token);
+      return this.storedSince();
     }
     // Without a new refresh token, the current one stays in use.
     const kept = refreshed.refreshToken
       ? undefined
       : { refreshToken: token.refreshToken, refreshTokenExpiresAt: refreshed.refreshTokenExpiresAt ?? token.refreshTokenExpiresAt };
     const next: StoredToken = { version: 1, ...refreshed, ...kept, member: token.member };
-    return (await this.store.replace(token.accessToken, next)) ? next : this.storedSince(token);
+    return (await this.store.replace(token.accessToken, next)) ? next : this.storedSince();
   }
 
   /**
-   * The token that took the place of `token` while it was being refreshed: another connector on this computer may have
-   * refreshed it, or the user signed in again. Undefined when it is still there; throws when the user signed out.
+   * The token that took the place of an expired one while that was being refreshed: another connector on this computer may
+   * have refreshed it, or the user signed in again. Undefined when the expired one is still there; throws when the user signed out.
    */
-  private async storedSince(token: StoredToken): Promise<StoredToken | undefined> {
+  private async storedSince(): Promise<StoredToken | undefined> {
     const current = await this.store.read();
     if (!current) throw this.signedOut();
     return isExpired(current.expiresAt, this.now()) ? undefined : current;
