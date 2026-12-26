@@ -1,5 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { signInPageHint } from '../auth/local-auth.js';
+import { otherComputerHint, signInPageHint } from '../auth/local-auth.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import { NotAuthenticatedError, sentence } from '../errors.js';
 import { describeError, duration } from './errors.js';
@@ -40,7 +40,7 @@ export async function startSignIn(
   const link = start.browserOpened
     ? `The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for ${valid}): ${start.authorizationUrl}`
     : `Open this link to sign in to LinkedIn and approve access (valid for ${valid}): ${start.authorizationUrl}`;
-  const message = `${link} ${signInPageHint(start.redirectUri)}`;
+  const message = [link, signInPageHint(start.redirectUri), ...(start.browserOpened ? [] : [otherComputerHint(start.redirectUri)])].join(' ');
   return { signedIn: false, authorizationUrl: start.authorizationUrl, expiresInSeconds: start.expiresInSeconds, message };
 }
 

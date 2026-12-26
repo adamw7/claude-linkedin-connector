@@ -10,9 +10,19 @@ All notable changes to this project are documented here. The format follows
 
 - The connector is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
   `io.github.adamw7/claude-linkedin-connector`, so apps that install connectors from there can find it.
+- When the sign-in page can't be opened, as with Claude Code over SSH, the message with the link says how to sign in with
+  the browser of another computer. Before, approving access there ended on a page that can't be reached, with no reason
+  given.
+- Claude can delete a comment by its link alone. Before, it had to give the post separately.
 
 ### Fixed
 
+- Asking whether you are connected with someone by the address of their profile works however the address is written. Before,
+  one copied from the browser, which ends in a slash, found nobody, and `linkedin.com/in/ann` found `linkedin.com/in/annsmith`.
+- Searching your connections for words from different places, such as "software engineer at Google" or "Ann Acme", finds
+  the people who have them all when nobody matches the text as a whole. Before, it found nobody.
+- Searching your connections for "LinkedIn" finds the people who work there instead of everyone.
+- The error for a date that can't be read says how to write it, instead of just "Invalid ISO date".
 - When LinkedIn refuses a part of a video while it is uploaded, you stay signed in and Claude says that the upload failed.
   Before, the connector could take it for a rejected sign-in and sign you out, or blame your role on the Page.
 - When LinkedIn says that a post it never confirmed is there after all, by refusing the same one as a duplicate, Claude lists

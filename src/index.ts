@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { LocalAuth, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
@@ -166,11 +166,14 @@ async function runLogin(browser: boolean): Promise<void> {
   }
   // Only to tell whether the account changed: a stored sign-in that can't be refreshed now mustn't stop a new one.
   const before = (await auth.status().catch(() => undefined))?.memberUrn;
-  const name = await auth.loginAndWait((url) => {
-    console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
-    console.log(signInPageHint(config.redirectUri));
-    console.log(`Waiting for LinkedIn to redirect to ${config.redirectUri} ...`);
-  });
+  const name = await auth.loginAndWait(
+    (url) => {
+      console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
+      console.log(signInPageHint(config.redirectUri));
+      console.log(`Waiting for LinkedIn to redirect to ${config.redirectUri} ...`);
+    },
+    () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
+  );
   console.log(`Signed in to LinkedIn${name ? ` as ${name}` : ''}. Token saved to ${auth.store.path}`);
   if (before !== undefined && (await auth.status()).memberUrn === before) {
     console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);

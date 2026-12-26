@@ -179,6 +179,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | Problem | Fix |
 |---|---|
 | LinkedIn shows an error instead of asking you to approve, e.g. that the redirect URI doesn't match | Add the exact callback URL (scheme, host, port, path) on the app's **Auth** tab, and check that the Client ID is the one shown there |
+| After you approve, the browser says that `localhost` can't be reached | The connector runs on another computer than your browser, e.g. because you use Claude Code over SSH. On the computer with the browser, run `ssh -L 8723:localhost:8723 <server>`, leave it open and sign in again |
 | Signing in again keeps the same LinkedIn account | LinkedIn signs in whoever is signed in to linkedin.com in your browser: sign out there first |
 | Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it. Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
 | Remote connections fail after a restart | Set a fixed `SERVER_SECRET` |

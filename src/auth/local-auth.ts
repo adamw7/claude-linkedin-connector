@@ -30,6 +30,18 @@ export function signInPageHint(redirectUri: string): string {
   );
 }
 
+/**
+ * For a sign-in page that didn't open here, often because this is a server the user is connected to: LinkedIn sends their
+ * browser to localhost, which is then their own computer, where no connector listens.
+ */
+export function otherComputerHint(redirectUri: string): string {
+  const { hostname, port } = new URL(redirectUri);
+  return (
+    `If your browser is on another computer than the connector, for example because you use Claude over SSH, first run "ssh -L ${port}:${hostname}:${port} <server>" there and leave it open. ` +
+    `Otherwise approving access ends on a page at ${hostname}:${port} that can't be reached, and you stay signed out.`
+  );
+}
+
 /** For a stored token LinkedIn rejects: linkedin_login alone would report "already signed in". */
 export const REAUTH_HINT =
   'To sign in again, run the linkedin_login tool with force: true. ' +
@@ -209,11 +221,14 @@ export class LocalAuth implements LinkedInAuth {
     };
   }
 
-  /** Starts the sign-in and resolves with the member's name once the browser flow completes (CLI use). */
-  async loginAndWait(onUrl: (url: string) => void): Promise<string | undefined> {
+  /**
+   * Starts the sign-in and resolves with the member's name once the browser flow completes (CLI use). `onNotOpened` is
+   * called if the page didn't open in a browser here.
+   */
+  async loginAndWait(onUrl: (url: string) => void, onNotOpened: () => void = () => {}): Promise<string | undefined> {
     const flow = await this.startLoopback();
     onUrl(flow.authorizationUrl);
-    void this.open(flow.authorizationUrl, false);
+    void this.open(flow.authorizationUrl, false).then((opened) => opened || onNotOpened());
     return flow.completion;
   }
 

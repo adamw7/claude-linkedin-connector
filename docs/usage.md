@@ -35,6 +35,9 @@ sign-in. "Am I connected to LinkedIn?" shows who you're signed in as and when th
 LinkedIn signs in whoever is signed in to linkedin.com in your browser, so to switch accounts, sign out there first,
 then ask Claude to sign you in again.
 
+If you use Claude Code on another computer over SSH, run `ssh -L 8723:localhost:8723 <server>` on your own computer first and
+leave it open: LinkedIn sends your browser back to `localhost`, which this connects to the connector.
+
 With a remote server, clicking **Connect** in Claude's connector settings first shows the connector's own consent
 screen, listing what Claude will be able to do, then sends you to LinkedIn:
 
@@ -147,6 +150,7 @@ company. Matching ignores case, accents and hyphens ("Lodz" finds "Łódź"), ta
 at the start of words ("ING" finds ING Bank but not Boeing). A name or position matches when it has every word you give,
 in any order ("Ann Smith" finds Ann Marie Smith, "marketing director" finds Director of Marketing), and in positions VP
 and Vice President, Sr and Senior, or cofounder and co-founder are the same. Email addresses appear only for connections
-who allow it.
+who allow it. To see whether you are connected with someone, give Claude the address of their profile, as in "Am I
+connected with linkedin.com/in/ada-lovelace?".
 
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).
