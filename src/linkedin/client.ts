@@ -1,4 +1,4 @@
-import { LinkedInApiError, sentence, UserInputError } from '../errors.js';
+import { explained, LinkedInApiError, sentence } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
@@ -106,7 +106,7 @@ export class LinkedInClient {
       lifecycleState: 'PUBLISHED',
       isReshareDisabledByAuthor: false,
     };
-    const response = await this.callAndDiscard('POST', '/rest/posts', { body });
+    const response = await this.call('POST', '/rest/posts', { body });
     const id = response.headers.get('x-restli-id') ?? response.headers.get('x-linkedin-id');
     if (!id) {
       throw new LinkedInApiError(
@@ -120,14 +120,14 @@ export class LinkedInClient {
 
   /** Replaces a post's text (Rest.li partial update). */
   async updatePostText(postUrn: string, commentary: string): Promise<void> {
-    await this.callAndDiscard('POST', `/rest/posts/${encodeURIComponent(postUrn)}`, {
+    await this.call('POST', `/rest/posts/${encodeURIComponent(postUrn)}`, {
       body: { patch: { $set: { commentary } } },
       restliMethod: 'PARTIAL_UPDATE',
     });
   }
 
   async deletePost(postUrn: string): Promise<void> {
-    await this.callAndDiscard('DELETE', `/rest/posts/${encodeURIComponent(postUrn)}`, { restliMethod: 'DELETE' });
+    await this.call('DELETE', `/rest/posts/${encodeURIComponent(postUrn)}`, { restliMethod: 'DELETE' });
   }
 
   /** Registers an upload and returns the URL to PUT the bytes to plus the asset URN. */
@@ -169,10 +169,7 @@ export class LinkedInClient {
     // So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
     const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }).catch((error: unknown) => {
       if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
-      throw new UserInputError(
-        `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`,
-        { cause: error },
-      );
+      throw explained(error, `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
     });
     const id = response.headers.get('etag');
     if (!id) {
@@ -183,7 +180,7 @@ export class LinkedInClient {
 
   /** Puts a video's parts together; `partIds` are in the order of the upload's parts. */
   async finalizeVideoUpload({ urn, uploadToken }: VideoUpload, partIds: string[]): Promise<void> {
-    await this.callAndDiscard('POST', '/rest/videos?action=finalizeUpload', {
+    await this.call('POST', '/rest/videos?action=finalizeUpload', {
       body: { finalizeUploadRequest: { video: urn, uploadToken, uploadedPartIds: partIds } },
       interruptible: true,
     });
@@ -217,24 +214,24 @@ export class LinkedInClient {
 
   /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
   async createComment(target: string, actor: string, text: string): Promise<string | undefined> {
-    const response = await this.callAndDiscard('POST', `/rest/socialActions/${encodeURIComponent(target)}/comments`, {
+    const response = await this.call('POST', `/rest/socialActions/${encodeURIComponent(target)}/comments`, {
       body: { actor, object: target, message: { text } },
     });
     return response.headers.get('x-restli-id') ?? undefined;
   }
 
   async createReaction(target: string, actor: string, reactionType: ReactionType): Promise<void> {
-    await this.callAndDiscard('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
+    await this.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
 
   /** Takes back a comment, by its number; LinkedIn wants the actor only when it is a Page. */
   async deleteComment(target: string, commentId: string, organization?: string): Promise<void> {
     const actor = organization ? `?actor=${encodeURIComponent(organization)}` : '';
-    await this.callAndDiscard('DELETE', `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${actor}`);
+    await this.call('DELETE', `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${actor}`);
   }
 
   async deleteReaction(target: string, actor: string): Promise<void> {
-    await this.callAndDiscard('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+    await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
   }
 
   /**
@@ -252,13 +249,6 @@ export class LinkedInClient {
     });
   }
 
-  /** Like {@link call}, for responses whose body is not needed. */
-  private async callAndDiscard(...args: Parameters<LinkedInClient['call']>): Promise<Response> {
-    const response = await this.call(...args);
-    await response.body?.cancel();
-    return response;
-  }
-
   private authHeaders(): Record<string, string> {
     return { Authorization: `Bearer ${this.options.accessToken}`, 'User-Agent': USER_AGENT };
   }
@@ -269,8 +259,11 @@ export class LinkedInClient {
     return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
   }
 
-  private call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    return this.retrying(() => this.callOnce(method, path, options), options.interruptible === true);
+  /** Runs a request whose answer's body is not needed. */
+  private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+    const response = await this.retrying(() => this.callOnce(method, path, options), options.interruptible === true);
+    await response.body?.cancel();
+    return response;
   }
 
   private async callOnce(method: string, path: string, options: CallOptions): Promise<Response> {

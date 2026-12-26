@@ -189,27 +189,16 @@ function openPage(url) {
 
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
 // (npm_config_*) and runs this script without them. `--yes` isn't checked: npm_config_yes may come from .npmrc.
-const NPM_CONFIG_OPTIONS = {
-  client_id: '--client-id',
-  client_secret: '--client-secret',
-  scopes: '--scopes',
-  redirect_uri: '--redirect-uri',
-  file_dirs: '--file-dirs',
-  comments: '--comments',
-  pages: '--pages',
-  scope: '--scope',
-  name: '--name',
-  skip_build: '--skip-build',
-  login: '--no-login',
-};
+const NPM_CONFIG_OPTIONS = ['client-id', 'client-secret', 'scopes', 'redirect-uri', 'file-dirs', 'comments', 'pages', 'scope', 'name', 'skip-build', 'no-login'];
 
 function checkOptionsReachedSetup(env) {
   if (!IS_CLONE || !env.npm_lifecycle_event) return;
-  const kept = Object.entries(NPM_CONFIG_OPTIONS)
-    .filter(([key]) => env[`npm_config_${key}`] !== undefined)
+  const kept = NPM_CONFIG_OPTIONS
+    // npm names --client-id `client_id`, and --no-login `login`.
+    .filter((option) => env[`npm_config_${option.replace(/^no-/, '').replaceAll('-', '_')}`] !== undefined)
     // An npm scope (@org, e.g. from .npmrc) is npm's own; only a Claude Code scope was meant for setup.
-    .filter(([key]) => key !== 'scope' || ['user', 'local', 'project'].includes(env.npm_config_scope))
-    .map(([, option]) => option);
+    .filter((option) => option !== 'scope' || ['user', 'local', 'project'].includes(env.npm_config_scope))
+    .map((option) => `--${option}`);
   if (kept.length > 0) {
     throw new SetupError(
       `npm kept ${kept.join(', ')} for itself instead of passing ${kept.length > 1 ? 'them' : 'it'} to setup. ` +

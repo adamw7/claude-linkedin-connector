@@ -34,7 +34,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 ## 1. API call: `src/linkedin/client.ts`
 
-- Add one method to `LinkedInClient` per endpoint, on the private `call` (or `callAndDiscard` when the body isn't
+- Add one method to `LinkedInClient` per endpoint, on the private `callForJson` (or `call` when the body isn't
   needed). They add the headers, retry with another API version on a 426 and turn failures into `LinkedInApiError`.
 - Pass `interruptible: true` only for reads and uploads. A request that changes something the user would see must run
   to its end once sent: stopping it wouldn't tell whether it took effect.

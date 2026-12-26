@@ -9,7 +9,7 @@ import type { ApiVersion } from '../linkedin/versions.js';
 import { linkedInRequestId } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
 import { HOMEPAGE } from '../version.js';
-import { redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
+import { AUTH_METHODS, redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
 import { pathOf, silentLogger, type Logger } from './logger.js';
 import { sendConsentPage, sendErrorPage } from './pages.js';
@@ -53,8 +53,6 @@ interface AccessTokenPayload {
 
 /** Request bodies above this are rejected on the OAuth endpoints, which anyone can call before signing in. */
 export const MAX_OAUTH_BODY = '64kb';
-
-const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'];
 
 const CONSENT_TTL_S = 10 * 60;
 const CODE_TTL_S = 5 * 60;
@@ -190,20 +188,24 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const clientAccepts = (client: OAuthClient | undefined, redirectUri: string): client is OAuthClient =>
     client !== undefined && client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri));
 
-  /** The client that sends a request to /token or /revoke; undefined once `fail` has answered that it isn't known. */
-  const authenticated = async (req: Request, fail: (error: string, description: string, status?: number) => void): Promise<OAuthClient | undefined> => {
+  /** Turns down a request to /token or /revoke; `clientId` is the client's, once it is known. */
+  const fail = (req: Request, res: Response, error: string, description: string, clientId?: string, status = 400) => {
+    refused(req, error, description, clientId);
+    res.status(status).set(NO_STORE).json({ error, error_description: description });
+  };
+
+  /** The client that sends a request to /token or /revoke; undefined once it was answered that it isn't known. */
+  const authenticated = async (req: Request, res: Response): Promise<OAuthClient | undefined> => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const basic = parseBasicAuth(req.headers.authorization);
     const bodyClientId = str(body.client_id);
     if (basic && bodyClientId && bodyClientId !== basic.id) {
-      fail('invalid_request', 'client_id does not match the Authorization header.');
-      return undefined;
+      return void fail(req, res, 'invalid_request', 'client_id does not match the Authorization header.');
     }
     const clientId = basic?.id ?? bodyClientId;
     const client = clientId ? await clients.resolve(clientId) : undefined;
     if (client && clients.authenticate(client, basic?.secret ?? str(body.client_secret))) return client;
-    fail('invalid_client', 'Client authentication failed.', 401);
-    return undefined;
+    return void fail(req, res, 'invalid_client', 'Client authentication failed.', undefined, 401);
   };
 
   const router = express.Router();
@@ -350,54 +352,46 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   router.post('/token', formBody, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    let client: OAuthClient | undefined;
-    const fail = (error: string, description: string, status = 400) => {
-      refused(req, error, description, client?.clientId);
-      res.status(status).set(NO_STORE).json({ error, error_description: description });
-    };
-    if (body.grant_type !== 'authorization_code') return fail('unsupported_grant_type', 'Only the authorization_code grant is supported.');
-    client = await authenticated(req, fail);
+    if (body.grant_type !== 'authorization_code') return fail(req, res, 'unsupported_grant_type', 'Only the authorization_code grant is supported.');
+    const client = await authenticated(req, res);
     if (!client) return;
+    const refuse = (error: string, description: string) => fail(req, res, error, description, client.clientId);
     const code = str(body.code);
     const payload = code ? sealer.unseal<CodePayload>('code', code) : undefined;
     if (!payload || payload.exp < nowSeconds() || payload.req.cid !== client.clientId) {
-      return fail('invalid_grant', 'The authorization code is invalid, expired, or was issued to another client.');
+      return refuse('invalid_grant', 'The authorization code is invalid, expired, or was issued to another client.');
     }
     // OAuth 2.1 clients may omit redirect_uri here (PKCE binds the code); if sent it must match.
     const redirectUri = str(body.redirect_uri);
     if (redirectUri !== undefined && redirectUri !== payload.req.ru) {
-      return fail('invalid_grant', 'redirect_uri does not match the authorization request.');
+      return refuse('invalid_grant', 'redirect_uri does not match the authorization request.');
     }
     const verifier = str(body.code_verifier);
     if (!verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !safeEqual(pkceChallenge(verifier), payload.req.cc)) {
-      return fail('invalid_grant', 'PKCE verification failed.');
+      return refuse('invalid_grant', 'PKCE verification failed.');
     }
     const requestedResource = str(body.resource);
     if (requestedResource !== undefined && !sameResource(requestedResource, payload.req.res)) {
-      return fail('invalid_target', `This server only issues tokens for ${payload.req.res}.`);
+      return refuse('invalid_target', `This server only issues tokens for ${payload.req.res}.`);
     }
-    if (!markCodeUsed(payload.jti, payload.exp)) return fail('invalid_grant', 'The authorization code was already used.');
+    if (!markCodeUsed(payload.jti, payload.exp)) return refuse('invalid_grant', 'The authorization code was already used.');
     const issuedAt = nowSeconds();
     const linkedInExpiry = payload.li.exp !== undefined ? Math.floor(payload.li.exp / 1000) : issuedAt + MAX_TOKEN_TTL_S;
     const expiresAt = Math.min(linkedInExpiry, issuedAt + MAX_TOKEN_TTL_S);
-    if (expiresAt <= issuedAt) return fail('invalid_grant', 'The LinkedIn authorization has already expired.');
+    if (expiresAt <= issuedAt) return refuse('invalid_grant', 'The LinkedIn authorization has already expired.');
     const token: AccessTokenPayload = { jti: payload.jti, cid: client.clientId, res: payload.req.res, li: payload.li, iat: issuedAt, exp: expiresAt };
     res.set(NO_STORE).json({ access_token: sealer.seal('access', token), token_type: 'Bearer', expires_in: expiresAt - issuedAt });
   });
 
   // RFC 7009. LinkedIn has no such endpoint of its own for its tokens, which users withdraw in their LinkedIn settings.
   router.post('/revoke', formBody, async (req, res) => {
-    const fail = (error: string, description: string, status = 400, clientId?: string) => {
-      refused(req, error, description, clientId);
-      res.status(status).set(NO_STORE).json({ error, error_description: description });
-    };
-    const client = await authenticated(req, fail);
+    const client = await authenticated(req, res);
     if (!client) return;
     const { clientId } = client;
     const token = str(((req.body ?? {}) as Record<string, unknown>).token);
-    if (!token) return fail('invalid_request', 'token is missing.', 400, clientId);
+    if (!token) return fail(req, res, 'invalid_request', 'token is missing.', clientId);
     const payload = sealer.unseal<AccessTokenPayload>('access', token);
-    if (payload && payload.cid !== clientId) return fail('invalid_grant', 'The token was issued to another client.', 400, clientId);
+    if (payload && payload.cid !== clientId) return fail(req, res, 'invalid_grant', 'The token was issued to another client.', clientId);
     // One that isn't valid needs no revoking, which the client is told is done.
     if (payload) {
       revocations.add(identity(payload), payload.exp);

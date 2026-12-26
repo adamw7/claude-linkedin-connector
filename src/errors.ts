@@ -97,6 +97,9 @@ export class UserInputError extends Error {
   override readonly name = 'UserInputError';
 }
 
+/** Explains `cause`, a failure, to the user where its own message or the generic advice wouldn't help. */
+export const explained = (cause: unknown, message: string) => new UserInputError(message, { cause });
+
 /** Required configuration is missing or malformed. */
 export class ConfigError extends Error {
   override readonly name = 'ConfigError';
