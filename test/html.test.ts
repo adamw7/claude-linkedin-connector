@@ -32,6 +32,17 @@ describe('decodeHtmlEntities', () => {
       'We launched 2.0 — it’s here… “Café” & GrÜße © 2026',
     );
     expect(decodeHtmlEntities('&Oslash;resund &ccedil;a &scaron; &AElig;')).toBe('Øresund ça š Æ');
+    expect(decodeHtmlEntities('Za&zdot;&oacute;&lstrok;&cacute; g&eogon;&sacute;l&aogon; ja&zacute;&nacute; &Lstrok;&oacute;d&zacute; &Zdot;')).toBe('Zażółć gęślą jaźń Łódź Ż');
+    expect(decodeHtmlEntities('&Idot;stanbul da&gbreve; &inodot;&imath; &abreve;&scedil;&tcedil; &odblac;&Udblac; &amacr;&emacr; &dstrok;&Dstrok; &edot;&uogon;')).toBe(
+      'İstanbul dağ ıı ăşţ őŰ āē đĐ ėų',
+    );
+    expect(decodeHtmlEntities('1&ordm; &rarr; 2&frac12; &minus; 3&sup2; m&sup3; &plusmn;5&permil; &starf;&check;&hearts; a&thinsp;b')).toBe('1º → 2½ − 3² m³ ±5‰ ★✓♥ a b');
+    expect(decodeHtmlEntities('Hi&excl; Why&quest; 5&percnt;&comma; &num;1&colon; &lpar;a&sol;b&rpar;&period; x&commat;y&semi; &dollar;2 &plus; 3 &equals; 5')).toBe(
+      'Hi! Why? 5%, #1: (a/b). x@y; $2 + 3 = 5',
+    );
+    expect(decodeHtmlEntities('&#x1F469;&zwj;&#x1F4BB;')).toBe('👩\u200d💻');
+    // A dot after these letters, or capitals within a name, make another symbol.
+    expect(decodeHtmlEntities('&sdot; &odot; &rArr; &Rarr; &Lt; &COPY; &FRAC12;')).toBe('&sdot; &odot; ⇒ &Rarr; &Lt; © ½');
     // Names that aren't entities, including inherited object keys, stay as written.
     expect(decodeHtmlEntities('&constructor; &toString; &xyz; &eunknown;')).toBe('&constructor; &toString; &xyz; &eunknown;');
   });

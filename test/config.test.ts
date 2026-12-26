@@ -214,6 +214,9 @@ describe('configuration', () => {
     const trusted = (TRUST_PROXY: string) => loadRemoteConfig({ ...remoteEnv, TRUST_PROXY }).trustProxy;
     expect(trusted('true')).toBe(true);
     expect(trusted('false')).toBe(false);
+    // As YAML and Python write them.
+    expect(trusted('True')).toBe(true);
+    expect(trusted('FALSE')).toBe(false);
     expect(trusted('12')).toBe(12);
     expect(trusted('10.0.0.0/8')).toBe('10.0.0.0/8');
     expect(trusted('loopback, 10.0.0.0/8')).toBe('loopback, 10.0.0.0/8');

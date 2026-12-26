@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { LinkedInApiError } from '../errors.js';
+import { LinkedInApiError, sentence, UserInputError } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import type { ApiVersion } from './versions.js';
@@ -182,7 +182,14 @@ export class LinkedInClient {
   /** Uploads one part of a video and returns its ID, which finishing the upload needs. */
   async uploadVideoPart(uploadUrl: string, data: Uint8Array): Promise<string> {
     // Unlike the other uploads, LinkedIn wants no access token here: the URL is signed.
-    const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT });
+    // So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
+    const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }).catch((error: unknown) => {
+      if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
+      throw new UserInputError(
+        `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`,
+        { cause: error },
+      );
+    });
     const id = response.headers.get('etag');
     if (!id) throw new LinkedInApiError(response.status, 'LinkedIn accepted a part of the video but did not return its ID.');
     return id;

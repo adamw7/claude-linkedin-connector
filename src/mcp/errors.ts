@@ -15,7 +15,7 @@ function reauthHint(mode: Mode): string {
 }
 
 /** A wait in words, rounded up to a unit people think in: "30 seconds", "about 5 minutes", "about 3 hours". */
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
   if (seconds < 90) return `${seconds} second${seconds === 1 ? '' : 's'}`;
   const minutes = Math.ceil(seconds / 60);
   return minutes < 90 ? `about ${minutes} minutes` : `about ${Math.ceil(minutes / 60)} hours`;

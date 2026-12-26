@@ -25,6 +25,12 @@ describe('escapeLittleText', () => {
     expect(escapeLittleText('##double')).toBe('\\#\\#double');
   });
 
+  it('sees that a word goes on before # when its last letter has a mark of its own, or takes two UTF-16 units', () => {
+    expect(escapeLittleText('दी#tag e\u0301#tag 𝐁#tag')).toBe('दी\\#tag e\u0301\\#tag 𝐁\\#tag');
+    // Emoji have marks too, but are no letters, not even 1️⃣.
+    expect(escapeLittleText('❤️#love 1️⃣#one 🚀#launch \u0301#tag')).toBe('❤️#love 1️⃣#one 🚀#launch \u0301#tag');
+  });
+
   it('treats hashtags after punctuation as hashtags', () => {
     expect(escapeLittleText('(#ai)')).toBe('\\(#ai\\)');
   });

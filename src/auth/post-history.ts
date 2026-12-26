@@ -75,8 +75,8 @@ export class PostHistory {
   }
 
   /**
-   * Notes a post that is about to be sent, and returns its ID: {@link add} or {@link refused} settle it once LinkedIn
-   * has answered. Should it never answer, or this process end first, the post stays unconfirmed.
+   * Notes a post that is about to be sent, and returns its ID: {@link add}, {@link refused} or {@link duplicate}
+   * settle it once LinkedIn has answered. Should it never answer, or this process end first, the post stays unconfirmed.
    */
   async attempt(post: Omit<UnconfirmedPost, 'id' | 'attemptedAt'>): Promise<string> {
     const id = randomUUID();
@@ -90,6 +90,25 @@ export class PostHistory {
   /** Forgets an attempt that LinkedIn turned down. */
   refused(id: string): Promise<void> {
     return this.update(({ posts, unconfirmed }) => ({ posts, unconfirmed: unconfirmed.filter((attempt) => attempt.id !== id) }));
+  }
+
+  /**
+   * Forgets an attempt that LinkedIn turned down because `published`, the same post, is there already. An earlier attempt
+   * that was never confirmed is then what published it, so that one is remembered as published.
+   */
+  duplicate(id: string, published: Pick<PublishedPost, 'postUrn' | 'url'>): Promise<void> {
+    return this.update(({ posts, unconfirmed }) => {
+      const refused = unconfirmed.find((attempt) => attempt.id === id);
+      const same = (attempt: UnconfirmedPost) => attempt.author === refused?.author && attempt.text === refused.text;
+      const earlier = unconfirmed.find((attempt) => attempt.id !== id && same(attempt));
+      const settled = { posts, unconfirmed: unconfirmed.filter((attempt) => !same(attempt)) };
+      if (!earlier || posts.some(({ postUrn }) => postUrn === published.postUrn)) return settled;
+      const { id: _id, attemptedAt, ...post } = earlier;
+      // Newest first, and other posts may have been published since; the times are all in one format, so they sort as text.
+      const index = posts.findIndex(({ publishedAt }) => publishedAt <= attemptedAt);
+      const found = posts.toSpliced(index < 0 ? posts.length : index, 0, { ...published, ...post, publishedAt: attemptedAt });
+      return { ...settled, posts: found.slice(0, MAX_REMEMBERED_POSTS) };
+    });
   }
 
   /** Earlier attempts at the same post are settled too: LinkedIn refuses to publish the same text twice. */

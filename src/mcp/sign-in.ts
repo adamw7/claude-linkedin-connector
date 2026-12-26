@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { signInPageHint } from '../auth/local-auth.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import { NotAuthenticatedError, sentence } from '../errors.js';
-import { describeError } from './errors.js';
+import { describeError, duration } from './errors.js';
 
 /** How long a tool call waits for the user to finish signing in in the browser: MCP clients often give up on a call after 60 seconds. */
 const SIGN_IN_WAIT_MS = 45_000;
@@ -35,10 +35,11 @@ export async function startSignIn(
       ])
     : undefined;
   if (finished) return finished;
-  const minutes = Math.round(start.expiresInSeconds / 60);
+  // Little may be left of a sign-in that was already waiting.
+  const valid = start.expiresInSeconds < 90 ? duration(start.expiresInSeconds) : `${Math.round(start.expiresInSeconds / 60)} minutes`;
   const link = start.browserOpened
-    ? `The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for ${minutes} minutes): ${start.authorizationUrl}`
-    : `Open this link to sign in to LinkedIn and approve access (valid for ${minutes} minutes): ${start.authorizationUrl}`;
+    ? `The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for ${valid}): ${start.authorizationUrl}`
+    : `Open this link to sign in to LinkedIn and approve access (valid for ${valid}): ${start.authorizationUrl}`;
   const message = `${link} ${signInPageHint(start.redirectUri)}`;
   return { signedIn: false, authorizationUrl: start.authorizationUrl, expiresInSeconds: start.expiresInSeconds, message };
 }

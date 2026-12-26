@@ -11,8 +11,11 @@ const TAG_BODY = /^[\p{L}\p{N}]*\p{L}/u;
 /** How to write a company tag, for messages and tool descriptions. */
 export const COMPANY_TAG_FORMAT = '@[Page name](urn:li:organization:<ID>)';
 
-/** Characters that make a following `#` part of a word or URL rather than a hashtag. */
-const NOT_HASHTAG_PREFIX = /[\p{L}\p{N}_&#/\\]/u;
+/**
+ * A `#` that is part of a word or URL rather than the start of a hashtag. The letter before it may have marks of its own
+ * ("दी"), unlike an emoji such as 1️⃣, whose marks (U+FE0F, U+20E3) make a picture of a digit.
+ */
+const HASH_IN_WORD = /(?<=[\p{L}\p{N}_&#/\\](?:(?![\ufe0f\u20e3])\p{M})*)#/uy;
 
 /** Converts plain text into LinkedIn little text that renders exactly as written; `#tag` stays a hashtag. */
 export function escapeLittleText(text: string): string {
@@ -43,8 +46,8 @@ export function companyTags(text: string): Array<{ name: string; organization: s
 }
 
 function startsHashtag(text: string, index: number): boolean {
-  const prev = text[index - 1];
-  if (prev !== undefined && NOT_HASHTAG_PREFIX.test(prev)) return false;
+  HASH_IN_WORD.lastIndex = index;
+  if (HASH_IN_WORD.test(text)) return false;
   return TAG_BODY.test(text.slice(index + 1, index + 101));
 }
 

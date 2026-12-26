@@ -66,14 +66,12 @@ const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 14: 'FO
 /** Statuses with which LinkedIn refuses a post for what is in it. */
 const REFUSED_CONTENT = new Set([400, 404, 409, 422]);
 
-/** Refuses a post LinkedIn takes for one published before, which its message names: "Content is a duplicate of urn:li:share:…". */
-function duplicateRefusal({ status, message, details }: LinkedInApiError): UserInputError | undefined {
+/** Whether LinkedIn refused a post it takes for one published before, which its message may name: "Content is a duplicate of urn:li:share:…". */
+function duplicateOf(error: unknown): { existing?: string; message: string } | undefined {
+  if (!(error instanceof LinkedInApiError)) return undefined;
+  const { status, message, details } = error;
   if (!REFUSED_CONTENT.has(status) || !/duplicate/i.test(`${details.code ?? ''} ${message}`)) return undefined;
-  const existing = /urn:li:(?:share|ugcPost|activity):\d+/.exec(message)?.[0];
-  return new UserInputError(
-    `LinkedIn didn't publish the post, because the same one was published before${existing ? `: ${postUrl(existing)}` : ''}. ` +
-      `If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: ${sentence(message)}`,
-  );
+  return { existing: /urn:li:(?:share|ugcPost|activity):\d+/.exec(message)?.[0], message };
 }
 
 /** A post's attachments, loaded and checked, ready to upload. */
@@ -286,8 +284,13 @@ export function registerPostTools(toolkit: Toolkit): void {
     { repostOf, stillProcessing, session, organization }: { repostOf?: string; stillProcessing: boolean; session: LinkedInSession; organization?: string },
   ): unknown => {
     if (!(error instanceof LinkedInApiError)) return error;
-    const duplicate = duplicateRefusal(error);
-    if (duplicate) return duplicate;
+    const duplicate = duplicateOf(error);
+    if (duplicate) {
+      return new UserInputError(
+        `LinkedIn didn't publish the post, because the same one was published before${duplicate.existing ? `: ${postUrl(duplicate.existing)}` : ''}. ` +
+          `If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: ${sentence(duplicate.message)}`,
+      );
+    }
     if (stillProcessing && REFUSED_CONTENT.has(error.status)) {
       return new UserInputError(
         `LinkedIn didn't publish the post, perhaps because it was still processing the video: ${sentence(error.message)} Nothing was published. A shorter or smaller video is processed sooner.`,
@@ -440,7 +443,12 @@ export function registerPostTools(toolkit: Toolkit): void {
             }),
           (reason) => `${reason} The post may have been published anyway: look for it among ${where} on LinkedIn before trying again, so it is not published twice.`,
         ).catch(async (error: unknown) => {
-          if (attempt !== undefined && !mayBePublished(error)) await remember((history) => history.refused(attempt));
+          if (attempt !== undefined && !mayBePublished(error)) {
+            const existing = duplicateOf(error)?.existing;
+            // Editing and deleting need the post's own URN, not its activity's.
+            const known = existing !== undefined && !existing.startsWith('urn:li:activity:');
+            await remember((history) => (known ? history.duplicate(attempt, { postUrn: existing, url: postUrl(existing) }) : history.refused(attempt)));
+          }
           throw explainRefusal(error, { repostOf: post.repostOf, stillProcessing, session, organization: args.organization });
         });
         return { postUrn: urn, linkPreview: preview };

@@ -10,6 +10,7 @@ import {
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { buildOAuthProtectedResourceMetadata, createMcpHandler } from '@modelcontextprotocol/server';
 import type { RemoteConfig } from '../config.js';
+import { ConfigError } from '../errors.js';
 import { escapeHtml } from '../html.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
@@ -117,7 +118,14 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
 
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', config.trustProxy);
+  try {
+    app.set('trust proxy', config.trustProxy);
+  } catch {
+    // Express says only that an address is invalid, not where it comes from.
+    throw new ConfigError(
+      `TRUST_PROXY must be true, false, the number of proxies in front, or their subnets such as "loopback, 10.0.0.0/8", got "${config.trustProxy}".`,
+    );
+  }
   app.use(requestId, requestLogger(logger));
   // Ahead of the Host check: load balancers and orchestrators probe the container's own address.
   app.get('/healthz', (_req, res) => void res.json({ status: 'ok' }));
