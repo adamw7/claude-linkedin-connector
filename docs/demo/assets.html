@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: "Inter Display", Inter, sans-serif; color: #f4f2ee; }
+  .art { position: relative; width: 1200px; height: 627px; overflow: hidden; background: #0d3b38; }
+  .art svg { position: absolute; inset: 0; }
+  .art h1 { position: absolute; left: 72px; bottom: 64px; font-size: 104px; line-height: .98; font-weight: 700; letter-spacing: -.03em; }
+  .art b { color: #f2b84b; font-weight: 700; }
+  @page { size: 800px 1000px; margin: 0; }
+  .page { width: 800px; height: 1000px; padding: 72px; break-after: page; background: #f2b84b; color: #14312f; display: flex; flex-direction: column; justify-content: space-between; }
+  .page:last-child { break-after: auto; }
+  .page:nth-child(2) { background: #0d3b38; color: #f4f2ee; }
+  .page:nth-child(3) { background: #f4f2ee; }
+  .page h2 { font-size: 112px; line-height: .98; letter-spacing: -.03em; font-weight: 700; }
+  .page p { font-size: 36px; }
+</style>
+<body></body>
+<script>
+  /** A punched card: rows of slots, some of them punched. `seed` picks which. */
+  function card(columns, rows, seed, { x, y, w, h, gap }, on, off) {
+    let out = '';
+    for (let c = 0; c < columns; c++) for (let r = 0; r < rows; r++) {
+      const punched = Math.imul((c + 3) * 7919 ^ (r + 5) * 104729, seed) >>> 29 < 2;
+      out += `<rect x="${x + c * (w + gap)}" y="${y + r * (h + gap)}" width="${w}" height="${h}" rx="${w / 2}" fill="${punched ? on : off}"/>`;
+    }
+    return out;
+  }
+  const art = {
+    launch: `<div class="art"><svg viewBox="0 0 1200 627">${card(30, 5, 2654435, { x: 72, y: 64, w: 16, h: 32, gap: 20.5 }, '#f2b84b', '#17504c')}</svg><h1>Analytical<br>Engine <b>2.0</b></h1></div>`,
+    cover: `<div class="art" style="background:#5a2a3c"><svg viewBox="0 0 1200 627">${card(30, 12, 9176321, { x: 72, y: 34, w: 16, h: 28, gap: 20.5 }, '#f6a88f', '#6d3a4d')}</svg></div>`,
+    handbook: ['Operator<br>handbook|Analytical Engine 2.0', 'Load<br>the cards|Face down, first card on top.', 'Turn<br>the crank|Steadily. It counts for you.']
+      .map((page) => page.split('|')).map(([title, note]) => `<div class="page"><h2>${title}</h2><p>${note}</p></div>`).join(''),
+  };
+  document.body.innerHTML = art[location.hash.slice(1)];
+</script>

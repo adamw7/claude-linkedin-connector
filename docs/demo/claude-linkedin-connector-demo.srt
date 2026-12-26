@@ -1,0 +1,99 @@
+1
+00:00:00,700 --> 00:00:03,050
+This is the LinkedIn connector for Claude.
+
+2
+00:00:03,300 --> 00:00:06,560
+It lets Claude write, check and publish your LinkedIn posts,
+
+3
+00:00:06,560 --> 00:00:08,390
+and search the people you know.
+
+4
+00:00:09,339 --> 00:00:11,959
+In Claude Code, one command sets it up.
+
+5
+00:00:12,289 --> 00:00:15,289
+Enter the ID and secret of your own LinkedIn app,
+
+6
+00:00:15,359 --> 00:00:18,429
+approve access in your browser, and you're signed in.
+
+7
+00:00:19,479 --> 00:00:20,789
+Then, just ask.
+
+8
+00:00:20,889 --> 00:00:23,099
+Who do I know at Orbital Labs?
+
+9
+00:00:23,249 --> 00:00:26,749
+Claude searches the connections file you exported from LinkedIn,
+
+10
+00:00:26,749 --> 00:00:29,489
+and tells you who works there, and when you connected.
+
+11
+00:00:31,135 --> 00:00:32,725
+Or, ask for a post.
+
+12
+00:00:32,895 --> 00:00:35,715
+Claude writes it, then checks the text and the image,
+
+13
+00:00:35,715 --> 00:00:37,535
+before anything is published.
+
+14
+00:00:38,287 --> 00:00:42,237
+You see the exact words, and nothing goes out until you accept.
+
+15
+00:00:43,189 --> 00:00:44,769
+Now it's on LinkedIn.
+
+16
+00:00:46,517 --> 00:00:47,597
+Got a detail wrong?
+
+17
+00:00:47,597 --> 00:00:48,637
+Just say so.
+
+18
+00:00:48,807 --> 00:00:50,677
+Claude finds the post, and corrects it,
+
+19
+00:00:50,677 --> 00:00:51,937
+once you approve.
+
+20
+00:00:54,292 --> 00:00:57,082
+It can also publish documents as carousels,
+
+21
+00:00:57,132 --> 00:01:00,272
+run polls, and share links with a preview card.
+
+22
+00:01:01,726 --> 00:01:03,546
+It's free and open source.
+
+23
+00:01:03,756 --> 00:01:06,956
+Install it in Claude Desktop or Claude Code,
+
+24
+00:01:06,956 --> 00:01:10,616
+or run your own server, to use it on the web and on your phone.
+
+25
+00:01:10,886 --> 00:01:12,536
+You'll find it on GitHub.
