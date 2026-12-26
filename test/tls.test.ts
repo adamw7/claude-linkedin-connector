@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer, globalAgent, type Server } from 'node:https';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls, { type SecureVersion } from 'node:tls';
@@ -75,5 +76,27 @@ describe('TLS', () => {
     const tls12 = urlFor('TLSv1.2');
     await expect(safeFetch(tls12, open)).rejects.toThrow(`Fetching ${tls12} failed: the site doesn't support TLS 1.3, which the connector requires.`);
     await expect(safeFetch(urlFor('TLSv1.3'), open)).rejects.toThrow(`Fetching ${urlFor('TLSv1.3')} failed: self-signed certificate`);
+  });
+
+  it('makes safeFetch hold servers behind a proxy to the same', async () => {
+    const proxy = createHttpServer().on('connect', (req, socket, head) => {
+      const target = connect(Number(req.url!.split(':')[1]), '127.0.0.1', () => {
+        socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
+        target.write(head);
+        target.pipe(socket).pipe(target);
+      });
+      for (const end of [socket, target]) end.on('error', () => {});
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    globalAgent.options.proxyEnv = { HTTPS_PROXY: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}` };
+    try {
+      const open = { maxBytes: 1_000, allowPrivateNetwork: true };
+      await expect(safeFetch(urlFor('TLSv1.2'), open)).rejects.toThrow("failed: the site doesn't support TLS 1.3, which the connector requires.");
+      await expect(safeFetch(urlFor('TLSv1.3'), open)).rejects.toThrow('failed: self-signed certificate');
+    } finally {
+      globalAgent.options.proxyEnv = undefined;
+      proxy.closeAllConnections();
+      proxy.close();
+    }
   });
 });

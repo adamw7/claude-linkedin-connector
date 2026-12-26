@@ -1,8 +1,9 @@
 import type { LookupAddress } from 'node:dns';
 import { EventEmitter } from 'node:events';
-import type { ServerResponse } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import https from 'node:https';
-import type { LookupFunction } from 'node:net';
+import type { AddressInfo, LookupFunction } from 'node:net';
+import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FetchError, isBlockedAddress, safeFetch } from '../src/net/safe-fetch.js';
 import { USER_AGENT } from '../src/version.js';
@@ -295,6 +296,166 @@ describe('safeFetch', () => {
       await expect(safeFetch(`https://${credentials}@example.com/`, open), credentials).rejects.toThrow('URLs with embedded credentials are not allowed.');
     }
     await expect(safeFetch('not a url', open)).rejects.toThrow(/not a valid URL/);
+  });
+});
+
+describe('safeFetch from a site that compresses although asked not to', () => {
+  const page = Buffer.from('<title>Hello</title>'.repeat(200));
+  let answer: { encoding: string; body: Buffer; chunked?: boolean };
+  let hungUp = 0;
+  let site: TestServer;
+  beforeAll(async () => {
+    site = await startServer((_req, res) => {
+      res.on('close', () => (hungUp += res.writableFinished ? 0 : 1));
+      res.writeHead(200, { 'Content-Encoding': answer.encoding, ...(answer.chunked ? {} : { 'Content-Length': answer.body.length }) });
+      res.write(answer.body);
+      if (!answer.chunked) res.end();
+    });
+  });
+  afterAll(() => site.close());
+  const open = { maxBytes: 10_000, allowPrivateNetwork: true };
+  const get = (encoding: string, body: Buffer, options = {}) => {
+    answer = { encoding, body };
+    return safeFetch(site.url, { ...open, ...options });
+  };
+
+  it.each([
+    ['gzip', gzipSync],
+    ['x-gzip', gzipSync],
+    [' GZIP ', gzipSync],
+    ['deflate', deflateSync],
+    ['br', brotliCompressSync],
+    ['zstd', zstdCompressSync],
+  ])('unpacks %s', async (encoding, compress) => {
+    expect((await get(encoding, compress(page))).data.equals(page)).toBe(true);
+  });
+
+  it.each(['UTF-8', 'none', 'identity', ''])('ignores an encoding that says nothing about compression (%j)', async (encoding) => {
+    expect((await get(encoding, page)).data.equals(page)).toBe(true);
+  });
+
+  it('counts what is unpacked towards the size limit', async () => {
+    expect((await get('gzip', gzipSync(Buffer.alloc(10_000)))).data).toHaveLength(10_000);
+    const small = gzipSync(Buffer.alloc(50 * 1024 * 1024));
+    expect(small.length).toBeLessThan(100_000);
+    await expect(get('gzip', small, { maxBytes: 1024 * 1024 })).rejects.toThrow(new FetchError(`${site.url}/ is larger than 1 MB.`));
+    expect((await get('gzip', small, { maxBytes: 1024 * 1024, truncate: true })).data).toEqual(Buffer.alloc(1024 * 1024));
+  });
+
+  it('hangs up once it has enough', async () => {
+    hungUp = 0;
+    answer = { encoding: 'gzip', body: gzipSync(page), chunked: true };
+    expect((await safeFetch(site.url, { ...open, maxBytes: 100, truncate: true })).data).toEqual(page.subarray(0, 100));
+    await vi.waitFor(() => expect(hungUp).toBe(1));
+  });
+
+  it.each([
+    ['gzip', page],
+    ['gzip', gzipSync(page).subarray(0, 30)],
+    ['br', page],
+    ['zstd', page],
+  ])('says so when it cannot be unpacked (%s)', async (encoding, body) => {
+    await expect(get(encoding, body)).rejects.toThrow(
+      new FetchError(`Fetching ${site.url}/ failed: the site sent it compressed, and it could not be unpacked. Save the file and use that instead.`),
+    );
+  });
+
+  it('reports a connection that broke halfway as that', async () => {
+    const broken = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Encoding': 'gzip' });
+      res.write(gzipSync(page).subarray(0, 30), () => res.destroy());
+    });
+    try {
+      await expect(safeFetch(broken.url, open)).rejects.toThrow(new FetchError(`Fetching ${broken.url}/ failed: aborted`));
+    } finally {
+      await broken.close();
+    }
+  });
+});
+
+describe('safeFetch through a proxy', () => {
+  const proxied: string[] = [];
+  const proxy = createServer((req, res) => {
+    proxied.push(`${req.method} ${req.url}`);
+    if (req.url === 'http://site.example/moved') res.writeHead(302, { Location: 'http://intranet.example/' }).end();
+    else res.end('through the proxy');
+  }).on('connect', (req, socket) => {
+    proxied.push(`CONNECT ${req.url}`);
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
+  const { options } = https.globalAgent;
+  beforeAll(() => new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve)));
+  afterAll(() => void proxy.close());
+  afterEach(() => {
+    options.proxyEnv = undefined;
+    dnsAnswers.clear();
+    proxied.length = 0;
+  });
+  /** As Node sets its agents up when started with NODE_USE_ENV_PROXY=1. */
+  const useProxy = (env: Record<string, string> = {}, address = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`) => {
+    options.proxyEnv = { HTTP_PROXY: address, HTTPS_PROXY: address, ...env };
+    dnsAnswers.set('site.example', [{ address: '8.8.8.8', family: 4 }]);
+    dnsAnswers.set('intranet.example', [{ address: '10.0.0.5', family: 4 }]);
+  };
+
+  it('sends requests to it when Node uses one', async () => {
+    useProxy();
+    expect((await safeFetch('http://site.example/a', { maxBytes: 1_000 })).data.toString()).toBe('through the proxy');
+    await expect(safeFetch('https://site.example/b', { maxBytes: 1_000 })).rejects.toThrow(
+      new FetchError("Fetching https://site.example/b failed: the proxy didn't let the connector through (HTTP 403)."),
+    );
+    expect(proxied).toEqual(['GET http://site.example/a', 'CONNECT site.example:443']);
+  });
+
+  it('asks it for nothing on a private network, whose addresses it may reach', async () => {
+    useProxy();
+    const refused = (host: string) => new FetchError(`Refusing to fetch from ${host}: it resolves to a private or reserved address.`);
+    await expect(safeFetch('http://intranet.example/', { maxBytes: 1_000 })).rejects.toThrow(refused('intranet.example'));
+    await expect(safeFetch('https://localhost/', { maxBytes: 1_000 })).rejects.toThrow(refused('localhost'));
+    await expect(safeFetch('http://10.0.0.5/', { maxBytes: 1_000 })).rejects.toThrow('Refusing to fetch from 10.0.0.5: it is a private or reserved address.');
+    expect(proxied).toEqual([]);
+    await expect(safeFetch('http://site.example/moved', { maxBytes: 1_000 })).rejects.toThrow(refused('intranet.example'));
+    expect(proxied).toEqual(['GET http://site.example/moved']);
+  });
+
+  it('needs to look the name up itself, to know that it is not private', async () => {
+    useProxy();
+    dnsAnswers.set('site.example', Object.assign(new Error('getaddrinfo ENOTFOUND site.example'), { code: 'ENOTFOUND', hostname: 'site.example' }));
+    await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
+      new FetchError(
+        "Fetching http://site.example/ failed: there is no site at site.example, or this computer can't look it up, which the connector needs even with a proxy. Check the link for typos.",
+      ),
+    );
+    expect(proxied).toEqual([]);
+  });
+
+  it('guards the sites it connects to directly as well', async () => {
+    useProxy({ NO_PROXY: 'site.example' });
+    // The name leads elsewhere the second time, when Node connects.
+    const answers = [[{ address: '8.8.8.8', family: 4 }], [{ address: '127.0.0.1', family: 4 }]];
+    vi.spyOn(dnsAnswers, 'get').mockImplementation(() => answers.shift());
+    await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
+      new FetchError('Refusing to fetch from site.example: it resolves to a private or reserved address.'),
+    );
+    vi.restoreAllMocks();
+    expect([answers, proxied]).toEqual([[], []]);
+  });
+
+  it('names a proxy that cannot be found', async () => {
+    useProxy({}, 'http://proxy.invalid:8080');
+    await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
+      new FetchError("Fetching http://site.example/ failed: the proxy proxy.invalid can't be found. Check HTTPS_PROXY and HTTP_PROXY."),
+    );
+  });
+
+  it('sends nothing once aborted while the name was looked up', async () => {
+    useProxy();
+    const reason = new Error('No longer needed');
+    const controller = new AbortController();
+    const fetching = safeFetch('http://site.example/', { maxBytes: 1_000, signal: controller.signal });
+    controller.abort(reason);
+    await expect(fetching).rejects.toBe(reason);
+    expect(proxied).toEqual([]);
   });
 });
 
