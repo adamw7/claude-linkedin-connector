@@ -11,7 +11,9 @@ describe('LinkedInClient', () => {
 
   beforeEach(() => {
     linkedin = new FakeLinkedIn();
-    client = new LinkedInClient({ accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch });
+    // Without the waits before a request is sent again, which the tests of those check on clients of their own.
+    const sleep = async () => {};
+    client = new LinkedInClient({ accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch, sleep });
   });
 
   it('reads userinfo without a version header', async () => {
