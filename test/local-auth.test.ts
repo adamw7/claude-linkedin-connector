@@ -99,9 +99,9 @@ describe('LocalAuth', () => {
 
   /** How long the connector waited before it sent requests for a token again. */
   let waits: number[];
-  const auth = (overrides: Partial<LocalConfig> = {}) => {
+  const auth = (overrides: Partial<LocalConfig> = {}, openBrowser?: (url: string) => Promise<boolean>) => {
     waits = [];
-    return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms) });
+    return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms), openBrowser });
   };
 
   it('explains how to sign in when there is no token', async () => {
@@ -510,12 +510,8 @@ describe('LocalAuth', () => {
 
   it("doesn't open the sign-in page with a Client Secret LinkedIn refuses", async () => {
     const opened: string[] = [];
-    const signIn = new LocalAuth({
-      config: { ...config, clientSecret: 'mistyped-secret', redirectUri: `http://127.0.0.1:${await freePort()}/callback` },
-      version: new ApiVersion('202609'),
-      fetch: linkedin.fetch,
-      openBrowser: async (url) => opened.push(url) > 0,
-    });
+    const redirectUri = `http://127.0.0.1:${await freePort()}/callback`;
+    const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri }, async (url) => opened.push(url) > 0);
     await expect(signIn.login()).rejects.toThrow(/^invalid_client: Client authentication failed\. Check that the Client ID and Client Secret/);
     await expect(signIn.loginAndWait((url) => opened.push(url))).rejects.toThrow(/^invalid_client: /);
     expect(opened).toEqual([]);

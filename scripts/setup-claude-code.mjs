@@ -206,9 +206,28 @@ function openPage(url) {
     .unref();
 }
 
+const OPTIONS = {
+  'client-id': { type: 'string' },
+  'client-secret': { type: 'string' },
+  scopes: { type: 'string' },
+  'redirect-uri': { type: 'string' },
+  'file-dirs': { type: 'string' },
+  comments: { type: 'boolean', default: false },
+  pages: { type: 'boolean', default: false },
+  'no-comments': { type: 'boolean', default: false },
+  'no-pages': { type: 'boolean', default: false },
+  scope: { type: 'string' },
+  name: { type: 'string', default: 'linkedin' },
+  yes: { type: 'boolean', short: 'y', default: false },
+  'skip-build': { type: 'boolean', default: false },
+  'no-login': { type: 'boolean', default: false },
+  help: { type: 'boolean', short: 'h', default: false },
+};
+
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
 // (npm_config_*) and runs this script without them. `--yes` isn't checked: npm_config_yes may come from .npmrc.
-const NPM_CONFIG_OPTIONS = ['client-id', 'client-secret', 'scopes', 'redirect-uri', 'file-dirs', 'comments', 'pages', 'scope', 'name', 'skip-build', 'no-login'];
+// Nor are --no-comments and --no-pages, which npm keeps under the names of --comments and --pages.
+const NPM_CONFIG_OPTIONS = Object.keys(OPTIONS).filter((option) => !['no-comments', 'no-pages', 'yes', 'help'].includes(option));
 
 function checkOptionsReachedSetup(env) {
   if (!IS_CLONE || !env.npm_lifecycle_event) return;
@@ -228,25 +247,7 @@ function checkOptionsReachedSetup(env) {
 
 function parseOptions() {
   try {
-    return parseArgs({
-      options: {
-        'client-id': { type: 'string' },
-        'client-secret': { type: 'string' },
-        scopes: { type: 'string' },
-        'redirect-uri': { type: 'string' },
-        'file-dirs': { type: 'string' },
-        comments: { type: 'boolean', default: false },
-        pages: { type: 'boolean', default: false },
-        'no-comments': { type: 'boolean', default: false },
-        'no-pages': { type: 'boolean', default: false },
-        scope: { type: 'string' },
-        name: { type: 'string', default: 'linkedin' },
-        yes: { type: 'boolean', short: 'y', default: false },
-        'skip-build': { type: 'boolean', default: false },
-        'no-login': { type: 'boolean', default: false },
-        help: { type: 'boolean', short: 'h', default: false },
-      },
-    }).values;
+    return parseArgs({ options: OPTIONS }).values;
   } catch (error) {
     // The first sentence names the problem; the rest is about positional arguments starting with "-".
     throw new SetupError(`${error.message.split('. ')[0]}. Run "${SETUP} --help" to see the options.`);
@@ -296,8 +297,8 @@ Press Ctrl+C to stop; nothing is changed until you have entered both.
 }
 
 /**
- * What is wrong with a credential, if it surely is: LinkedIn only says so once the user signs in, and for the Client ID
- * only on its own page. Never quotes the value, which may be the secret.
+ * What is wrong with a credential, if it surely is: LinkedIn only says so at the sign-in, after setup has built and
+ * registered the connector, and not which value was pasted instead. Never quotes the value, which may be the secret.
  */
 function credentialProblem(option, value, clientId) {
   if (option === 'client-id') {
@@ -512,7 +513,8 @@ async function main() {
   }
 
   /** `kept` is the value registered now: --yes takes it without asking, and otherwise Enter does. */
-  const value = async (option, envName, { kept, clientId, redirectUri } = {}) => {
+  const value = async (option, envName, context) => {
+    const { kept, clientId } = context;
     const given = options[option] ?? process.env[envName];
     if (given) {
       const problem = credentialProblem(option, given.trim(), clientId);
@@ -521,7 +523,7 @@ async function main() {
     }
     if (kept && (options.yes || !interactive)) return kept;
     if (!interactive) throw new SetupError(`Pass --${option} or set ${envName}.`);
-    return askCredential(option, { kept, clientId, redirectUri });
+    return askCredential(option, context);
   };
   const callback = redirectUri || DEFAULT_REDIRECT_URI;
   const knownId = options['client-id'] || process.env.LINKEDIN_CLIENT_ID || current.LINKEDIN_CLIENT_ID;

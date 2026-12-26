@@ -25,14 +25,15 @@ function callback(flow: LoopbackLoginHandle, params: Record<string, string>, pat
 }
 
 async function login(
-  options: { onTokens?: (tokens: LinkedInTokens) => Promise<string | undefined>; timeoutMs?: number; host?: string; scopes?: string[] } = {},
+  options: { onTokens?: (tokens: LinkedInTokens) => Promise<string | undefined>; timeoutMs?: number; host?: string; port?: number; scopes?: string[] } = {},
 ) {
   const linkedin = new FakeLinkedIn();
-  const port = await freePort();
+  const port = options.port ?? (await freePort());
   const received: LinkedInTokens[] = [];
   const scopes = options.scopes ?? ['openid', 'w_member_social'];
+  const app = { clientId: 'test-client', clientSecret: 'test-secret', scopes, oauthBaseUrl: OAUTH_BASE, fetch: linkedin.fetch };
   const loopback = new LoopbackLogin({
-    app: { clientId: 'test-client', clientSecret: 'test-secret', scopes, oauthBaseUrl: OAUTH_BASE, fetch: linkedin.fetch },
+    app,
     redirectUri: `http://${options.host ?? '127.0.0.1'}:${port}/callback`,
     onTokens:
       options.onTokens ??
@@ -42,7 +43,7 @@ async function login(
       }),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   });
-  return { loopback, linkedin, port, received };
+  return { app, loopback, linkedin, port, received };
 }
 
 describe('validateLoopbackRedirect', () => {
@@ -66,12 +67,10 @@ describe('validateLoopbackRedirect', () => {
 
 describe('LoopbackLogin', () => {
   it("doesn't start, nor take the port, while LinkedIn refuses the app's credentials", async () => {
-    const linkedin = new FakeLinkedIn();
-    const redirectUri = `http://127.0.0.1:${await freePort()}/callback`;
-    const app = { clientId: 'mistyped', clientSecret: 'test-secret', scopes: ['openid'], oauthBaseUrl: OAUTH_BASE, fetch: linkedin.fetch };
-    const loopback = new LoopbackLogin({ app, redirectUri, onTokens: async () => undefined });
+    const { app, loopback, linkedin, port } = await login();
+    app.clientId = 'mistyped';
     await expect(loopback.start()).rejects.toThrow('invalid_client_id: The passed in client_id is invalid "mistyped". Check that the Client ID');
-    await expect(fetch(redirectUri)).rejects.toThrow();
+    await expect(fetch(`http://127.0.0.1:${port}/callback`)).rejects.toThrow();
     // The next start asks again: a new Client Secret, say, may take a moment to work.
     app.clientId = 'test-client';
     const flow = await loopback.start();
@@ -350,12 +349,7 @@ describe('LoopbackLogin', () => {
   it('explains when the callback port is taken', async () => {
     const busy = await startServer((_req, res) => res.end());
     servers.push(busy);
-    const port = new URL(busy.url).port;
-    const loopback = new LoopbackLogin({
-      app: { clientId: 'test-client', clientSecret: 'test-secret', scopes: [], oauthBaseUrl: OAUTH_BASE, fetch: new FakeLinkedIn().fetch },
-      redirectUri: `http://127.0.0.1:${port}/callback`,
-      onTokens: async () => undefined,
-    });
+    const { loopback } = await login({ port: Number(new URL(busy.url).port) });
     await expect(loopback.start()).rejects.toThrow(/Port \d+ is already in use/);
     await expect(loopback.start()).rejects.toThrow('or set "Redirect URL" (LINKEDIN_REDIRECT_URI) to another localhost port');
   });

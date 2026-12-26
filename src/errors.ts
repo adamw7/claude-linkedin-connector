@@ -17,6 +17,9 @@ export class LinkedInApiError extends Error {
   }
 }
 
+/** Whether this is LinkedIn's OAuth error for a wrong Client ID or Client Secret. */
+export const refusesCredentials = (error: unknown) => error === 'invalid_client' || error === 'invalid_client_id';
+
 /** Thrown when LinkedIn's OAuth endpoints reject a code or refresh token. */
 export class LinkedInOAuthError extends Error {
   override readonly name = 'LinkedInOAuthError';
@@ -33,7 +36,7 @@ export class LinkedInOAuthError extends Error {
 
   /** Whether LinkedIn refused the app's Client ID or Client Secret, so that signing in fails until they are corrected. */
   get refusedCredentials(): boolean {
-    return this.error === 'invalid_client' || this.error === 'invalid_client_id';
+    return refusesCredentials(this.error);
   }
 }
 
