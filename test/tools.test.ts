@@ -265,6 +265,7 @@ describe('tool list', () => {
     const outputs = (name: string) => Object.keys(tools.find((t) => t.name === name)!.outputSchema?.properties ?? {});
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed']);
+    expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
   });
 
@@ -1959,6 +1960,15 @@ describe('post history', () => {
     expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:share:42' })).data).toEqual({ deleted: true, postUrn: 'urn:li:share:42' });
   });
 
+  it('gives back what an edited post it remembers said before, so that the edit can be undone', async () => {
+    const h = await withHistory();
+    const { postUrn, url } = (await call(h, 'linkedin_create_post', { text: 'Launch (day)' })).data!;
+    const edited = async (post: string, text: string) => (await call(h, 'linkedin_edit_post', { post, text })).data;
+    expect(await edited(postUrn, 'Launch week')).toEqual({ updated: true, postUrn, url, previousText: 'Launch (day)' });
+    expect(await edited(url, 'Launch month')).toEqual({ updated: true, postUrn, url, previousText: 'Launch week' });
+    expect(await edited('urn:li:share:42', 'Hi')).toEqual({ updated: true, postUrn: 'urn:li:share:42', url: 'https://www.linkedin.com/feed/update/urn:li:share:42/' });
+  });
+
   it('finds posts by their text and limits how many it returns', async () => {
     const h = await withHistory();
     at('2026-10-01T09:00:00Z');
@@ -2979,6 +2989,57 @@ describe('approval in the app', () => {
     expect(questions).toEqual([
       'Publish this on LinkedIn now, as Ada Lovelace? Only your connections can see it.\n\nLaunch day',
       `Delete this LinkedIn post for good, with its comments and reactions?\n${url}\n\nLaunch day`,
+    ]);
+  });
+
+  it('shows what an edit changes in a post it remembers, unless that is most of it', async () => {
+    const { h, questions } = await asking();
+    const words = (count: number, word: string) => Array.from({ length: count }, (_, i) => `${word}${i}`);
+    const { postUrn, url } = (await call(h, 'linkedin_create_post', { text: 'See you on Tuesday, all of you' })).data!;
+    /** What the question has between the post's address and its new text. */
+    const changes = async (text: string) => {
+      expect((await call(h, 'linkedin_edit_post', { post: postUrn, text })).isError).toBe(false);
+      const [, shown] = questions.pop()!.split(`Replace the text of this LinkedIn post now?\n${url}\n\n`);
+      expect(shown!.endsWith(text)).toBe(true);
+      return shown!.slice(0, -text.length);
+    };
+    const since = (listed: string) => `Changes to the text last published here: ${listed}.\n\n`;
+    expect(await changes('See you on Wednesday, all of you')).toBe(since('"Tuesday," → "Wednesday,"'));
+    // Against the last edit, not what was published first.
+    expect(await changes('Hi! See you on Wednesday, you')).toBe(since('added "Hi!", removed "all of"'));
+    expect(await changes('Hi!\n\nSee you on Wednesday, you')).toBe(since('only spaces or line breaks'));
+    expect(await changes('Hi!\n\nSee you on Wednesday, you')).toBe(since('none'));
+
+    const every = (text: string[], change: (word: string) => string) => text.flatMap((word) => [change(word), 'and']).join(' ');
+    const [five, six] = [words(5, 'w'), words(6, 'w')];
+    await changes(every(five, (word) => word));
+    expect(await changes(every(five, (word) => `${word}!`))).toBe(since('"w0" → "w0!", "w1" → "w1!", "w2" → "w2!", "w3" → "w3!", "w4" → "w4!"'));
+    await changes(every(six, (word) => word));
+    expect(await changes(every(six, (word) => `${word}!`))).toBe('');
+
+    // 'added ""' has 8 characters.
+    await changes('Hi');
+    expect(await changes(`Hi ${'x'.repeat(392)}`)).toBe(since(`added "${'x'.repeat(392)}"`));
+    await changes('Hi');
+    expect(await changes(`Hi ${'x'.repeat(393)}`)).toBe('');
+  });
+
+  it('shows how the images are described, as nobody sees that in the post', async () => {
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    const notes = async (images: object[], text = 'Hi') => {
+      await call(h, 'linkedin_create_post', { text, images });
+      return questions.pop()!.split('\n\n').slice(3);
+    };
+    const [source, plain] = ['photo.png', { source: 'photo.png' }];
+    expect(await notes([plain])).toEqual([]);
+    expect(await notes([{ source, altText: 'Ada on stage' }])).toEqual(['Note: The image is described to screen readers as "Ada on stage".']);
+    expect(await notes([{ source, altText: 'Ada' }, plain, { source, altText: 'The crowd' }])).toEqual([
+      'Note: Image 1 is described to screen readers as "Ada".',
+      'Note: Image 3 is described to screen readers as "The crowd".',
+    ]);
+    // What the user has to know about the text comes first, should there not be room for all.
+    expect(await notes([{ source, altText: 'x'.repeat(3900) }], '**Hi**')).toEqual([
+      'Note: The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
     ]);
   });
 

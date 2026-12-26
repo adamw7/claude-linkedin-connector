@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyTags, escapeLittleText, escapePostText, textWarnings } from '../src/linkedin/text.js';
+import { companyTags, escapeLittleText, escapePostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
 
 describe('escapeLittleText', () => {
   it('leaves ordinary text, emoji and line breaks untouched', () => {
@@ -168,5 +168,24 @@ describe('company tags', () => {
     expect(textWarnings('Thanks @[Acme](42)', 'comment')).toEqual([
       "Comments can't tag anyone: a tag such as @[Name](…) shows literally, brackets and all. Write just the name.",
     ]);
+  });
+});
+
+describe('wordChanges', () => {
+  it.each<[string, string, string, Array<[removed: string, added: string]>]>([
+    ['a word replaced', 'on Tuesday at 5', 'on Wednesday at 5', [['Tuesday', 'Wednesday']]],
+    ['words replaced by fewer', 'We are very happy', 'We rejoice', [['are very happy', 'rejoice']]],
+    ['words added at the start, inside and at the end', 'b d', 'a b c d e f', [['', 'a'], ['', 'c'], ['', 'e f']]],
+    ['words removed at the start, inside and at the end', 'a b c d e f', 'b d', [['a', ''], ['c', ''], ['e f', '']]],
+    ['several places at once', 'teh cat sat on a mat', 'the cat sat on mat today', [['teh', 'the'], ['a', ''], ['', 'today']]],
+    ['as little as possible, whatever is repeated', 'a b a c a', 'a c a', [['b a', '']]],
+    ['a word that moved', 'one two three', 'two three one', [['one', ''], ['', 'one']]],
+    ['another text', 'a b', 'c d', [['a b', 'c d']]],
+    ['nothing before', ' \n', 'a b', [['', 'a b']]],
+    ['nothing after', 'a b', '', [['a b', '']]],
+    ['only spaces and line breaks', 'a b c', ' a\n\nb  c\n', []],
+    ['nothing at all', 'a b', 'a b', []],
+  ])('finds %s', (_, before, after, changes) => {
+    expect(wordChanges(before, after)).toEqual(changes.map(([removed, added]) => ({ removed, added })));
   });
 });

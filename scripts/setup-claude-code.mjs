@@ -51,6 +51,9 @@ Options:
   --comments               Let Claude comment on and react to posts (needs the Community Management API)
   --pages                  Let Claude act as LinkedIn Pages you administer (needs the Community Management API)
   --no-comments, --no-pages  Turn these off again
+  --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
+                           having the connector ask
+  --ask-approval           Have the connector ask again, as it does by default
   --scopes <scopes>        LinkedIn permissions (default: $LINKEDIN_SCOPES, else "${DEFAULT_SCOPES}")
   --redirect-uri <url>     Sign-in callback, if not ${DEFAULT_REDIRECT_URI} (default: $LINKEDIN_REDIRECT_URI);
                            add it to your LinkedIn app's redirect URLs too
@@ -216,6 +219,8 @@ const OPTIONS = {
   pages: { type: 'boolean', default: false },
   'no-comments': { type: 'boolean', default: false },
   'no-pages': { type: 'boolean', default: false },
+  'ask-approval': { type: 'boolean', default: false },
+  'no-ask-approval': { type: 'boolean', default: false },
   scope: { type: 'string' },
   name: { type: 'string', default: 'linkedin' },
   yes: { type: 'boolean', short: 'y', default: false },
@@ -226,8 +231,8 @@ const OPTIONS = {
 
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
 // (npm_config_*) and runs this script without them. `--yes` isn't checked: npm_config_yes may come from .npmrc.
-// Nor are --no-comments and --no-pages, which npm keeps under the names of --comments and --pages.
-const NPM_CONFIG_OPTIONS = Object.keys(OPTIONS).filter((option) => !['no-comments', 'no-pages', 'yes', 'help'].includes(option));
+// Nor are --no-comments, --no-pages and --no-ask-approval, which npm keeps under the names without the "no-".
+const NPM_CONFIG_OPTIONS = Object.keys(OPTIONS).filter((option) => !['no-comments', 'no-pages', 'no-ask-approval', 'yes', 'help'].includes(option));
 
 function checkOptionsReachedSetup(env) {
   if (!IS_CLONE || !env.npm_lifecycle_event) return;
@@ -480,8 +485,8 @@ async function main() {
     const hint = options.scope === 'project' ? '' : ' LinkedIn permissions go in --scopes.';
     throw new SetupError(`--scope must be "user" or "local", not "${options.scope}".${hint}`);
   }
-  for (const feature of Object.keys(FEATURES)) {
-    if (options[feature] && options[`no-${feature}`]) throw new SetupError(`Pass either --${feature} or --no-${feature}, not both.`);
+  for (const option of [...Object.keys(FEATURES), 'ask-approval']) {
+    if (options[option] && options[`no-${option}`]) throw new SetupError(`Pass either --${option} or --no-${option}, not both.`);
   }
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 24) {
@@ -540,6 +545,7 @@ async function main() {
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
   delete kept.LINKEDIN_FILE_DIRS;
+  if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
   let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
   for (const [feature, { scope, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
@@ -556,6 +562,7 @@ async function main() {
     LINKEDIN_SCOPES: scopes,
     ...(redirectUri ? { LINKEDIN_REDIRECT_URI: redirectUri } : {}),
     ...(fileDirs ? { LINKEDIN_FILE_DIRS: fileDirs } : {}),
+    ...(options['no-ask-approval'] ? { LINKEDIN_ASK_APPROVAL: 'false' } : {}),
   };
 
   if (!IS_CLONE) {

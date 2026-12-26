@@ -69,7 +69,7 @@ More things to try:
 | "Post demo.mp4 with a line about the new release." | `linkedin_create_post` (video) |
 | "Ask my network in a poll whether they prefer tabs or spaces, open for three days." | `linkedin_create_post` (poll) |
 | "Repost <post URL> and say why it matters to us." | `linkedin_create_post` (repost) |
-| "Fix the typo in the post you just published." | `linkedin_edit_post` |
+| "Fix the typo in the post you just published." / "Undo that edit." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
 | "Which marketing directors do I know?" | `linkedin_read_connections` |
 | "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
@@ -81,8 +81,9 @@ More things to try:
 ## What to expect when posting
 
 - **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the connector
-  asks for your OK with the exact text and the attached files. It does nothing unless you accept, whatever a page Claude
-  read told it to do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
+  asks for your OK with the exact text, the attached files and how Claude describes images to screen readers. It does nothing
+  unless you accept, whatever a page Claude read told it to do. If you don't accept, tell Claude what to change. To go over
+  the text before that, ask for a draft.
 - **Claude also asks you to allow each tool call**, unless you've allowed it permanently. Once you have seen the connector's own
   question in the app you use, you can do that for its tools there: the connector still asks each time.
 - **Some apps can't show that question**, among them those that connect to a remote server with an MCP version before 2026.
@@ -90,8 +91,9 @@ More things to try:
   Claude to do so only after your OK. That way nothing else than what Claude checked gets published, but the connector has to take
   Claude's word that you approved. So don't permanently allow the tools that publish in such an app, and look at what Claude
   is about to send.
-- **To leave asking to Claude alone**, turn off **Ask before publishing** in the Claude Desktop extension's settings, or set
-  `LINKEDIN_ASK_APPROVAL=false`.
+- **To leave asking to Claude alone**, turn off **Ask before publishing** in the Claude Desktop extension's settings, or run
+  `npx claude-linkedin-connector@latest setup --yes --no-ask-approval` for Claude Code (`--ask-approval` turns it on again).
+  Elsewhere, set `LINKEDIN_ASK_APPROVAL=false`.
 - **Claude checks a post with a link or an attachment first**, without publishing it: it loads the images, document or
   video, so a wrong path or format shows up before you approve, and tells you what the link preview card will show. It also
   warns of images with more than 36 megapixels, which LinkedIn may refuse. If the page has no usable title or image, give your own ("use cover.png from my Downloads as the preview image"). A link in the text
@@ -127,8 +129,9 @@ More things to try:
   a file outside them, the error message gives the value to use. On Windows, files on a network share
   (`\\server\share`) need their folder allowed this way too. A Mac also asks whether the app Claude runs in may use Downloads
   or Desktop: if you didn't allow it, turn the folder on under **System Settings → Privacy & Security → Files & Folders**.
-- **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards. Deleting a post
-  published from Claude on your computer gives back its text, in case you want to post it again.
+- **Claude gets the post's URL back**, so you can say "edit that post" or "delete it" right afterwards. For a post
+  published from Claude on your computer, the question whether to edit it lists the words that change, unless there are many.
+  Claude also gets the text it had before you edited or deleted it, so you can say "undo that edit" or post it again.
 - **Claude can't read your feed or past posts**: LinkedIn only lets partner apps. In local mode the connector
   remembers the last 100 posts it published, with their text, so you can find them by words or date and edit or
   delete them from any conversation.

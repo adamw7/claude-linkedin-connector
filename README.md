@@ -112,9 +112,9 @@ features you haven't turned on aren't offered to Claude.
   the `PATH` your shell sets up, so a bare `node` may be missing or too old. For the npm package, the script is
   `$(npm root -g)/claude-linkedin-connector/dist/index.js`.
 
-**Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them, such as `--scope local` and
-`--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g. `--yes --comments`: it keeps
-the others.
+**Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them, such as `--scope local`,
+`--no-ask-approval` and `--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g.
+`--yes --comments`: it keeps the others.
 
 **Signing in from a terminal** works too, with the same environment variables set:
 `claude-linkedin-connector login` (or `node dist/index.js login`), `status` and `logout`. The token is stored in
@@ -213,7 +213,7 @@ The connector's error messages say how to fix what they report. For the rest:
 | `LINKEDIN_COMMENTS` | both | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | both | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
 | `LINKEDIN_SCOPES` | both | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
-| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#what-to-expect-when-posting) that you gave it. `false` leaves asking to Claude |
+| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#what-to-expect-when-posting) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_API_VERSION` | both | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
 | `LINKEDIN_REDIRECT_URI` | local | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | local | per-user config dir | Where the token is stored |

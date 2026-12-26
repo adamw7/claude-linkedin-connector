@@ -215,47 +215,57 @@ export function loadLocalConfig(env: Env = process.env, cwd: string = process.cw
   };
 }
 
-export function loadRemoteConfig(env: Env = process.env, warn: (message: string) => void = () => {}): RemoteConfig {
-  const base = common(env);
-  const required = { LINKEDIN_CLIENT_ID: base.clientId, LINKEDIN_CLIENT_SECRET: base.clientSecret, PUBLIC_URL: value(env, 'PUBLIC_URL') };
-  const missing = Object.entries(required).filter(([, setting]) => !setting).map(([name]) => name);
-  if (missing.length > 0) throw new ConfigError(`Missing required environment variables: ${missing.join(', ')}.`);
-
-  const publicUrl = URL.parse(value(env, 'PUBLIC_URL')!);
-  if (!publicUrl) throw new ConfigError(`PUBLIC_URL "${value(env, 'PUBLIC_URL')}" is not a valid URL.`);
-  if (publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
+/** The server's public address, if it is given: an https origin, or any on this computer. */
+function publicOrigin(raw: string | undefined): URL | undefined {
+  if (raw === undefined) return undefined;
+  const url = URL.parse(raw);
+  if (!url) throw new ConfigError(`PUBLIC_URL "${raw}" is not a valid URL.`);
+  if (url.pathname !== '/' || url.search || url.hash) {
     throw new ConfigError('PUBLIC_URL must be an origin without a path, e.g. https://linkedin-mcp.example.com');
   }
-  const loopback = isLoopbackHostname(publicUrl.hostname);
-  if (publicUrl.protocol !== 'https:' && !(publicUrl.protocol === 'http:' && loopback)) {
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))) {
     throw new ConfigError('PUBLIC_URL must use https (plain http is only allowed for localhost testing).');
   }
+  return url;
+}
+
+export function loadRemoteConfig(env: Env = process.env, warn: (message: string) => void = () => {}): RemoteConfig {
+  const base = common(env);
+  const publicUrl = publicOrigin(value(env, 'PUBLIC_URL'));
+  const loopback = publicUrl !== undefined && isLoopbackHostname(publicUrl.hostname);
 
   const port = Number(value(env, 'PORT') ?? 3000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new ConfigError(`PORT "${env.PORT}" is not a valid port.`);
 
   let secret = serverSecret(env, 'SERVER_SECRET');
+  const previousSecret = serverSecret(env, 'SERVER_SECRET_PREVIOUS');
+  // A public server must say who may use it; local testing defaults to anyone.
+  const allowedMembers = list(env, 'LINKEDIN_ALLOWED_MEMBERS') ?? (loopback ? ['*'] : []);
+
+  // All at once: whoever deploys the server would otherwise learn of the next one only from another failed start.
+  const required = { LINKEDIN_CLIENT_ID: base.clientId, LINKEDIN_CLIENT_SECRET: base.clientSecret, PUBLIC_URL: publicUrl };
+  const unset = Object.entries(required).filter(([, setting]) => !setting).map(([name]) => name);
+  const missing = unset.length > 0 ? [`Missing required environment variables: ${unset.join(', ')}.`] : [];
+  // A random secret differs per restart and per replica, so a public server would keep disconnecting everyone.
+  if (secret === undefined && !loopback) {
+    missing.push(`SERVER_SECRET is required unless PUBLIC_URL is localhost: set it to ${SECRET_HINT} and keep it across restarts.`);
+  }
+  if (allowedMembers.length === 0) {
+    missing.push(
+      'LINKEDIN_ALLOWED_MEMBERS is required unless PUBLIC_URL is localhost: list the LinkedIn emails or member IDs allowed to connect, or set it to * to allow anyone.',
+    );
+  }
+  if (missing.length > 0) throw new ConfigError(missing.join('\n'));
   if (secret === undefined) {
-    // A random secret differs per restart and per replica, so a public server would keep disconnecting everyone.
-    if (!loopback) throw new ConfigError(`SERVER_SECRET is required: set it to ${SECRET_HINT} and keep it across restarts.`);
     secret = randomBytes(32).toString('base64url');
     warn('SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.');
-  }
-  const previousSecret = serverSecret(env, 'SERVER_SECRET_PREVIOUS');
-
-  // A public server must say who may use it; local testing defaults to anyone.
-  const allowedMembers = list(env, 'LINKEDIN_ALLOWED_MEMBERS') ?? (loopback ? ['*'] : undefined);
-  if (!allowedMembers?.length) {
-    throw new ConfigError(
-      'LINKEDIN_ALLOWED_MEMBERS is required: list the LinkedIn emails or member IDs allowed to connect, or set it to * to allow anyone.',
-    );
   }
 
   return {
     ...base,
     clientId: base.clientId!,
     clientSecret: base.clientSecret!,
-    publicUrl,
+    publicUrl: publicUrl!,
     host: value(env, 'HOST') ?? '127.0.0.1',
     port,
     secret,
