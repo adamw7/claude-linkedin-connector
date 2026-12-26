@@ -2,6 +2,7 @@ import { LinkedInOAuthError, sentence } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
+import { retrying } from './retry.js';
 
 export const LINKEDIN_OAUTH_BASE = 'https://www.linkedin.com';
 
@@ -16,6 +17,8 @@ export interface LinkedInOAuthApp {
   scopes: string[];
   oauthBaseUrl?: string;
   fetch?: typeof globalThis.fetch;
+  /** Waits before a request is sent again (tests). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface LinkedInTokens {
@@ -45,12 +48,13 @@ export function buildAuthorizationUrl(app: LinkedInOAuthApp, redirectUri: string
 }
 
 export function exchangeAuthorizationCode(app: LinkedInOAuthApp, code: string, redirectUri: string): Promise<LinkedInTokens> {
-  return requestToken(app, { grant_type: 'authorization_code', code, redirect_uri: redirectUri });
+  // LinkedIn takes a code only once, so a request that may have reached it isn't sent again.
+  return retrying(() => requestToken(app, { grant_type: 'authorization_code', code, redirect_uri: redirectUri }), { repeatable: false, sleep: app.sleep });
 }
 
 /** Only LinkedIn-approved apps receive refresh tokens; others re-authorize every 60 days. */
 export function refreshAccessToken(app: LinkedInOAuthApp, refreshToken: string): Promise<LinkedInTokens> {
-  return requestToken(app, { grant_type: 'refresh_token', refresh_token: refreshToken });
+  return retrying(() => requestToken(app, { grant_type: 'refresh_token', refresh_token: refreshToken }), { repeatable: true, sleep: app.sleep });
 }
 
 async function requestToken(app: LinkedInOAuthApp, params: Record<string, string>): Promise<LinkedInTokens> {

@@ -340,19 +340,48 @@ describe('LinkedInClient', () => {
       expect(bodies).toHaveLength(1);
     });
 
-    it('is never sent again when the user could see it twice', async () => {
+    describe('when the user could see it twice', () => {
       const post = { author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' } as const;
-      for (const answer of [unavailable(), broken('ECONNRESET')]) {
-        for (const run of [
-          (c: LinkedInClient) => c.createPost(post),
-          (c: LinkedInClient) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi'),
-          (c: LinkedInClient) => c.deletePost('urn:li:share:1'),
-        ]) {
+      const visible = [
+        (c: LinkedInClient) => c.createPost(post),
+        (c: LinkedInClient) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi'),
+        (c: LinkedInClient) => c.deletePost('urn:li:share:1'),
+      ];
+
+      it.each<[string, () => Response]>([
+        ['HTTP 503', unavailable()],
+        ['ECONNRESET', broken('ECONNRESET')],
+        ['EPIPE', broken('EPIPE')],
+        ['ETIMEDOUT', broken('ETIMEDOUT')],
+        ['UND_ERR_SOCKET', broken('UND_ERR_SOCKET')],
+      ])('is never sent again after %s, as LinkedIn may have had it', async (_label, answer) => {
+        for (const run of visible) {
           const { flakyClient, bodies } = flaky(answer);
           await expect(run(flakyClient)).rejects.toThrow();
           expect(bodies).toHaveLength(1);
         }
-      }
+      });
+
+      it.each(['EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'])('is sent again up to twice after %s, as LinkedIn never had it', async (code) => {
+        for (const run of visible) {
+          const { flakyClient, waits, bodies } = flaky(broken(code), broken(code), () => new Response(null, { status: 201, headers: { 'x-restli-id': 'urn:li:share:1' } }));
+          await run(flakyClient);
+          expect(waits).toEqual([500, 2000]);
+          expect(bodies).toHaveLength(3);
+        }
+        const { flakyClient, bodies } = flaky(broken(code), broken(code), broken(code), broken(code));
+        await expect(flakyClient.createPost(post)).rejects.toThrow('fetch failed');
+        expect(bodies).toHaveLength(3);
+      });
+
+      it('is not sent again once the caller gave up', async () => {
+        const { flakyClient, bodies, controller } = flaky(() => {
+          controller.abort(new Error('Given up'));
+          return broken('EAI_AGAIN')();
+        });
+        await expect(flakyClient.createPost(post)).rejects.toThrow('Given up');
+        expect(bodies).toHaveLength(1);
+      });
     });
   });
 

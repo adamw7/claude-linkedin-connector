@@ -36,6 +36,16 @@ All notable changes to this project are documented here. The format follows
   connector loaded it again after your OK and noticed only a new name or title.
 - Link previews, and images, documents and videos behind links, work with sites that send everything compressed. Before, the
   preview was empty, or the file was refused as one of the wrong type.
+- A post on its way is finished and remembered also when the app that started the connector crashes or its terminal is closed. Before,
+  the connector could end at once: the post came out, but was listed as one that may not have been published.
+- The connector keeps running when the app stops reading its log messages. Before, the next message ended it.
+- A dropped connection, or a problem of LinkedIn's that lasts only a moment, no longer fails a call that has to renew your sign-in
+  first: the connector tries again. Posts, comments, edits, deletions and reactions are now sent again too, but only when no connection to
+  LinkedIn could be made, so nothing is published twice.
+- With a full disk, or a folder that can't be written to, you can go on using LinkedIn: that the connector can't save a renewed
+  sign-in no longer fails every call. Failed attempts to save no longer leave files behind.
+- Several Claude windows no longer overwrite each other's post history or sign-in after one of them was ended while saving. After a
+  power cut, those files are no longer empty, and on Windows, saving them waits for a virus scanner that has them open.
 
 ## [0.6.0] - 2026-12-26
 
