@@ -31,7 +31,8 @@ const METADATA_CACHE_MS = 5 * 60_000;
 const METADATA_CACHE_LIMIT = 500;
 
 function clientName(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim().slice(0, 100) : undefined;
+  // Cut whole characters: half an emoji would show as � on the consent page.
+  return typeof value === 'string' && value.trim() ? [...value.trim().toWellFormed()].slice(0, 100).join('') : undefined;
 }
 
 function isLoopbackUrl(url: URL): boolean {

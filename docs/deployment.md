@@ -27,7 +27,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 ## The image
 
 Each release after 0.1.0 publishes `ghcr.io/adamw7/claude-linkedin-connector` for `linux/amd64` and `linux/arm64`,
-with an SBOM and build provenance attached, tagged `<version>` (e.g. `0.4.0`; pin this in production),
+with an SBOM and build provenance attached, tagged `<version>` (e.g. `0.5.0`; pin this in production),
 `<major.minor>` and `latest`. It runs `node dist/index.js http` as the unprivileged user 1000, listens on port 3000
 (`PORT`), writes nothing to disk (so a read-only root file system works) and has a Docker `HEALTHCHECK`. To build
 it yourself: `docker build -t claude-linkedin-connector .` in a clone.
@@ -95,7 +95,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connector
-          image: ghcr.io/adamw7/claude-linkedin-connector:0.4.0 # the release you deploy
+          image: ghcr.io/adamw7/claude-linkedin-connector:0.5.0 # the release you deploy
           ports:
             - name: http
               containerPort: 3000

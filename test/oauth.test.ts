@@ -94,11 +94,11 @@ describe('LinkedIn OAuth helpers', () => {
   });
 
   it('cuts a long error page down to 300 characters', async () => {
-    const page = `<html>${'x'.repeat(1000)}</html>`;
+    const page = `<html>${'x'.repeat(293)}${'😀'.repeat(100)}</html>`;
     const error = await exchangeAuthorizationCode({ ...app, fetch: async () => new Response(page, { status: 500 }) }, 'li-code', 'http://localhost:8723/callback').catch(
       (e: unknown) => e,
     );
-    expect(error).toMatchObject({ error: 'http_500', description: page.slice(0, 300) });
+    expect(error).toMatchObject({ error: 'http_500', description: `<html>${'x'.repeat(293)}😀` });
   });
 
   it('says which settings to check when LinkedIn rejects the app credentials', async () => {

@@ -6,15 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- When the connection broke halfway through LinkedIn's answer, or a proxy or Wi-Fi sign-in page answered instead, Claude
-  only showed an "Unexpected error". The connector now asks LinkedIn again when the connection breaks, and otherwise says
-  what may be wrong.
-- Given some links to a reply, Claude would have deleted the comment it answers instead of the reply.
-- Remote server: `/revoke` answers a request without a form with `invalid_request` instead of an internal server error.
-
-## [0.4.0] - 2026-12-25
+## [0.5.0] - 2026-12-26
 
 ### Added
 
@@ -235,7 +227,8 @@ All notable changes to this project are documented here. The format follows
   client secret: the browser checks first whether it may send the secret to `/token`, and the server didn't answer
   that check, so the browser never sent the request and connecting failed after LinkedIn's sign-in.
 - A link preview title longer than 200 characters, or description longer than 300, could be cut in the middle of
-  an emoji, which then showed as � at the end of the card on LinkedIn. It is now shortened by whole characters.
+  an emoji, which then showed as � at the end of the card on LinkedIn. It is now shortened by whole characters, and so
+  are long file names, error messages and the names of apps that connect to a remote server.
 - When LinkedIn refused a sign-in without describing why, the message repeated LinkedIn's raw answer after the
   error, as in `invalid_grant: {"error":"invalid_grant"}`. It now gives the error alone, and a rejected Client ID or
   Client Secret is still explained.
@@ -330,6 +323,9 @@ All notable changes to this project are documented here. The format follows
 - When your computer didn't let the connector look in a folder, as macOS does after **Don't Allow** for Downloads or
   Desktop, Claude said there was no LinkedIn data export, and to request a new one. It now says which folder it couldn't
   look in and where to allow it. The same goes for a file it may not open, which gave an "Unexpected error".
+- When the connection broke halfway through LinkedIn's answer, or a proxy or Wi-Fi sign-in page answered instead, Claude
+  only showed an "Unexpected error". The connector now asks LinkedIn again when the connection breaks, and otherwise says
+  what may be wrong.
 
 ### Security
 
@@ -507,7 +503,7 @@ First release.
   IP, `RATE_LIMIT_MCP` per connected account, `TRUST_PROXY` to see client IPs behind a proxy); and a
   graceful shutdown that lets in-flight requests finish for up to `SHUTDOWN_TIMEOUT` seconds.
 
-[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.3.0...v0.4.0
+[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.3.0...v0.5.0
 [0.3.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.1.0...v0.3.0
 [0.1.0]: https://github.com/adamw7/claude-linkedin-connector/releases/tag/v0.1.0

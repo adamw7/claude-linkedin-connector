@@ -375,10 +375,10 @@ describe('LinkedInClient', () => {
   });
 
   it('quotes at most 500 characters of an error body, and passes on Retry-After', async () => {
-    const body = 'x'.repeat(2000);
+    const body = `${'x'.repeat(499)}${'😀'.repeat(100)}`;
     linkedin.override(() => new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));
     const error = await client.deletePost('urn:li:share:1').catch((e: unknown) => e);
-    expect(error).toMatchObject({ status: 429, message: body.slice(0, 500), details: { retryAfter: '30' } });
+    expect(error).toMatchObject({ status: 429, message: `${'x'.repeat(499)}😀`, details: { retryAfter: '30' } });
   });
 
   it('refuses an upload LinkedIn registered without saying where to send it', async () => {

@@ -318,7 +318,7 @@ export class LinkedInClient {
     const parsed = (parseJson(text) ?? {}) as { message?: unknown; code?: unknown; serviceErrorCode?: unknown };
     const message =
       (typeof parsed.message === 'string' && parsed.message) ||
-      text.slice(0, 500) ||
+      [...text].slice(0, 500).join('') ||
       response.statusText ||
       `HTTP ${response.status}`;
     throw new LinkedInApiError(response.status, message, {

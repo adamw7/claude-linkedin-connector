@@ -399,8 +399,11 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
   return undefined;
 }
 
-/** Keeps the start of a long data: URI (its media type) and the end of a long path or URL (the file name). */
+/**
+ * Keeps the start of a long data: URI (its media type) and the end of a long path or URL (the file name), without
+ * the half of an emoji that the cut may leave there.
+ */
 function shorten(source: string): string {
   if (source.length <= 80) return source;
-  return source.startsWith('data:') ? `${source.slice(0, 77)}...` : `...${source.slice(-77)}`;
+  return source.startsWith('data:') ? `${source.slice(0, 77)}...` : `...${source.slice(-77).replace(/^[\udc00-\udfff]/, '')}`;
 }
