@@ -11,13 +11,14 @@ import { registerSignInTools } from './tools/sign-in.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 
-function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined): string {
+function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on or react to posts, or take that back.' : '.'),
     'Publishing is public and immediate. Show the user the exact text (and any media) and get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
     "LinkedIn's API can't schedule posts or save drafts. If the user wants a post to go out later, tell them so before they approve it, and offer the final text to paste into LinkedIn's own post editor, where the clock icon schedules it.",
-    'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.',
+    'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.' +
+      (askApproval ? ' If it returns a confirmation, pass that on to linkedin_create_post, but only once the user has approved the post.' : ''),
     'Write post text as plain text: LinkedIn does not render Markdown. Use line breaks for structure and a few #hashtags at most.',
     ...(history
       ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer."]
@@ -40,7 +41,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, history !== undefined, localFolders(options)) },
+    { instructions: instructions(mode, engagement, history !== undefined, localFolders(options), options.askApproval !== false) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);

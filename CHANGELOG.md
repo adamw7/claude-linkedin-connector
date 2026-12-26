@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- When LinkedIn refuses something or fails, the error gives LinkedIn's ID for the request, which its support asks for. A remote
+  server logs it too, as `linkedinRequestId`.
+- Link previews, and images, documents and videos behind links, work on networks where the internet can only be reached through
+  a proxy. Before, only LinkedIn itself could be reached there. The [README](README.md#behind-a-company-proxy) says how to set
+  the proxy up.
+- Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
+  connector asked, `claude` when Claude did.
+
+### Changed
+
+- In apps that can't show the connector's question, publishing, editing and deleting now takes a code that Claude gets for exactly
+  what would happen, and may pass on only once you have approved it. Before, the connector went ahead there without a check of its
+  own. Among these apps are all that connect to a remote server with an MCP version before 2026. For a post, the code comes with
+  the preview; other actions take Claude one more call. As before, you can turn this off with **Ask before publishing** or
+  `LINKEDIN_ASK_APPROVAL=false`.
+- The question whether to publish names the type and size of each file, and says which preview image a link has. Before, several
+  images were only counted.
+- Remote server: requests with images, documents or videos in them are read only while those under way have at most 30 MB
+  together, so that many at once can no longer use up the server's memory. The others wait, and get `503` after 20 seconds; an
+  account that has more than 30 MB under way or waiting gets `429`. A request of more than 256 KB has to say its size
+  (`Content-Length`) and must not be compressed.
+
+### Fixed
+
+- What you approve is what gets published, also when the file behind a link changes in between: you are then asked again. Before, the
+  connector loaded it again after your OK and noticed only a new name or title.
+- Link previews, and images, documents and videos behind links, work with sites that send everything compressed. Before, the
+  preview was empty, or the file was refused as one of the wrong type.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added

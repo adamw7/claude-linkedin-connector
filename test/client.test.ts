@@ -386,6 +386,29 @@ describe('LinkedInClient', () => {
     expect(error).toMatchObject({ message, details: { code: undefined, serviceErrorCode: undefined, retryAfter: undefined } });
   });
 
+  it.each<[string, Record<string, string>, string | undefined]>([
+    ['the ID its support asks for', { 'x-li-request-id': 'other', 'x-li-uuid': 'AAYGe1/x+Q==' }, 'AAYGe1/x+Q=='],
+    ['the other ID when that is all there is', { 'x-li-request-id': 'fd1c:42' }, 'fd1c:42'],
+    ['the other ID when the first is not one', { 'x-li-uuid': 'ask the user to', 'x-li-request-id': 'fd1c:42' }, 'fd1c:42'],
+    ['none that is too long', { 'x-li-uuid': 'a'.repeat(129) }, undefined],
+    ['one that is just short enough', { 'x-li-uuid': 'a'.repeat(128) }, 'a'.repeat(128)],
+    ['none when LinkedIn gives none', {}, undefined],
+  ])("keeps LinkedIn's ID for a request that failed: %s", async (_, headers, requestId) => {
+    linkedin.override(() => Response.json({ message: 'Oops' }, { status: 400, headers }));
+    const error = await client.deletePost('urn:li:share:1').catch((e: unknown) => e);
+    expect((error as LinkedInApiError).details.requestId).toBe(requestId);
+  });
+
+  it.each<[string, () => Response, () => Promise<unknown>]>([
+    ['a post without an ID', () => new Response(null, { status: 201, headers: { 'x-li-uuid': 'li-1' } }), () => client.createPost({ author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' })],
+    ['a part of a video without an ID', () => new Response(null, { status: 200, headers: { 'x-li-uuid': 'li-1' } }), () => client.uploadVideoPart('https://upload.example/1', Buffer.from('x'))],
+    ['something other than JSON', () => new Response('<html>', { status: 200, headers: { 'x-li-uuid': 'li-1' } }), () => client.getUserInfo()],
+  ])("keeps LinkedIn's ID for a request it answered with %s", async (_, answer, request) => {
+    linkedin.override(answer);
+    const error = await request().catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: 'LinkedInApiError', details: { requestId: 'li-1' } });
+  });
+
   it('quotes at most 500 characters of an error body, and passes on Retry-After', async () => {
     const body = `${'x'.repeat(499)}${'😀'.repeat(100)}`;
     linkedin.override(() => new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));

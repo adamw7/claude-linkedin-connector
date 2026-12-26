@@ -184,10 +184,12 @@ async function main() {
     check(client.getServerVersion()?.version === pack.version, `the MCP server does not report version ${pack.version}`, client.getServerVersion());
     const { tools } = await client.listTools();
     check(tools.some((tool) => tool.name === 'linkedin_create_post'), 'linkedin_create_post is not offered', tools.map((tool) => tool.name));
-    const result = await client.callTool({
-      name: 'linkedin_create_post',
-      arguments: { text: 'Smoke test (npm package)', images: [{ source: photo, altText: 'A pixel' }] },
-    });
+    // This client can't show the connector's question, so publishing takes the confirmation that comes with the preview.
+    const args = { text: 'Smoke test (npm package)', images: [{ source: photo, altText: 'A pixel' }] };
+    const unapproved = await client.callTool({ name: 'linkedin_create_post', arguments: args });
+    check(unapproved.isError && !linkedin.requests.some(({ method, path }) => method === 'POST' && path === '/rest/posts'), 'a post was published without approval', unapproved);
+    const { confirmation } = (await client.callTool({ name: 'linkedin_preview_post', arguments: args })).structuredContent ?? {};
+    const result = await client.callTool({ name: 'linkedin_create_post', arguments: { ...args, confirmation } });
     check(result.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'linkedin_create_post failed', { result, stderr });
     const upload = linkedin.requests.find((request) => request.method === 'PUT');
     check(upload && sha256(upload.body) === sha256(PNG), 'the image was not uploaded byte for byte');

@@ -80,8 +80,14 @@ More things to try:
 - **You approve every post.** Claude shows you the exact text, and any attachment, and waits for your
   OK before publishing, editing, commenting, reacting or deleting. Claude also asks you to allow each tool call unless you've
   allowed it permanently. In apps that can show a question from a connector, the connector asks as well, with the exact
-  text, and does nothing unless you accept: this also holds if Claude forgot to ask, or a page it read told it not to. To
-  leave asking to Claude, turn off **Ask before publishing** in the Claude Desktop extension's settings, or set
+  text and the attached files, and does nothing unless you accept: this also holds if Claude forgot to ask, or a page it
+  read told it not to.
+- **Some apps can't show that question**, among them those that connect to a remote server with an MCP version before 2026.
+  There, the connector refuses until Claude passes on a code that stands for exactly this text and these files, and tells
+  Claude to do so only after your OK. That way nothing else than what Claude checked gets published, but the connector has to take
+  Claude's word that you approved. So don't permanently allow the tools that publish in such an app, and look at what Claude
+  is about to send.
+- **To leave asking to Claude alone**, turn off **Ask before publishing** in the Claude Desktop extension's settings, or set
   `LINKEDIN_ASK_APPROVAL=false`.
 - **Claude checks the post first**, without publishing it: it loads the images, document or video, so a wrong path or
   format shows up before you approve, and tells you what the link preview card will show. It also warns of images with more

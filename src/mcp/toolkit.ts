@@ -18,7 +18,7 @@ import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.j
 import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
-import { type Approve, ApprovalNeeded, approver } from './approval.js';
+import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
 import type { MediaBudget, Reservation } from './media-budget.js';
 import { mapParallel } from './parallel.js';
@@ -41,7 +41,10 @@ export interface ConnectorOptions {
   history?: PostHistory;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-  /** Whether to have the user approve what is published, changed or deleted in Claude's app too, when it can ask them; on by default. */
+  /**
+   * Whether the connector sees to it that the user approves what is published, changed or deleted: it asks them in Claude's
+   * app, or has Claude do so where the app can't show its question. On by default; otherwise only Claude's instructions say to ask.
+   */
   askApproval?: boolean;
   /** Remote mode: shared by all calls, limits how much media they hold in memory together. */
   mediaBudget?: MediaBudget;
@@ -57,6 +60,8 @@ export interface ToolCallEvent {
   durationMs: number;
   /** The failure, when `ok` is false. */
   error?: unknown;
+  /** How the user approved it, when it is something they have to. */
+  approval?: Approval;
 }
 
 /** The LinkedIn client for the signed-in member, and their session; `feature` is one the call needs. */
@@ -70,8 +75,10 @@ export interface Call {
   signal: AbortSignal;
   /** Tells the client what a call that can take long is doing. */
   report: Report;
-  /** Has the user approve what is about to happen, where Claude's app can ask them; needed before anything on LinkedIn changes. */
+  /** Has the user approve what is about to happen; needed before anything on LinkedIn changes, in a tool registered with `approval`. */
   approve: Approve;
+  /** The code with which Claude can call `tool` with `args` once the user approved it; undefined when none is needed. */
+  confirmation: (tool: string, args: unknown, content: () => unknown) => string | undefined;
   /**
    * Waits until media of up to `bytes` may be held in memory (at once in local mode, where nobody else's are), until
    * the call ends. Returns a function to hand them over to once they are loaded.
@@ -107,7 +114,7 @@ export const localFolders = (options: ConnectorOptions): string | undefined => {
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
-  const { mode, auth, history } = options;
+  const { mode, auth, history, askApproval = true } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const memberEngagement = scopes.has(COMMENTS.scope);
@@ -128,16 +135,21 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   /**
    * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
+   * `approval` is for a tool that has the user approve what it does: it also takes the code Claude may need for that.
    */
-  const tool = <In extends z.ZodType, Out extends z.ZodType>(
+  const tool = <In extends z.ZodObject, Out extends z.ZodType>(
     name: string,
-    config: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations },
+    { approval = false, ...config }: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations; approval?: boolean },
     handler: (args: z.output<In>, call: Call) => Promise<z.input<Out>>,
   ): void => {
-    const run = async (args: z.output<In>, ctx: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
+    const confirms = approval && askApproval;
+    const run = async (input: z.output<In> & { confirmation?: string }, ctx: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
       const start = performance.now();
+      let approved: Approval | undefined;
       const finished = (error?: unknown) =>
-        options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error });
+        options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error, approval: approved });
+      const { confirmation, ...given } = input;
+      const args = given as z.output<In>;
       const used: { session?: LinkedInSession } = {};
       // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
       const cancellation = new AbortController();
@@ -154,7 +166,14 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       // What the client can do comes with each request, or in older protocol versions once, when it connects.
       const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
       const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
-      const approve = approver(ctx, options.askApproval === false ? undefined : capabilities, name, args);
+      const by = askedBy(capabilities);
+      const approve: Approve = async (question, content) => {
+        if (!confirms) return;
+        await approver(by, ctx, name, args, confirmation)(question, content);
+        approved = by;
+      };
+      const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
+        askApproval && by === 'claude' ? confirmationCode(called, calledWith, content()) : undefined;
       const reservations: Reservation[] = [];
       const reserve: Call['reserve'] = async (bytes) => {
         const reservation = await options.mediaBudget?.reserve(bytes, signal);
@@ -162,7 +181,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         return (media, copies) => reservation?.hold(media, copies);
       };
       try {
-        const structured = (await handler(args, { connect, signal, report: progress.report, approve, reserve })) as Record<string, unknown>;
+        const structured = (await handler(args, { connect, signal, report: progress.report, approve, confirmation: confirmationFor, reserve })) as Record<string, unknown>;
         finished();
         // Not indented: Claude pays for every space, a quarter of a long list of connections.
         return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured };
@@ -193,12 +212,13 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         for (const { release } of reservations) release();
       }
     };
-    const callback = (args: z.output<In>, ctx: ServerContext) => {
+    const callback = (args: Parameters<typeof run>[0], ctx: ServerContext) => {
       const call = run(args, ctx);
       options.track?.(call);
       return call;
     };
-    server.registerTool(name, config, callback as ToolCallback<In>);
+    const inputSchema = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
+    server.registerTool(name, { ...config, inputSchema }, callback as ToolCallback<typeof inputSchema>);
   };
 
   /** Forgets a token LinkedIn rejected; false when that didn't happen (so the user is told how to replace it). */
@@ -230,6 +250,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       if (error instanceof LinkedInApiError && error.status === 403) {
         throw new UserInputError(
           'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again.',
+          { cause: error },
         );
       }
       throw error;
@@ -257,9 +278,10 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         throw new UserInputError(
           `LinkedIn didn't let you act as the Page ${actor}: ${detail} ` +
             "Only a Page's super admins and content admins can post, comment and react as it: check your role on the Page, and that it is the right Page.",
+          { cause: error },
         );
       }
-      if (refusal) throw new UserInputError(refusal(detail));
+      if (refusal) throw new UserInputError(refusal(detail), { cause: error });
       throw error;
     }
   };
@@ -331,6 +353,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mode,
     auth,
     history,
+    askApproval,
     organizations,
     memberEngagement,
     now,

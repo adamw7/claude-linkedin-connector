@@ -247,9 +247,9 @@ describe('LocalAuth', () => {
 
   it.each([
     ['the network fails', () => Promise.reject(new TypeError('fetch failed')), new TypeError('fetch failed')],
-    ['LinkedIn has an internal problem', () => Response.json({ error: 'server_error', error_description: 'Down' }, { status: 500 }), new LinkedInApiError(500, 'Down')],
-    ['LinkedIn gives only a code', () => Response.json({ error: 'server_error' }, { status: 503 }), new LinkedInApiError(503, 'server_error')],
-    ['LinkedIn limits the rate', () => new Response('Slow down', { status: 429 }), new LinkedInApiError(429, 'Slow down')],
+    ['LinkedIn has an internal problem', () => Response.json({ error: 'server_error', error_description: 'Down' }, { status: 500, headers: { 'x-li-uuid': 'li-1' } }), new LinkedInApiError(500, 'Down', { requestId: 'li-1' })],
+    ['LinkedIn gives only a code', () => Response.json({ error: 'server_error' }, { status: 503 }), new LinkedInApiError(503, 'server_error', { requestId: undefined })],
+    ['LinkedIn limits the rate', () => new Response('Slow down', { status: 429 }), new LinkedInApiError(429, 'Slow down', { requestId: undefined })],
   ])('keeps an expired sign-in, and reports the failure, when %s while refreshing it', async (_, answer, failure) => {
     let failing = true;
     linkedin.override(({ url }) => (failing && url.pathname === '/oauth/v2/accessToken' ? answer() : undefined));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REAUTH_HINT } from '../src/auth/local-auth.js';
-import { ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../src/errors.js';
+import { ConfigError, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../src/errors.js';
 import { describeError, errorKind, errorResult } from '../src/mcp/errors.js';
 import { FetchError } from '../src/net/safe-fetch.js';
 
@@ -98,6 +98,35 @@ describe('describeError', () => {
     expect(describeError(new Error('terminated'), 'local')).toBe('Unexpected error: terminated');
     expect(describeError(new Error('boom'), 'local')).toBe('Unexpected error: boom');
     expect(describeError('plain string', 'local')).toBe('Unexpected error: plain string');
+  });
+});
+
+describe("LinkedIn's ID for a request that failed", () => {
+  const SUPPORT = " LinkedIn's support can look this request up by its ID: li-1.";
+  const failed = (status: number) => new LinkedInApiError(status, 'Oops', { requestId: 'li-1' });
+
+  it('is given to the user where the failure is LinkedIn’s or can’t be explained', () => {
+    expect(describeError(failed(201), 'local')).toBe(`Oops${SUPPORT}`);
+    expect(describeError(failed(400), 'local')).toBe(`LinkedIn rejected the request (HTTP 400): Oops.${SUPPORT}`);
+    expect(describeError(failed(500), 'local')).toBe(`LinkedIn had an internal problem (HTTP 500): Oops. Try again in a moment.${SUPPORT}`);
+    expect(describeError(failed(403), 'remote')).toBe(`${describeError(new LinkedInApiError(403, 'Oops'), 'remote')}${SUPPORT}`);
+    expect(describeError(new UnconfirmedError('It may be there.', { cause: failed(504) }), 'local')).toBe(`It may be there.${SUPPORT}`);
+  });
+
+  it('is left out where the user can fix it', () => {
+    for (const status of [401, 426, 429]) expect(describeError(failed(status), 'local')).toBe(describeError(new LinkedInApiError(status, 'Oops'), 'local'));
+    expect(describeError(new UserInputError('Not your post.', { cause: failed(403) }), 'local')).toBe('Not your post.');
+  });
+
+  it('is found in the causes of an error, too', () => {
+    expect(linkedInRequestId(failed(500))).toBe('li-1');
+    expect(linkedInRequestId(new LinkedInOAuthError('server_error', undefined, 500, 'li-2'))).toBe('li-2');
+    expect(linkedInRequestId(new UserInputError('Not your post.', { cause: failed(403) }))).toBe('li-1');
+    expect(linkedInRequestId(new UserInputError('Too long.'))).toBeUndefined();
+    expect(linkedInRequestId(undefined)).toBeUndefined();
+    const loop = new Error('again');
+    loop.cause = loop;
+    expect(linkedInRequestId(loop)).toBeUndefined();
   });
 });
 

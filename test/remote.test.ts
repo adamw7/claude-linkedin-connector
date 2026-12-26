@@ -61,7 +61,8 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
     shutdownTimeoutMs: 1000,
     keepAliveTimeoutMs: 5000,
     mediaMemoryBytes: 200 * 1024 * 1024,
-    askApproval: true,
+    // The tests of approval turn it on.
+    askApproval: false,
     ...overrides,
   };
   const logs: Array<Record<string, unknown>> = [];
@@ -373,7 +374,7 @@ describe('remote connector end to end', () => {
     expect(failed.isError).toBe(true);
     // A post LinkedIn may have published anyway is logged with what LinkedIn answered.
     remote.linkedin.override((r) =>
-      r.method === 'POST' && r.url.pathname === '/rest/posts' ? Response.json({ message: 'Gateway Timeout' }, { status: 504 }) : undefined,
+      r.method === 'POST' && r.url.pathname === '/rest/posts' ? Response.json({ message: 'Gateway Timeout' }, { status: 504, headers: { 'x-li-uuid': 'li-504' } }) : undefined,
     );
     expect((await client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Hello once more' } })).isError).toBe(true);
     await client.close();
@@ -386,7 +387,7 @@ describe('remote connector end to end', () => {
       expect.objectContaining({ level: 'warn', event: 'tool_call', tool: 'linkedin_create_post', ok: false, member: 'abc123', error: 'FetchError' }),
     );
     expect(remote.logs).toContainEqual(
-      expect.objectContaining({ event: 'tool_call', tool: 'linkedin_create_post', ok: false, error: 'UnconfirmedError: LinkedInApiError: HTTP 504' }),
+      expect.objectContaining({ event: 'tool_call', tool: 'linkedin_create_post', ok: false, error: 'UnconfirmedError: LinkedInApiError: HTTP 504', linkedinRequestId: 'li-504' }),
     );
     expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'http_request', method: 'GET', path: '/oauth/callback', status: 302 }));
     // Each tool call can be matched with the request that carried it.
@@ -592,7 +593,7 @@ describe('remote connector discovery', () => {
     expect(tooLarge.status).toBe(413);
     expect(await tooLarge.json()).toEqual({
       jsonrpc: '2.0',
-      error: { code: -32600, message: expect.stringContaining('instead of a data: URI') },
+      error: { code: -32600, message: 'The request is larger than 30 MB. Pass large images, documents or videos as an http(s) URL instead of a data: URI.' },
       id: null,
     });
 
@@ -635,6 +636,113 @@ describe('remote connector discovery', () => {
     expect(remote.logs).toContainEqual({ level: 'error', event: 'unhandled_error', method: 'GET', path: '/authorize', requestId, error: boom });
     await expect.poll(() => remote.logs).toContainEqual(expect.objectContaining({ level: 'error', event: 'http_request', path: '/authorize', status: 500 }));
     expect(JSON.stringify(remote.logs)).not.toContain('private-state');
+  });
+
+  it('takes only small bodies that do not say how large they are, in chunks or compressed', async () => {
+    const remote = await startRemote();
+    const Authorization = `Bearer ${await accessToken(remote)}`;
+    const padded = (bytes: number) => JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { _meta: { padding: 'x'.repeat(bytes) } } });
+    const chunked = (body: string) => ({ body: new Blob([body]).stream(), duplex: 'half' });
+    const compressed = (body: string) => ({ body: gzipSync(body), headers: { 'Content-Encoding': 'gzip' } });
+    for (const sent of [chunked, compressed]) {
+      const post = (bytes: number) => {
+        const { body, headers, ...init } = { headers: {}, ...sent(padded(bytes)) };
+        return fetch(remote.mcpUrl, {
+          method: 'POST',
+          headers: { Authorization, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers },
+          body,
+          ...init,
+        } as RequestInit);
+      };
+      expect((await post(200 * 1024)).status).toBe(200);
+      const refused = await post(256 * 1024);
+      expect(refused.status).toBe(413);
+      expect(await refused.json()).toEqual({
+        jsonrpc: '2.0',
+        error: {
+          code: -32600,
+          message:
+            'Requests larger than 256 KB must say how large they are: send them uncompressed and with a Content-Length header. ' +
+            'Or pass large images, documents or videos as an http(s) URL instead of a data: URI.',
+        },
+        id: null,
+      });
+    }
+  });
+
+  /** Has the server work on a request of 16 MB from `bearer` until `answer` is called; `post` sends another. */
+  async function largeUnderWay(remote: Remote, bearer: string) {
+    const post = (from: string) =>
+      fetch(remote.mcpUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${from}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'linkedin_get_profile', arguments: {}, _meta: { padding: 'x'.repeat(16 * 1024 * 1024) } },
+        }),
+      });
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      remote.linkedin.override(async () => {
+        resolve();
+        await new Promise<void>((go) => (answer = go));
+        return undefined;
+      });
+    });
+    const first = post(bearer);
+    await asked;
+    return { first, post, answer: () => answer() };
+  }
+
+  it('takes 30 MB of large requests at a time from one account', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    const { first, post, answer } = await largeUnderWay(remote, bearer);
+    const second = await post(bearer);
+    expect(second.status).toBe(429);
+    expect(await second.json()).toEqual({
+      jsonrpc: '2.0',
+      error: {
+        code: -32600,
+        message: 'You have too many large requests under way. Try again once they are done, or pass large images, documents or videos as an http(s) URL instead of a data: URI.',
+      },
+      id: null,
+    });
+    // Others are served as ever.
+    expect((await ping(remote, bearer)).status).toBe(200);
+    answer();
+    expect((await first).status).toBe(200);
+  });
+
+  it('has the large requests of other accounts wait, for 20 seconds at most', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    let sub: string | undefined = 'someone-else';
+    remote.linkedin.override(({ url }) => (sub && url.pathname === '/v2/userinfo' ? Response.json({ ...MEMBER, sub }) : undefined));
+    const other = await accessToken(remote);
+    sub = undefined;
+    const { first, post, answer } = await largeUnderWay(remote, bearer);
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const second = post(other);
+      const wait = () => timers.mock.calls.find(([, ms]) => ms === 20_000);
+      await vi.waitFor(() => expect(wait()).toBeDefined());
+      // The time is up.
+      wait()![0]();
+      const response = await second;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: 'The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.' },
+        id: null,
+      });
+    } finally {
+      timers.mockRestore();
+      answer();
+    }
+    expect((await first).status).toBe(200);
   });
 
   it.each<[string, Record<string, string>, unknown, number, string]>([
@@ -1055,13 +1163,25 @@ describe('authorization endpoint', () => {
       linkedInQuery: { error: 'user_cancelled_login', error_description: 'The user &quot;cancelled&quot; LinkedIn login' },
     });
     expect(described.searchParams.get('error_description')).toBe('The user "cancelled" LinkedIn login');
+    remote.linkedin.override(({ url }) =>
+      url.pathname === '/oauth/v2/accessToken'
+        ? Response.json({ error: 'invalid_grant', error_description: 'Unable to retrieve access token' }, { status: 400, headers: { 'x-li-uuid': 'li-400' } })
+        : undefined,
+    );
     const badCode = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: { code: 'wrong' } });
     expect(badCode.searchParams.get('error')).toBe('server_error');
     expect(badCode.searchParams.get('error_description')).toBe(
-      'LinkedIn sign-in failed: invalid_grant: Unable to retrieve access token: appid/redirect uri/code verifier does not match authorization code',
+      'LinkedIn sign-in failed: invalid_grant: Unable to retrieve access token',
     );
     expect(remote.logs.filter((entry) => entry.event === 'linkedin_token_exchange_failed')).toEqual([
-      { level: 'warn', event: 'linkedin_token_exchange_failed', clientId, requestId: expect.any(String), error: expect.objectContaining({ name: 'LinkedInOAuthError' }) },
+      {
+        level: 'warn',
+        event: 'linkedin_token_exchange_failed',
+        clientId,
+        requestId: expect.any(String),
+        error: expect.objectContaining({ name: 'LinkedInOAuthError' }),
+        linkedinRequestId: 'li-400',
+      },
     ]);
   });
 
@@ -1144,14 +1264,14 @@ describe('authorization endpoint', () => {
 
   it('refuses without naming an ID when LinkedIn says nothing about the member', async () => {
     const remote = await startRemote({ allowedMembers: ['ada@example.com'] });
-    remote.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ message: 'Not enough permissions' }, { status: 403 }) : undefined));
+    remote.linkedin.override(({ url }) => (url.pathname === '/v2/userinfo' ? Response.json({ message: 'Not enough permissions' }, { status: 403, headers: { 'x-li-uuid': 'li-403' } }) : undefined));
     const { landing, clientId } = await obtainCode(remote);
     expect(landing.searchParams.get('error')).toBe('access_denied');
     expect(landing.searchParams.get('error_description')).toBe('This LinkedIn account is not allowed to use this connector.');
     // The operator can tell this from someone missing on the list.
     const requestId = expect.any(String);
     expect(remote.logs.filter((entry) => entry.level === 'warn')).toEqual([
-      { level: 'warn', event: 'linkedin_userinfo_failed', clientId, requestId, error: 'LinkedInApiError: HTTP 403' },
+      { level: 'warn', event: 'linkedin_userinfo_failed', clientId, requestId, error: 'LinkedInApiError: HTTP 403', linkedinRequestId: 'li-403' },
       { level: 'warn', event: 'member_not_allowed', clientId, requestId },
     ]);
   });
@@ -1516,9 +1636,9 @@ describe('a connection that ends early', () => {
   });
 });
 
-describe('approval in the app', () => {
+describe('approval', () => {
   it('is asked for over HTTP too, by a client of the 2026 protocol', async () => {
-    const remote = await startRemote();
+    const remote = await startRemote({ askApproval: true });
     const bearer = await accessToken(remote);
     const questions: string[] = [];
     const actions = ['decline', 'accept'] as const;
@@ -1531,6 +1651,30 @@ describe('approval in the app', () => {
     expect((await publish()).isError).not.toBe(true);
     expect(remote.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
     expect(questions).toEqual(Array(2).fill('Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day'));
+    expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'tool_call', tool: 'linkedin_create_post', ok: true, approval: 'app' }));
+    await client.close();
+  });
+
+  it('goes through Claude for a client of the 2025 protocol, whose abilities a stateless server never learns', async () => {
+    const remote = await startRemote({ askApproval: true });
+    const bearer = await accessToken(remote);
+    const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });
+    const questions: string[] = [];
+    client.setRequestHandler('elicitation/create', ({ params }) => {
+      questions.push(params.message);
+      return { action: 'accept', content: {} };
+    });
+    await client.connect(new StreamableHTTPClientTransport(remote.mcpUrl, { requestInit: { headers: { Authorization: `Bearer ${bearer}` } } }));
+    const post = { text: 'Launch day' };
+    const unapproved = await client.callTool({ name: 'linkedin_create_post', arguments: post });
+    expect(unapproved).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/^Nothing was done yet: .*\n\n.*\n\nPublish this on LinkedIn now, as Ada Lovelace\? Anyone can see it\.\n\nLaunch day$/) }] });
+    expect(remote.linkedin.find('POST', '/rest/posts')).toHaveLength(0);
+    const { confirmation } = (await client.callTool({ name: 'linkedin_preview_post', arguments: post })).structuredContent as { confirmation: string };
+    expect((await client.callTool({ name: 'linkedin_create_post', arguments: { ...post, confirmation } })).isError).not.toBe(true);
+    expect(remote.linkedin.find('POST', '/rest/posts')).toHaveLength(1);
+    expect(questions).toEqual([]);
+    // The operator can tell which posts went without the connector's own question.
+    expect(remote.logs.filter(({ tool }) => tool === 'linkedin_create_post')).toEqual([expect.objectContaining({ event: 'tool_call', ok: true, approval: 'claude' })]);
     await client.close();
   });
 });

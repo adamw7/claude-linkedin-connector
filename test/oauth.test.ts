@@ -93,6 +93,12 @@ describe('LinkedIn OAuth helpers', () => {
     expect(error).toMatchObject({ error: code, description, message: description ? `${code}: ${description}` : code });
   });
 
+  it("keeps LinkedIn's ID for a request it refused", async () => {
+    const fetch = async () => Response.json({ error: 'server_error' }, { status: 500, headers: { 'x-li-uuid': 'li-1' } });
+    const error = await exchangeAuthorizationCode({ ...app, fetch }, 'li-code', 'http://localhost:8723/callback').catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 500, requestId: 'li-1' });
+  });
+
   it('cuts a long error page down to 300 characters', async () => {
     const page = `<html>${'x'.repeat(293)}${'😀'.repeat(100)}</html>`;
     const error = await exchangeAuthorizationCode({ ...app, fetch: async () => new Response(page, { status: 500 }) }, 'li-code', 'http://localhost:8723/callback').catch(

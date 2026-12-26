@@ -57,7 +57,11 @@ Behind a different proxy, pass the original `Host` header through, set `X-Forwar
 the connector's own outbound connections do), and keep the proxy's upstream keep-alive below `KEEP_ALIVE_TIMEOUT`
 (65 s by default). The defaults of nginx and AWS load balancers (60 s) are fine; those of Caddy (2 minutes) and
 Google Cloud load balancers (10 minutes) are not, so the Caddyfile lowers Caddy's, and on Google Cloud you'd set
-`KEEP_ALIVE_TIMEOUT=620`.
+`KEEP_ALIVE_TIMEOUT=620`. Pass request bodies on as they come, with their `Content-Length` and not compressed: the server
+refuses those of more than 256 KB without one with `413`.
+
+If the server itself reaches the internet only through a proxy, see
+[Behind a company proxy](../README.md#behind-a-company-proxy).
 
 ## Kubernetes
 
@@ -146,8 +150,8 @@ spec:
       targetPort: http
 ```
 
-Point an Ingress for your domain at the Service on port 80. Request bodies can be up to 30 MB (images sent
-inline), so raise the ingress's body limit if it has one, e.g. `nginx.ingress.kubernetes.io/proxy-body-size: 30m`
+Point an Ingress for your domain at the Service on port 80. Request bodies can be up to 30 MB (images, documents and videos
+sent inline), so raise the ingress's body limit if it has one, e.g. `nginx.ingress.kubernetes.io/proxy-body-size: 30m`
 for ingress-nginx, whose default is 1 MB. To accept TLS 1.3 only, set `ssl-protocols: "TLSv1.3"` in the
 ingress-nginx controller's ConfigMap; it applies to every Ingress that controller serves.
 
@@ -214,7 +218,11 @@ nothing was published.
 
 Node.js needs memory of its own on top, and frees what it has sent only a little later, so give the container about 500 MB more
 than `MEDIA_MEMORY`. With the default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people
-often post large videos at the same time. Images sent inline, in the request itself, are limited by its size (30 MB) instead.
+often post large videos at the same time.
+
+Files sent inline, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those under
+way have at most 30 MB together. Others wait for up to 20 seconds and then get `503`, and an account that has 30 MB under way or
+waiting gets `429` for more. With 25 accounts sending 25 MB each at the same time as the 14 posts above, the server took up to 520 MB.
 
 ## Monitoring
 
@@ -228,7 +236,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
 | `member_disconnected` | info | A client ended someone's connection at `/revoke` |
 | `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token, which expired early or was revoked; Claude asks them to reconnect |
-| `tool_call` | info, warn if it failed | Audit trail: tool, member, client, duration, request ID, and for a failure its kind with LinkedIn's HTTP status and error code (e.g. `LinkedInApiError: HTTP 403 ACCESS_DENIED`); never the arguments, nor the error message, which can quote them |
+| `tool_call` | info, warn if it failed | Audit trail: tool, member, client, duration, request ID, for what was published, changed or deleted how the user approved it (`approval`: `app` if the connector asked them, `claude` if Claude says that they did, none if `LINKEDIN_ASK_APPROVAL` is off), and for a failure its kind with LinkedIn's HTTP status and error code (e.g. `LinkedInApiError: HTTP 403 ACCESS_DENIED`) and LinkedIn's ID for the request (`linkedinRequestId`); never the arguments, nor the error message, which can quote them |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |
 | `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in, so unless `LINKEDIN_ALLOWED_MEMBERS` is `*` they are refused, even if they are on the list; the error is its HTTP status or the network failure |
@@ -240,5 +248,9 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 Every response carries an `X-Request-Id` header, which also appears as `requestId` in every entry about that
 request: `http_request`, `tool_call`, `mcp_error`, `unhandled_error` and those about signing in. An `X-Request-Id` your proxy sends is kept, so proxy and connector logs line up.
 
-Worth alerting on: any `error`; a rise in failed `tool_call`s, which often means LinkedIn changed something or the
+Entries about a failure on LinkedIn's side have its own ID for the request as `linkedinRequestId`, if LinkedIn gave one. Pass it on
+when you report the failure to LinkedIn's support, who can look the request up by it.
+
+Worth alerting on: any `error` (a `503` on `/mcp` among them: large uploads that waited too long for memory); a rise in
+failed `tool_call`s, which often means LinkedIn changed something or the
 app lost a product; `429` responses; and `member_not_allowed`, someone not on the list trying to connect.

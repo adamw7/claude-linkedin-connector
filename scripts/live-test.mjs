@@ -94,7 +94,13 @@ const FUTURE_VERSION = `${new Date().getUTCFullYear() + 2}01`;
 const INVALID_TOKEN = 'live-test-invalid-token';
 const work = mkdtempSync(join(tmpdir(), 'linkedin-live-'));
 /** The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours. */
-const connectorEnv = { ...process.env, LINKEDIN_TOKEN_FILE: join(work, 'token.json'), LINKEDIN_FILE_DIRS: work };
+const connectorEnv = {
+  ...process.env,
+  LINKEDIN_TOKEN_FILE: join(work, 'token.json'),
+  LINKEDIN_FILE_DIRS: work,
+  // Whoever passes the options that publish has approved it.
+  LINKEDIN_ASK_APPROVAL: 'false',
+};
 delete connectorEnv.LINKEDIN_ACCESS_TOKEN;
 if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
 if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';

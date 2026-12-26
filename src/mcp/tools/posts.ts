@@ -5,11 +5,12 @@ import { LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import { LinkedInClient, type PollDuration, type PostContent } from '../../linkedin/client.js';
 import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes } from '../../linkedin/media.js';
+import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
+import { digest } from '../approval.js';
 import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
@@ -55,6 +56,7 @@ function activityMixUp(verb: string, urn: string, error: LinkedInApiError, sourc
   if (!urn.startsWith('urn:li:activity:') || error.status >= 500 || NOT_ABOUT_THE_POST.has(error.status)) return undefined;
   return new UserInputError(
     `LinkedIn could not ${verb} ${urn}. This needs the post's share or ugcPost URN${source}, not the activity URN that links copied from linkedin.com often contain. ${EMBED_HINT} LinkedIn said: ${error.message}`,
+    { cause: error },
   );
 }
 
@@ -96,21 +98,50 @@ function pixelWarning({ data }: LoadedMedia, name: string): string[] {
   return [`${name} has ${Math.round(pixels / 1e6)} megapixels. LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.`];
 }
 
+/** The most characters of a file's name in a question to the user, and in one that lists up to 20: apps show 4,000 in all, of which the post's text can take 3,000. */
+const NAME_CHARACTERS = 60;
+const LISTED_NAME_CHARACTERS = 16;
+
+/** Tells a file from another for the user: "photo.png" (PNG, 340 KB). `title` is what the post calls it, which is shown in full. */
+function describeFile(media: LoadedMedia, title?: string, longest = NAME_CHARACTERS): string {
+  // Whoever serves the file names it, so its name must not pass for more of the question.
+  const name = [...(title ?? media.filename ?? '').replace(/[\s\p{C}]+/gu, ' ').trim()];
+  const shown = title === undefined && name.length > longest ? `${name.slice(0, longest - 1).join('')}…` : name.join('');
+  const kilobytes = Math.max(1, Math.round(media.data.length / 1024));
+  const size = kilobytes < 1024 ? `${kilobytes} KB` : `${(media.data.length / 1024 / 1024).toFixed(1)} MB`;
+  return `${shown && `"${shown}" `}(${formatName(media)}, ${size})`;
+}
+
 /** What a post has besides its text, for the question whether to publish it. */
 function describeAttachment({ images, document, video, poll, repostOf, article }: PreparedPost): string {
-  const named = ({ filename }: LoadedMedia, title?: string) => (title ?? filename ? ` "${title ?? filename}"` : '');
-  if (images) return images.length === 1 ? `With the image${named(images[0]!.media)}.` : `With ${images.length} images.`;
-  if (document) return `With the document${named(document.media, document.title)}.`;
-  if (video) return `With the video${named(video.media, video.title)}.`;
+  if (images?.length === 1) return `With the image ${describeFile(images[0]!.media)}.`;
+  if (images) {
+    return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, undefined, LISTED_NAME_CHARACTERS)).join(', ')}.`;
+  }
+  if (document) return `With the document ${describeFile(document.media, document.title)}.`;
+  if (video) return `With the video ${describeFile(video.media, video.title)}.`;
   if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
   if (repostOf) return `Reposting ${postUrl(repostOf)}`;
-  if (article) return `With a link to ${article.url}, titled "${article.title}".`;
+  if (article) {
+    const image = article.thumbnail ? `the preview image ${describeFile(article.thumbnail)}` : 'no preview image';
+    return `With a link to ${article.url}, titled "${article.title}", and ${image}.`;
+  }
   return '';
+}
+
+/** What a post would have that its arguments only point to, such as the files behind links, which can change until it is published. */
+function attachedContent({ images, document, video, article }: PreparedPost): unknown {
+  return {
+    images: images?.map(({ media }) => digest(media.data)),
+    document: document && [document.title, digest(document.media.data)],
+    video: video && digest(video.media.data),
+    article: article && [article.title, article.description, article.thumbnail && digest(article.thumbnail.data)],
+  };
 }
 
 /** Previewing, publishing, editing, deleting and finding posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
+  const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
 
   const tagging =
     `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
@@ -289,11 +320,13 @@ export function registerPostTools(toolkit: Toolkit): void {
       return new UserInputError(
         `LinkedIn didn't publish the post, because the same one was published before${duplicate.existing ? `: ${postUrl(duplicate.existing)}` : ''}. ` +
           `If that is the post you meant, there is nothing left to do. To post it again, change the text. LinkedIn said: ${sentence(duplicate.message)}`,
+        { cause: error },
       );
     }
     if (stillProcessing && REFUSED_CONTENT.has(error.status)) {
       return new UserInputError(
         `LinkedIn didn't publish the post, perhaps because it was still processing the video: ${sentence(error.message)} Nothing was published. A shorter or smaller video is processed sooner.`,
+        { cause: error },
       );
     }
     if (repostOf === undefined) return error;
@@ -303,6 +336,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const role = organization ? " Posting as a Page also needs you to be one of the Page's super admins or content admins." : '';
       return new UserInputError(
         `LinkedIn didn't let you repost ${repostOf}: ${sentence(error.message)} Its author may have turned off reposts, or not everyone can see it: check on linkedin.com that you can repost it.${role} Signing in again won't help with that.`,
+        { cause: error },
       );
     }
     return error;
@@ -336,11 +370,16 @@ export function registerPostTools(toolkit: Toolkit): void {
           imageUrl: z.string().optional().describe("The page's own preview image, when the card uses it."),
         }).optional().describe('The card LinkedIn will show for an article.'),
         warnings: z.array(z.string()).describe('What would come out differently than the user may expect. Tell the user before they approve.'),
+        ...(askApproval && {
+          confirmation: z.string().optional().describe('Once the user has approved this post, pass this to linkedin_create_post, with the same arguments.'),
+        }),
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args, call) => {
-      const { attachment, images, document, video, poll, repostOf, article, warnings } = await preparePost(args, call);
+      const post = await preparePost(args, call);
+      const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
+      const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));
       const tags = companyTags(args.text);
       return {
         characters: characters(args.text),
@@ -360,6 +399,7 @@ export function registerPostTools(toolkit: Toolkit): void {
           imageUrl: article.pageImageUrl,
         },
         warnings,
+        ...(confirmation !== undefined && { confirmation }),
       };
     },
   );
@@ -385,6 +425,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('linkedin_edit_post can change the text.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const { connect, report } = call;
@@ -397,7 +438,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment } = post;
       const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
       const extra = describeAttachment(post);
-      await call.approve(`Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`);
+      await call.approve(`Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`, () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         let content: PostContent | undefined;
@@ -483,6 +524,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       if (error.status === 404) {
         throw new UserInputError(
           `LinkedIn can't find ${urn}: ${sentence(error.message)} It may have been deleted already: open ${postUrl(urn)} to check.`,
+          { cause: error },
         );
       }
       if (error.status === 403 && session.scopes.includes('w_member_social')) {
@@ -492,6 +534,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         throw new UserInputError(
           `LinkedIn didn't let you ${verb} ${urn}: ${sentence(error.message)} Only its author can ${verb} a post: check that you published it. ` +
             `Signing in again won't help with that.${page}`,
+          { cause: error },
         );
       }
       throw error;
@@ -521,6 +564,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('another edit can fix it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       const urn = await onOwnPost(
@@ -548,6 +592,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         text: z.string().optional().describe('What the post said, if it was published from this computer, in case the user wants it back.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      approval: true,
     },
     async (args, call) => {
       // LinkedIn doesn't let apps read the post, so once it is forgotten here nobody could restore it.

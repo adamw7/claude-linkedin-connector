@@ -1,6 +1,7 @@
 import { LinkedInOAuthError, sentence } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
+import { requestIdFrom } from './request-id.js';
 
 export const LINKEDIN_OAUTH_BASE = 'https://www.linkedin.com';
 
@@ -74,6 +75,7 @@ async function requestToken(app: LinkedInOAuthApp, params: Record<string, string
         ? `${sentence(description ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`
         : description,
       response.status,
+      requestIdFrom(response.headers),
     );
   }
   const expiry = (seconds: unknown) => (typeof seconds === 'number' ? Date.now() + seconds * 1000 : undefined);
