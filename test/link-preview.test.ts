@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { fetchLinkPreview, parseLinkPreview } from '../src/linkedin/link-preview.js';
 import { FetchError } from '../src/net/safe-fetch.js';
-import { startServer, type TestServer } from './helpers/http.js';
+import { serve, startServer, type TestServer } from './helpers/http.js';
 
 describe('parseLinkPreview', () => {
   it('reads Open Graph tags in any attribute order', () => {
@@ -159,36 +159,28 @@ describe('fetchLinkPreview', () => {
       '/later': '<title>The Robot Check</title>',
       '/untitled': '<p>Nothing here</p>',
     };
-    const checks = await startServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(pages[req.url ?? '']));
-    try {
-      const preview = (path: string) => fetchLinkPreview(checks.url + path, { allowPrivateNetwork: true });
-      for (const path of ['/fastly', '/cloudflare', '/imperva', '/amazon', '/anubis', '/anubis-typographic']) {
-        await expect(preview(path), path).rejects.toThrow(new FetchError('The site answered with a check for bots instead of the page.'));
-      }
-      expect(await preview('/described')).toEqual({ title: 'Client Challenge', description: 'Our yearly event for clients' });
-      expect(await preview('/pictured')).toEqual({ title: 'Robot Check', imageUrl: `${checks.url}/robot.png` });
-      expect(await preview('/longer')).toEqual({ title: 'Robot Check 2026' });
-      expect(await preview('/later')).toEqual({ title: 'The Robot Check' });
-      expect(await preview('/untitled')).toEqual({});
-    } finally {
-      await checks.close();
+    const checks = await serve((req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(pages[req.url ?? '']));
+    const preview = (path: string) => fetchLinkPreview(checks.url + path, { allowPrivateNetwork: true });
+    for (const path of ['/fastly', '/cloudflare', '/imperva', '/amazon', '/anubis', '/anubis-typographic']) {
+      await expect(preview(path), path).rejects.toThrow(new FetchError('The site answered with a check for bots instead of the page.'));
     }
+    expect(await preview('/described')).toEqual({ title: 'Client Challenge', description: 'Our yearly event for clients' });
+    expect(await preview('/pictured')).toEqual({ title: 'Robot Check', imageUrl: `${checks.url}/robot.png` });
+    expect(await preview('/longer')).toEqual({ title: 'Robot Check 2026' });
+    expect(await preview('/later')).toEqual({ title: 'The Robot Check' });
+    expect(await preview('/untitled')).toEqual({});
   });
 
   it('gives no preview for a link to a file rather than a page', async () => {
-    const files = await startServer((req, res) => {
+    const files = await serve((req, res) => {
       const type = { '/deck.pdf': 'application/pdf', '/photo.png': 'image/png', '/feed': 'application/rss+xml' }[req.url ?? ''];
       res.writeHead(200, type ? { 'Content-Type': type } : {}).end('<title>Not a page</title>');
     });
-    try {
-      const preview = (path: string) => fetchLinkPreview(files.url + path, { allowPrivateNetwork: true });
-      expect(await preview('/deck.pdf')).toEqual({});
-      expect(await preview('/photo.png')).toEqual({});
-      // XML may be a page; a missing Content-Type is read as one.
-      expect(await preview('/feed')).toEqual({ title: 'Not a page' });
-      expect(await preview('/untyped')).toEqual({ title: 'Not a page' });
-    } finally {
-      await files.close();
-    }
+    const preview = (path: string) => fetchLinkPreview(files.url + path, { allowPrivateNetwork: true });
+    expect(await preview('/deck.pdf')).toEqual({});
+    expect(await preview('/photo.png')).toEqual({});
+    // XML may be a page; a missing Content-Type is read as one.
+    expect(await preview('/feed')).toEqual({ title: 'Not a page' });
+    expect(await preview('/untyped')).toEqual({ title: 'Not a page' });
   });
 });

@@ -156,11 +156,8 @@ function fileUrlPath(url: string): string {
 
 /** Whether `path` (already resolved) lies in one of `dirs`, comparing real paths so symlinks can't lead outside. */
 async function inAllowedDir(path: string, dirs: string[]): Promise<boolean> {
-  for (const dir of dirs) {
-    const real = await realpath(dir).catch(() => undefined);
-    if (real !== undefined && isInside(real, path)) return true;
-  }
-  return false;
+  const real = await Promise.all(dirs.map((dir) => realpath(dir).catch(() => undefined)));
+  return real.some((dir) => dir !== undefined && isInside(dir, path));
 }
 
 /** A file name as people, and Claude, type it: with ordinary spaces and apostrophes, and accents in one form. */

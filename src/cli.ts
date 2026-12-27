@@ -122,9 +122,7 @@ function runStdio(): void {
   process.stdin.once('close', quit);
   // Clients send one soon after closing the connection. Ctrl+C and closing the terminal reach the servers Claude Code
   // started too.
-  process.on('SIGTERM', quit);
-  process.on('SIGINT', quit);
-  process.on('SIGHUP', quit);
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, quit);
 }
 
 /** The HTTP server logs JSON lines to stderr, for log collectors. */
@@ -163,8 +161,7 @@ async function runHttp(): Promise<void> {
     logger('info', 'shutting_down', { signal });
     void drainServer(server, close, config.shutdownTimeoutMs, logger).then((clean) => process.exit(clean ? 0 : 1));
   };
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
   process.on('uncaughtException', (error) => {
     logger('error', 'uncaught_exception', { error });
     process.exit(1);

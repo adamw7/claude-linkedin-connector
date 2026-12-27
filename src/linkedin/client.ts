@@ -89,6 +89,10 @@ const UNREADABLE_ANSWER =
 
 const authHeaders = (token: string): Record<string, string> => ({ Authorization: `Bearer ${token}`, 'User-Agent': USER_AGENT });
 
+/** A failure told by LinkedIn's answer `response`, with the request's ID, which LinkedIn's support asks for. */
+const failed = (response: Response, message: string, details: LinkedInApiError['details'] = {}) =>
+  new LinkedInApiError(response.status, message, { ...details, requestId: requestIdFrom(response.headers) });
+
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
 export class LinkedInClient {
   private readonly fetchImpl: typeof globalThis.fetch;
@@ -104,8 +108,7 @@ export class LinkedInClient {
   }
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
-    const { json } = await this.callForJson<LinkedInUserInfo>('GET', '/v2/userinfo', { versioned: false });
-    return json;
+    return (await this.callForJson<LinkedInUserInfo>('GET', '/v2/userinfo', { versioned: false })).json;
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */
@@ -119,11 +122,7 @@ export class LinkedInClient {
     const response = await this.call('POST', '/rest/posts', { body });
     const id = response.headers.get('x-restli-id') ?? response.headers.get('x-linkedin-id');
     if (!id) {
-      throw new LinkedInApiError(
-        response.status,
-        'LinkedIn accepted the post but did not return its ID, so it has probably been published. Look for it on LinkedIn before trying again, so it is not published twice.',
-        { requestId: requestIdFrom(response.headers) },
-      );
+      throw failed(response, 'LinkedIn accepted the post but did not return its ID, so it has probably been published. Look for it on LinkedIn before trying again, so it is not published twice.');
     }
     return id;
   }
@@ -182,9 +181,7 @@ export class LinkedInClient {
       throw explained(error, `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
     });
     const id = response.headers.get('etag');
-    if (!id) {
-      throw new LinkedInApiError(response.status, 'LinkedIn accepted a part of the video but did not return its ID.', { requestId: requestIdFrom(response.headers) });
-    }
+    if (!id) throw failed(response, 'LinkedIn accepted a part of the video but did not return its ID.');
     return id;
   }
 
@@ -232,8 +229,7 @@ export class LinkedInClient {
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
-    const { json } = await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`);
-    return json.status;
+    return (await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`)).json.status;
   }
 
   /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
@@ -266,9 +262,7 @@ export class LinkedInClient {
     const request = async (token: string) => {
       const response = await this.callOnce(method, path, token, { ...options, interruptible: true });
       const json = parseJson(await response.text());
-      if (typeof json !== 'object' || json === null) {
-        throw new LinkedInApiError(response.status, UNREADABLE_ANSWER, { requestId: requestIdFrom(response.headers) });
-      }
+      if (typeof json !== 'object' || json === null) throw failed(response, UNREADABLE_ANSWER);
       return { status: response.status, json: json as T };
     };
     return this.authorized((token) => this.retrying(() => request(token)));
@@ -320,11 +314,10 @@ export class LinkedInClient {
       [...errorText(text)].slice(0, 500).join('') ||
       response.statusText ||
       `HTTP ${response.status}`;
-    throw new LinkedInApiError(response.status, message, {
+    throw failed(response, message, {
       code: typeof parsed.code === 'string' ? parsed.code : undefined,
       serviceErrorCode: typeof parsed.serviceErrorCode === 'number' ? parsed.serviceErrorCode : undefined,
       retryAfter: response.headers.get('retry-after') || undefined,
-      requestId: requestIdFrom(response.headers),
     });
   }
 }

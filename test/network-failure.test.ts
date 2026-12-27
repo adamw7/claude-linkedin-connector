@@ -1,5 +1,5 @@
 import { createServer, type AddressInfo } from 'node:net';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { describeNetworkFailure, neverSent } from '../src/linkedin/network-failure.js';
 
 const failure = (cause?: unknown) => new TypeError('fetch failed', { cause });
@@ -42,14 +42,11 @@ describe('neverSent', () => {
       socket.on('error', () => {});
       socket.once('data', () => socket.end());
     });
+    onTestFinished(() => void server.close());
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    try {
-      const error = await fetch(`https://127.0.0.1:${(server.address() as AddressInfo).port}/`).catch((reason: unknown) => reason);
-      expect(error).toMatchObject({ message: 'fetch failed', cause: { code: 'ECONNRESET' } });
-      expect(neverSent(error as TypeError)).toBe(true);
-    } finally {
-      server.close();
-    }
+    const error = await fetch(`https://127.0.0.1:${(server.address() as AddressInfo).port}/`).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ message: 'fetch failed', cause: { code: 'ECONNRESET' } });
+    expect(neverSent(error as TypeError)).toBe(true);
   });
 });
 

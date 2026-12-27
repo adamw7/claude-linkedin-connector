@@ -8,7 +8,7 @@ import { loadLocalConfig, type LocalConfig } from '../src/config.js';
 import { ConfigError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
-import { freePort } from './helpers/http.js';
+import { callbackUrl, freePort } from './helpers/http.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -17,9 +17,15 @@ function token(overrides: Partial<StoredToken> = {}): StoredToken {
 }
 
 describe('TokenStore', () => {
+  let dir: string;
+  let store: TokenStore;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
+    store = new TokenStore(join(dir, 'token.json'));
+  });
+
   it('round-trips tokens in a user-only file', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
-    const store = new TokenStore(join(dir, 'nested', 'token.json'));
+    store = new TokenStore(join(dir, 'nested', 'token.json'));
     expect(await store.read()).toBeUndefined();
     await store.write(token());
     expect(await store.read()).toMatchObject({ accessToken: 'li-token' });
@@ -29,8 +35,6 @@ describe('TokenStore', () => {
   });
 
   it('replaces or removes only the token it is told to', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
-    const store = new TokenStore(join(dir, 'token.json'));
     await store.write(token({ accessToken: 'one' }));
     expect(await store.replace('other', undefined)).toBe(false);
     expect(await store.replace('one', token({ accessToken: 'two' }))).toBe(true);
@@ -48,22 +52,18 @@ describe('TokenStore', () => {
     ['has no scopes', JSON.stringify({ ...token(), scopes: undefined })],
     ['is from a version with another format', JSON.stringify({ ...token(), version: 2 })],
   ])('takes a file as no token when it %s', async (_label, contents) => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
-    const store = new TokenStore(join(dir, 'token.json'));
     await writeFile(store.path, contents);
     expect(await store.read()).toBeUndefined();
   });
 
   it('leaves no folder behind when there is no token to remove', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
     expect(await new TokenStore(join(dir, 'never', 'token.json')).clear()).toBe(false);
     expect(await readdir(dir)).toEqual([]);
   });
 
   it('reports a token file it cannot remove, rather than saying there was none', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
-    await mkdir(join(dir, 'token.json'));
-    await expect(new TokenStore(join(dir, 'token.json')).clear()).rejects.toThrow(expect.objectContaining({ code: 'ERR_FS_EISDIR' }));
+    await mkdir(store.path);
+    await expect(store.clear()).rejects.toThrow(expect.objectContaining({ code: 'ERR_FS_EISDIR' }));
   });
 
   it('defaults to the per-user config directory', () => {
@@ -99,10 +99,13 @@ describe('LocalAuth', () => {
 
   /** How long the connector waited before it sent requests for a token again. */
   let waits: number[];
-  const auth = (overrides: Partial<LocalConfig> = {}, openBrowser?: (url: string) => Promise<boolean>) => {
+  const auth = (overrides: Partial<LocalConfig> = {}, openBrowser?: (url: string) => Promise<boolean>, now?: () => number) => {
     waits = [];
-    return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms), openBrowser });
+    return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms), openBrowser, now });
   };
+  const freeRedirect = async () => `http://127.0.0.1:${await freePort()}/callback`;
+  /** Ends a sign-in as LinkedIn does: by sending the browser back. */
+  const redirect = (authorizationUrl: string, params: Record<string, string>) => fetch(callbackUrl(authorizationUrl, params));
 
   it('explains how to sign in when there is no token', async () => {
     await expect(auth().getSession()).rejects.toThrow(NotAuthenticatedError);
@@ -449,19 +452,15 @@ describe('LocalAuth', () => {
   });
 
   it('signs in through the browser redirect and stores the token', async () => {
-    const port = await freePort();
-    const signIn = auth({ redirectUri: `http://127.0.0.1:${port}/callback` });
-
+    const signIn = auth({ redirectUri: await freeRedirect() });
     let authorizationUrl = '';
     const done = signIn.loginAndWait((url) => {
       authorizationUrl = url;
     });
     await expect.poll(() => authorizationUrl).not.toBe('');
-    const state = new URL(authorizationUrl).searchParams.get('state')!;
 
-    const stale = await fetch(`http://127.0.0.1:${port}/callback?code=li-code&state=wrong`);
-    expect(stale.status).toBe(400);
-    const ok = await fetch(`http://127.0.0.1:${port}/callback?code=li-code&state=${state}`);
+    expect((await redirect(authorizationUrl, { code: 'li-code', state: 'wrong' })).status).toBe(400);
+    const ok = await redirect(authorizationUrl, { code: 'li-code' });
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain('Connected to LinkedIn as <strong>Ada Lovelace</strong>');
     expect(await done).toBe('Ada Lovelace');
@@ -469,17 +468,8 @@ describe('LocalAuth', () => {
   });
 
   it('opens the sign-in page in the browser and settles when the sign-in finishes', async () => {
-    const port = await freePort();
     const opened: string[] = [];
-    const signIn = new LocalAuth({
-      config: { ...config, redirectUri: `http://127.0.0.1:${port}/callback` },
-      version: new ApiVersion('202609'),
-      fetch: linkedin.fetch,
-      openBrowser: async (url) => {
-        opened.push(url);
-        return true;
-      },
-    });
+    const signIn = auth({ redirectUri: await freeRedirect() }, async (url) => opened.push(url) > 0);
     const start = await signIn.login();
     expect(start).toMatchObject({ browserOpened: true });
     expect(opened).toEqual([start.authorizationUrl]);
@@ -488,8 +478,7 @@ describe('LocalAuth', () => {
     expect(joined.map((joining) => joining.authorizationUrl)).toEqual([start.authorizationUrl, start.authorizationUrl]);
     expect(joined.map((joining) => joining.browserOpened)).toEqual([true, true]);
     expect(opened).toEqual([start.authorizationUrl]);
-    const state = new URL(start.authorizationUrl).searchParams.get('state')!;
-    await fetch(`http://127.0.0.1:${port}/callback?code=li-code&state=${state}`);
+    await redirect(start.authorizationUrl, { code: 'li-code' });
     expect(await start.completion).toBe('Ada Lovelace');
     // The next sign-in opens its own page.
     const next = await signIn.login();
@@ -498,19 +487,9 @@ describe('LocalAuth', () => {
   });
 
   it('opens the page again when the user asks to sign in a minute later, as they may have closed it', async () => {
-    const port = await freePort();
     const opened: string[] = [];
     let time = Date.now();
-    const signIn = new LocalAuth({
-      config: { ...config, redirectUri: `http://127.0.0.1:${port}/callback` },
-      version: new ApiVersion('202609'),
-      fetch: linkedin.fetch,
-      now: () => time,
-      openBrowser: async (url) => {
-        opened.push(url);
-        return true;
-      },
-    });
+    const signIn = auth({ redirectUri: await freeRedirect() }, async (url) => opened.push(url) > 0, () => time);
     const { authorizationUrl } = await signIn.login(true);
     time += 59_999;
     await signIn.login(true);
@@ -524,29 +503,18 @@ describe('LocalAuth', () => {
     // The minute counts from the last time it opened.
     await signIn.login(true);
     expect(opened).toHaveLength(2);
-    const state = new URL(authorizationUrl).searchParams.get('state')!;
-    await fetch(`http://127.0.0.1:${port}/callback?error=cleanup&state=${state}`);
+    await redirect(authorizationUrl, { error: 'cleanup' });
   });
 
   it('says when the sign-in page could not be opened, also to the calls that join it', async () => {
-    const port = await freePort();
     const opened: string[] = [];
-    const signIn = new LocalAuth({
-      config: { ...config, redirectUri: `http://127.0.0.1:${port}/callback` },
-      version: new ApiVersion('202609'),
-      fetch: linkedin.fetch,
-      // As when there is no xdg-open.
-      openBrowser: async (url) => {
-        opened.push(url);
-        return false;
-      },
-    });
+    // As when there is no xdg-open.
+    const signIn = auth({ redirectUri: await freeRedirect() }, async (url) => opened.push(url) === 0);
     const start = await signIn.login();
     expect(start.browserOpened).toBe(false);
     expect((await signIn.login()).browserOpened).toBe(false);
     expect(opened).toEqual([start.authorizationUrl]);
-    const state = new URL(start.authorizationUrl).searchParams.get('state')!;
-    await fetch(`http://127.0.0.1:${port}/callback?error=cleanup&state=${state}`);
+    await redirect(start.authorizationUrl, { error: 'cleanup' });
   });
 
   it('forgets a stored token LinkedIn rejected, but not a newer one or LINKEDIN_ACCESS_TOKEN', async () => {
@@ -568,21 +536,18 @@ describe('LocalAuth', () => {
 
   it("doesn't open the sign-in page with a Client Secret LinkedIn refuses", async () => {
     const opened: string[] = [];
-    const redirectUri = `http://127.0.0.1:${await freePort()}/callback`;
-    const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri }, async (url) => opened.push(url) > 0);
+    const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri: await freeRedirect() }, async (url) => opened.push(url) > 0);
     await expect(signIn.login()).rejects.toThrow(/^invalid_client: Client authentication failed\. Check that the Client ID and Client Secret/);
     await expect(signIn.loginAndWait((url) => opened.push(url))).rejects.toThrow(/^invalid_client: /);
     expect(opened).toEqual([]);
   });
 
   it('tells Claude why the last browser sign-in failed, until the next one starts', async () => {
-    const port = await freePort();
     // LinkedIn finds fault with the Client Secret only once the user has approved access.
     linkedin.override(({ url }) => (url.pathname === '/oauth/v2/introspectToken' ? new Response(null, { status: 503 }) : undefined));
-    const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri: `http://127.0.0.1:${port}/callback` });
+    const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri: await freeRedirect() });
     const start = await signIn.login();
-    const state = new URL(start.authorizationUrl).searchParams.get('state')!;
-    const page = await fetch(`http://127.0.0.1:${port}/callback?code=li-code&state=${state}`);
+    const page = await redirect(start.authorizationUrl, { code: 'li-code' });
     expect(page.status).toBe(500);
     expect(await page.text()).toContain('Check that the Client ID and Client Secret you configured are the ones on the Auth tab');
 
@@ -591,21 +556,19 @@ describe('LocalAuth', () => {
     expect((await signIn.status()).message).toMatch(failure);
     const retry = await signIn.login();
     await expect(signIn.getSession()).rejects.toThrow(/^You are not signed in to LinkedIn\. Ask Claude/);
-    const retryState = new URL(retry.authorizationUrl).searchParams.get('state')!;
-    await fetch(`http://127.0.0.1:${port}/callback?error=cleanup&state=${retryState}`);
+    await redirect(retry.authorizationUrl, { error: 'cleanup' });
   });
 
   it('reports a cancelled sign-in', async () => {
     const port = await freePort();
     const signIn = auth({ redirectUri: `http://localhost:${port}/callback` });
     const start = await signIn.login();
-    const state = new URL(start.authorizationUrl).searchParams.get('state')!;
     expect(start.expiresInSeconds).toBeGreaterThan(590);
     expect(start.expiresInSeconds).toBeLessThanOrEqual(600);
     expect(start.redirectUri).toBe(`http://localhost:${port}/callback`);
     expect(start.browserOpened).toBe(false);
     const cancelled = expect(signIn.loginAndWait(() => {})).rejects.toThrow(/not completed: The user cancelled/);
-    const response = await fetch(`http://127.0.0.1:${port}/callback?error=user_cancelled_authorize&error_description=The+user+cancelled&state=${state}`);
+    const response = await redirect(start.authorizationUrl, { error: 'user_cancelled_authorize', error_description: 'The user cancelled' });
     expect(response.status).toBe(400);
     await cancelled;
   });

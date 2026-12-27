@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { onTestFinished } from 'vitest';
 
 export interface TestServer {
   url: string;
@@ -21,6 +22,21 @@ export async function startServer(handler: (req: IncomingMessage, res: ServerRes
         server.close(() => resolve());
       }),
   };
+}
+
+/** Like {@link startServer}, for the test that calls it: the server is closed when that ends. */
+export async function serve(handler: Parameters<typeof startServer>[0]): Promise<TestServer> {
+  const server = await startServer(handler);
+  onTestFinished(server.close);
+  return server;
+}
+
+/** Where LinkedIn sends the browser back to from its sign-in page at `authorizationUrl`, with `params`. */
+export function callbackUrl(authorizationUrl: string, params: Record<string, string>): string {
+  const { searchParams } = new URL(authorizationUrl);
+  const url = new URL(searchParams.get('redirect_uri')!.replace('localhost', '127.0.0.1'));
+  url.search = new URLSearchParams({ state: searchParams.get('state')!, ...params }).toString();
+  return url.href;
 }
 
 /** A loopback port that was free a moment ago (for code that needs a fixed port up front). */

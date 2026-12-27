@@ -1,15 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer as createHttpServer } from 'node:http';
 import { createServer, globalAgent, type Server } from 'node:https';
 import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls, { type SecureVersion } from 'node:tls';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { safeFetch } from '../src/net/safe-fetch.js';
 import { MIN_TLS_VERSION, requireModernTls } from '../src/net/tls.js';
 import { publishing } from '../src/mcp/publishing.js';
+import { serve } from './helpers/http.js';
 
 // Real HTTPS servers on loopback with a throwaway self-signed certificate. A client that gets past version
 // negotiation then rejects the certificate, so the two errors tell apart "refused TLS 1.2" from "spoke TLS 1.3".
@@ -79,7 +79,8 @@ describe('TLS', () => {
   });
 
   it('makes safeFetch hold servers behind a proxy to the same', async () => {
-    const proxy = createHttpServer().on('connect', (req, socket, head) => {
+    const proxy = await serve(() => {});
+    proxy.server.on('connect', (req, socket, head) => {
       const target = connect(Number(req.url!.split(':')[1]), '127.0.0.1', () => {
         socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
         target.write(head);
@@ -87,16 +88,10 @@ describe('TLS', () => {
       });
       for (const end of [socket, target]) end.on('error', () => {});
     });
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-    globalAgent.options.proxyEnv = { HTTPS_PROXY: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}` };
-    try {
-      const open = { maxBytes: 1_000, allowPrivateNetwork: true };
-      await expect(safeFetch(urlFor('TLSv1.2'), open)).rejects.toThrow("failed: the site doesn't support TLS 1.3, which the connector requires.");
-      await expect(safeFetch(urlFor('TLSv1.3'), open)).rejects.toThrow('failed: self-signed certificate');
-    } finally {
-      globalAgent.options.proxyEnv = undefined;
-      proxy.closeAllConnections();
-      proxy.close();
-    }
+    globalAgent.options.proxyEnv = { HTTPS_PROXY: proxy.url };
+    onTestFinished(() => void (globalAgent.options.proxyEnv = undefined));
+    const open = { maxBytes: 1_000, allowPrivateNetwork: true };
+    await expect(safeFetch(urlFor('TLSv1.2'), open)).rejects.toThrow("failed: the site doesn't support TLS 1.3, which the connector requires.");
+    await expect(safeFetch(urlFor('TLSv1.3'), open)).rejects.toThrow('failed: self-signed certificate');
   });
 });

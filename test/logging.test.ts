@@ -15,19 +15,26 @@ interface LogCall {
 
 const OPENERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
-/** Splits `source` at top-level commas, skipping strings, template literals and brackets. */
-function splitTopLevel(source: string): string[] {
-  const parts: string[] = [];
-  const closers: string[] = [];
+/** The characters of `source` from `start` with their offsets, without strings and template literals. */
+function* outsideStrings(source: string, start = 0): Generator<[number, string]> {
   let quote: string | undefined;
-  let start = 0;
-  for (let i = 0; i < source.length; i++) {
+  for (let i = start; i < source.length; i++) {
     const char = source[i]!;
     if (quote) {
       if (char === '\\') i++;
       else if (char === quote) quote = undefined;
     } else if (char === "'" || char === '"' || char === '`') quote = char;
-    else if (OPENERS[char]) closers.push(OPENERS[char]);
+    else yield [i, char];
+  }
+}
+
+/** Splits `source` at top-level commas, skipping strings, template literals and brackets. */
+function splitTopLevel(source: string): string[] {
+  const parts: string[] = [];
+  const closers: string[] = [];
+  let start = 0;
+  for (const [i, char] of outsideStrings(source)) {
+    if (OPENERS[char]) closers.push(OPENERS[char]);
     else if (char === closers.at(-1)) closers.pop();
     else if (char === ',' && closers.length === 0) {
       parts.push(source.slice(start, i).trim());
@@ -41,14 +48,8 @@ function splitTopLevel(source: string): string[] {
 /** The source between the parenthesis at `open` and its match. */
 function argumentsAt(source: string, open: number): string {
   let depth = 0;
-  let quote: string | undefined;
-  for (let i = open; i < source.length; i++) {
-    const char = source[i]!;
-    if (quote) {
-      if (char === '\\') i++;
-      else if (char === quote) quote = undefined;
-    } else if (char === "'" || char === '"' || char === '`') quote = char;
-    else if (char === '(' || char === '[' || char === '{') depth++;
+  for (const [i, char] of outsideStrings(source, open)) {
+    if (char === '(' || char === '[' || char === '{') depth++;
     else if (char === ')' || char === ']' || char === '}') if (--depth === 0) return source.slice(open + 1, i);
   }
   throw new Error(`Unbalanced logger call at offset ${open}`);
