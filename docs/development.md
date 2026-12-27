@@ -24,7 +24,8 @@ npm run check          # typecheck + tests; run it before every push
 | `npm run bench` | [Benchmarks](#benchmarks), about a minute |
 | `npm run build` | Compiles `src/` to `dist/` |
 | `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
-| `node scripts/smoke-test-package.mjs` | Packs, installs and runs the [npm package](#tests) |
+| `npm run build:npm` | Builds the [npm package](#tests), with its dependencies bundled, in `npm-package/` |
+| `node scripts/smoke-test-package.mjs` | Builds that, installs it and runs it |
 | `docker build -t connector . && scripts/smoke-test-image.sh connector` | Builds the Docker image and checks that it runs |
 | `node scripts/live-test.mjs` | Runs `dist/` against the [real LinkedIn API](#testing-against-the-real-linkedin-api); changes nothing there without options |
 
@@ -50,12 +51,17 @@ client SDK. `test/architecture.test.ts` keeps the layering in place with
 mutation tests run nightly (and on demand) in the `Mutation tests` workflow.
 
 The tests run `src/`, so they can't tell whether the npm package works. `scripts/smoke-test-package.mjs`, which CI
-runs, packs it, installs the tarball with production dependencies only and runs the installed command: `setup` with a
+runs, builds and packs it, installs the tarball and runs the installed command: `setup` with a
 stand-in for Claude Code, then, against a fake LinkedIn, signing in from the terminal, publishing a post with an image
 over stdio, signing in through a stand-in browser on the way to a first post, and starting and stopping the remote server.
-It fails on a file left out of `files`, a runtime dependency listed under `devDependencies` or a broken `bin`. To test a
+It fails on a file left out of the package, a dependency that doesn't work bundled or a broken `bin`. To test a
 release instead:
 `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
+
+The npm package isn't the repository as it is, but what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with
+all dependencies bundled, their licenses, and a `package.json` that lists none. A new user then waits for one package rather
+than 76, and so does Claude Code, which starts the connector with `npx`. The dependencies stay under `dependencies` in the
+repository's `package.json`, from which the `Audit` workflow and the Docker image tell what ships.
 
 ## Benchmarks
 
@@ -138,7 +144,7 @@ in parallel, it:
   `ghcr.io/adamw7/claude-linkedin-connector` as `<version>`, `<major.minor>` and `latest`. Packages start out
   private: after the first push the job fails until you make the package public in its settings on GitHub, so
   `docker pull` works without signing in; then re-run only that job.
-- smoke tests the npm package as CI does, so a broken one is never published, and publishes it with provenance using
+- builds and smoke tests the npm package as CI does, so a broken one is never published, and publishes it with provenance using
   the `NPM_TOKEN` repository secret (an npm automation or granular access token allowed to publish
   `claude-linkedin-connector`). Pre-releases such
   as `1.2.0-rc.1` get the `next` dist-tag, so `npm install` keeps getting the latest release. It then installs the
@@ -182,7 +188,8 @@ The `Audit` workflow runs `npm audit --omit=dev --audit-level=high` on every pus
 every day, so an advisory published since the last push shows up without one. It fails when a dependency that ships
 in the npm package, the `.mcpb` or the Docker image has a known high or critical vulnerability; development tools
 ship in none of them, so their advisories wait for their own releases. A failure usually needs only a lockfile
-update (`npm audit fix`), then a new release so the npm package and the image carry the fix.
+update (`npm audit fix`), then a new release: all three have the dependencies in them, so nobody gets the fix without one,
+and `npm audit` doesn't tell the npm package's users about them.
 
 The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities
 that the tools don't allow yet: `qs` and `minimatch` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each
