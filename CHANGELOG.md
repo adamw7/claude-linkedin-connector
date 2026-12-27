@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
   only the Claude Desktop extension had a setting for it.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
   connector asked, `claude` when Claude did.
+- A [skill for Claude](docs/usage.md#fewer-steps-with-a-skill), `use-linkedin`, teaches it to use the connector with fewer calls
+  and questions: the shortest way to do each thing, searching a large network without listing it, and when trying again would
+  publish something twice.
 
 ### Changed
 
