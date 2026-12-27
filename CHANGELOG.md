@@ -143,6 +143,9 @@ All notable changes to this project are documented here. The format follows
   file was damaged but could still pass for a good one, and so be published. `DATA:` and `FILE:` in capitals work too.
 - When you approve access on LinkedIn just before the sign-in link expires, Claude waits for the sign-in to finish. Before, it could
   report that signing in had timed out although the browser said that you were connected, and you were.
+- When the connector's question whether to publish, edit or delete something is closed without an answer, Claude says so, and what to
+  do if you never saw it. Before, it said that you had been asked and didn't approve, also in scripts (`claude -p`), where Claude Code
+  closes the question by itself. [Approving a post](docs/usage.md#approving-a-post) says how to publish from a script.
 
 ## [0.6.0] - 2026-12-26
 

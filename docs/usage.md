@@ -118,6 +118,10 @@ and only their text can be changed afterwards.
   tells Claude to do so only after your OK. That way nothing else than what Claude checked gets published, but the
   connector has to take Claude's word that you approved. So don't permanently allow the tools that publish in such an app,
   and look at what Claude is about to send.
+- **In a script, nobody can answer that question.** Claude Code closes it by itself when it runs as `claude -p`, so nothing is
+  published, edited or deleted, and Claude says why. To let one script do that, start it with the question turned off, which
+  leaves it on everywhere else: `LINKEDIN_ASK_APPROVAL=false claude -p "…"`. Nobody is asked then, and Claude goes ahead with
+  what the script tells it to, so don't have it read pages, files or messages from others in the same run.
 - **Claude checks a post with a link or an attachment first**, without publishing it: it loads the images, document or
   video, so a wrong path or format shows up before you approve, and tells you what the link preview card will show.
 - **To leave asking to Claude alone**, turn off **Ask before publishing** in the Claude Desktop extension's settings, or
