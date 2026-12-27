@@ -5,16 +5,17 @@ your LinkedIn account: read your profile, search your connections, publish posts
 PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
 extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 
-**[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated)
+**[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code, where the
+connector itself asks before anything goes out; in apps that can't show its question, [Claude
+asks](docs/usage.md#approving-a-post). Claude finds earlier posts "from any conversation" among the last 100 published on the
+same computer; for others, [give it the post's URL or embed code](docs/usage.md#changing-a-post-later).
 
-Two things it says depend on how you use the connector:
+[Quick start](#quick-start) · [Tools](#tools) · [Other ways to install](#other-ways-to-install-locally) ·
+[Updating and uninstalling](#updating-and-uninstalling) · [Remote server](#remote-server) · [Limitations](#limitations) ·
+[Troubleshooting](#troubleshooting) · [Configuration](#configuration) · [Development](#development)
 
-- *"Nothing goes out until you accept"*: the connector itself asks only in apps that can show its question, as Claude Code
-  does in the video, and only while `LINKEDIN_ASK_APPROVAL` is on. Elsewhere, [asking is up to
-  Claude](docs/usage.md#what-to-expect-when-posting).
-- *"Fix it later, from any conversation"*: Claude finds the last 100 posts published with the connector on the same
-  computer. For other posts, or with a remote server, give it the URL Claude gave you when it published the post, or the
-  code from the post's **Embed this post** menu item on LinkedIn.
+More in the guides: [using it](docs/usage.md), [running the remote server](docs/deployment.md),
+[developing it](docs/development.md) and its [architecture](docs/architecture.md).
 
 ## Quick start
 
@@ -46,7 +47,7 @@ what to expect when posting.
 
 To also ask "Who do I know at Acme?", [request your connections from LinkedIn](https://www.linkedin.com/mypreferences/d/download-my-data)
 now (choose **Connections**), as it takes LinkedIn a while to send them. Save the zip archive it emails you in your Downloads
-folder, and Claude [finds it there](docs/usage.md#your-connections).
+folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 
 ## Tools
 
@@ -63,12 +64,12 @@ folder, and Claude [finds it there](docs/usage.md#your-connections).
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_delete_comment` | Deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | |
+| `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
 | `linkedin_logout` | Deletes the stored token | local mode only |
 
 Nothing is published, edited, commented on, reacted to or deleted before you approve it. You are asked once, with the exact
-text: by the connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#what-to-expect-when-posting).
+text: by the connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post).
 
 **Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
 grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the
@@ -122,10 +123,9 @@ features you haven't turned on aren't offered to Claude.
 `--yes --comments`: it keeps the others.
 
 **Signing in from a terminal** works too, with the same environment variables set:
-`claude-linkedin-connector login` (or `node dist/index.js login`), `status` and `logout`. The token is stored in
-`~/.config/claude-linkedin-connector/token.json` (`%APPDATA%\claude-linkedin-connector\` on Windows), readable only
-by you, and lasts 60 days. The posts you publish are remembered in `posts.json` next to it; delete it to make the
-connector forget them. To skip signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
+`claude-linkedin-connector login` (or `node dist/index.js login`), `status` and `logout`. `login --no-browser` prints the
+link instead of opening it. The token is [stored on your computer](#files-on-your-computer) and lasts 60 days. To skip signing
+in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
 
 ## Updating and uninstalling
 
@@ -141,8 +141,8 @@ stay:
 | **Remote server** | Pull the new image and restart it with the same `SERVER_SECRET` ([details](docs/deployment.md#updating-and-scaling)) | Remove the connector in Claude, then stop the server |
 
 Before uninstalling a local connector, ask Claude to "sign me out of LinkedIn", which deletes the stored token. What is
-left is `posts.json`, the list of posts you published, in the folder named above: delete it too if you like. To withdraw
-the access you gave on LinkedIn, remove your app under
+left is the list of posts you published, [`posts.json`](#files-on-your-computer): delete it too if you like. To withdraw the
+access you gave on LinkedIn, remove your app under
 [Permitted services](https://www.linkedin.com/mypreferences/d/data-sharing-for-permitted-services).
 
 ## Remote server
@@ -181,7 +181,7 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
 - LinkedIn only lets ordinary apps **write**: reading your feed, your past posts or other people's profiles needs
   partner access. In local mode the connector remembers the posts it published itself.
 - LinkedIn's API doesn't give apps your connections, so the connector reads the
-  [data export](docs/usage.md#your-connections) you download from LinkedIn instead.
+  [data export](docs/usage.md#get-your-data-export) you download from LinkedIn instead.
 - LinkedIn's API can't schedule posts or save drafts: a post goes out as soon as you approve it. To schedule one, paste
   Claude's text into LinkedIn's own post editor and use its clock icon.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
@@ -189,10 +189,11 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
 - Comments can only be written on posts: Claude can't reply to a comment, react to one or edit one.
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
-- In remote mode, media sent as `data:` URIs is limited to about 20 MB per request; pass larger files as URLs.
+- Images, documents, videos and polls have [size and format limits](docs/usage.md#attachments). In remote mode, media sent as
+  `data:` URIs is limited to about 20 MB per request; pass larger files as URLs.
 - LinkedIn applies daily rate limits per member and per app, which reset at midnight UTC.
 - Posts are plain text: LinkedIn doesn't render Markdown. Posts can tag companies whose
-  [Page name and ID](docs/usage.md#what-to-expect-when-posting) you give, but not people; comments can't tag anyone.
+  [Page name and ID](docs/usage.md#text-links-and-tags) you give, but not people; comments can't tag anyone.
 
 ## Troubleshooting
 
@@ -212,36 +213,59 @@ The connector's error messages say how to fix what they report. For the rest:
 
 ## Configuration
 
-| Variable | Mode | Default | Description |
-|---|---|---|---|
-| `LINKEDIN_CLIENT_ID` | both | | LinkedIn app Client ID (required, except with `LINKEDIN_ACCESS_TOKEN`) |
-| `LINKEDIN_CLIENT_SECRET` | both | | LinkedIn app Primary Client Secret |
-| `LINKEDIN_COMMENTS` | both | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
-| `LINKEDIN_PAGES` | both | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
-| `LINKEDIN_SCOPES` | both | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
-| `LINKEDIN_ASK_APPROVAL` | both | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#what-to-expect-when-posting) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
-| `LINKEDIN_API_VERSION` | both | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
-| `LINKEDIN_REDIRECT_URI` | local | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
-| `LINKEDIN_TOKEN_FILE` | local | per-user config dir | Where the token is stored |
-| `LINKEDIN_ACCESS_TOKEN` | local | | Use this token instead of signing in |
-| `LINKEDIN_FILE_DIRS` | local | Your Downloads, Desktop and Pictures folders, whatever they are called on your system, and in Claude Code the project it runs in | Comma-separated folders local images, documents, videos and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
-| `PUBLIC_URL` | remote | | Public origin, e.g. `https://linkedin-mcp.example.com` (required) |
-| `SERVER_SECRET` | remote | | At least 32 characters; keep it the same across restarts and replicas. Required unless `PUBLIC_URL` is localhost, where a random one is used |
-| `SERVER_SECRET_PREVIOUS` | remote | | The secret used before `SERVER_SECRET`, still accepted for tokens issued with it, while [rotating](docs/deployment.md#rotating-server_secret) |
-| `HOST` / `PORT` | remote | `127.0.0.1` / `3000` | Listen address (the Docker image uses `0.0.0.0`) |
-| `LINKEDIN_ALLOWED_MEMBERS` | remote | | Comma-separated emails or member IDs allowed to connect, or `*` for anyone. Required unless `PUBLIC_URL` is localhost |
-| `OAUTH_ALLOWED_REDIRECT_URIS` | remote | Claude + `loopback` | Exact URIs, path prefixes like `https://host/path/*`, `loopback`, or `*` |
-| `ALLOWED_HOSTS` | remote | | Reject requests whose `Host` header isn't listed |
-| `TRUST_PROXY` | remote | `false` | Trust `X-Forwarded-For` from proxies: a hop count, `true`, or subnets such as `loopback, 10.0.0.0/8` |
-| `RATE_LIMIT_OAUTH` | remote | `60` | Requests per minute per client IP (per /64 network for IPv6) to the OAuth endpoints; `0` disables |
-| `RATE_LIMIT_MCP` | remote | `120` | Requests per minute per connected account to `/mcp` (per connection if `LINKEDIN_SCOPES` leaves out `openid`); `0` disables |
-| `MEDIA_MEMORY` | remote | `100` | Megabytes of memory for the images, documents and videos that requests load, all together; more wait their turn. See [Memory](docs/deployment.md#memory) |
-| `SHUTDOWN_TIMEOUT` | remote | `8` | Seconds to let in-flight requests finish on shutdown |
-| `KEEP_ALIVE_TIMEOUT` | remote | `65` | Seconds idle connections stay open; keep it above your proxy's upstream idle timeout |
+Settings are environment variables. The Claude Desktop extension's settings and the options of `setup` for Claude Code cover
+the common ones; elsewhere, [`.env.example`](.env.example) is a template.
+
+### Both modes
+
+| Variable | Default | Description |
+|---|---|---|
+| `LINKEDIN_CLIENT_ID` | | LinkedIn app Client ID (required, except with `LINKEDIN_ACCESS_TOKEN`) |
+| `LINKEDIN_CLIENT_SECRET` | | LinkedIn app Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
+| `LINKEDIN_COMMENTS` | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
+| `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
+| `LINKEDIN_ASK_APPROVAL` | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#approving-a-post) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
+| `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
+
+### Local mode
+
+| Variable | Default | Description |
+|---|---|---|
+| `LINKEDIN_REDIRECT_URI` | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
+| `LINKEDIN_TOKEN_FILE` | `token.json` in the [connector's folder](#files-on-your-computer) | Where the token is stored; `posts.json` goes next to it |
+| `LINKEDIN_ACCESS_TOKEN` | | Use this token instead of signing in |
+| `LINKEDIN_FILE_DIRS` | Your Downloads, Desktop and Pictures folders, whatever they are called on your system, and in Claude Code the project it runs in | Comma-separated folders local images, documents, videos and `Connections.csv` may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
+
+### Files on your computer
+
+In local mode, the connector keeps two files in `~/.config/claude-linkedin-connector/` (under `$XDG_CONFIG_HOME` instead of
+`~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
+
+- `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it.
+- `posts.json`: the last 100 posts you published, with their text. Delete it to make the connector forget them.
+
+### Remote mode
+
+| Variable | Default | Description |
+|---|---|---|
+| `PUBLIC_URL` | | Public origin, e.g. `https://linkedin-mcp.example.com` (required) |
+| `SERVER_SECRET` | | At least 32 characters; keep it the same across restarts and replicas. Required unless `PUBLIC_URL` is localhost, where a random one is used |
+| `SERVER_SECRET_PREVIOUS` | | The secret used before `SERVER_SECRET`, still accepted for tokens issued with it, while [rotating](docs/deployment.md#rotating-server_secret) |
+| `HOST` / `PORT` | `127.0.0.1` / `3000` | Listen address (the Docker image uses `0.0.0.0`) |
+| `LINKEDIN_ALLOWED_MEMBERS` | | Comma-separated emails or member IDs allowed to connect, or `*` for anyone. Required unless `PUBLIC_URL` is localhost |
+| `OAUTH_ALLOWED_REDIRECT_URIS` | Claude + `loopback` | Exact URIs, path prefixes like `https://host/path/*`, `loopback`, or `*` |
+| `ALLOWED_HOSTS` | Any host; with `HOST` at `127.0.0.1`, only that of `PUBLIC_URL` and localhost | Comma-separated host names; requests whose `Host` header names another are refused |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` from proxies: a hop count, `true`, or subnets such as `loopback, 10.0.0.0/8` |
+| `RATE_LIMIT_OAUTH` | `60` | Requests per minute per client IP (per /64 network for IPv6) to the OAuth endpoints; `0` disables |
+| `RATE_LIMIT_MCP` | `120` | Requests per minute per connected account to `/mcp` (per connection if `LINKEDIN_SCOPES` leaves out `openid`); `0` disables |
+| `MEDIA_MEMORY` | `100` | Megabytes of memory for the images, documents and videos that requests load, all together; more wait their turn. See [Memory](docs/deployment.md#memory) |
+| `SHUTDOWN_TIMEOUT` | `8` | Seconds to let in-flight requests finish on shutdown |
+| `KEEP_ALIVE_TIMEOUT` | `65` | Seconds idle connections stay open; keep it above your proxy's upstream idle timeout |
 
 `LINKEDIN_CLIENT_SECRET`, `SERVER_SECRET` and `SERVER_SECRET_PREVIOUS` can also be read from a file, as Docker and
 Kubernetes secrets and systemd credentials are mounted: set `LINKEDIN_CLIENT_SECRET_FILE` (and so on) to its path
-instead. A trailing newline is ignored. [`.env.example`](.env.example) is a template.
+instead. A trailing newline is ignored.
 
 ### Behind a company proxy
 

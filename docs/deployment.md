@@ -1,13 +1,19 @@
 # Deploying the remote server
 
 How to run the connector in production as a remote MCP server (a Claude custom connector). The
-[README](../README.md#remote-server) explains how to add it to Claude, and lists every setting in its
-[configuration table](../README.md#configuration). You need:
+[README](../README.md#remote-server) explains how to add it to Claude, and lists every setting under
+[Configuration](../README.md#configuration). You need:
 
 - a LinkedIn app with your server's callback URL, `https://<your-domain>/oauth/callback`, among its redirect URLs
   (see the [quick start](../README.md#quick-start));
 - a domain name, served over HTTPS;
 - somewhere to run a container: a VM with Docker, Kubernetes, or a container platform.
+
+**Set it up:** [checklist](#checklist) · [the image](#the-image) · [Docker Compose](#docker-compose-with-automatic-https) ·
+[Kubernetes](#kubernetes) · [other platforms](#other-platforms) · [behind your own proxy](#behind-your-own-proxy)
+
+**Run it:** [how sign-in works](#how-sign-in-works) · [rotating the secret](#rotating-server_secret) ·
+[updating and scaling](#updating-and-scaling) · [memory](#memory) · [monitoring](#monitoring)
 
 ## Checklist
 
@@ -18,7 +24,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 | `LINKEDIN_ALLOWED_MEMBERS` lists who may connect | Otherwise anyone who finds the URL could post through your LinkedIn app |
 | `ALLOWED_HOSTS` is your domain | Rejects requests for other host names (DNS rebinding) |
 | `TRUST_PROXY` is the number of proxies in front | Rate limits and logs then see real client addresses instead of the proxy's |
-| `KEEP_ALIVE_TIMEOUT` is above your proxy's upstream idle timeout | Otherwise the proxy reuses connections the server is closing and some requests fail with 502 |
+| `KEEP_ALIVE_TIMEOUT` is above your proxy's upstream idle timeout | Otherwise the proxy reuses connections the server is closing and some requests fail with 502; see [Behind your own proxy](#behind-your-own-proxy) |
 | The container may use 768 MB of memory | Enough for the default `MEDIA_MEMORY`; see [Memory](#memory) |
 | Health checks use `GET /healthz` | Answers `{"status":"ok"}` whatever the `Host` header. It doesn't call LinkedIn, so an outage there won't restart your containers |
 | The orchestrator's stop grace period is above `SHUTDOWN_TIMEOUT` (8 s) | Uploads in flight get to finish |
@@ -49,19 +55,12 @@ docker compose logs -f connector
 
 Then add `https://<DOMAIN>/mcp` to Claude. Opened in a browser, that address shows how, so you can check there first that
 the server is reachable. Only Caddy is published on the host, and it accepts TLS 1.3 only; the connector runs read-only,
-without capabilities, and Caddy waits for it to report healthy. To update, set `CONNECTOR_IMAGE` to the new version (or
-keep `latest`) and run `docker compose pull && docker compose up -d`. To run your own build instead, run
-`docker build -t claude-linkedin-connector ..` in `deploy/` and set `CONNECTOR_IMAGE=claude-linkedin-connector` in `.env`.
+without capabilities, and Caddy waits for it to report healthy.
 
-Behind a different proxy, pass the original `Host` header through, set `X-Forwarded-For`, accept TLS 1.3 only (as
-the connector's own outbound connections do), and keep the proxy's upstream keep-alive below `KEEP_ALIVE_TIMEOUT`
-(65 s by default). The defaults of nginx and AWS load balancers (60 s) are fine; those of Caddy (2 minutes) and
-Google Cloud load balancers (10 minutes) are not, so the Caddyfile lowers Caddy's, and on Google Cloud you'd set
-`KEEP_ALIVE_TIMEOUT=620`. Pass request bodies on as they come, with their `Content-Length` and not compressed: the server
-refuses those of more than 256 KB without one with `413`.
-
-If the server itself reaches the internet only through a proxy, see
-[Behind a company proxy](../README.md#behind-a-company-proxy).
+- **To update**, set `CONNECTOR_IMAGE` in `.env` to the new version (or keep `latest`) and run
+  `docker compose pull && docker compose up -d`.
+- **To run your own build**, run `docker build -t claude-linkedin-connector ..` in `deploy/` and set
+  `CONNECTOR_IMAGE=claude-linkedin-connector` in `.env`.
 
 ## Kubernetes
 
@@ -162,6 +161,25 @@ Container Apps and the like): set the variables from the checklist, keep the sec
 use `/healthz` as the health check, and set `PORT` if the platform expects a port other than 3000. The server keeps
 no state, so scaling to zero and back is fine.
 
+## Behind your own proxy
+
+With a reverse proxy or load balancer other than the Caddy of [`deploy/`](../deploy), have it
+
+- pass the original `Host` header through and set `X-Forwarded-For`;
+- accept TLS 1.3 only, as the connector's own outbound connections do;
+- let request bodies of up to 30 MB through as they come, with their `Content-Length` and not compressed: the server
+  refuses those of more than 256 KB without one with `413`;
+- keep idle connections to the server open for less than `KEEP_ALIVE_TIMEOUT` (65 s by default):
+
+  | Proxy | Its default | What to do |
+  |---|---|---|
+  | nginx, AWS load balancers | 60 s | Nothing |
+  | Caddy | 2 minutes | Lower it, as [`deploy/Caddyfile`](../deploy/Caddyfile) does |
+  | Google Cloud load balancers | 10 minutes | Set `KEEP_ALIVE_TIMEOUT=620` |
+
+If the server itself reaches the internet only through a proxy, see
+[Behind a company proxy](../README.md#behind-a-company-proxy).
+
 ## How sign-in works
 
 The server is its own small OAuth 2.1 authorization server, as Claude expects of a custom connector, and leaves the
@@ -198,16 +216,20 @@ disconnects everyone, which is what you want if it leaked. To rotate it without 
 
 ## Updating and scaling
 
-Pull the new version and restart; rolling updates are fine. On `SIGTERM` the server stops accepting connections and
-lets requests in flight finish for up to `SHUTDOWN_TIMEOUT` seconds. Read the [changelog](../CHANGELOG.md) for
-changes that need action.
+**To update**, read the [changelog](../CHANGELOG.md) for changes that need action, pull the new version and restart;
+rolling updates are fine. On `SIGTERM` the server stops accepting connections and lets requests in flight finish for up to
+`SHUTDOWN_TIMEOUT` seconds.
 
-Run as many replicas as you like behind a load balancer, without sticky sessions, as long as they share
-`SERVER_SECRET`. The OAuth endpoints allow `RATE_LIMIT_OAUTH` requests per minute per client IP (per /64 network for IPv6), and `/mcp` allows
-`RATE_LIMIT_MCP` per connected LinkedIn account, or per connection when LinkedIn gives no member ID (`LINKEDIN_SCOPES`
-without `openid`); over the limit the server answers `429` with `Retry-After`. Rate limits are counted per replica, so
-each allows the full limit, and so are single-use authorization codes; a stolen code still can't be used without the
-PKCE verifier only the client has, and it expires after 5 minutes.
+**To scale**, run as many replicas as you like behind a load balancer, without sticky sessions, as long as they share
+`SERVER_SECRET`. Each replica keeps these to itself, in memory:
+
+- **Rate limits**, so each allows the full limit: `RATE_LIMIT_OAUTH` requests per minute per client IP (per /64 network for
+  IPv6) to the OAuth endpoints, and `RATE_LIMIT_MCP` to `/mcp` per connected LinkedIn account, or per connection when
+  LinkedIn gives no member ID (`LINKEDIN_SCOPES` without `openid`). Over the limit, the server answers `429` with
+  `Retry-After`.
+- **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client has,
+  and it expires after 5 minutes.
+- **Which connections were ended** at `/revoke`; see [How sign-in works](#how-sign-in-works).
 
 ## Memory
 
@@ -236,7 +258,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
 | `member_disconnected` | info | A client ended someone's connection at `/revoke` |
 | `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token, which expired early or was revoked; Claude asks them to reconnect |
-| `tool_call` | info, warn if it failed | Audit trail: tool, member, client, duration, request ID, for what was published, changed or deleted how the user approved it (`approval`: `app` if the connector asked them, `claude` if Claude says that they did, none if `LINKEDIN_ASK_APPROVAL` is off), and for a failure its kind with LinkedIn's HTTP status and error code (e.g. `LinkedInApiError: HTTP 403 ACCESS_DENIED`, after `UserInputError: ` when the connector explained it to the user) and LinkedIn's ID for the request (`linkedinRequestId`); never the arguments, nor the error message, which can quote them |
+| `tool_call` | info, warn if it failed | Audit trail: who called which tool, and how it went; see [below](#tool-calls) |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |
 | `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in, so unless `LINKEDIN_ALLOWED_MEMBERS` is `*` they are refused, even if they are on the list; the error is its HTTP status or the network failure |
@@ -245,12 +267,29 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `unhandled_error`, `uncaught_exception`, `unhandled_rejection` | error | Bugs; please [report them](https://github.com/adamw7/claude-linkedin-connector/issues) |
 | `shutting_down`, `shutdown_timeout` | info, warn | Stopping; requests still running after `SHUTDOWN_TIMEOUT` were cancelled |
 
-Every response carries an `X-Request-Id` header, which also appears as `requestId` in every entry about that
-request: `http_request`, `tool_call`, `mcp_error`, `unhandled_error` and those about signing in. An `X-Request-Id` your proxy sends is kept, so proxy and connector logs line up.
+### Tool calls
 
-Entries about a failure on LinkedIn's side have its own ID for the request as `linkedinRequestId`, if LinkedIn gave one. Pass it on
-when you report the failure to LinkedIn's support, who can look the request up by it.
+A `tool_call` entry has the tool, member, client, duration and request ID, and
 
-Worth alerting on: any `error` (a `503` on `/mcp` among them: large uploads that waited too long for memory); a rise in
-failed `tool_call`s, which often means LinkedIn changed something or the
-app lost a product; `429` responses; and `member_not_allowed`, someone not on the list trying to connect.
+- for what was published, changed or deleted, how the user approved it (`approval`): `app` if the connector asked them,
+  `claude` if Claude says that they did, none if `LINKEDIN_ASK_APPROVAL` is off;
+- for a failure, its kind with LinkedIn's HTTP status and error code (`error`), e.g.
+  `LinkedInApiError: HTTP 403 ACCESS_DENIED`, after `UserInputError: ` when the connector explained it to the user.
+
+It never has the arguments, nor the error message, which can quote them.
+
+### Request IDs
+
+Every response carries an `X-Request-Id` header, which also appears as `requestId` in every entry about that request:
+`http_request`, `tool_call`, `mcp_error`, `unhandled_error` and those about signing in. An `X-Request-Id` your proxy sends
+is kept, so proxy and connector logs line up.
+
+Entries about a failure on LinkedIn's side have its own ID for the request as `linkedinRequestId`, if LinkedIn gave one.
+Pass it on when you report the failure to LinkedIn's support, who can look the request up by it.
+
+### What to alert on
+
+- Any `error`, a `503` on `/mcp` among them: large uploads that waited too long for memory.
+- A rise in failed `tool_call`s, which often means LinkedIn changed something or the app lost a product.
+- `429` responses.
+- `member_not_allowed`: someone not on the list trying to connect.

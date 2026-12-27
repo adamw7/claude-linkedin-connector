@@ -119,7 +119,7 @@ A new scope also needs all of these:
   `mcp_config.env`. Add the feature to `test/scopes.test.ts`, which compares them.
 - `scripts/setup-claude-code.mjs`: the feature everywhere `comments` and `no-comments` appear, with a test in
   `test/setup-script.test.ts`.
-- `README.md`: the settings table and the paragraph on optional features under the tools table.
+- `README.md`: the **Both modes** table under **Configuration**, and the paragraph on optional features under the tools table.
 
 ## 4. Tests
 
