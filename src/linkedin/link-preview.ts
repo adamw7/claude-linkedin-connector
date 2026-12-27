@@ -12,12 +12,22 @@ const TITLE_KEYS = ['og:title', 'twitter:title'];
 const DESCRIPTION_KEYS = ['og:description', 'twitter:description', 'description'];
 const IMAGE_KEYS = ['og:image:secure_url', 'og:image:url', 'og:image', 'twitter:image', 'twitter:image:src'];
 
+/** The encoding a byte order mark at the start of a page stands for. */
+function markedEncoding(data: Buffer): string | undefined {
+  const mark = data.toString('hex', 0, 3);
+  if (mark === 'efbbbf') return 'utf-8';
+  if (mark.startsWith('feff')) return 'utf-16be';
+  return mark.startsWith('fffe') ? 'utf-16le' : undefined;
+}
+
 /**
  * The page's text in the encoding its Content-Type header or a <meta> tag names (Windows-1252, ISO-8859-2,
- * Shift_JIS and the like on older sites), or UTF-8 when it names none or one there is no decoder for.
+ * Shift_JIS and the like on older sites), or UTF-8 when it names none or one there is no decoder for. As in browsers, a
+ * byte order mark counts for more: many servers name one encoding for all files, whatever an editor saved them in.
  */
 function decodePage(data: Buffer, contentType: string | undefined): string {
   const charset =
+    markedEncoding(data) ??
     /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType ?? '')?.[1] ??
     /<meta\b[^<>]*charset\s*=\s*["']?([\w.:-]+)/i.exec(data.subarray(0, 4096).toString('latin1'))?.[1];
   try {

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { ACCESS_TOKEN_HINT, otherComputerHint, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
-import { CancelledError, ConfigError, DeclinedError, NotAuthenticatedError } from '../src/errors.js';
+import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
@@ -537,6 +537,30 @@ describe('linkedin_read_connections', () => {
     expect(await names({ query: 'zielinski' })).toEqual(['Piotr Zieliński']);
     expect(await names({ company: ['xyz', 'ABC'] })).toEqual(['Jan Kowalski', 'Anna Nowak']);
     expect(await names({ company: ['xyz', 'abc'], query: 'engineer' })).toEqual(['Jan Kowalski']);
+  });
+
+  it('finds names of scripts without spaces as they are written, family name first, and in parts', async () => {
+    const names = await connectionNames([
+      '小龙,李,,,Acme,Engineer,01 Oct 2026',
+      '太郎,山田,,,Acme,Designer,02 Sep 2026',
+      '철수,김,,,Other,Engineer,03 Aug 2026',
+      // Entered the other way round.
+      'さくら,すずき,,,Other,Analyst,04 Jul 2026',
+      'タナカ,ケン,,,Other,Analyst,05 Jun 2026',
+      'Ann,Lee,,,Other,Analyst,06 May 2026',
+    ]);
+    for (const query of ['李小龙', '李小', '李 小龙', '小龙 李', '小龙李', '小龙']) expect(await names({ query })).toEqual(['小龙 李']);
+    expect(await names({ query: '山田太郎' })).toEqual(['太郎 山田']);
+    expect(await names({ query: '김철수' })).toEqual(['철수 김']);
+    expect(await names({ query: 'すずきさくら' })).toEqual(['さくら すずき']);
+    expect(await names({ query: 'タナカケン' })).toEqual(['タナカ ケン']);
+    // With words from other places, too.
+    expect(await names({ query: '李小龙 acme' })).toEqual(['小龙 李']);
+    expect(await names({ query: '李小龙 other' })).toEqual([]);
+    expect(await names({ query: '李太郎' })).toEqual([]);
+    // Elsewhere, a name is only ever its words.
+    expect(await names({ query: 'LeeAnn' })).toEqual([]);
+    expect(await names({ query: 'AnnLee' })).toEqual([]);
   });
 
   it('matches the start of words, so a short company name finds only that company', async () => {
@@ -2743,6 +2767,52 @@ describe('signing in during a call', () => {
     unknown.auth.approved = { accessToken: 'li-token-2' };
     expect((await call(unknown.h, 'linkedin_get_profile')).text).toBe('Signed in to LinkedIn. Nothing was done yet: call linkedin_get_profile again to continue.');
     expect(tokens(unknown.h)).toEqual(['GET /v2/userinfo Bearer li-token']);
+  });
+
+  it('goes on with the sign-in that has replaced the rejected one since, or has the user sign in when none has', async () => {
+    // Another call, or another Claude window, was the first to find out that the sign-in was revoked.
+    const { h, auth } = await revoked();
+    auth.rejected = async () => {
+      auth.accessToken = 'li-token-2';
+      return false;
+    };
+    expect(await call(h, 'linkedin_create_post', { text: 'x' })).toMatchObject({ isError: false, data: { author: 'urn:li:person:abc123' } });
+    expect(auth.logins).toBe(0);
+    expect(tokens(h)).toEqual(['POST /rest/posts Bearer li-token', 'POST /rest/posts Bearer li-token-2']);
+
+    const none = await revoked();
+    none.auth.rejected = async () => (none.auth.signedIn = false);
+    expect((await call(none.h, 'linkedin_create_post', { text: 'x' })).isError).toBe(false);
+    expect(none.auth.logins).toBe(1);
+    expect(tokens(none.h)).toEqual(['POST /rest/posts Bearer li-token', 'POST /rest/posts Bearer li-token-2']);
+  });
+
+  it('does not go on with a sign-in that has replaced the rejected one as another member, or as one it cannot compare', async () => {
+    for (const member of [{ id: 'grace', name: 'Grace Hopper' }, undefined]) {
+      const { h, auth } = await revoked();
+      auth.rejected = async () => {
+        Object.assign(auth, { accessToken: 'li-token-2', member });
+        return false;
+      };
+      const text = member ? callAgain('linkedin_create_post', member.name) : 'Signed in to LinkedIn. Nothing was done yet: call linkedin_create_post again to continue.';
+      expect(await call(h, 'linkedin_create_post', { text: 'x' })).toEqual({ isError: true, data: undefined, text });
+      expect(auth.logins).toBe(0);
+      expect(tokens(h)).toEqual(['POST /rest/posts Bearer li-token']);
+    }
+  });
+
+  it('says how to replace a rejected token that stays, and passes on why the one since cannot be had', async () => {
+    const { h, auth } = await revoked();
+    auth.rejected = async () => false;
+    expect((await call(h, 'linkedin_create_post', { text: 'x' })).text).toMatch(/^LinkedIn rejected the access token \(it has expired or been revoked\)\. To sign in again, run the linkedin_login/);
+    expect(auth.logins).toBe(0);
+
+    auth.rejected = async () => {
+      auth.getSession = () => Promise.reject(new LinkedInApiError(503, 'Down'));
+      return false;
+    };
+    expect((await call(h, 'linkedin_create_post', { text: 'x' })).text).toBe('LinkedIn had an internal problem (HTTP 503): Down. Try again in a moment.');
+    expect(auth.logins).toBe(0);
   });
 
   it('has the user sign in only once when LinkedIn rejects the new sign-in too', async () => {
