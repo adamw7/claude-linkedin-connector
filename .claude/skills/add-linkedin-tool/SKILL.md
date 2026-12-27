@@ -24,7 +24,7 @@ Then copy the closest existing tool:
 | Reads local data, with filters | `linkedin_list_posts`, `linkedin_read_connections` | `posts.ts`, `connections.ts` |
 
 To see everything a tool touches, search for its neighbour:
-`grep -rnI linkedin_react_to_post README.md docs mcpb scripts bench src test`.
+`grep -rnI linkedin_react_to_post README.md docs mcpb scripts bench src test .claude/skills`.
 
 ## Changing an existing tool
 
@@ -143,6 +143,8 @@ A new scope also needs all of these:
 
 - `README.md`: the **Tools** table. Its last column names the setting (`LINKEDIN_COMMENTS`), not the scope.
 - `docs/usage.md`: an example request in the table, and what to expect if it behaves in a way users wouldn't guess.
+- `.claude/skills/use-linkedin/SKILL.md`, which users install too: the calls a request takes, if they change, and what can't be
+  done, if now it can. Leave out what the tool's description says.
 - `mcpb/manifest.json`: `tools`, and `long_description` for a new kind of action. No test compares this list.
 - `CHANGELOG.md`: under `## [Unreleased]`, in `### Added`, `### Changed` or `### Fixed`. Say what users can do now, not
   which code changed. If the feature is itself unreleased, edit its entry instead of adding a fix.

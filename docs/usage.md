@@ -78,6 +78,17 @@ More things to try:
 | "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
+### Fewer steps with a skill
+
+The [`use-linkedin` skill](../.claude/skills/use-linkedin/SKILL.md) teaches Claude the shortest way to do each of these: which
+tools to call and which to skip, how to search thousands of connections without reading them all, and when trying again would
+publish something twice. The connector works without it. To add it:
+
+- **Claude Code:** save the file as `~/.claude/skills/use-linkedin/SKILL.md`. In a clone of this repository, Claude Code finds it
+  by itself.
+- **Claude Desktop, web and mobile:** save it as `SKILL.md` in a folder named `use-linkedin`, zip the folder and
+  [upload it as a skill](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
+
 ## What to expect when posting
 
 - **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the
