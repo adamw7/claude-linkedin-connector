@@ -97,6 +97,10 @@ export function registerConnectionTools(toolkit: Toolkit): void {
           'When the newest connection in the whole file was made (YYYY-MM-DD). Anyone the user connected with after the export is missing from it.',
         ),
         matched: z.number().describe('Connections matching the filters.'),
+        undated: z.number().optional().describe(
+          'Connections that match the other filters, but that connectedAfter or connectedBefore left out because the file has no date for them, or none that can be read. ' +
+            'Tell the user how many, as some may belong to the period.',
+        ),
         offset: z.number(),
         connections: z.array(connectionSchema),
         nextOffset: z.number().optional().describe('Pass as offset to get the next page, when there are more matches.'),
@@ -181,12 +185,12 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         const folded = foldPosition(position ?? '');
         return positions.some((words) => words.every((word) => matchesWordStart(folded, word)));
       };
-      const matches = searchConnections(all, args.query ?? '').filter(
-        ({ company, position, connectedOn }) =>
-          (companies.length === 0 || inCompany(company)) &&
-          (positions.length === 0 || inPosition(position)) &&
-          inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore),
+      const ofAnyDate = searchConnections(all, args.query ?? '').filter(
+        ({ company, position }) => (companies.length === 0 || inCompany(company)) && (positions.length === 0 || inPosition(position)),
       );
+      const matches = ofAnyDate.filter(({ connectedOn }) => inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore));
+      const byDate = args.connectedAfter !== undefined || args.connectedBefore !== undefined;
+      const undated = byDate ? ofAnyDate.filter(({ connectedOn }) => dated(connectedOn) === undefined).length : 0;
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
       const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
       const latest = all.map(({ connectedOn }) => dated(connectedOn) ?? '').reduce((newest, date) => (date > newest ? date : newest), '');
@@ -200,6 +204,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         total: all.length,
         latestConnectedOn: latest || undefined,
         matched: matches.length,
+        undated: undated > 0 ? undated : undefined,
         offset: args.offset,
         // The name has the first and last name, which would only make the answer longer.
         connections: page.map(({ firstName: _first, lastName: _last, ...connection }) => connection),

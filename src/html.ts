@@ -52,6 +52,16 @@ export function decodeHtmlEntities(text: string): string {
   return decoded.toWellFormed();
 }
 
+/**
+ * What the body of a failed request says, for the user. Proxies and gateways answer with a web page: its title sums it up, or
+ * else its text does, but not its markup.
+ */
+export function errorText(body: string): string {
+  if (!/^\s*<[a-z!?]/i.test(body)) return body;
+  const words = (markup: string) => decodeHtmlEntities(markup.replace(/<[^<>]*>?/g, ' ')).replace(/\s+/g, ' ').trim();
+  return words(/<title(?:\s[^<>]*)?>([^<]*)/i.exec(body)?.[1] ?? '') || words(body);
+}
+
 /** Decodes percent-encoding; undefined when the text isn't valid percent-encoded UTF-8. */
 export function decodePercent(text: string): string | undefined {
   try {

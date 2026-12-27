@@ -98,7 +98,7 @@ disk: 3,000 connections are about 300,000 characters. Each connection returned i
 - `query` takes one person. For a list of names, make a call each, in parallel, with a small `limit`.
 - For a table of everyone, or a grouping the tool lacks, such as by month, run a script over the export if you can run
   commands, instead of paging through it. `file` in the result says where it is; the CSV has notes above its header row.
-- Say how old the export is if `latestConnectedOn` isn't recent, and pass on `damagedFiles` or `skippedFiles`.
+- Say how old the export is if `latestConnectedOn` isn't recent, and pass on `damagedFiles`, `skippedFiles` or `undated`.
 
 ## When a call fails
 

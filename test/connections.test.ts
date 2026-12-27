@@ -71,6 +71,34 @@ describe('parseConnectedOn', () => {
     expect(parseConnectedOn('5 Sep 202')).toBeUndefined();
     expect(parseConnectedOn('2025-13-01')).toBeUndefined();
   });
+
+  it.each(['en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'sv', 'da', 'nb'])('reads the months in the language "%s", short and in full', (language) => {
+    for (let month = 1; month <= 12; month++) {
+      for (const length of ['short', 'long'] as const) {
+        const parts = new Intl.DateTimeFormat(language, { day: 'numeric', month: length, timeZone: 'UTC' }).formatToParts(Date.UTC(2025, month - 1, 9));
+        const name = parts.find(({ type }) => type === 'month')!.value;
+        expect(parseConnectedOn(`9 ${name} 2025`), name).toBe(`2025-${String(month).padStart(2, '0')}-09`);
+      }
+    }
+  });
+
+  it('reads dates as spreadsheets save them again, in the ways of other countries', () => {
+    for (const date of [
+      '15. Sep 26', '15-sept.-26', '15.wrz.26', '15/set/26', '15\u00a0sep\u00a026', '15 WRZ 2026',
+      '15.09.2026', '15.9.26', '15. 9. 2026', '2026/09/15', '2026.9.15', '2026-9-15',
+    ]) {
+      expect(parseConnectedOn(date), date).toBe('2026-09-15');
+    }
+    // An accent that is a character of its own, as macOS writes some.
+    expect(parseConnectedOn('15-aou\u0302t-26')).toBe('2026-08-15');
+    expect(parseConnectedOn('3 Mrz 26')).toBe('2026-03-03');
+  });
+
+  it('does not guess at a date that can be read in two ways, or is none', () => {
+    for (const date of ['03/04/2026', '15/09/2026', '03-04-2026', '2026-09/15', '15.13.2026', '31.02.2026', '15.09.202', '15 jui 26', '15Sep26', '15 Sep', 'x15 Sep 2026', '15 Sep 2026x', '12026-09-15', '2026-09-155', '']) {
+      expect(parseConnectedOn(date), date).toBeUndefined();
+    }
+  });
 });
 
 describe('parseConnections', () => {
@@ -119,6 +147,11 @@ describe('parseConnections', () => {
     // Another separator in a cell is just text.
     expect(parseConnections('First Name,Last Name,Position\nAda,L,Engineer; Writer\tand more')[0]!.position).toBe('Engineer; Writer\tand more');
     expect(parseConnections('First Name;Last Name;Position\nAda;L;"Engineer; Writer"')[0]!.position).toBe('Engineer; Writer');
+  });
+
+  it('dates everyone in a file of which Excel rewrote only the dates it recognized in its language', () => {
+    const german = 'First Name;Last Name;Connected On\nA;L;15 Oct 2025\nB;L;15. Sep 25\nC;L;15 Mar 2025\nD;L;02. Nov 25';
+    expect(parseConnections(german).map(({ connectedOn }) => connectedOn)).toEqual(['2025-10-15', '2025-09-15', '2025-03-15', '2025-11-02']);
   });
 
   it('reads a file saved in UTF-16, as Excel does as "Unicode Text"', () => {
