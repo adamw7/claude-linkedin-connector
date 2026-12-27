@@ -184,6 +184,20 @@ describe('LoopbackLogin', () => {
     await expect(flow.completion).rejects.toThrow(/invalid_grant/);
   });
 
+  it('says that LinkedIn could not be reached, rather than just "fetch failed"', async () => {
+    const { app, loopback, linkedin } = await login();
+    const flow = await loopback.start();
+    const cause = Object.assign(new Error('getaddrinfo ENOTFOUND www.linkedin.com'), { code: 'ENOTFOUND' });
+    app.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/v2/accessToken')) throw new TypeError('fetch failed', { cause });
+      return linkedin.fetch(input, init);
+    };
+    const message = 'Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.';
+    expect(await (await fetch(callback(flow, { code: 'li-code' }))).text()).toContain(`<h1>LinkedIn sign-in failed</h1><p>${message}</p>`);
+    await expect(flow.completion).rejects.toMatchObject({ message, cause: { cause } });
+    expect(loopback.lastError?.message).toBe(message);
+  });
+
   it('reports failures to store the tokens', async () => {
     const { loopback } = await login({
       onTokens: async () => {

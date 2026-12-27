@@ -1231,6 +1231,11 @@ describe('linkedin_create_post', () => {
     ['EHOSTUNREACH', () => { throw network('EHOSTUNREACH'); }, 'Could not reach LinkedIn (EHOSTUNREACH). Check the internet connection and try again.'],
     ['ENETUNREACH', () => { throw network('ENETUNREACH'); }, 'Could not reach LinkedIn (ENETUNREACH). Check the internet connection and try again.'],
     ['UND_ERR_CONNECT_TIMEOUT', () => { throw network('UND_ERR_CONNECT_TIMEOUT'); }, 'Could not reach LinkedIn (UND_ERR_CONNECT_TIMEOUT). Check the internet connection and try again.'],
+    // The code alone would say that the connection broke, perhaps once LinkedIn had the post.
+    ['no answer from any of its addresses', () => {
+      const attempts = [Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'connect' })];
+      throw new TypeError('fetch failed', { cause: Object.assign(new AggregateError(attempts), { code: 'ETIMEDOUT' }) });
+    }, 'Could not reach LinkedIn (ETIMEDOUT). Check the internet connection and try again.'],
     // Refused while connecting, for the certificate or TLS version: nothing was sent.
     ...[
       'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
@@ -3213,6 +3218,13 @@ describe('approval in the app', () => {
       'Note: Image 1 is described to screen readers as "Ada".',
       'Note: Image 3 is described to screen readers as "The crowd".',
     ]);
+    // Nor what a link's card says under its title, whether the page or Claude wrote it.
+    const described = async (article: object) => {
+      await call(h, 'linkedin_create_post', { text: 'Hi', article });
+      return questions.pop()!.split('\n\n').slice(3);
+    };
+    expect(await described({ url: `${web.url}/bare`, title: 'Bare', description: 'Buy now' })).toEqual(['Note: The link preview is described as "Buy now".']);
+    expect(await described({ url: `${web.url}/bare`, title: 'Bare' })).toEqual([]);
     // What the user has to know about the text comes first, should there not be room for all.
     expect(await notes([{ source, altText: 'x'.repeat(3900) }], '**Hi**')).toEqual([
       'Note: The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
@@ -3234,7 +3246,7 @@ describe('approval in the app', () => {
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'], days: 1 } })).toBe('With a poll for 1 day: Tabs? (Yes / No)');
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'] } })).toBe('With a poll for 7 days: Tabs? (Yes / No)');
     expect(await asked({ repost: 'urn:li:share:5' })).toBe('Reposting https://www.linkedin.com/feed/update/urn:li:share:5/');
-    expect(await asked({ article: { url: `${web.url}/article` } })).toBe(`With a link to ${web.url}/article, titled "Engines & Ideas", and the preview image "card.png" (PNG, 1 KB).`);
+    expect(await asked({ article: { url: `${web.url}/article` } })).toBe(`With a link to ${web.url}/article, titled "Engines & Ideas", and the preview image "card.png" (PNG, 1 KB).\n\nNote: The link preview is described as "A note.".`);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare, titled "Bare", and no preview image.`);
   });
 

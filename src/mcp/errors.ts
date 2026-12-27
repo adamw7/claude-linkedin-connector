@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { REAUTH_HINT } from '../auth/local-auth.js';
 import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../errors.js';
+import { describeNetworkFailure, isFetchFailure } from '../linkedin/network-failure.js';
 import { FetchError } from '../net/safe-fetch.js';
 
 export type Mode = 'local' | 'remote';
@@ -27,19 +28,6 @@ function retryAdvice(retryAfter: string | undefined): string {
     return "Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC.";
   }
   return /^\d+$/.test(retryAfter) ? `Try again in ${duration(Number(retryAfter))}.` : `Try again after ${retryAfter}.`;
-}
-
-/** Whether a request was given up on for taking too long (`AbortSignal.timeout`) or aborted. */
-export function isTimeout(error: unknown): boolean {
-  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-}
-
-/**
- * Whether this is undici's report of a network failure, with the reason in `cause`: a bare "fetch failed", or
- * "terminated" when the connection broke while the answer was being read.
- */
-export function isFetchFailure(error: unknown): error is TypeError {
-  return error instanceof TypeError && (error.message === 'fetch failed' || error.message === 'terminated');
 }
 
 /** Errors whose message already says what went wrong and what to do. */
@@ -87,13 +75,7 @@ export function describeError(error: unknown, mode: Mode): string {
     }
   }
   if (error instanceof LinkedInOAuthError) return `LinkedIn sign-in failed: ${error.message}`;
-  if (isTimeout(error)) return 'LinkedIn did not respond in time. Try again.';
-  if (isFetchFailure(error)) {
-    const cause = error.cause instanceof Error ? error.cause : undefined;
-    const reason = (cause as NodeJS.ErrnoException | undefined)?.code ?? cause?.message;
-    return `Could not reach LinkedIn${reason ? ` (${reason})` : ''}. Check the internet connection and try again.`;
-  }
-  return `Unexpected error: ${error instanceof Error ? error.message : String(error)}`;
+  return describeNetworkFailure(error) ?? `Unexpected error: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 /**
@@ -106,7 +88,8 @@ export function errorKind(error: unknown): string {
     return `${error.name}: HTTP ${error.status}${code ? ` ${code}` : ''}${serviceErrorCode === undefined ? '' : ` (service error ${serviceErrorCode})`}`;
   }
   if (error instanceof LinkedInOAuthError) return `${error.name}: ${error.error}`;
-  if (error instanceof UnconfirmedError) return `${error.name}: ${errorKind(error.cause)}`;
+  // Also LinkedIn's refusals that the connector explains to the user, which would otherwise pass for a mistake of theirs.
+  if (error instanceof UnconfirmedError || (error instanceof UserInputError && error.cause !== undefined)) return `${error.name}: ${errorKind(error.cause)}`;
   if (isFetchFailure(error)) {
     const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
     return `${error.name}: ${error.message}${code ? ` (${code})` : ''}`;

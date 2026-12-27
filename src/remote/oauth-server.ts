@@ -3,6 +3,7 @@ import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthMetadata, type OAu
 import type { RemoteConfig } from '../config.js';
 import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
+import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp } from '../linkedin/oauth.js';
 import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
@@ -324,7 +325,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       grant = { at: tokens.accessToken, sc: tokens.scopes, exp: tokens.expiresAt };
     } catch (error) {
       logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, requestId, error, linkedinRequestId: linkedInRequestId(error) });
-      return back({ error: 'server_error', error_description: `LinkedIn sign-in failed: ${(error as Error).message}` });
+      return back({ error: 'server_error', error_description: `LinkedIn sign-in failed: ${describeNetworkFailure(error) ?? (error as Error).message}` });
     }
     try {
       const { version, fetch } = options;

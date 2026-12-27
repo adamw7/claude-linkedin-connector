@@ -150,11 +150,12 @@ function describeChanges(before: string | undefined, after: string): string {
   return `Changes to the text last published here: ${listed || (before === after ? 'none' : 'only spaces or line breaks')}.\n\n`;
 }
 
-/** What the images are described as to those who can't see them: published too, and written by Claude, so the user should know. */
-function altTexts({ images = [] }: PreparedPost): string[] {
-  return images.flatMap(({ altText }, index) =>
+/** What a link's card, and the images to those who can't see them, are described as: published too, and written by the page or Claude, so the user should know. */
+function descriptions({ images = [], article }: PreparedPost): string[] {
+  const altTexts = images.flatMap(({ altText }, index) =>
     altText ? [`${images.length === 1 ? 'The image' : `Image ${index + 1}`} is described to screen readers as "${altText}".`] : [],
   );
+  return article?.description ? [`The link preview is described as "${article.description}".`] : altTexts;
 }
 
 /** What a post would have that its arguments only point to, such as the files behind links, which can change until it is published. */
@@ -468,7 +469,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
       const extra = describeAttachment(post);
       const question = `Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
-      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...altTexts(post)];
+      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
       await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {

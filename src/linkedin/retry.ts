@@ -1,14 +1,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { LinkedInApiError, LinkedInOAuthError } from '../errors.js';
+import { neverSent } from './network-failure.js';
 
 /** Waits before a request that failed for the moment is sent again; after the last, it has failed. */
 const RETRY_DELAYS_MS = [500, 2_000];
 /** When LinkedIn asks for a longer wait than this (Retry-After), trying again is left to the user. */
 const MAX_RETRY_DELAY_MS = 5_000;
-/** Connections that weren't made in time, as just after a computer woke up. The next may well be, unlike after a refused one or an unknown name. */
-const NOT_CONNECTED = new Set<string | undefined>(['EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
-/** Connections that broke, perhaps once LinkedIn had the request. */
-const BROKEN_CONNECTION = new Set<string | undefined>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET']);
+/**
+ * Connections that weren't made in time, as just after a computer woke up, or that broke. The next may well work, unlike after
+ * a refused one or an unknown name.
+ */
+const MOMENTARY = new Set<string | undefined>(['EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
 
 export interface RetryOptions {
   /** Whether the request may reach LinkedIn twice. Otherwise it is only sent again when it can't have reached it. */
@@ -27,7 +29,7 @@ function retryDelay(error: unknown, usual: number, repeatable: boolean): number 
   }
   if (!(error instanceof TypeError)) return undefined;
   const { code } = (error.cause ?? {}) as NodeJS.ErrnoException;
-  return NOT_CONNECTED.has(code) || (repeatable && BROKEN_CONNECTION.has(code)) ? usual : undefined;
+  return MOMENTARY.has(code) && (repeatable || neverSent(error)) ? usual : undefined;
 }
 
 /** Runs `request`, again if it fails for the moment: one of a video's many parts, say, shouldn't fail the post. */

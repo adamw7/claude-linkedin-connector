@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REAUTH_HINT } from '../src/auth/local-auth.js';
-import { ConfigError, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../src/errors.js';
+import { ConfigError, explained, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../src/errors.js';
 import { describeError, errorKind, errorResult } from '../src/mcp/errors.js';
 import { FetchError } from '../src/net/safe-fetch.js';
 
@@ -158,6 +158,11 @@ describe('errorKind', () => {
       'UnconfirmedError: LinkedInApiError: HTTP 504 GATEWAY_TIMEOUT',
     );
     expect(errorKind(new UnconfirmedError('x', { cause: new DOMException('timed out', 'TimeoutError') }))).toBe('UnconfirmedError: TimeoutError');
+  });
+
+  it('names what LinkedIn answered when the connector explains it to the user, as that is no mistake of theirs', () => {
+    const denied = new LinkedInApiError(403, 'Not enough permissions', { code: 'ACCESS_DENIED' });
+    expect(errorKind(explained(denied, 'LinkedIn didn\'t let you edit "Our Q3 results".'))).toBe('UserInputError: LinkedInApiError: HTTP 403 ACCESS_DENIED');
   });
 });
 

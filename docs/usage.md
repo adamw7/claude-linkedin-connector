@@ -80,10 +80,10 @@ More things to try:
 
 ## What to expect when posting
 
-- **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the connector
-  asks for your OK with the exact text, the attached files and how Claude describes images to screen readers. It does nothing
-  unless you accept, whatever a page Claude read told it to do. If you don't accept, tell Claude what to change. To go over
-  the text before that, ask for a draft.
+- **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the
+  connector asks for your OK with the exact text, the attached files, the description on a link's preview card and how
+  Claude describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to
+  do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
 - **Claude also asks you to allow each tool call**, unless you've allowed it permanently. Once you have seen the connector's own
   question in the app you use, you can do that for its tools there: the connector still asks each time.
 - **Some apps can't show that question**, among them those that connect to a remote server with an MCP version before 2026.

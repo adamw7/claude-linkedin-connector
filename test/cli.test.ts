@@ -176,6 +176,15 @@ describe('command line', () => {
     expect(cli(['status'], { LINKEDIN_ACCESS_TOKEN: 'env-token' })).toMatchObject({ status: 0, stdout: expect.stringContaining('LINKEDIN_ACCESS_TOKEN') });
   });
 
+  it('says that LinkedIn could not be reached to renew the sign-in, rather than just "fetch failed"', async () => {
+    writeFileSync(tokenFile, JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid'], expiresAt: 1, refreshToken: 'li-refresh' }));
+    const app = { LINKEDIN_CLIENT_ID: 'test-client', LINKEDIN_CLIENT_SECRET: 'test-secret' };
+    expect(cli(['status'], { ...app, LINKEDIN_OAUTH_BASE_URL: `http://127.0.0.1:${await freePort()}` })).toMatchObject({
+      status: 1,
+      stderr: '[claude-linkedin-connector] Error: Could not reach LinkedIn (ECONNREFUSED). Check the internet connection and try again.\n',
+    });
+  });
+
   it('logs out by deleting the stored token', () => {
     storeToken();
     expect(cli(['logout'])).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });

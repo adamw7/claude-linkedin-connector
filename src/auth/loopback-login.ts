@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { ConfigError, sentence } from '../errors.js';
+import { ConfigError, explained, sentence } from '../errors.js';
 import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
+import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { refusedScope, type RefusedScope } from '../linkedin/scopes.js';
 import { isLoopbackHostname } from '../net/loopback.js';
@@ -152,7 +153,9 @@ export class LoopbackLogin {
         respond(res, 200, 'Connected to LinkedIn', `<h1>Connected to LinkedIn${who}</h1><p>You can close this tab and return to Claude.</p>`, 'success');
         finish(undefined, name);
       } catch (cause) {
-        const error = cause instanceof Error ? cause : new Error(String(cause));
+        // A network failure's own message is just "fetch failed".
+        const unreachable = describeNetworkFailure(cause);
+        const error = unreachable ? explained(cause, unreachable) : cause instanceof Error ? cause : new Error(String(cause));
         respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${messageHtml(error.message)}</p>${TRY_AGAIN}`);
         finish(error);
       }
