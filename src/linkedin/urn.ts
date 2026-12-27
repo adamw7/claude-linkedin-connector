@@ -1,7 +1,8 @@
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 
-const POST_URN = /urn:li:(share|ugcPost|activity):(\d+)/;
+/** A post's URN, also as a comment's own names the post in links: `urn:li:comment:(activity:1,2)`. */
+const POST_URN = /urn:li:(?:comment:\()?(share|ugcPost|activity):(\d+)/;
 const POST_SLUG = /(activity|ugcPost|share)-(\d{10,})/g;
 /** What only a link to a comment, or a reply, has; its parameters hold the comment's URN. */
 const COMMENT_LINK = /(?:comment|reply)Urn=|urn:li:(?:fsd_)?comment:/i;

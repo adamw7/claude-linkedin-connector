@@ -34,6 +34,8 @@ describe('parsePostReference', () => {
     ],
     // Some addresses have the post only there.
     ['https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7123456789012345678&origin=x', 'urn:li:activity:7123456789012345678'],
+    // A comment's URN, as its link has it.
+    ['urn:li:comment:(ugcPost:7123456789012345678,7999)', 'urn:li:ugcPost:7123456789012345678'],
     [
       'https://www.linkedin.com/login?session_redirect=https%3A%2F%2Fwww.linkedin.com%2Fposts%2Fada_market-share-2026010112-activity-7123456789012345678-AbCd%3FcommentUrn%3Durn%3Ali%3Aactivity%3A7999999999999999999',
       'urn:li:activity:7123456789012345678',
@@ -136,6 +138,7 @@ describe('URN helpers', () => {
     }
     for (const comment of [
       'urn:li:comment:(urn:li:activity:9,7123)',
+      'urn:li:comment:(activity:9,7123)',
       `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
       `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29`,
       `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,

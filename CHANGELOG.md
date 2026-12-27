@@ -134,6 +134,13 @@ All notable changes to this project are documented here. The format follows
   can tell you. Before, they were left out without a word, and a count could be too low.
 - When a proxy or gateway answers with an error page instead of LinkedIn, the error has what the page says, such as "502 Bad
   Gateway". Before, it had the page's HTML code.
+- Errors read properly when LinkedIn's answer, or a proxy's, is blank, ends in a line break, or ends in "!" or "?". Before, they
+  could say "Not found .", with a line break in between, or "Try again!.", and a blank answer hid what the status was, such as
+  "Bad Gateway".
+- `linkedin_delete_comment` takes a comment's ID copied out of its link, `urn:li:comment:(activity:…,…)`, without asking for the
+  post too, which it names.
+- Link previews use a page's next image when the first one it names has no web address, such as a placeholder built into the page.
+  Before, the preview had none.
 - Images, documents and videos passed as a `data:` URI with percent-encoded characters (`%2B` for `+`) arrive intact. Before, such a
   file was damaged but could still pass for a good one, and so be published. `DATA:` and `FILE:` in capitals work too.
 - When you approve access on LinkedIn just before the sign-in link expires, Claude waits for the sign-in to finish. Before, it could

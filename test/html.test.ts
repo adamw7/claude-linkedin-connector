@@ -17,7 +17,8 @@ describe('errorText', () => {
     ['the text of XML', '<?xml version="1.0"?><error><status>401</status><message>No</message></error>', '401 No'],
     ['the text up to a tag that breaks off', '<h1>Bad gateway</h1><a href="', 'Bad gateway'],
     ['nothing for a page that says nothing', '<html><body></body></html>', ''],
-    ['any other text as it is', ' 5 < 6,\n<b>, and &amp; ', ' 5 < 6,\n<b>, and &amp; '],
+    ['any other text as it is, but for the blanks around it', ' 5 < 6,\n<b>, and  &amp; \r\n', '5 < 6,\n<b>, and  &amp;'],
+    ['nothing for a blank body', ' \r\n', ''],
     ['text that only starts with a bracket', '<3 & <b>', '<3 & <b>'],
   ])('gives %s', (_, body, text) => {
     expect(errorText(body)).toBe(text);

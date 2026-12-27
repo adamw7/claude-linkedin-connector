@@ -9,6 +9,13 @@ describe('sentence', () => {
     expect(sentence('Scope not authorized')).toBe('Scope not authorized.');
     expect(sentence('Scope not authorized.')).toBe('Scope not authorized.');
     expect(sentence('')).toBe('.');
+    expect(sentence('404 page not found\r\n')).toBe('404 page not found.');
+    expect(sentence('Not found. \n')).toBe('Not found.');
+  });
+
+  it('keeps another mark that ends the sentence', () => {
+    for (const text of ['Oops!', 'Did you mean a share?', 'Please wait…']) expect(sentence(text)).toBe(text);
+    expect(sentence('Is this right? No')).toBe('Is this right? No.');
   });
 });
 

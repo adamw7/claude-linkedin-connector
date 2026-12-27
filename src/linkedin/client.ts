@@ -310,7 +310,7 @@ export class LinkedInClient {
     // A non-JSON error body falls back to its text.
     const parsed = (parseJson(text) ?? {}) as { message?: unknown; code?: unknown; serviceErrorCode?: unknown };
     const message =
-      (typeof parsed.message === 'string' && parsed.message) ||
+      (typeof parsed.message === 'string' && parsed.message.trim()) ||
       [...errorText(text)].slice(0, 500).join('') ||
       response.statusText ||
       `HTTP ${response.status}`;

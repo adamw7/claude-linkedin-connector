@@ -471,7 +471,11 @@ describe('LinkedInClient', () => {
     ['a text body', () => new Response('Upstream timed out', { status: 504, statusText: 'Gateway Timeout' }), 'Upstream timed out'],
     ['a web page', () => new Response('<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>', { status: 502 }), '502 Bad Gateway'],
     ['a web page that says nothing', () => new Response('<html></html>', { status: 502, statusText: 'Bad Gateway' }), 'Bad Gateway'],
+    ['a text body that ends in a line break', () => new Response('404 page not found\n', { status: 404 }), '404 page not found'],
+    ['a blank body', () => new Response('\r\n', { status: 502, statusText: 'Bad Gateway' }), 'Bad Gateway'],
     ['JSON without a message', () => Response.json({ status: 500 }, { status: 500 }), '{"status":500}'],
+    ['a message with blanks around it', () => Response.json({ message: ' No such post\n' }, { status: 404 }), 'No such post'],
+    ['a blank message', () => Response.json({ message: ' ' }, { status: 400 }), '{"message":" "}'],
     ['an empty body', () => new Response(null, { status: 502, statusText: 'Bad Gateway' }), 'Bad Gateway'],
     ['nothing at all', () => new Response(null, { status: 500 }), 'HTTP 500'],
     [

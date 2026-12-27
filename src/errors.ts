@@ -113,7 +113,11 @@ export class ConfigError extends Error {
   override readonly name = 'ConfigError';
 }
 
-/** `text` ending in a full stop, so a sentence can follow it; LinkedIn's own messages often lack one. */
+/**
+ * `text` as a whole sentence, so another can follow it: LinkedIn's own messages often lack the full stop, and a proxy's
+ * can end in a line break.
+ */
 export function sentence(text: string): string {
-  return text.replace(/\.?$/, '.');
+  const trimmed = text.trimEnd();
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }

@@ -117,8 +117,9 @@ Behind a proxy, set `NODE_USE_ENV_PROXY=1`: Node doesn't use `HTTPS_PROXY` other
 
 The `Automerge` workflow squash-merges a pull request once the latest runs of `CI` and `Audit` on its head have
 passed, and of `Setup script` and `Live test` when their paths changed. It runs whenever one of them finishes and
-checks them all, so the last to finish merges and a later push is never merged unchecked. Pull requests from forks,
-drafts and pull requests labelled `no-automerge` are left to a person.
+checks them all, so the last to finish merges and a later push is never merged unchecked. It tries up to three times,
+as GitHub can fail for a moment. Pull requests from forks, drafts and pull requests labelled `no-automerge` are left to
+a person.
 
 It merges with the `AUTOMERGE_TOKEN` repository secret if set (a token allowed to merge pull requests and change
 workflows), else with `GITHUB_TOKEN`. That one can't merge changes to `.github/workflows/`, such as Renovate's GitHub

@@ -87,10 +87,11 @@ export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
   const titleTag = titleEnd < 0 ? undefined : titleText.slice(0, titleEnd);
 
   const preview: LinkPreview = { title: clean(first(TITLE_KEYS) ?? titleTag, 200), description: clean(first(DESCRIPTION_KEYS), 300) };
-  // Unparseable and non-http(s) image URLs are ignored.
-  const image = first(IMAGE_KEYS);
-  const imageUrl = image ? URL.parse(decodeHtmlEntities(image.trim()), pageUrl) : null;
-  if (imageUrl?.protocol === 'http:' || imageUrl?.protocol === 'https:') preview.imageUrl = imageUrl.toString();
+  // Unparseable and non-http(s) image URLs, such as a placeholder's data: URL, are passed over for the next tag's.
+  const image = IMAGE_KEYS.flatMap((key) => meta.get(key) ?? [])
+    .map((address) => URL.parse(decodeHtmlEntities(address.trim()), pageUrl))
+    .find((url) => url?.protocol === 'http:' || url?.protocol === 'https:');
+  if (image) preview.imageUrl = image.toString();
   return preview;
 }
 
