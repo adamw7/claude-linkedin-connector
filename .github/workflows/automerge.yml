@@ -86,8 +86,16 @@ jobs:
             fi
           done
 
-          # --match-head-commit refuses if a push landed after these runs.
-          gh pr merge "$number" --squash --match-head-commit "$SHA"
+          # --match-head-commit refuses if a push landed after these runs. Tried again, since GitHub can fail for a moment
+          # and nothing may wake this job for the head once more.
+          attempt=1
+          until gh pr merge "$number" --squash --match-head-commit "$SHA"; do
+            # GitHub may have merged it all the same, or someone else did.
+            if [ "$(gh pr view "$number" --json state --jq .state)" = MERGED ]; then break; fi
+            if [ "$attempt" -ge 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+            attempt=$((attempt + 1))
+          done
           echo "Merged #$number at $SHA."
           echo "MERGED=1" >>"$GITHUB_ENV"
 

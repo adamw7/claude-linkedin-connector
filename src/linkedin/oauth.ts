@@ -102,7 +102,7 @@ async function post(app: LinkedInOAuthApp, path: string, params: Record<string, 
 function refusalFrom({ response, text, json }: OAuthAnswer): LinkedInOAuthError {
   const code = typeof json.error === 'string' ? json.error : undefined;
   // Without a code or description (a proxy's error page, say) the body is all there is to go on.
-  const said = typeof json.error_description === 'string' ? json.error_description : code ? undefined : [...errorText(text)].slice(0, 300).join('') || undefined;
+  const said = (typeof json.error_description === 'string' ? json.error_description.trim() : code ? '' : [...errorText(text)].slice(0, 300).join('')) || undefined;
   // Usually mistyped, or a regenerated Client Secret; LinkedIn's own description doesn't say where to look.
   const description = refusesCredentials(code)
     ? `${sentence(said ?? 'Client authentication failed')} Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.`

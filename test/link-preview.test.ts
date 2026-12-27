@@ -105,6 +105,15 @@ describe('parseLinkPreview', () => {
   it('ignores non-http image URLs', () => {
     expect(parseLinkPreview('<meta property="og:image" content="javascript:alert(1)">', 'https://example.com/')).toEqual({});
   });
+
+  it('takes the first image that has a web address', () => {
+    const html = (...images: string[]) =>
+      ['og:image:secure_url', 'og:image', 'twitter:image'].map((key, i) => `<meta property="${key}" content="${images[i]}">`).join('');
+    const image = (...images: string[]) => parseLinkPreview(html(...images), 'https://example.com/post').imageUrl;
+    expect(image('https://', 'data:image/gif;base64,R0lGODlh', '/card.png')).toBe('https://example.com/card.png');
+    expect(image('data:,', 'http://example.com/a.png', '/card.png')).toBe('http://example.com/a.png');
+    expect(image('/first.png', '/second.png', '/card.png')).toBe('https://example.com/first.png');
+  });
 });
 
 describe('fetchLinkPreview', () => {
