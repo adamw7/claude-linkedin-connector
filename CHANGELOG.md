@@ -125,6 +125,11 @@ All notable changes to this project are documented here. The format follows
   do, when their server names another encoding. Pages in UTF-16 now get a preview too.
 - Link previews work for pages that say they are in UTF-16 but aren't, as some .NET sites do. Before, the preview was empty.
 - Link previews no longer miss a page's title, description or image when a script or style sheet before them has `<!--` in it.
+- When a site checks for bots before it shows a page, as pypi.org does, Claude says that the page could not be read and asks for a
+  title. Before, the preview card had the title of the check, such as "Client Challenge".
+- `Connections.csv` can be read after Excel has saved it with semicolons, as it does in most of Europe, or as "Unicode Text", and
+  when it is copied from a spreadsheet. Before, it was refused as not being LinkedIn's. Save it as "CSV UTF-8": Excel's plain "CSV"
+  can damage letters with accents.
 - Images, documents and videos passed as a `data:` URI with percent-encoded characters (`%2B` for `+`) arrive intact. Before, such a
   file was damaged but could still pass for a good one, and so be published. `DATA:` and `FILE:` in capitals work too.
 - When you approve access on LinkedIn just before the sign-in link expires, Claude waits for the sign-in to finish. Before, it could

@@ -47,6 +47,11 @@ describe('parseCsv', () => {
     expect([...parseCsv('a,"b,""c""\nd')]).toEqual([['a', 'b,"c"\nd']]);
     expect([...parseCsv('"a,b')]).toEqual([['a,b']]);
   });
+
+  it('splits at another separator, of which a comma is then no part', () => {
+    expect([...parseCsv('a,b;"c;d"; "e";5" f\n;', ';')]).toEqual([['a,b', 'c;d', ' e', '5" f'], ['', '']]);
+    expect([...parseCsv('a,b\t"c\td"\t\r\n;', '\t')]).toEqual([['a,b', 'c\td', ''], [';']]);
+  });
 });
 
 describe('parseConnectedOn', () => {
@@ -97,14 +102,45 @@ describe('parseConnections', () => {
     expect(others).toEqual([]);
   });
 
+  /** CONNECTIONS_CSV as a spreadsheet saves it: with `separator`, the notes padded to the table's width, and only the quotes that takes. */
+  const saved = (separator: string) => {
+    const quoted = (cell: string) => (cell.includes('"') || cell.includes(separator) ? `"${cell.replaceAll('"', '""')}"` : cell);
+    return [...parseCsv(CONNECTIONS_CSV.slice(1))]
+      .map((row) => Array.from({ length: 7 }, (_, index) => quoted(row[index] ?? '')).join(separator))
+      .join('\r\n');
+  };
+
+  it('reads a file Excel saved with semicolons, or text copied from a sheet, as the one from LinkedIn', () => {
+    const original = parseConnections(CONNECTIONS_CSV);
+    expect(saved(';')).toContain('Ada;Lovelace;https://www.linkedin.com/in/ada;ada@example.com;Analytical Engines;Engineer, Lead;15 Oct 2026');
+    expect(parseConnections(saved(';'))).toEqual(original);
+    expect(parseConnections(`sep=;\r\n${saved(';')}`)).toEqual(original);
+    expect(parseConnections(saved('\t'))).toEqual(original);
+    // Another separator in a cell is just text.
+    expect(parseConnections('First Name,Last Name,Position\nAda,L,Engineer; Writer\tand more')[0]!.position).toBe('Engineer; Writer\tand more');
+    expect(parseConnections('First Name;Last Name;Position\nAda;L;"Engineer; Writer"')[0]!.position).toBe('Engineer; Writer');
+  });
+
+  it('reads a file saved in UTF-16, as Excel does as "Unicode Text"', () => {
+    const table = 'First Name\tLast Name\tCompany\nZoë\tŻak\t日立';
+    const utf16 = Buffer.from(`\ufeff${table}`, 'utf16le');
+    const expected = [expect.objectContaining({ firstName: 'Zoë', lastName: 'Żak', company: '日立' })];
+    expect(parseConnections(utf16)).toEqual(expected);
+    expect(parseConnections(Buffer.from(utf16).swap16())).toEqual(expected);
+    // Pasted, with the mark still there.
+    expect(parseConnections(`\ufeff${table}`)).toEqual(expected);
+  });
+
   it('names people who have only one name without a stray space, and takes a header only with both columns', () => {
     const csv = 'First Name,Company\nLast Name,Company\nFirst Name,Last Name\nCher,\n,Plato';
     expect(parseConnections(csv).map(({ name }) => name)).toEqual(['Cher', 'Plato']);
   });
 
   it('rejects other files without revealing their content', () => {
-    expect(() => parseConnections('secret=hunter2\n')).toThrow(UserInputError);
-    expect(() => parseConnections('secret=hunter2\n')).not.toThrow(/hunter2/);
+    const refusal = new UserInputError(
+      'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
+    );
+    for (const text of ['secret=hunter2\n', 'First Name|Last Name\nhunter2|x', '']) expect(() => parseConnections(text)).toThrow(refusal);
   });
 
   it("reads Connections.csv from LinkedIn's export archive", () => {
@@ -124,6 +160,28 @@ describe('parseConnections', () => {
     expect(() => parseConnections(csv(100_001))).toThrow(
       new UserInputError('The file lists more than 100,000 connections, far more than LinkedIn allows, so it is not a LinkedIn Connections.csv.'),
     );
+  });
+
+  it('finds the header whatever surrounds the names of its columns', () => {
+    const ada = { firstName: 'Ada', lastName: 'L' };
+    for (const separator of [',', ';', '\t']) {
+      const header = (...cells: string[]) => parseConnections(`${cells.join(separator)}\n${['Ada', 'L'].join(separator)}`);
+      expect(header('First Name', 'Last Name')).toMatchObject([ada]);
+      expect(header('"FIRST NAME" ', 'last name')).toMatchObject([ada]);
+      expect(header('" First Name\n"', '"Last Name"')).toMatchObject([ada]);
+      // The first name comes last, and the notes mention a column with another separator after it.
+      expect(parseConnections(`Notes: first name, last name; first name\t\n${['Last Name', 'First Name'].join(separator)}\n${['L', 'Ada'].join(separator)}`)).toMatchObject([ada]);
+    }
+  });
+
+  it('turns down a large file that is no export quickly, whatever is in it', () => {
+    const megabytes = 20 * 1024 * 1024;
+    const start = performance.now();
+    for (const text of ['" ', 'a,b;c\td\n', 'first name', 'last name \n', '\t']) {
+      expect(() => parseConnections(text.repeat(megabytes / text.length)), text).toThrow(UserInputError);
+    }
+    // About half a second; reading each cell by cell would take ten.
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 
   it('refuses files larger than 20 MB', () => {

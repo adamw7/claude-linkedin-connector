@@ -54,6 +54,14 @@ function startsHashtag(text: string, index: number): boolean {
 /** The letters of scripts that write words without spaces between them, for a character class in a regular expression with the `u` flag. */
 export const UNSPACED_LETTERS = String.raw`\p{sc=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}`;
 
+/** The encoding a byte order mark at the start of a file or page stands for. */
+export function markedEncoding(data: Buffer): string | undefined {
+  const mark = data.toString('hex', 0, 3);
+  if (mark === 'efbbbf') return 'utf-8';
+  if (mark.startsWith('feff')) return 'utf-16be';
+  return mark.startsWith('fffe') ? 'utf-16le' : undefined;
+}
+
 /** Typographic apostrophes as the one on a keyboard: people type "O'Brien", but profiles and file names often have "O’Brien". */
 export function straightApostrophes(text: string): string {
   return text.replace(/[\u2018\u2019\u02bb\u02bc]/g, "'");

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { fetchLinkPreview, parseLinkPreview } from '../src/linkedin/link-preview.js';
+import { FetchError } from '../src/net/safe-fetch.js';
 import { startServer, type TestServer } from './helpers/http.js';
 
 describe('parseLinkPreview', () => {
@@ -141,6 +142,37 @@ describe('fetchLinkPreview', () => {
     expect(await title('/unknown')).toBe('Łódź');
     for (const path of ['/meta-utf16', '/meta-unicode', '/header-utf16']) expect(await title(path), path).toBe('Łódź');
     for (const path of ['/marked-header', '/marked-meta', '/marked-utf16le', '/marked-utf16be']) expect(await title(path)).toBe('Łódź');
+  });
+
+  it('fails for a check for bots shown instead of the page, but not for a page that is about one', async () => {
+    const pages: Record<string, string> = {
+      // As pypi.org shows it.
+      '/fastly': '<html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Client Challenge</title></head></html>',
+      '/cloudflare': '<title>Just a moment...</title>',
+      '/imperva': '<title>Pardon Our Interruption</title>',
+      '/amazon': '<title>Robot Check</title>',
+      '/anubis': '<title>Making sure you&#39;re not a bot!</title>',
+      '/anubis-typographic': '<title>Making sure you’re not a bot!</title>',
+      '/described': '<title>Client Challenge</title><meta name="description" content="Our yearly event for clients">',
+      '/pictured': '<title>Robot Check</title><meta property="og:image" content="/robot.png">',
+      '/longer': '<title>Robot Check 2026</title>',
+      '/later': '<title>The Robot Check</title>',
+      '/untitled': '<p>Nothing here</p>',
+    };
+    const checks = await startServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(pages[req.url ?? '']));
+    try {
+      const preview = (path: string) => fetchLinkPreview(checks.url + path, { allowPrivateNetwork: true });
+      for (const path of ['/fastly', '/cloudflare', '/imperva', '/amazon', '/anubis', '/anubis-typographic']) {
+        await expect(preview(path), path).rejects.toThrow(new FetchError('The site answered with a check for bots instead of the page.'));
+      }
+      expect(await preview('/described')).toEqual({ title: 'Client Challenge', description: 'Our yearly event for clients' });
+      expect(await preview('/pictured')).toEqual({ title: 'Robot Check', imageUrl: `${checks.url}/robot.png` });
+      expect(await preview('/longer')).toEqual({ title: 'Robot Check 2026' });
+      expect(await preview('/later')).toEqual({ title: 'The Robot Check' });
+      expect(await preview('/untitled')).toEqual({});
+    } finally {
+      await checks.close();
+    }
   });
 
   it('gives no preview for a link to a file rather than a page', async () => {
