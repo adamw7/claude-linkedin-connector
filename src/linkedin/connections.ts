@@ -259,6 +259,17 @@ export function positionWords(title: string): string[] {
   return words.length > 0 ? words : [title];
 }
 
+/** A script in which names are written as one word: 李小龙, 山田太郎, 김철수. */
+const UNSPACED_NAME = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
+
+/**
+ * A name to look for words in, folded: as the export has it and, in a script that takes no space between its parts, also as
+ * one word. The family name comes first then, but some members enter the parts the other way round.
+ */
+function searchableName({ name, firstName, lastName }: Connection): string {
+  return foldText(UNSPACED_NAME.test(name) ? `${name} ${lastName}${firstName} ${firstName}${lastName}` : name);
+}
+
 /** The part of a profile's address that names the member; the rest differs from link to link, as in pl.linkedin.com/in/ada/?locale=pl. */
 const PROFILE_URL = /linkedin\.com\/in\/([^/?#\s]+)/i;
 
@@ -282,14 +293,14 @@ export function searchConnections(connections: Connection[], query: string): Con
   const others = ({ company, email, profileUrl }: Connection) => [company, email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []);
   const asWritten = connections.filter(
     (connection) =>
-      matchesWords(foldText(connection.name), text) ||
+      matchesWords(searchableName(connection), text) ||
       others(connection).concat(connection.position ?? []).some((field) => matchesWordStart(foldText(field), text)),
   );
   if (asWritten.length > 0) return asWritten;
   const words = positionWords(text);
   return connections.filter((connection) => {
-    const { name, position } = connection;
-    const fields = [name, ...others(connection)].map(foldText).concat(position ? foldPosition(position) : []);
+    const { position } = connection;
+    const fields = [searchableName(connection), ...others(connection).map(foldText)].concat(position ? foldPosition(position) : []);
     return words.every((word) => fields.some((field) => matchesWordStart(field, word)));
   });
 }

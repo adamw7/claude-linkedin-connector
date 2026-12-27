@@ -168,9 +168,16 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       // A token LinkedIn no longer accepts is as good as none once it is forgotten: have the user sign in now, rather than say
       // how to, while status and linkedin_login would still report them signed in. A remote server has them reconnect instead.
       const renewToken = async (session: LinkedInSession): Promise<string | undefined> => {
-        if (!(await forget(session)) || !signInNow) return undefined;
-        const signedIn = await signInNow(new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'));
-        const next = await auth.getSession();
+        const forgotten = await forget(session);
+        if (!signInNow) return undefined;
+        // Another call, or another connector on this computer, may have found out first: the user has then signed in again
+        // since, or is about to. A token that is still there is one they have to replace themselves.
+        const since = forgotten ? undefined : await currentSession();
+        if (since?.accessToken === session.accessToken) return undefined;
+        const signedIn = since
+          ? `Signed in to LinkedIn${since.name ? ` as ${since.name}` : ''}.`
+          : await signInNow(new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'));
+        const next = since ?? (await auth.getSession());
         // What the user approved, they approved for the account they were signed in with.
         if (session.memberId === undefined || next.memberId !== session.memberId) throw callAgain(signedIn);
         return next.accessToken;
@@ -236,7 +243,14 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     server.registerTool(name, { ...config, description, inputSchema }, callback as ToolCallback<typeof inputSchema>);
   };
 
-  /** Forgets a token LinkedIn rejected; false when that didn't happen (so the user is told how to replace it). */
+  /** The session there is now; undefined when the user isn't signed in. */
+  const currentSession = (): Promise<LinkedInSession | undefined> =>
+    auth.getSession().catch((error: unknown) => {
+      if (error instanceof NotAuthenticatedError) return undefined;
+      throw error;
+    });
+
+  /** Forgets a token LinkedIn rejected; false when that didn't happen, as it isn't the stored one (any more) or can't be removed. */
   const forget = (session: LinkedInSession): Promise<boolean> => auth.rejected?.(session).catch(() => false) ?? Promise.resolve(false);
 
   /**

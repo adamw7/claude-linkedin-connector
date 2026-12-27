@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
 import { defaultTokenFile, TokenStore, type StoredToken } from '../src/auth/token-store.js';
@@ -197,6 +197,45 @@ describe('LocalAuth', () => {
       expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
       await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
       await local.getSession();
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(2);
+    });
+
+    it('refreshes once for all connectors on the computer, as LinkedIn may take the refresh token only once', async () => {
+      let used = false;
+      const answer = () => {
+        if (used) return Response.json({ error: 'invalid_grant' }, { status: 400 });
+        used = true;
+        return Response.json({ access_token: 'renewed', expires_in: 3600, refresh_token: 'li-refresh-2' });
+      };
+      // Long enough for the others to ask as well, if they didn't wait.
+      const local = await refreshing(() => new Promise((resolve) => setTimeout(resolve, 100)), answer);
+      const windows = [local, ...Array.from({ length: 3 }, () => auth({ tokenFile: local.store.path }))];
+      const sessions = await Promise.all(windows.map((window) => window.getSession()));
+      expect(sessions.map(({ accessToken }) => accessToken)).toEqual(Array(4).fill('renewed'));
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+      expect(await readdir(dirname(local.store.path))).toEqual(['token.json']);
+    });
+
+    it('does not keep others from reading and changing the sign-in', async () => {
+      const locks: string[] = [];
+      const local = await refreshing(async (store) => {
+        locks.push(...(await readdir(dirname(store.path))));
+      });
+      await local.getSession();
+      expect(locks.sort()).toEqual(['token.json', 'token.json.refresh.lock']);
+    });
+
+    it('refreshes also where it cannot keep others from doing so, but only once when that fails', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'linkedin-auth-'));
+      // Too long for the name of a lock beside it.
+      const local = auth({ tokenFile: join(dir, `${'x'.repeat(240)}.json`) });
+      const expired = token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' });
+      await writeFile(local.store.path, JSON.stringify(expired));
+      expect((await local.getSession()).accessToken).toBe('li-token-refreshed');
+      expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+
+      const failing = await refreshing(async () => {}, () => new Response('Slow down', { status: 429 }));
+      await expect(failing.getSession()).rejects.toThrow('Slow down');
       expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(2);
     });
 

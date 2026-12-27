@@ -49,6 +49,25 @@ export class TokenStore {
     });
   }
 
+  /**
+   * Runs `renew`, which gets a token to replace an expired one, while no other connector on this computer does the same:
+   * LinkedIn may take a refresh token only once, and the others would take its refusal for the end of the sign-in. The others
+   * wait 5 seconds at most, as the lock then counts as left behind; where it can't be made, as on a full disk, none waits.
+   */
+  async renewing<T>(renew: () => Promise<T>): Promise<T> {
+    let started = false;
+    try {
+      // Not the lock on the file itself, which is only ever held for the moment it takes to read and write it.
+      return await withFileLock(`${this.path}.refresh`, () => {
+        started = true;
+        return renew();
+      });
+    } catch (error) {
+      if (started) throw error;
+      return renew();
+    }
+  }
+
   async clear(): Promise<boolean> {
     // Without a token there may be no folder either, which taking the lock would create.
     if (!existsSync(this.path)) return false;

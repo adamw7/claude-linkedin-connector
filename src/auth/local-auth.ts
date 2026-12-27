@@ -116,7 +116,7 @@ export class LocalAuth implements LinkedInAuth {
     let token = await this.store.read();
     if (!token) throw this.signedOut();
     if (isExpired(token.expiresAt, this.now())) {
-      this.refreshing ??= this.tryRefresh().finally(() => {
+      this.refreshing ??= this.store.renewing(() => this.tryRefresh()).finally(() => {
         this.refreshing = undefined;
       });
       token = await this.refreshing;
@@ -149,7 +149,8 @@ export class LocalAuth implements LinkedInAuth {
    * internal problem), as the refresh token is still good and signing in again would fail the same way.
    */
   private async tryRefresh(): Promise<StoredToken | undefined> {
-    // Read again: a slow read that began before the last refresh ended gets here after it, with the token it replaced.
+    // Read again: another connector may have refreshed it while this one waited for its turn, and a slow read that began
+    // before the last refresh ended gets here after it, with the token it replaced.
     const token = await this.store.read();
     if (!token) throw this.signedOut();
     if (!isExpired(token.expiresAt, this.now())) return token;

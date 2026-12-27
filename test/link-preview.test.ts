@@ -101,6 +101,11 @@ describe('fetchLinkPreview', () => {
       '/http-equiv': ['text/html', Buffer.concat([Buffer.from('<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><title>Caf'), Buffer.from([0xe9]), Buffer.from('</title>')])],
       '/utf8': ['text/html', Buffer.from('<title>Łódź</title>')],
       '/unknown': ['text/html; charset=x-made-up', Buffer.from('<title>Łódź</title>')],
+      // Saved with a byte order mark, whatever the server or the page says.
+      '/marked-header': ['text/html; charset=ISO-8859-1', Buffer.from('\ufeff<title>Łódź</title>')],
+      '/marked-meta': ['text/html', Buffer.from('\ufeff<meta charset="windows-1252"><title>Łódź</title>')],
+      '/marked-utf16le': ['text/html', Buffer.from('\ufeff<title>Łódź</title>', 'utf16le')],
+      '/marked-utf16be': ['text/html; charset=utf-8', Buffer.from('\ufeff<title>Łódź</title>', 'utf16le').swap16()],
     };
     site = await startServer((req, res) => {
       const [type, body] = pages[req.url ?? ''] ?? ['text/plain', Buffer.alloc(0)];
@@ -112,6 +117,7 @@ describe('fetchLinkPreview', () => {
     expect(await title('/http-equiv')).toBe('Café');
     expect(await title('/utf8')).toBe('Łódź');
     expect(await title('/unknown')).toBe('Łódź');
+    for (const path of ['/marked-header', '/marked-meta', '/marked-utf16le', '/marked-utf16be']) expect(await title(path)).toBe('Łódź');
   });
 
   it('gives no preview for a link to a file rather than a page', async () => {

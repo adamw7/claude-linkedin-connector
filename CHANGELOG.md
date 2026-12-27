@@ -88,6 +88,14 @@ All notable changes to this project are documented here. The format follows
   sign-in no longer fails every call. Failed attempts to save no longer leave files behind.
 - Several Claude windows no longer overwrite each other's post history or sign-in after one of them was ended while saving. After a
   power cut, those files are no longer empty, and on Windows, saving them waits for a virus scanner that has them open.
+- Several Claude windows open at once renew an expired sign-in once for all of them. Before, each did so by itself, and if LinkedIn
+  accepted only the first, the others opened its sign-in page although you were still signed in.
+- When LinkedIn has ended your sign-in while Claude does several things at once, or in several windows, all of them go on once you
+  have signed in again. Before, only the first did, and the others told you to sign in once more.
+- Searching your connections finds Chinese, Japanese and Korean names as they are usually written, in one word with the family name
+  first, such as "李小龙" or "山田太郎". Before, it found nobody unless there was a space between the names.
+- Link previews show accented and other special letters correctly for pages saved with a byte order mark, as some Windows editors
+  do, when their server names another encoding. Pages in UTF-16 now get a preview too.
 
 ## [0.6.0] - 2026-12-26
 

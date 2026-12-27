@@ -62,8 +62,8 @@ export interface LinkedInAuth {
   logout?(): Promise<boolean>;
   /**
    * LinkedIn rejected the session's token (it was revoked, or expired early): forgets it, so the user counts as
-   * signed out and a sign-in replaces it (stdio mode only). Returns false when it isn't the stored token, such as
-   * LINKEDIN_ACCESS_TOKEN, which only the user can replace.
+   * signed out and a sign-in replaces it (stdio mode only). Returns false when it isn't the stored token: it is
+   * LINKEDIN_ACCESS_TOKEN, which only the user can replace, or another call has forgotten or replaced it already.
    */
   rejected?(session: LinkedInSession): Promise<boolean>;
 }
