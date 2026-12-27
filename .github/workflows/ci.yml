@@ -42,8 +42,6 @@ jobs:
         with:
           name: coverage-report
           path: coverage/
-      - run: npm run bench
-        timeout-minutes: 10
       - run: npm run build
       - name: Smoke test the npm package
         run: node scripts/smoke-test-package.mjs
@@ -52,6 +50,20 @@ jobs:
           npm run bundle
           node mcpb/server/index.cjs --version
           npx --no-install mcpb validate mcpb/manifest.json
+
+  # On a runner of its own: it takes longer than all of the above, and nothing else should run beside it.
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run bench
+        timeout-minutes: 10
 
   # The extension and the npm package also run on Windows and macOS, and on Node.js versions after the oldest supported.
   platforms:
