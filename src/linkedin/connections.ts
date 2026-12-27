@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { newestFiles } from '../paths.js';
-import { straightApostrophes } from './text.js';
+import { straightApostrophes, UNSPACED_LETTERS } from './text.js';
 import { extractZipEntry, isZip } from './zip.js';
 
 /** One row of the Connections.csv file in LinkedIn's "Get a copy of your data" export. */
@@ -173,24 +173,55 @@ export function parseConnections(data: Buffer | string): Connection[] {
   return connections;
 }
 
-// Letters that Unicode does not decompose into a base letter plus an accent.
-const UNDECOMPOSED: Record<string, string> = { ł: 'l', đ: 'd', ø: 'o', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', þ: 'th', ð: 'd', ħ: 'h', ŧ: 't' };
+/**
+ * Spellings that Unicode keeps apart, but people don't when they type, and the one searches compare. By code point where
+ * the letters look the same, or their direction would jumble the line.
+ */
+const SPELLINGS: Record<string, string> = {
+  // Latin letters that are no letter plus an accent, among them those of Azerbaijani and West African languages.
+  ł: 'l', đ: 'd', ø: 'o', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', þ: 'th', ð: 'd', ħ: 'h', ŧ: 't', ŋ: 'n',
+  ə: 'e', ɓ: 'b', ɖ: 'd', ɗ: 'd', ɛ: 'e', ƒ: 'f', ɣ: 'g', ƙ: 'k', ɲ: 'n', ɔ: 'o', ʋ: 'v', ƴ: 'y',
+  // Catalan: "Marcel·lí".
+  'l·l': 'll',
+  // Greek writes a sigma at the end of a word in another way, which it no longer is once the word goes on.
+  ς: 'σ',
+  // Cyrillic letters of Ukrainian, Kazakh, Kyrgyz, Tatar, Mongolian and Tajik that a Russian keyboard lacks.
+  ґ: 'г', ә: 'а', ғ: 'г', қ: 'к', ң: 'н', ө: 'о', ұ: 'у', ү: 'у', һ: 'х', ҳ: 'х',
+  // Armenian writes "ev" as one letter, or in capitals as two others.
+  եւ: 'եվ',
+  // Hebrew's own marks in abbreviations and foreign names, for which people type a quote or an apostrophe.
+  '\u05f4': '"', '\u05f3': "'",
+  // The yeh and the kaf of Persian and Urdu for the Arabic ones, a final yeh without its dots,
+  '\u06cc': '\u064a', '\u0649': '\u064a', '\u06a9': '\u0643',
+  // teh marbuta, and Urdu's and Kurdish's heh, for the Arabic heh, alef wasla for alef, and no line that only stretches a word.
+  '\u0629': '\u0647', '\u06c1': '\u0647', '\u06d5': '\u0647', '\u0671': '\u0627', '\u0640': '',
+  // Hindi's dot under letters of foreign words, often left out, and its nasal sign, for which a simpler one is usual.
+  '\u093c': '', '\u0901': '\u0902',
+};
+const OTHER_SPELLING = new RegExp(Object.keys(SPELLINGS).join('|'), 'g');
 
-/** A hyphen or dash that joins two words. */
-const JOINING_DASH = /(?<=[\p{L}\p{N}])[-\u2010-\u2015](?=[\p{L}\p{N}])/gu;
+/**
+ * What people leave out when they type: accents, the vowel signs of Arabic and Hebrew, and characters that don't show. Not
+ * the marks of other scripts, which make another word: without them, Hindi's "राम" and "रमा" would be the same, as would
+ * Thai's "กิน" and "กัน", or Japanese's "ガス" and "カス" (U+3099 and U+309A).
+ */
+const OPTIONAL_MARK = /\p{DI}|(?![\u3099\u309a])(?=\p{M})[\p{sc=Inherited}\p{sc=Arabic}\p{sc=Hebrew}\p{sc=Syriac}\p{sc=Cyrillic}]/gu;
+
+/** A hyphen, dash or, in Chinese and Japanese, middle dot that joins two words. */
+const JOINING_MARK = /(?<=[\p{L}\p{N}\p{M}])[-\u2010-\u2015\u05be\u00b7\u2027\u30fb](?=[\p{L}\p{N}])/gu;
 
 /** Text without accents, styled letters or typographic punctuation to fold, as most of an export is. */
 const ASCII = /^[\0-\x7f]*$/;
 
 /**
- * Lowercases text, strips accents ("Łódź" → "lodz"), straightens apostrophes, takes hyphenated words apart
- * ("Coca-Cola" → "coca cola") and writes out "&" between words ("Marks & Spencer" → "marks and spencer") so searches
- * match however names are typed.
+ * Lowercases text, strips accents ("Łódź" → "lodz") and what else people leave out or type otherwise in their language,
+ * straightens apostrophes, takes hyphenated words apart ("Coca-Cola" → "coca cola") and writes out "&" between words
+ * ("Marks & Spencer" → "marks and spencer") so searches match however names are typed.
  */
 export function foldText(text: string): string {
   // Only a shortcut: the steps it skips leave ASCII as it is, but take most of the time a search does.
   const plain = ASCII.test(text) ? text.toLowerCase() : withoutAccents(text);
-  return plain.replace(JOINING_DASH, ' ').replace(/\s+/g, ' ').trim().replace(/ &(?= |$)/g, ' and');
+  return plain.replace(JOINING_MARK, ' ').replace(/\s+/g, ' ').trim().replace(/ &(?= |$)/g, ' and');
 }
 
 function withoutAccents(text: string): string {
@@ -198,15 +229,31 @@ function withoutAccents(text: string): string {
     // Before lowercasing: letters styled with Unicode's mathematical alphabets ("𝐉𝐨𝐡𝐧") have no lowercase of their own.
     .normalize('NFKD')
     .toLowerCase()
-    .replace(/\p{M}/gu, '')
-    .replace(/[łđøßæœıþðħŧ]/g, (char) => UNDECOMPOSED[char]!);
+    .replace(OPTIONAL_MARK, '')
+    .replace(OTHER_SPELLING, (spelling) => SPELLINGS[spelling]!)
+    // A syllable of Korean is one character again: in parts, "이" would start "임" too, which is another name.
+    .normalize('NFC');
+}
+
+/**
+ * Text to look for words in, folded. Persian and some languages of India join the parts of a word with a character that
+ * doesn't show (U+200C), which many leave out and some type a space for: such text is there in both ways.
+ */
+export function foldField(text: string): string {
+  return foldText(text.includes('\u200c') ? `${text} ${text.replaceAll('\u200c', ' ')}` : text);
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
-/** What ends a word: as {@link WORD_CHARACTER} is tested on single UTF-16 units, a character of two of them does too. */
-const WORD_END = /[^\p{L}\p{N}]|[\u{10000}-\u{10ffff}]/gu;
-/** Text starting in a script that writes words without spaces between them, so where one starts can't be told. */
-const UNSPACED_SCRIPT = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+/**
+ * Where a word starts: after what is no part of one, after a letter of a script without spaces between words ("IBM" in
+ * "日本IBM"), and where Korean, whose names often go right after a foreign word or before one, starts or ends ("SK하이닉스").
+ */
+const WORD_START = new RegExp(
+  String.raw`(?<![\p{L}\p{N}\p{M}])|(?<=[${UNSPACED_LETTERS}])|(?<=\p{sc=Hangul})(?!\p{sc=Hangul})|(?<!\p{sc=Hangul})(?=\p{sc=Hangul})`,
+  'gu',
+);
+/** Text that starts with a symbol, or in a script without spaces between words, so where one starts can't be told. */
+const STARTS_ANYWHERE = new RegExp(String.raw`^(?:[^\p{L}\p{N}\p{M}]|[${UNSPACED_LETTERS}])`, 'u');
 
 /**
  * Whether `term` starts a word in `text` (both folded): "ing" finds "ing bank" but not "boeing", and "ey" finds "ey"
@@ -214,15 +261,15 @@ const UNSPACED_SCRIPT = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p
  * between words ("東京" in "株式会社東京電力"), may match anywhere.
  */
 export function matchesWordStart(text: string, term: string): boolean {
-  if (UNSPACED_SCRIPT.test(term)) return text.includes(term);
+  if (STARTS_ANYWHERE.test(term)) return text.includes(term);
   let index = text.indexOf(term);
   while (index >= 0) {
-    if (index === 0 || !WORD_CHARACTER.test(text[index - 1]!) || !WORD_CHARACTER.test(term[0]!)) return true;
-    // Within a word: the next one starts after its end. Trying each letter up to there would take a server minutes
-    // when a cell and the term both repeat one letter for megabytes.
-    WORD_END.lastIndex = index;
-    const end = WORD_END.exec(text);
-    index = end ? text.indexOf(term, end.index + 1) : -1;
+    WORD_START.lastIndex = index;
+    const start = WORD_START.exec(text)?.index;
+    if (start === index) return true;
+    // Within a word: on to the start of the next one. Trying each letter up to there would take a server minutes when a
+    // cell and the term both repeat one letter for megabytes.
+    index = start === undefined ? -1 : text.indexOf(term, start);
   }
   return false;
 }
@@ -248,14 +295,17 @@ const commonSpelling = (title: string) => TITLE_SPELLINGS.reduce((text, [spellin
 
 /** A position to look for {@link positionWords} in: as written and, so that either spelling finds the other, in its common one. */
 export function foldPosition(position: string): string {
-  const folded = foldText(position);
+  const folded = foldField(position);
   const common = commonSpelling(folded);
   return common === folded ? folded : `${folded} ${common}`;
 }
 
+/** What stands between the words of a job title, also as a comma in Japanese (U+3001), and a comma and semicolon in Arabic. */
+const BETWEEN_WORDS = /[\s,;|()/\u3001\u060c\u061b]+/;
+
 /** The words of a job title (folded) that count when searching for it; the title itself when none does. */
 export function positionWords(title: string): string[] {
-  const words = commonSpelling(title).split(/[\s,;|()/]+/).filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
+  const words = commonSpelling(title).split(BETWEEN_WORDS).filter((word) => WORD_CHARACTER.test(word) && !FILLER_WORDS.has(word));
   return words.length > 0 ? words : [title];
 }
 
@@ -267,7 +317,7 @@ const UNSPACED_NAME = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u
  * one word. The family name comes first then, but some members enter the parts the other way round.
  */
 function searchableName({ name, firstName, lastName }: Connection): string {
-  return foldText(UNSPACED_NAME.test(name) ? `${name} ${lastName}${firstName} ${firstName}${lastName}` : name);
+  return foldField(UNSPACED_NAME.test(name) ? `${name} ${lastName}${firstName} ${firstName}${lastName}` : name);
 }
 
 /** The part of a profile's address that names the member; the rest differs from link to link, as in pl.linkedin.com/in/ada/?locale=pl. */
@@ -294,13 +344,13 @@ export function searchConnections(connections: Connection[], query: string): Con
   const asWritten = connections.filter(
     (connection) =>
       matchesWords(searchableName(connection), text) ||
-      others(connection).concat(connection.position ?? []).some((field) => matchesWordStart(foldText(field), text)),
+      others(connection).concat(connection.position ?? []).some((field) => matchesWordStart(foldField(field), text)),
   );
   if (asWritten.length > 0) return asWritten;
   const words = positionWords(text);
   return connections.filter((connection) => {
     const { position } = connection;
-    const fields = [searchableName(connection), ...others(connection).map(foldText)].concat(position ? foldPosition(position) : []);
+    const fields = [searchableName(connection), ...others(connection).map(foldField)].concat(position ? foldPosition(position) : []);
     return words.every((word) => fields.some((field) => matchesWordStart(field, word)));
   });
 }

@@ -467,6 +467,15 @@ describe('linkedin_read_connections', () => {
     expect(await names({ query: 'VP Sales' })).toEqual(['Ann Marie Smith']);
   });
 
+  it('finds companies and positions in other scripts, joined to another word or not', async () => {
+    const names = await connectionNames(['Ada,L,,,日本IBM,,', 'Bob,J,,,هم\u200cیار,برنامه\u200cنویس,', 'Cy,K,,,राम,,', 'Di,M,,,रमा,,']);
+    expect(await names({ company: 'ibm' })).toEqual(['Ada L']);
+    expect(await names({ company: 'همیار' })).toEqual(['Bob J']);
+    expect(await names({ company: 'یار' })).toEqual(['Bob J']);
+    expect(await names({ position: 'نویس' })).toEqual(['Bob J']);
+    expect(await names({ company: 'राम' })).toEqual(['Cy K']);
+  });
+
   it('reads a local file newest first, without signing in', async () => {
     const h = await harness();
     h.auth.signedIn = false;
@@ -3260,6 +3269,14 @@ describe('approval in the app', () => {
     expect(await changes('Hi! See you on Wednesday, you')).toBe(since('added "Hi!", removed "all of"'));
     expect(await changes('Hi!\n\nSee you on Wednesday, you')).toBe(since('only spaces or line breaks'));
     expect(await changes('Hi!\n\nSee you on Wednesday, you')).toBe(since('none'));
+
+    // A word that is new in a sentence without spaces, and words written from right to left, whose order the arrow must not lose.
+    await changes('我们周二发布新产品');
+    expect(await changes('我们周三发布新产品')).toBe(since('"周二" → "周三"'));
+    await changes('نلتقي يوم الثلاثاء');
+    expect(await changes('نلتقي يوم الأربعاء')).toBe(since('"\u2068الثلاثاء\u2069" → "\u2068الأربعاء\u2069"'));
+    expect(await changes('نلتقي يوم')).toBe(since('removed "\u2068الأربعاء\u2069"'));
+    expect(await changes('نلتقي يوم שלום')).toBe(since('added "\u2068שלום\u2069"'));
 
     const every = (text: string[], change: (word: string) => string) => text.flatMap((word) => [change(word), 'and']).join(' ');
     const [five, six] = [words(5, 'w'), words(6, 'w')];

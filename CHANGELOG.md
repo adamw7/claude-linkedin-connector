@@ -22,7 +22,8 @@ All notable changes to this project are documented here. The format follows
 - While `setup` waits for the Client ID, Enter opens the LinkedIn page where you create your app or copy its credentials, and puts
   the redirect URL your app needs on the clipboard.
 - The question whether to edit a post published from Claude on your computer lists the words that change, unless there are many,
-  such as "Tuesday" → "Wednesday". Before, it had only the whole new text, in which you had to find them.
+  such as "Tuesday" → "Wednesday", also in languages written without spaces, such as Chinese, Japanese and Thai. Before, it had only
+  the whole new text, in which you had to find them.
 - You can undo an edit of such a post: Claude gets the text it had before, as it already does when it deletes one.
 - The question whether to publish shows how Claude describes your images to screen readers, and the description on a link's
   preview card, which are published with them.
@@ -94,6 +95,13 @@ All notable changes to this project are documented here. The format follows
   have signed in again. Before, only the first did, and the others told you to sign in once more.
 - Searching your connections finds Chinese, Japanese and Korean names as they are usually written, in one word with the family name
   first, such as "李小龙" or "山田太郎". Before, it found nobody unless there was a space between the names.
+- Searching your connections no longer mixes up different words in Hindi and other languages of India, Thai, Japanese, Korean and
+  other scripts whose vowels or voicing are marks on a letter. Before, "राम" also found "रमा", "ガス" found "カス", and "이" found "임".
+- Searching your connections finds names and companies however people type them in more languages: Persian and Urdu with the letters
+  of an Arabic keyboard, Arabic words ending in ة or ى, Hindi without the dots under letters, Hebrew abbreviations with plain
+  quotes, Greek in capitals, and the special letters of Ukrainian, Kazakh, Azerbaijani, Hausa and others.
+- Searching your connections finds a company whose name goes on in another script without a space, such as "IBM" in "日本IBM" or
+  "하이닉스" in "SK하이닉스".
 - Link previews show accented and other special letters correctly for pages saved with a byte order mark, as some Windows editors
   do, when their server names another encoding. Pages in UTF-16 now get a preview too.
 - Link previews work for pages that say they are in UTF-16 but aren't, as some .NET sites do. Before, the preview was empty.

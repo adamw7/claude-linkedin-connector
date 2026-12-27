@@ -51,15 +51,34 @@ function startsHashtag(text: string, index: number): boolean {
   return TAG_BODY.test(text.slice(index + 1, index + 101));
 }
 
+/** The letters of scripts that write words without spaces between them, for a character class in a regular expression with the `u` flag. */
+export const UNSPACED_LETTERS = String.raw`\p{sc=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}`;
+
 /** Typographic apostrophes as the one on a keyboard: people type "O'Brien", but profiles and file names often have "O’Brien". */
 export function straightApostrophes(text: string): string {
-  return text.replace(/[\u2018\u2019\u02bc]/g, "'");
+  return text.replace(/[\u2018\u2019\u02bb\u02bc]/g, "'");
 }
+
+const HAS_UNSPACED = new RegExp(`[${UNSPACED_LETTERS}]`, 'u');
+/** Finds the words where no spaces do, by a dictionary; which one goes by the script, not by this locale. */
+const SEGMENTER = new Intl.Segmenter('en', { granularity: 'word' });
+
+/** A word, and whether there is a space before it (or it is the first). */
+type Word = { text: string; spaced: boolean };
+
+const splitWords = (text: string): Word[] =>
+  text.split(/\s+/).filter(Boolean).flatMap((word) =>
+    HAS_UNSPACED.test(word)
+      ? Array.from(SEGMENTER.segment(word), ({ segment, index }) => ({ text: segment, spaced: index === 0 }))
+      : [{ text: word, spaced: true }],
+  );
+
+const joinWords = (words: Word[]) => words.map(({ text, spaced }) => (spaced ? ` ${text}` : text)).join('').trim();
 
 /** What turns `before` into `after`, in order: the words replaced, added or removed in each place. How they are spaced doesn't count. */
 export function wordChanges(before: string, after: string): Array<{ removed: string; added: string }> {
-  const words = (text: string) => text.split(/\s+/).filter(Boolean);
-  const [from, to] = [words(before), words(after)];
+  const [fromWords, toWords] = [splitWords(before), splitWords(after)];
+  const [from, to] = [fromWords, toWords].map((words) => words.map(({ text }) => text)) as [string[], string[]];
   // For each pair of places, the most words the rest of both texts have in common in the same order.
   const common = Array.from({ length: from.length + 1 }, () => new Uint16Array(to.length + 1));
   for (let i = from.length - 1; i >= 0; i--) {
@@ -74,7 +93,7 @@ export function wordChanges(before: string, after: string): Array<{ removed: str
       if (j === to.length || (i < from.length && common[i + 1]![j]! >= common[i]![j + 1]!)) i++;
       else j++;
     }
-    if (i > start || j > startAfter) changes.push({ removed: from.slice(start, i).join(' '), added: to.slice(startAfter, j).join(' ') });
+    if (i > start || j > startAfter) changes.push({ removed: joinWords(fromWords.slice(start, i)), added: joinWords(toWords.slice(startAfter, j)) });
   }
   return changes;
 }

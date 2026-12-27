@@ -4,6 +4,7 @@ import {
   type Connection,
   countCompanies,
   findConnectionsExports,
+  foldField,
   foldPosition,
   foldText,
   matchesWordStart,
@@ -65,7 +66,8 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         query: filterText.optional().describe(
           'Text that must start a word in the name, company, position or email ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. ' +
             'If that finds nobody in the whole file, those with every word in any of these fields are found ("engineer at google"). ' +
-            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case and accents.",
+            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case and accents. " +
+            'Names are found only in the script the member wrote them in: if nobody is, try the others ("Wang Wei", "王伟" and "王偉").',
         ),
         company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
@@ -172,7 +174,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const positions = anyOf(args.position).map(positionWords);
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
       const inCompany = (company: string | undefined) => {
-        const folded = foldText(company ?? '');
+        const folded = foldField(company ?? '');
         return companies.some((text) => matchesWordStart(folded, text));
       };
       const inPosition = (position: string | undefined) => {

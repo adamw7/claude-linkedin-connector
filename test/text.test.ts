@@ -185,6 +185,12 @@ describe('wordChanges', () => {
     ['nothing after', 'a b', '', [['a b', '']]],
     ['only spaces and line breaks', 'a b c', ' a\n\nb  c\n', []],
     ['nothing at all', 'a b', 'a b', []],
+    ['a word in Chinese', '我们周二发布新产品，欢迎参加', '我们周三发布新产品，欢迎参加', [['周二', '周三']]],
+    ['a word in Japanese', '火曜日に会いましょう', '水曜日に会いましょう', [['火曜日', '水曜日']]],
+    ['a word in Thai', 'พบกันวันอังคาร', 'พบกันวันพุธ', [['อังคาร', 'พุธ']]],
+    ['Chinese words added, spaced as they are written', '我们发布', '我们 今天在 上海 发布', [['', '今天在 上海']]],
+    ['words around Chinese ones', 'see 北京 now', 'visit 上海 now', [['see 北京', 'visit 上海']]],
+    ['a word with its punctuation in Arabic', 'نلتقي يوم الثلاثاء، جميعا', 'نلتقي يوم الأربعاء، جميعا', [['الثلاثاء،', 'الأربعاء،']]],
   ])('finds %s', (_, before, after, changes) => {
     expect(wordChanges(before, after)).toEqual(changes.map(([removed, added]) => ({ removed, added })));
   });
