@@ -133,10 +133,8 @@ All notable changes to this project are documented here. The format follows
 - When you ask whom you connected with in a period, Claude learns how many connections have no date, or one that can't be read, and
   can tell you. Before, they were left out without a word, and a count could be too low.
 - When a proxy or gateway answers with an error page instead of LinkedIn, the error has what the page says, such as "502 Bad
-  Gateway". Before, it had the page's HTML code.
-- Errors read properly when LinkedIn's answer, or a proxy's, is blank, ends in a line break, or ends in "!" or "?". Before, they
-  could say "Not found .", with a line break in between, or "Try again!.", and a blank answer hid what the status was, such as
-  "Bad Gateway".
+  Gateway". Before, it had the page's HTML code. When the answer is blank, the error gives the HTTP status's name instead of nothing,
+  and errors no longer have a full stop on a line of its own or after an exclamation mark.
 - `linkedin_delete_comment` takes a comment's ID copied out of its link, `urn:li:comment:(activity:…,…)`, without asking for the
   post too, which it names.
 - Link previews use a page's next image when the first one it names has no web address, such as a placeholder built into the page.

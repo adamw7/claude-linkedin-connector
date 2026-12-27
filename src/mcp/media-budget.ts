@@ -36,7 +36,6 @@ export class MediaBudget {
   /** Rejects when it takes too long, or with the reason of `signal` once that is aborted. */
   async reserve(bytes: number, signal: AbortSignal): Promise<Reservation> {
     let held = Math.min(bytes, this.total);
-    await this.turn(held, signal);
     const holding: Buffer[] = [];
     const shrink = (needed: number) => {
       if (needed >= held) return;
@@ -44,6 +43,12 @@ export class MediaBudget {
       held = needed;
       this.startNext();
     };
+    await this.turn(held, signal);
+    // Aborted since its turn came, as when the clients of two calls leave at once: nobody would release the memory.
+    if (signal.aborted) {
+      shrink(0);
+      throw signal.reason;
+    }
     return {
       hold: (media, copies) => {
         holding.push(...media);

@@ -908,6 +908,9 @@ describe('linkedin_read_connections', () => {
         'If you have none yet, request one at https://www.linkedin.com/mypreferences/d/download-my-data (choose Connections) ' +
         'and save the zip archive LinkedIn emails you in one of those folders, or pass its path.',
     );
+    expect((await call(await harness({ localFileDirs: [] }), 'linkedin_read_connections')).text).toMatch(
+      /^No LinkedIn data export was found in any folder: local files are disabled\. /,
+    );
   });
 
   it('needs file or csv in remote mode, not both, and rejects other files', async () => {
