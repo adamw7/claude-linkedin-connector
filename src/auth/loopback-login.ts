@@ -25,7 +25,7 @@ export interface LoopbackLoginHandle {
 }
 
 interface ActiveLogin extends LoopbackLoginHandle {
-  /** Ends the sign-in as timed out. */
+  /** Ends the sign-in as timed out, unless the user has approved it: how that ends then shows in a moment. */
   expire: () => void;
 }
 
@@ -88,6 +88,7 @@ export class LoopbackLogin {
       if (this.active.expiresAt > Date.now()) return this.active;
       // Timers stand still while the computer sleeps, so its own may be yet to fire: free the port for the next one.
       this.active.expire();
+      if (this.active) return this.active;
     }
     this.starting ??= this.begin().finally(() => {
       this.starting = undefined;
@@ -185,7 +186,10 @@ export class LoopbackLogin {
       }
     }
 
-    const expire = () => finish(new Error('LinkedIn sign-in timed out. Start it again.'));
+    const expire = () => {
+      // The exchange has time limits of its own, and ends the sign-in: this would report one that works as failed.
+      if (!exchange) finish(new Error('LinkedIn sign-in timed out. Start it again.'));
+    };
     timer = setTimeout(expire, timeoutMs);
     timer.unref();
     flow = {

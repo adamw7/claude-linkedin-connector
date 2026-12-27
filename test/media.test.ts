@@ -507,6 +507,26 @@ describe('loadMedia', () => {
     await expect(loadMedia('data:image/png;charset=utf-8,abc', 'image', {})).rejects.toThrow(/Only base64/);
   });
 
+  it('decodes percent-encoded data URIs, whose file would otherwise be damaged but still look like one', async () => {
+    // Its base64 has each of the characters that are encoded.
+    const image = Buffer.concat([PNG, Buffer.from([0, 0xfb, 0xef, 0xbe, 0xff, 0xff, 0xff, 0])]);
+    const base64 = image.toString('base64');
+    for (const character of '+/=') expect(base64).toContain(character);
+    expect((await loadMedia(`data:image/png;base64,${encodeURIComponent(base64)}`, 'image', {})).data).toEqual(image);
+    await expect(loadMedia(`data:image/png;base64,${base64}%`, 'image', {})).rejects.toThrow(
+      new UserInputError('The data: URI of the image is damaged: it has a "%" that encodes nothing. Pass the whole URI again.'),
+    );
+  });
+
+  it('takes the scheme of a data: or file: URI, and "base64", in any case', async () => {
+    const base64 = PNG.toString('base64');
+    expect((await loadMedia(`DATA:image/png;BASE64,${base64}`, 'image', {})).data).toEqual(PNG);
+    await expect(loadMedia(`DATA:text/plain;base64,${'QUJD'.repeat(40)}`, 'image', {})).rejects.toThrow(/^"DATA:text\/plain;base64,(?:QUJD)+Q?U?J?\.\.\." is not/);
+    await writeFile(join(dir, 'any case.png'), PNG);
+    const url = pathToFileURL(join(dir, 'any case.png')).href.replace('file:', 'FILE:');
+    expect(await loadMedia(url, 'image', { localFileDirs: [dir] })).toMatchObject({ data: PNG, filename: 'any case.png' });
+  });
+
   it('downloads URLs', async () => {
     const media = await loadMedia(`${server.url}/deck.pdf`, 'document', { allowPrivateNetwork: true });
     expect(media).toMatchObject({ mimeType: 'application/pdf', filename: 'deck.pdf' });

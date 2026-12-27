@@ -26,12 +26,13 @@ function markedEncoding(data: Buffer): string | undefined {
  * byte order mark counts for more: many servers name one encoding for all files, whatever an editor saved them in.
  */
 function decodePage(data: Buffer, contentType: string | undefined): string {
-  const charset =
-    markedEncoding(data) ??
-    /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType ?? '')?.[1] ??
-    /<meta\b[^<>]*charset\s*=\s*["']?([\w.:-]+)/i.exec(data.subarray(0, 4096).toString('latin1'))?.[1];
+  const known = markedEncoding(data) ?? /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType ?? '')?.[1];
+  const inTag = /<meta\b[^<>]*charset\s*=\s*["']?([\w.:-]+)/i.exec(data.subarray(0, 4096).toString('latin1'))?.[1];
   try {
-    return new TextDecoder(charset ?? 'utf-8').decode(data);
+    const decoder = new TextDecoder(known ?? inTag ?? 'utf-8');
+    // The tag could be found, so the page isn't in UTF-16, whatever the tag says: browsers read it as UTF-8 then too.
+    if (known === undefined && decoder.encoding.startsWith('utf-16')) return data.toString('utf8');
+    return decoder.decode(data);
   } catch {
     return data.toString('utf8');
   }
@@ -46,18 +47,27 @@ function clean(value: string | undefined, maxLength: number): string | undefined
   return characters.length > maxLength ? `${characters.slice(0, maxLength - 1).join('')}…` : text;
 }
 
-/** The page without its HTML comments, which may hold tags no longer in use; one that is never closed is kept. */
+/**
+ * The page without its HTML comments, which may hold tags no longer in use; one that is never closed is kept. In a script
+ * or style sheet, `<!--` starts none: taking it for one would drop everything up to the end of the page's next comment.
+ */
 function withoutComments(html: string): string {
+  const opening = /<!--|<(script|style)(?=[\s/>])/gi;
   let text = '';
   let at = 0;
-  for (;;) {
-    const start = html.indexOf('<!--', at);
-    // The opening's own dashes may close it: `<!-->` is an empty comment.
-    const end = start < 0 ? -1 : html.indexOf('-->', start + 2);
-    if (end < 0) return text + html.slice(at);
-    text += html.slice(at, start);
-    at = end + 3;
+  for (let start = opening.exec(html); start; start = opening.exec(html)) {
+    // The opening's own dashes may close a comment: `<!-->` is an empty one.
+    const closing = start[1] === undefined ? /-->/g : new RegExp(`</${start[1]}`, 'gi');
+    closing.lastIndex = start.index + 2;
+    // Going on after one that never ends would have a crafted page searched to its end again and again, for minutes.
+    if (!closing.test(html)) break;
+    if (start[1] === undefined) {
+      text += html.slice(at, start.index);
+      at = closing.lastIndex;
+    }
+    opening.lastIndex = closing.lastIndex;
   }
+  return text + html.slice(at);
 }
 
 /** Extracts Open Graph / Twitter card metadata, as LinkedIn's Posts API does not generate link previews itself. */
