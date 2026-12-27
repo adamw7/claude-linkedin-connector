@@ -103,14 +103,6 @@ function readCookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-function redirectWith(res: Response, uri: string, params: Record<string, string | undefined>): void {
-  const url = new URL(uri);
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) url.searchParams.set(key, value);
-  }
-  res.set('Cache-Control', 'no-store').redirect(302, url.href);
-}
-
 const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' };
 
 function parseBasicAuth(header: string | undefined): { id: string; secret: string } | undefined {
@@ -189,6 +181,13 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const clientAccepts = (client: OAuthClient | undefined, redirectUri: string): client is OAuthClient =>
     client !== undefined && client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri));
 
+  /** Sends the browser back to the client, with the `state` it gave and who answers it. */
+  const sendBack = (res: Response, { ru, st }: Pick<AuthorizationRequest, 'ru' | 'st'>, params: Record<string, string>) => {
+    const url = new URL(ru);
+    for (const [key, value] of Object.entries({ ...params, state: st, iss: issuer })) if (value !== undefined) url.searchParams.set(key, value);
+    res.set('Cache-Control', 'no-store').redirect(302, url.href);
+  };
+
   /** Turns down a request to /token or /revoke; `clientId` is the client's, once it is known. */
   const turnDown = (req: Request, res: Response, error: string, description: string, clientId?: string) => {
     refused(req, error, description, clientId);
@@ -236,7 +235,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const state = str(query.state);
     const fail = (error: string, description: string) => {
       refused(req, error, description, clientId);
-      redirectWith(res, redirectUri, { error, error_description: description, state, iss: issuer });
+      sendBack(res, { ru: redirectUri, st: state }, { error, error_description: description });
     };
     if (query.response_type !== 'code') return fail('unsupported_response_type', 'Only response_type=code is supported.');
     const challenge = str(query.code_challenge);
@@ -280,9 +279,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
       return sendErrorPage(res, 400, 'Unknown application', 'This application is no longer allowed to connect.');
     }
-    if (body.decision !== 'approve') {
-      return redirectWith(res, request.ru, { error: 'access_denied', error_description: 'You declined access.', state: request.st, iss: issuer });
-    }
+    if (body.decision !== 'approve') return sendBack(res, request, { error: 'access_denied', error_description: 'You declined access.' });
     const linkedInState = randomToken();
     setCookie(res, 'auth', sealer.seal('pending', { req: request, ls: linkedInState, exp: nowSeconds() + CONSENT_TTL_S } satisfies PendingPayload), 'lax');
     res.set('Cache-Control', 'no-store').redirect(302, buildAuthorizationUrl(linkedInApp, callbackUrl, linkedInState));
@@ -300,7 +297,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     }
     const request = pending.req;
     const requestId = req.get('x-request-id');
-    const back = (params: Record<string, string | undefined>) => redirectWith(res, request.ru, { ...params, state: request.st, iss: issuer });
+    const back = (params: Record<string, string>) => sendBack(res, request, params);
 
     const error = str(query.error);
     if (error) {

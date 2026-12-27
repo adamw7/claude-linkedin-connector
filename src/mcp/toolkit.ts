@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type CallToolResult,
   CLIENT_CAPABILITIES_META_KEY,
@@ -86,8 +87,6 @@ export interface Call {
   reserve: (bytes: number) => Promise<Reservation['hold']>;
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /** Ends the description of a tool that has the user approve what it does: Claude asking them too would only have them say yes twice. */
 const CONNECTOR_ASKS =
   "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
@@ -122,8 +121,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const memberEngagement = scopes.has(COMMENTS.scope);
-  const sleep = options.sleep ?? defaultSleep;
-  const now = options.now ?? Date.now;
+  const { sleep = delay, now = Date.now } = options;
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
   const mediaSources =

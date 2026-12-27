@@ -51,10 +51,7 @@ export async function unsearchedFolders(dirs: string[]): Promise<string> {
 
 /** Those of `paths` that are existing files, most recently modified first. */
 export async function newestFiles(paths: string[]): Promise<string[]> {
-  const found: Array<{ path: string; modified: number }> = [];
-  for (const path of paths) {
-    const info = await stat(path).catch(() => undefined);
-    if (info?.isFile()) found.push({ path, modified: info.mtimeMs });
-  }
+  const infos = await Promise.all(paths.map((path) => stat(path).catch(() => undefined)));
+  const found = paths.flatMap((path, i) => (infos[i]?.isFile() ? [{ path, modified: infos[i].mtimeMs }] : []));
   return found.sort((a, b) => b.modified - a.modified).map(({ path }) => path);
 }
