@@ -254,10 +254,16 @@ export async function readSource(
   if (!trimmed) throw new UserInputError(`No ${noun} was given: its name, path or link is empty.`);
 
   // The media type may carry parameters (`data:text/csv;charset=utf-8;base64,…`); `;base64` comes last.
-  const dataUri = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(trimmed);
+  const dataUri = /^data:([^,]*?)(;base64)?,(.*)$/is.exec(trimmed);
   if (dataUri) {
     if (!dataUri[2]) throw new UserInputError('Only base64-encoded data: URIs are supported.');
-    const data = Buffer.from(dataUri[3]!, 'base64');
+    // Some encode the +, / and = of base64, as in other URIs. Buffer would skip the % and read on, for a file that is
+    // damaged but starts like a whole one.
+    const base64 = dataUri[3]!.includes('%') ? decodePercent(dataUri[3]!) : dataUri[3]!;
+    if (base64 === undefined) {
+      throw new UserInputError(`The data: URI of the ${noun} is damaged: it has a "%" that encodes nothing. Pass the whole URI again.`);
+    }
+    const data = Buffer.from(base64, 'base64');
     if (data.length > maxBytes) throw new UserInputError(`The ${noun} is larger than ${maxBytes / 1024 / 1024} MB.`);
     return { data };
   }
@@ -279,7 +285,7 @@ export async function readSource(
   if (dirs === undefined) {
     throw new UserInputError(`"${source}" is not an http(s) URL or base64 data: URI. Local files cannot be read by a remote connector.`);
   }
-  const path = trimmed.startsWith('file://') ? fileUrlPath(trimmed) : expandHome(trimmed);
+  const path = /^file:\/\//i.test(trimmed) ? fileUrlPath(trimmed) : expandHome(trimmed);
   const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
   const home = options.home ?? homedir();
   const inside = (file: string) => dirs.some((dir) => isInside(resolve(dir), file));
@@ -409,5 +415,5 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
  */
 function shorten(source: string): string {
   if (source.length <= 80) return source;
-  return source.startsWith('data:') ? `${source.slice(0, 77)}...` : `...${source.slice(-77).replace(/^[\udc00-\udfff]/, '')}`;
+  return /^data:/i.test(source) ? `${source.slice(0, 77)}...` : `...${source.slice(-77).replace(/^[\udc00-\udfff]/, '')}`;
 }

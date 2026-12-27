@@ -39,6 +39,9 @@ describe('parseLinkPreview', () => {
     parseLinkPreview('<!--'.repeat(megabyte / 4), 'https://example.com/');
     parseLinkPreview('<!---->'.repeat(megabyte / 7), 'https://example.com/');
     parseLinkPreview('<title>'.repeat(megabyte / 7), 'https://example.com/');
+    parseLinkPreview('<script>'.repeat(megabyte / 8), 'https://example.com/');
+    parseLinkPreview('<script></script>'.repeat(megabyte / 17), 'https://example.com/');
+    parseLinkPreview('<script></style><style></script>'.repeat(megabyte / 32), 'https://example.com/');
     for (const part of ['<meta ="', "<meta ='<meta =\"", '=""', '<meta =" ', '= ']) {
       parseLinkPreview(`<meta ${part.repeat(megabyte / part.length)}`, 'https://example.com/');
     }
@@ -51,7 +54,22 @@ describe('parseLinkPreview', () => {
     expect(title('<!--><title>After an empty comment</title><!-- -->')).toBe('After an empty comment');
     expect(title('<!--[if !IE]><!--><title>Conditional</title><!--<![endif]-->')).toBe('Conditional');
     expect(title('<title>Before</title><!-- cut off')).toBe('Before');
+  });
+
+  it('takes <!-- in a script or style sheet for no comment, whatever comes after it', () => {
+    const title = (html: string) => parseLinkPreview(html, 'https://example.com/').title;
+    const comment = '<!-- end -->';
     expect(title('<script>s = "<!--"</script><title>After a script</title>')).toBe('After a script');
+    expect(title(`<script>s = "<!--"</script><title>Before a comment</title>${comment}`)).toBe('Before a comment');
+    expect(title(`<STYLE type="text/css"><!-- p {} </STYLE><title>After a style sheet</title>${comment}`)).toBe('After a style sheet');
+    expect(title(`<script>a()</script><!-- <title>Old</title> --><script>b()</script><title>New</title>`)).toBe('New');
+    // One in a comment is part of it, and one that is never closed hides nothing.
+    expect(title('<!--[if lt IE 9]><script src="old.js"></script><title>Old</title><![endif]--><title>New</title>')).toBe('New');
+    expect(title(`<title>Before</title><script>s = "<!--"; ${comment}`)).toBe('Before');
+    // What looks like a script may be text, so nothing up to the end of the next one is dropped.
+    expect(title('<title>The <script> element</title><script>a()</script>')).toBe('The <script> element');
+    // Another name that starts the same is no script.
+    expect(title('<scripts><!-- <title>Old</title> --><title>New</title></scripts></script>')).toBe('New');
   });
 
   it('reads unquoted attribute values, as HTML allows', () => {
@@ -101,6 +119,10 @@ describe('fetchLinkPreview', () => {
       '/http-equiv': ['text/html', Buffer.concat([Buffer.from('<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><title>Caf'), Buffer.from([0xe9]), Buffer.from('</title>')])],
       '/utf8': ['text/html', Buffer.from('<title>Łódź</title>')],
       '/unknown': ['text/html; charset=x-made-up', Buffer.from('<title>Łódź</title>')],
+      // As .NET writes pages it then saves in UTF-8. A page in UTF-16 has no tag that can be read before its encoding is known.
+      '/meta-utf16': ['text/html', Buffer.from('<META http-equiv="Content-Type" content="text/html; charset=utf-16"><title>Łódź</title>')],
+      '/meta-unicode': ['text/html', Buffer.from('<meta charset="unicode"><title>Łódź</title>')],
+      '/header-utf16': ['text/html; charset=utf-16', Buffer.from('<title>Łódź</title>', 'utf16le')],
       // Saved with a byte order mark, whatever the server or the page says.
       '/marked-header': ['text/html; charset=ISO-8859-1', Buffer.from('\ufeff<title>Łódź</title>')],
       '/marked-meta': ['text/html', Buffer.from('\ufeff<meta charset="windows-1252"><title>Łódź</title>')],
@@ -117,6 +139,7 @@ describe('fetchLinkPreview', () => {
     expect(await title('/http-equiv')).toBe('Café');
     expect(await title('/utf8')).toBe('Łódź');
     expect(await title('/unknown')).toBe('Łódź');
+    for (const path of ['/meta-utf16', '/meta-unicode', '/header-utf16']) expect(await title(path), path).toBe('Łódź');
     for (const path of ['/marked-header', '/marked-meta', '/marked-utf16le', '/marked-utf16be']) expect(await title(path)).toBe('Łódź');
   });
 

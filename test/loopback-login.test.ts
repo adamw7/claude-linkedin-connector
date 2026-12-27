@@ -284,6 +284,38 @@ describe('LoopbackLogin', () => {
     await expect(flow.completion).rejects.toThrow(/timed out/);
   });
 
+  it.each([
+    ['worked', undefined],
+    ['failed', new Error('The disk is full.')],
+  ])('waits for a sign-in the user has approved in time, and reports that it %s', async (_how, failure) => {
+    const storing = Promise.withResolvers<void>();
+    const stored = Promise.withResolvers<string>();
+    const { loopback, linkedin } = await login({
+      timeoutMs: 200,
+      onTokens: () => {
+        storing.resolve();
+        return stored.promise;
+      },
+    });
+    const flow = await loopback.start();
+    const response = fetch(callback(flow, { code: 'li-code' }));
+    await storing.promise;
+    // Long enough for its timer to fire, after which another start still joins it.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, flow.expiresAt - Date.now()) + 50));
+    expect(await loopback.start()).toBe(flow);
+    if (failure) stored.reject(failure);
+    else stored.resolve('Ada');
+    const outcome = await flow.completion.catch((error: unknown) => error);
+    expect(outcome).toBe(failure ?? 'Ada');
+    expect(loopback.lastError).toBe(failure);
+    expect((await response).status).toBe(failure ? 500 : 200);
+    expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+    // It is over: the next start is a new one.
+    const next = await loopback.start();
+    pending.push(next);
+    expect(next).not.toBe(flow);
+  });
+
   it('replaces a sign-in that expired while the computer slept, when its timer has not fired', async () => {
     const { loopback } = await login();
     const first = await loopback.start();

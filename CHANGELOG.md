@@ -96,6 +96,12 @@ All notable changes to this project are documented here. The format follows
   first, such as "李小龙" or "山田太郎". Before, it found nobody unless there was a space between the names.
 - Link previews show accented and other special letters correctly for pages saved with a byte order mark, as some Windows editors
   do, when their server names another encoding. Pages in UTF-16 now get a preview too.
+- Link previews work for pages that say they are in UTF-16 but aren't, as some .NET sites do. Before, the preview was empty.
+- Link previews no longer miss a page's title, description or image when a script or style sheet before them has `<!--` in it.
+- Images, documents and videos passed as a `data:` URI with percent-encoded characters (`%2B` for `+`) arrive intact. Before, such a
+  file was damaged but could still pass for a good one, and so be published. `DATA:` and `FILE:` in capitals work too.
+- When you approve access on LinkedIn just before the sign-in link expires, Claude waits for the sign-in to finish. Before, it could
+  report that signing in had timed out although the browser said that you were connected, and you were.
 
 ## [0.6.0] - 2026-12-26
 
