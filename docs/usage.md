@@ -220,6 +220,9 @@ LinkedIn takes a while to send the export, so request it before you need it:
 You can also give Claude the export's path (in local mode) or a link to it, or attach or paste `Connections.csv` (not the zip
 archive): Claude then copies its text to the connector, which takes a while for thousands of connections.
 If you have changed `Connections.csv` in Excel, save it as **CSV UTF-8**: Excel's plain **CSV** can damage letters with accents.
+Excel may also rewrite the dates. The connector reads them in English, German, French, Spanish, Italian, Portuguese, Dutch,
+Polish, Swedish, Danish and Norwegian, but not with slashes, such as 03/04/2026, which can be March or April. When you ask about
+a period, Claude can tell you how many connections were left out because their date is missing or can't be read.
 
 The export is a snapshot: people you connected with after requesting it aren't in it. Claude sees the date of the newest
 connection in the file and can tell you when it's time for a new export.

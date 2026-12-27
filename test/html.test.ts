@@ -1,10 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { decodeHtmlEntities, escapeHtml, page } from '../src/html.js';
+import { decodeHtmlEntities, errorText, escapeHtml, page } from '../src/html.js';
 
 describe('escapeHtml', () => {
   it('escapes every HTML-significant character', () => {
     expect(escapeHtml(`<a href="x" title='y'>&</a>`)).toBe('&#60;a href=&#34;x&#34; title=&#39;y&#39;&#62;&#38;&#60;/a&#62;');
     expect(escapeHtml('plain text')).toBe('plain text');
+  });
+});
+
+describe('errorText', () => {
+  it.each([
+    ['the title of a web page', '<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><h1>nginx</h1></body></html>', '502 Bad Gateway'],
+    ['a title with attributes, entities and line breaks', '\n <!DOCTYPE html><title lang="en">Access\n  denied &#8211; R&amp;D </title><p>x', 'Access denied – R&D'],
+    ['the text of a page without a title', '<html><title-bar>Sign in</title-bar> to the <b class="a">Wi-Fi</b></html>', 'Sign in to the Wi-Fi'],
+    ['the text of a page whose title is blank', '<html><title> </title><p>Blocked</p></html>', 'Blocked'],
+    ['the text of XML', '<?xml version="1.0"?><error><status>401</status><message>No</message></error>', '401 No'],
+    ['the text up to a tag that breaks off', '<h1>Bad gateway</h1><a href="', 'Bad gateway'],
+    ['nothing for a page that says nothing', '<html><body></body></html>', ''],
+    ['any other text as it is', ' 5 < 6,\n<b>, and &amp; ', ' 5 < 6,\n<b>, and &amp; '],
+    ['text that only starts with a bracket', '<3 & <b>', '<3 & <b>'],
+  ])('gives %s', (_, body, text) => {
+    expect(errorText(body)).toBe(text);
   });
 });
 

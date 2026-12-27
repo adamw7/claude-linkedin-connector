@@ -1,4 +1,5 @@
 import { explained, LinkedInApiError, sentence } from '../errors.js';
+import { errorText } from '../html.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
@@ -312,11 +313,11 @@ export class LinkedInClient {
   private async check(response: Response): Promise<Response> {
     if (response.ok) return response;
     const text = await response.text().catch(() => '');
-    // A non-JSON error body falls back to the raw text.
+    // A non-JSON error body falls back to its text.
     const parsed = (parseJson(text) ?? {}) as { message?: unknown; code?: unknown; serviceErrorCode?: unknown };
     const message =
       (typeof parsed.message === 'string' && parsed.message) ||
-      [...text].slice(0, 500).join('') ||
+      [...errorText(text)].slice(0, 500).join('') ||
       response.statusText ||
       `HTTP ${response.status}`;
     throw new LinkedInApiError(response.status, message, {

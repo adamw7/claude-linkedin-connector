@@ -32,7 +32,25 @@ const SAVED_CONNECTIONS_CSV = /^connections(?: ?\(\d+\)|[ -]\d+)?\.csv$/i;
 /** LinkedIn names its archives Basic_LinkedInDataExport_MM-DD-YYYY.zip and Complete_LinkedInDataExport_….zip. */
 const EXPORT_NAME = /linkedindataexport/i;
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/**
+ * How the names of each month start (folded) in English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish,
+ * Danish and Norwegian. LinkedIn writes them in English, but Excel rewrites the dates it recognizes in its own language, and
+ * only those: a German one saves "15 Sep 2026" as "15. Sep 26" and leaves "15 Oct 2026", which is "Okt" there, as it is.
+ */
+const MONTHS = [
+  ['jan', 'ene', 'gen', 'sty'],
+  ['feb', 'fev', 'lut'],
+  ['mar', 'mrz', 'mrt', 'maa'],
+  ['apr', 'abr', 'avr', 'kwi'],
+  ['may', 'mai', 'mag', 'mei', 'maj'],
+  ['jun', 'juin', 'giu', 'cze'],
+  ['jul', 'juil', 'lug', 'lip'],
+  ['aug', 'ago', 'aou', 'sie'],
+  ['sep', 'set', 'wrz'],
+  ['oct', 'okt', 'ott', 'out', 'paz'],
+  ['nov', 'lis'],
+  ['dec', 'dez', 'dic', 'des', 'gru'],
+];
 
 const COLUMNS = {
   firstName: ['first name'],
@@ -95,17 +113,25 @@ export function* parseCsv(text: string, separator: (typeof SEPARATORS)[number] =
   if (cell !== '' || row.length > 0) yield [...row, cell];
 }
 
-/** Converts the export's dates ("15 Oct 2026", or "15-Oct-26" in older exports) to YYYY-MM-DD. */
+/**
+ * Converts the export's dates ("15 Oct 2026", or "15-Oct-26" in older exports) to YYYY-MM-DD, also as a spreadsheet saved them
+ * again. Not those with slashes and the year last: "03/04/2026" is in March for some people and in April for others.
+ */
 export function parseConnectedOn(value: string): string | undefined {
-  const match = /^(\d{1,2})[ -]([a-z]{3})[a-z]*\.?[ -](\d{4}|\d{2})$/i.exec(value.trim());
-  if (match) {
-    const month = MONTHS.indexOf(match[2]!.toLowerCase());
-    if (month < 0) return undefined;
-    const year = match[3]!.length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
-    return isoDate(year, month + 1, Number(match[1]));
-  }
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  return iso ? isoDate(Number(iso[1]), Number(iso[2]), Number(iso[3])) : undefined;
+  const text = value.trim();
+  const yearFirst = /^(\d{4})([-./])(\d{1,2})\2(\d{1,2})$/.exec(text);
+  if (yearFirst) return isoDate(Number(yearFirst[1]), Number(yearFirst[3]), Number(yearFirst[4]));
+  const dayFirst = /^(\d{1,2})(?:\. ?(\d{1,2})\. ?|[\s./-]+([\p{L}\p{M}]+)[\s./-]+)(\d{4}|\d{2})$/u.exec(text);
+  if (!dayFirst) return undefined;
+  const [, day, number, name, year] = dayFirst;
+  const month = name === undefined ? Number(number) : monthNumber(name);
+  return isoDate(year!.length === 2 ? 2000 + Number(year) : Number(year), month, Number(day));
+}
+
+/** Which month `name` is, from 1; 0, which no date has, when it is none. */
+function monthNumber(name: string): number {
+  const folded = foldText(name);
+  return MONTHS.findIndex((starts) => starts.some((start) => folded.startsWith(start))) + 1;
 }
 
 function isoDate(year: number, month: number, day: number): string | undefined {

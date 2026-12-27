@@ -102,7 +102,8 @@ describe('LinkedIn OAuth helpers', () => {
   });
 
   it.each<[string, () => Response, string, string | undefined]>([
-    ['a page from a proxy', () => new Response('<h1>502 Bad Gateway</h1>', { status: 502 }), 'http_502', '<h1>502 Bad Gateway</h1>'],
+    ['a page from a proxy', () => new Response('<h1>502 Bad Gateway</h1>', { status: 502 }), 'http_502', '502 Bad Gateway'],
+    ['a page that says nothing', () => new Response('<html></html>', { status: 502 }), 'http_502', undefined],
     ['an empty answer', () => new Response('', { status: 503 }), 'http_503', undefined],
     ['a success without a token', () => Response.json({ expires_in: 60 }), 'http_200', '{"expires_in":60}'],
     ['an error code without a description', () => Response.json({ error: 'invalid_grant' }, { status: 400 }), 'invalid_grant', undefined],
@@ -170,7 +171,7 @@ describe('LinkedIn OAuth helpers', () => {
     const error = await exchangeAuthorizationCode({ ...app, fetch: async () => new Response(page, { status: 500 }) }, 'li-code', 'http://localhost:8723/callback').catch(
       (e: unknown) => e,
     );
-    expect(error).toMatchObject({ error: 'http_500', description: `<html>${'x'.repeat(293)}😀` });
+    expect(error).toMatchObject({ error: 'http_500', description: `${'x'.repeat(293)}${'😀'.repeat(7)}` });
   });
 
   it('says which settings to check when LinkedIn rejects the app credentials', async () => {

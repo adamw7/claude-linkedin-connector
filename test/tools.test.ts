@@ -527,6 +527,26 @@ describe('linkedin_read_connections', () => {
     expect(await names({ connectedBefore: '2030-01-01' })).toEqual(['New Friend', 'Old Friend']);
   });
 
+  it('says how many connections a filter by date left out because their date is missing or cannot be read', async () => {
+    const h = await harness();
+    const csv = [
+      'First Name,Last Name,Company,Connected On',
+      'New,Friend,Acme,01 Jan 2026',
+      'Old,Friend,Acme,01 Jan 2020',
+      'No,Date,Acme,',
+      'Which,Month,Acme,03/04/2026',
+      'Other,Company,Globex,yesterday',
+    ].join('\n');
+    const read = async (args: Record<string, unknown>) => (await call(h, 'linkedin_read_connections', { csv, limit: 0, ...args })).data!;
+    expect(await read({ connectedAfter: '2026-01-01' })).toMatchObject({ matched: 1, undated: 3 });
+    expect(await read({ connectedBefore: '2025-12-31' })).toMatchObject({ matched: 1, undated: 3 });
+    // Only those that the other filters would find.
+    expect(await read({ connectedAfter: '2026-01-01', company: 'acme' })).toMatchObject({ matched: 1, undated: 2 });
+    // None were left out: without a period, or where all have a date.
+    expect(await read({ company: 'acme' })).toEqual({ total: 5, latestConnectedOn: '2026-01-01', matched: 4, offset: 0, connections: [] });
+    expect(await read({ connectedAfter: '2026-01-01', query: 'friend' })).toEqual({ total: 5, latestConnectedOn: '2026-01-01', matched: 1, offset: 0, connections: [] });
+  });
+
   it('says how recent the export is, whatever the filters, as newer connections are missing from it', async () => {
     const h = await harness();
     const latest = async (...dates: string[]) => {
