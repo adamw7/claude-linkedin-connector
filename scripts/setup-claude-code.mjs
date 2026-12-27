@@ -30,6 +30,8 @@ const FEATURES = {
 const APPS = 'https://www.linkedin.com/developers/apps';
 /** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
 const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
+/** The Claude Desktop extension of the latest release. */
+const MCPB = 'https://github.com/adamw7/claude-linkedin-connector/releases/latest/download/claude-linkedin-connector.mcpb';
 /** The exit code of `login` when LinkedIn refused the Client ID or Client Secret (src/cli.ts). */
 const CREDENTIALS_REFUSED = 3;
 const IS_WINDOWS = process.platform === 'win32';
@@ -473,6 +475,21 @@ function startCommand() {
   return { command, args };
 }
 
+/**
+ * Starts the connector once, as Claude Code will. Setup runs from what npx fetched for "@latest", or for no version at all,
+ * and npx keeps this version apart from that: it would fetch it only when Claude Code first starts the connector, and Claude Code
+ * gives up on a server that takes long. It also shows now, not there, when npx can't fetch it.
+ */
+function fetchForNpx({ command, args }) {
+  // `npx -p <package>` leaves its option in the environment, where this npx would take it for its own.
+  const { status, stdout, stderr } = run(command, [...args, '--version'], { env: { npm_config_package: undefined }, quiet: true });
+  if (status === 0) return;
+  throw new SetupError(
+    `Claude Code couldn't start the connector: \`${[command, ...args].join(' ')}\` failed (exit code ${status}).\n${(stderr || stdout).trim()}\n` +
+      'Nothing was changed. Once the problem is fixed, run this again.',
+  );
+}
+
 function checkClaudeCode() {
   let problem = '`claude --version` failed.';
   try {
@@ -483,7 +500,7 @@ function checkClaudeCode() {
   }
   throw new SetupError(
     `${problem} This sets up Claude Code: install it from https://code.claude.com/docs/en/setup, open a new terminal and run this again. ` +
-      'If you use Claude Desktop, install the extension (.mcpb) from https://github.com/adamw7/claude-linkedin-connector/releases/latest instead.',
+      `If you use Claude Desktop, install the extension instead: download ${MCPB} and double-click it.`,
   );
 }
 
@@ -591,8 +608,14 @@ async function main() {
     runOrFail('npm', ['ci']);
   }
 
+  const start = startCommand();
+  if (IS_NPX) {
+    step('Fetching the connector for Claude Code');
+    fetchForNpx(start);
+  }
+
   step(`Registering "${options.name}" with Claude Code (${configScope} scope)`);
-  const server = { type: 'stdio', ...startCommand(), env };
+  const server = { type: 'stdio', ...start, env };
   if (exists) replaceServer(options.name, server, configScope, servers);
   else register(options.name, server, configScope);
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);

@@ -2,6 +2,7 @@ node_modules
 dist
 coverage
 mcpb
+npm-package
 test
 .git
 .github

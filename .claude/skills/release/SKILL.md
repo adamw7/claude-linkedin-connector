@@ -106,8 +106,8 @@ all have passed, run the last two commands of step 1 again, and
 `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.adamw7/claude-linkedin-connector&version=latest"`:
 
 - npm's `latest` is the new version (`next` for a release candidate).
-- GitHub's latest release is `v<version>` with `claude-linkedin-connector.mcpb`. The README sends Claude Desktop users
-  to that page, so if it names another release, tell the user: they can set the right one as latest on GitHub.
+- GitHub's latest release is `v<version>` with `claude-linkedin-connector.mcpb`. The README's download link gets
+  that file from the latest release, so if it is another one, tell the user: they can set the right one as latest on GitHub.
 - The MCP Registry lists the new version (still the one before for a release candidate).
 
 Then tell the user what is out, with the link to the release.

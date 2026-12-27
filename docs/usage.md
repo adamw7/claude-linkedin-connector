@@ -17,8 +17,8 @@ them, without starting over.
 
 *Drawn from a real run, shortened, with a stand-in for LinkedIn.*
 
-In Claude Desktop, install the `.mcpb` extension from the
-[latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest) instead. For Claude on the web
+In Claude Desktop, [download the extension](https://github.com/adamw7/claude-linkedin-connector/releases/latest/download/claude-linkedin-connector.mcpb)
+and double-click it instead. For Claude on the web
 or mobile, see [Remote server](../README.md#remote-server). To update or remove it later, see
 [Updating and uninstalling](../README.md#updating-and-uninstalling).
 
