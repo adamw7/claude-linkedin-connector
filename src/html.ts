@@ -54,10 +54,10 @@ export function decodeHtmlEntities(text: string): string {
 
 /**
  * What the body of a failed request says, for the user. Proxies and gateways answer with a web page: its title sums it up, or
- * else its text does, but not its markup.
+ * else its text does, but not its markup. Empty when it says nothing.
  */
 export function errorText(body: string): string {
-  if (!/^\s*<[a-z!?]/i.test(body)) return body;
+  if (!/^\s*<[a-z!?]/i.test(body)) return body.trim();
   const words = (markup: string) => decodeHtmlEntities(markup.replace(/<[^<>]*>?/g, ' ')).replace(/\s+/g, ' ').trim();
   return words(/<title(?:\s[^<>]*)?>([^<]*)/i.exec(body)?.[1] ?? '') || words(body);
 }

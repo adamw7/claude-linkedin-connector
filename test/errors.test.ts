@@ -9,6 +9,17 @@ describe('sentence', () => {
     expect(sentence('Scope not authorized')).toBe('Scope not authorized.');
     expect(sentence('Scope not authorized.')).toBe('Scope not authorized.');
     expect(sentence('')).toBe('.');
+    // One in the middle doesn't end it.
+    expect(sentence('No access. Ask an admin')).toBe('No access. Ask an admin.');
+  });
+
+  it.each(['Slow down!', 'Is that your post?', 'Try again later…'])('leaves the mark that ends "%s"', (text) => {
+    expect(sentence(text)).toBe(text);
+  });
+
+  it('puts the full stop before no line break or space', () => {
+    expect(sentence('Bad gateway\n')).toBe('Bad gateway.');
+    expect(sentence('Bad gateway. \r\n')).toBe('Bad gateway.');
   });
 });
 

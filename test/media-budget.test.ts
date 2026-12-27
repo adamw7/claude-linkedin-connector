@@ -103,4 +103,18 @@ describe('MediaBudget', () => {
     await expect(budget.reserve(10, cancelled.signal)).rejects.toBe(reason);
     await budget.reserve(100, never);
   });
+
+  it('gives back the memory of a call that is cancelled just as its turn comes', async () => {
+    const budget = new MediaBudget(100);
+    const reason = new Error('Cancelled');
+    const cancelled = new AbortController();
+    const first = await budget.reserve(100, never);
+    const second = budget.reserve(100, cancelled.signal);
+    const third = budget.reserve(100, never);
+    // At once, as when the connections of both calls close together.
+    first.release();
+    cancelled.abort(reason);
+    await expect(second).rejects.toBe(reason);
+    await third;
+  });
 });

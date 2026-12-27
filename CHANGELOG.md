@@ -133,7 +133,8 @@ All notable changes to this project are documented here. The format follows
 - When you ask whom you connected with in a period, Claude learns how many connections have no date, or one that can't be read, and
   can tell you. Before, they were left out without a word, and a count could be too low.
 - When a proxy or gateway answers with an error page instead of LinkedIn, the error has what the page says, such as "502 Bad
-  Gateway". Before, it had the page's HTML code.
+  Gateway". Before, it had the page's HTML code. When the answer is blank, the error gives the HTTP status's name instead of nothing,
+  and errors no longer have a full stop on a line of its own or after an exclamation mark.
 - Images, documents and videos passed as a `data:` URI with percent-encoded characters (`%2B` for `+`) arrive intact. Before, such a
   file was damaged but could still pass for a good one, and so be published. `DATA:` and `FILE:` in capitals work too.
 - When you approve access on LinkedIn just before the sign-in link expires, Claude waits for the sign-in to finish. Before, it could

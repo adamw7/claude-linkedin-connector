@@ -468,7 +468,10 @@ describe('LinkedInClient', () => {
   });
 
   it.each<[string, () => Response, string]>([
-    ['a text body', () => new Response('Upstream timed out', { status: 504, statusText: 'Gateway Timeout' }), 'Upstream timed out'],
+    ['a text body', () => new Response('Upstream timed out\n', { status: 504, statusText: 'Gateway Timeout' }), 'Upstream timed out'],
+    ['a blank body', () => new Response('\r\n', { status: 502, statusText: 'Bad Gateway' }), 'Bad Gateway'],
+    ['a message in JSON', () => Response.json({ message: ' Slow down! ' }, { status: 400 }), 'Slow down!'],
+    ['a blank message in JSON', () => Response.json({ message: ' ' }, { status: 500 }), '{"message":" "}'],
     ['a web page', () => new Response('<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>', { status: 502 }), '502 Bad Gateway'],
     ['a web page that says nothing', () => new Response('<html></html>', { status: 502, statusText: 'Bad Gateway' }), 'Bad Gateway'],
     ['JSON without a message', () => Response.json({ status: 500 }, { status: 500 }), '{"status":500}'],
