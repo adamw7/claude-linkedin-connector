@@ -406,6 +406,25 @@ describe('LocalAuth', () => {
     expect(auth({ clientSecret: undefined }).canSignIn).toBe(false);
   });
 
+  it('does not send LinkedIn a Client Secret entered as the Client ID, which its refusal would quote to Claude', async () => {
+    const signIn = auth({ clientId: 'WPL_AP1.secret' });
+    const problem = /^"LinkedIn Client ID" \(LINKEDIN_CLIENT_ID\) is set to a Client Secret, so the two may be swapped\./;
+    await expect(signIn.login()).rejects.toThrow(problem);
+    await expect(signIn.login()).rejects.not.toThrow('WPL_');
+    await expect(signIn.loginAndWait(() => {})).rejects.toThrow(problem);
+    expect(linkedin.requests).toEqual([]);
+  });
+
+  it('says how to get the app credentials to someone who has none', () => {
+    expect(CREDENTIALS_HINT).toBe(
+      'LinkedIn sign-in needs the Client ID and Client Secret of a LinkedIn app of your own. ' +
+        'If you have none yet, create one first, which is free and takes about five minutes: https://github.com/adamw7/claude-linkedin-connector#quick-start. ' +
+        'Then enter them as "LinkedIn Client ID" and "LinkedIn Client Secret" in the Claude Desktop extension\'s settings, ' +
+        'run "npx claude-linkedin-connector@latest setup" in a terminal for Claude Code, which asks for them, ' +
+        'or set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET where the connector is configured, and restart Claude. Or provide LINKEDIN_ACCESS_TOKEN directly.',
+    );
+  });
+
   it('says to set the app credentials, not to sign in, while signing in could only fail', async () => {
     const unconfigured = auth({ clientId: undefined, clientSecret: undefined });
     await expect(unconfigured.getSession()).rejects.toThrow(new NotAuthenticatedError('You are not signed in to LinkedIn.', { hint: CREDENTIALS_HINT }));

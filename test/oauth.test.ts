@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LinkedInOAuthError } from '../src/errors.js';
-import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, parseScopes, refreshAccessToken } from '../src/linkedin/oauth.js';
+import { ConfigError, LinkedInOAuthError } from '../src/errors.js';
+import { buildAuthorizationUrl, checkClientId, checkCredentials, exchangeAuthorizationCode, parseScopes, refreshAccessToken } from '../src/linkedin/oauth.js';
 import { FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
 
 const linkedin = new FakeLinkedIn();
@@ -123,6 +123,16 @@ describe('LinkedIn OAuth helpers', () => {
       expect(`${method} ${url.href}`).toBe(`POST ${OAUTH_BASE}/oauth/v2/introspectToken`);
       expect(headers.get('content-type')).toBe('application/x-www-form-urlencoded');
       expect(Object.fromEntries(new URLSearchParams(String(body)))).toEqual({ token: 'credentials-check', client_id: 'test-client', client_secret: 'test-secret' });
+    });
+
+    it('finds a Client Secret in place of the Client ID, without quoting it', () => {
+      for (const clientId of [undefined, 'test-client', 'my-WPL_app']) expect(() => checkClientId(clientId)).not.toThrow();
+      expect(() => checkClientId('WPL_AP1.secret')).toThrow(
+        new ConfigError(
+          '"LinkedIn Client ID" (LINKEDIN_CLIENT_ID) is set to a Client Secret, so the two may be swapped. The Client ID is the shorter code above it ' +
+            'on the Auth tab of your LinkedIn app at https://www.linkedin.com/developers/apps. Correct it where you entered it, then restart Claude or the connector.',
+        ),
+      );
     });
 
     it('throws when LinkedIn refuses the Client ID or the Client Secret', async () => {

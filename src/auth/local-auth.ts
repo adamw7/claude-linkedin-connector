@@ -1,8 +1,9 @@
 import type { LocalConfig } from '../config.js';
 import { ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence } from '../errors.js';
 import { LinkedInClient } from '../linkedin/client.js';
-import { isExpired, refreshAccessToken, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
+import { checkClientId, isExpired, refreshAccessToken, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { HOMEPAGE, NAME } from '../version.js';
 import { LoopbackLogin } from './loopback-login.js';
 import { sessionStatus } from './status.js';
 import { TokenStore, type StoredToken } from './token-store.js';
@@ -60,10 +61,14 @@ export const STILL_CONNECTED_HINT =
 /**
  * Without the LinkedIn app's credentials the browser sign-in can't start, so this, not SIGN_IN_HINT, is what to fix
  * first. Most users configure them in the Claude Desktop extension's settings, which it names as the extension does.
+ * Whoever installed the connector another way may not know yet that it takes a LinkedIn app, so it links to how to create one.
  */
 export const CREDENTIALS_HINT =
-  'LinkedIn sign-in needs your LinkedIn app\'s Client ID and Client Secret: enter them as "LinkedIn Client ID" and "LinkedIn Client Secret" in the Claude Desktop extension\'s settings, ' +
-  'or set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET where the connector is configured (see the README). Or provide LINKEDIN_ACCESS_TOKEN directly.';
+  'LinkedIn sign-in needs the Client ID and Client Secret of a LinkedIn app of your own. ' +
+  `If you have none yet, create one first, which is free and takes about five minutes: ${HOMEPAGE}#quick-start. ` +
+  'Then enter them as "LinkedIn Client ID" and "LinkedIn Client Secret" in the Claude Desktop extension\'s settings, ' +
+  `run "npx ${NAME}@latest setup" in a terminal for Claude Code, which asks for them, ` +
+  'or set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET where the connector is configured, and restart Claude. Or provide LINKEDIN_ACCESS_TOKEN directly.';
 
 /**
  * A user who asks to sign in this long after the page opened has probably closed it. Longer than a tool call waits for
@@ -106,6 +111,7 @@ export class LocalAuth implements LinkedInAuth {
   private oauthApp(): LinkedInOAuthApp {
     const { clientId, clientSecret, scopes, oauthBaseUrl } = this.config;
     if (!clientId || !clientSecret) throw new ConfigError(CREDENTIALS_HINT);
+    checkClientId(clientId);
     return { clientId, clientSecret, scopes, oauthBaseUrl, fetch: this.options.fetch, sleep: this.options.sleep };
   }
 

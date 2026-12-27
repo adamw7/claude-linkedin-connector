@@ -64,7 +64,35 @@ describe('command line', () => {
     const { status, stdout } = cli([flag]);
     expect(status).toBe(0);
     for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
+    // How to start comes before the list, for someone who has only just installed it.
+    expect(stdout.split('\nUsage: ')[0]).toContain('run "npx claude-linkedin-connector@latest setup"');
+    expect(stdout.split('\nUsage: ')[0]).toContain('\n  https://github.com/adamw7/claude-linkedin-connector#quick-start\n');
+    expect(stdout).toMatch(/\n  https:\/\/github\.com\/adamw7\/claude-linkedin-connector#configuration\n$/);
     expect(stdout).toContain('To switch\n            accounts, sign out of linkedin.com in the browser first.');
+  });
+
+  it('names the Node.js version it needs when an older one cannot load it, instead of a stack trace', async () => {
+    // As dist/ has it: a file of its own, which here imports what no version of Node.js has.
+    const entry = join(home, 'index.mjs');
+    await build({ entryPoints: ['src/index.ts'], outfile: entry, bundle: true, platform: 'node', format: 'esm', external: ['./cli.js'], logLevel: 'silent' });
+    writeFileSync(join(home, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(home, 'cli.js'), "import { fromTheFuture } from 'node:zlib';\nfromTheFuture();\n");
+    const start = (version: string) => {
+      const posing = `data:text/javascript,${encodeURIComponent(`Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '${version}' } });`)}`;
+      return spawnSync(process.execPath, ['--import', posing, entry, 'setup'], { encoding: 'utf8', env: environment(), timeout: 10_000 });
+    };
+    expect(start('20.19.5')).toMatchObject({
+      status: 1,
+      stdout: '',
+      stderr:
+        '[claude-linkedin-connector] Node.js 24 or later is required; you have 20.19.5. Install the LTS release from https://nodejs.org ' +
+        '(or run `nvm install 24` if you use nvm), then run this again, or restart Claude if it started this.\n',
+    });
+    // A version that should be able to load it has another problem, which must show.
+    const current = start('24.0.0');
+    expect(current.status).toBe(1);
+    expect(current.stderr).toContain('fromTheFuture');
+    expect(current.stderr).not.toContain('is required');
   });
 
   it('rejects unknown commands with exit code 2, in one line naming what was meant', () => {
@@ -516,8 +544,14 @@ describe('stdio command', () => {
 
   // `script` (util-linux) runs the CLI with a terminal as stdin, as when someone starts it by hand.
   const hasScript = process.platform === 'linux' && spawnSync('script', ['--version']).status === 0;
-  it.runIf(hasScript)('says what it is waiting for when started from a terminal', async () => {
-    const child = spawn('script', ['-qec', `"${process.execPath}" "${ENTRY}"`, '/dev/null'], { env: environment() });
+  it.runIf(hasScript)('shows how to start when run without a command in a terminal, instead of waiting for Claude', () => {
+    const { status, stdout } = spawnSync('script', ['-qec', `"${process.execPath}" "${ENTRY}"`, '/dev/null'], { encoding: 'utf8', env: environment(), timeout: 10_000 });
+    expect(status).toBe(0);
+    expect(stdout.replaceAll('\r', '')).toBe(cli(['help']).stdout);
+  });
+
+  it.runIf(hasScript)('says what it is waiting for when started with stdio from a terminal', async () => {
+    const child = spawn('script', ['-qec', `"${process.execPath}" "${ENTRY}" stdio`, '/dev/null'], { env: environment() });
     let output = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (output += chunk));
     try {

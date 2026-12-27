@@ -34,6 +34,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `setup` for Claude Code ends with what to ask Claude first, and with the link to request your connections from LinkedIn, which
+  takes it a while: without them, Claude can't say who you know at a company. If you are signed in already, it says as whom.
+- Running just `claude-linkedin-connector` in a terminal shows how to get started. Before, it waited for messages from Claude, and
+  looked as if it hung. `claude-linkedin-connector stdio` still does that.
+- Asking for LinkedIn before the connector has a Client ID and Client Secret gets you a link to how to create the LinkedIn app they
+  come from, and the command that asks for them in Claude Code. Before, the message only said to see the README.
 - Asking for something before you are signed in, or once your sign-in has expired, takes one step less: when you approve access on
   LinkedIn's page, the connector goes on with what you asked for. Before, it reported an error, and Claude had to start again,
   for which it could need your permission once more. If you approved a post in the chat before you signed in, Claude still starts
@@ -62,6 +68,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With a Node.js version that is too old, such as 20, the connector and its `setup` say which one they need and how to get it.
+  Before, they ended with a `SyntaxError`.
+- When the Client Secret was entered as the Client ID, as when the two are swapped in the Claude Desktop extension's settings, the
+  connector says so and doesn't use it. Before, LinkedIn's error message showed the secret in the conversation with Claude. A remote
+  server doesn't start then, as the secret would be in the sign-in link of everyone who connects.
 - A post or comment that never left your computer is no longer reported as one that may have been published anyway, nor is a
   post listed as unconfirmed, when none of LinkedIn's addresses could be connected to in time, the connection ended before it
   was secure, or a proxy turned it away. In the first two cases, the connector now also tries again by itself.

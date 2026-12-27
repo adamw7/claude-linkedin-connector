@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { defaultTokenFile } from './auth/token-store.js';
 import { ConfigError } from './errors.js';
 import { LINKEDIN_API_BASE } from './linkedin/client.js';
-import { LINKEDIN_OAUTH_BASE, parseScopes } from './linkedin/oauth.js';
+import { checkClientId, LINKEDIN_OAUTH_BASE, parseScopes } from './linkedin/oauth.js';
 import { FEATURES } from './linkedin/scopes.js';
 import { isValidApiVersion } from './linkedin/versions.js';
 import { isLoopbackHostname } from './net/loopback.js';
@@ -256,6 +256,7 @@ export function loadRemoteConfig(env: Env = process.env, warn: (message: string)
     );
   }
   if (missing.length > 0) throw new ConfigError(missing.join('\n'));
+  checkClientId(base.clientId);
   if (secret === undefined) {
     secret = randomBytes(32).toString('base64url');
     warn('SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.');

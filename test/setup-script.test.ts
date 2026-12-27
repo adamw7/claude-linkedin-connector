@@ -612,6 +612,7 @@ esac
         expect(stdout.split(waiting)).toHaveLength(early ? 2 : 3);
         expect(stdout).toContain('Signed in to LinkedIn as Ada Lovelace.');
         expect(stdout).toContain('\nDone. Start `claude`');
+        expect(stdout).toContain('"Draft a LinkedIn post about ..." works too');
         expect(status).toBe(0);
         expect(envs).toHaveLength(2);
         expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_SECRET: 'WPL_AP1.right' });
@@ -690,6 +691,40 @@ esac
         expect(retried.stdout).toContain('To correct the Client ID or Client Secret, or to start over, press Ctrl+C here.');
         expect(retried.envs).toHaveLength(1);
       });
+    });
+  });
+
+  describe('what to do next', () => {
+    const DRAFT = '"Draft a LinkedIn post about ..." works too: nothing is published before you approve it.';
+    const EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data\nSave the zip archive LinkedIn emails you in ';
+
+    /** Signed in already, as after an update; expires far enough ahead not to matter. */
+    const signedIn = () => {
+      const token = { version: 1, accessToken: 'token', scopes: ['openid', 'profile', 'email', 'w_member_social'], obtainedAt: 0, expiresAt: Date.UTC(2100, 0, 1), member: { id: 'ada', name: 'Ada Lovelace' } };
+      writeFileSync(join(dir, 'token.json'), JSON.stringify(token));
+      return { LINKEDIN_TOKEN_FILE: join(dir, 'token.json') };
+    };
+
+    it('says what to ask Claude, and to request the connections now, once the connector is registered', () => {
+      const { stdout } = setup([]);
+      expect(stdout).toContain(
+        `\nDone. In Claude Code, ask Claude to "connect my LinkedIn account" to sign in.\n${DRAFT}\n` +
+          `To ask who you know at a company, request your connections from LinkedIn first (choose Connections), which takes a while:\n  ${EXPORT}your Downloads folder, where Claude finds it.\n`,
+      );
+      // Claude doesn't look in Downloads when it was given other folders.
+      expect(setup(['--file-dirs', dir]).stdout).toContain(`${EXPORT}a folder you allowed with --file-dirs, where Claude finds it.\n`);
+      expect(setup(['--yes'], { FAKE_EXISTS: '1' }).stdout).not.toContain(DRAFT);
+    });
+
+    it('says who is signed in already, and nothing about first steps after an update', () => {
+      const env = signedIn();
+      const first = setup([], env, { login: true });
+      expect(first).toMatchObject({ status: 0, stderr: '' });
+      expect(first.stdout).toContain(`==> Signing in to LinkedIn\nAlready done: Signed in as Ada Lovelace until 2100-01-01 (token stored in ${env.LINKEDIN_TOKEN_FILE}).\n\nDone. Start`);
+      expect(first.stdout).toContain(DRAFT);
+      const update = setup(['--yes'], { ...env, FAKE_EXISTS: '1' }, { login: true });
+      expect(update.status).toBe(0);
+      expect(update.stdout).toMatch(/ask it to, for example, "show my LinkedIn profile"\.\n$/);
     });
   });
 

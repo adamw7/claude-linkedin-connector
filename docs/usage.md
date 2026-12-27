@@ -147,9 +147,10 @@ More things to try:
 
 ## Your connections
 
-LinkedIn's API doesn't give apps your connections, so the connector reads your data export instead: on LinkedIn,
-open **Settings → Data privacy → Get a copy of your data**, choose **Connections**, and save the zip archive LinkedIn
-emails you. In local mode, just ask: the connector finds the newest export with your connections in your Downloads,
+LinkedIn's API doesn't give apps your connections, so the connector reads your data export instead. LinkedIn takes a while
+to send it, so request it before you need it: on LinkedIn, open **Settings → Data privacy →
+[Get a copy of your data](https://www.linkedin.com/mypreferences/d/download-my-data)**, choose **Connections**,
+and save the zip archive LinkedIn emails you. In local mode, just ask: the connector finds the newest export with your connections in your Downloads,
 Desktop and Pictures folders, zipped or not, and tells you if it passed over a newer file it couldn't read. You can also give its path or a link, or attach or paste
 `Connections.csv` (not the zip archive): Claude then copies its text to the connector, which takes a while for
 thousands of connections.
