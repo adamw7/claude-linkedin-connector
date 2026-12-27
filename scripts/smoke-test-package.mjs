@@ -27,6 +27,7 @@ const MEMBER = { sub: 'smoke123', name: 'Ada Lovelace', email: 'ada@example.com'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const children = [];
+const clients = [];
 
 class SmokeTestFailure extends Error {}
 function check(ok, message, detail) {
@@ -122,6 +123,7 @@ async function connect(bin, env, onQuestion) {
   let stderr = '';
   transport.stderr?.on('data', (chunk) => (stderr += chunk));
   const client = new Client({ name: 'package-smoke-test', version: '1.0.0' }, { capabilities: onQuestion ? { elicitation: { form: {} } } : {} });
+  clients.push(client);
   if (onQuestion) client.setRequestHandler('elicitation/create', ({ params }) => onQuestion(params.message));
   await client.connect(transport).catch((error) => check(false, `the MCP server did not start (${error.message})`, stderr));
   return { client, stderr: () => stderr };
@@ -269,5 +271,7 @@ try {
   process.exitCode = 1;
 } finally {
   for (const child of children) child.kill();
+  // After a failed check, a server may still be connected, and this script would wait for it to end for good.
+  await Promise.all(clients.map((client) => client.close()));
   rmSync(work, { recursive: true, force: true });
 }
