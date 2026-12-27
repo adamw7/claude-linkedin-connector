@@ -440,6 +440,10 @@ describe('loadMedia', () => {
     await expect(loadMedia(misnamed, 'document', options)).rejects.toThrow(
       new UserInputError(`Cannot read ${misnamed}: the file does not exist.${similar(talk)}`),
     );
+    // The vowel signs of Hindi are part of its words.
+    const hindi = await save(join(downloads, 'रिपोर्ट-2026.pdf'), 1);
+    await save(join(downloads, 'रपट-2026.pdf'), 1);
+    await expect(loadMedia('रिपोर्ट.pdf', 'document', options)).rejects.toThrow(similar(hindi));
     // Nothing similar, or a name without a word to go by.
     for (const name of ['roadmap.pdf', '???.pdf']) {
       await expect(loadMedia(name, 'document', options)).rejects.toThrow(

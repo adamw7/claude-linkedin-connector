@@ -184,7 +184,7 @@ async function lookAlike(path: string, dirs: string[]): Promise<string | undefin
 /** The words of a file name without its extension: "Q3_results (1).pdf" is "q3 results 1". */
 function nameWords(name: string): string {
   return foldText(basename(name, extname(name)))
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 }
 

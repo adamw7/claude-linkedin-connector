@@ -165,4 +165,8 @@ and Vice President, Sr and Senior, or cofounder and co-founder are the same. Ema
 who allow it. To see whether you are connected with someone, give Claude the address of their profile, as in "Am I
 connected with linkedin.com/in/ada-lovelace?".
 
+Names in other scripts are found however people usually type them, such as Arabic and Hebrew without vowel signs, or Persian
+with the letters of an Arabic keyboard. But a name is found only in the script its owner wrote it in: "Wang Wei" doesn't
+find 王伟, nor does 王偉, so ask Claude to try the other ways to write it.
+
 If something goes wrong, see [Troubleshooting](../README.md#troubleshooting).
