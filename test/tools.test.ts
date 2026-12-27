@@ -192,6 +192,9 @@ beforeAll(async () => {
     else if (req.url === '/bare') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<html><body>No metadata here</body></html>');
+    } else if (req.url === '/bot-check') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<html><head><title>Client Challenge</title></head></html>');
     } else if (req.url === '/broken-card') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<title>Broken</title><meta property="og:image" content="/gone.png">');
@@ -1762,6 +1765,14 @@ describe('linkedin_preview_post', () => {
     const notFound = unread(missing, `Fetching ${missing} failed with HTTP 404: there is nothing at that address. Check the link.`);
     expect(unreadable.data!.warnings).toEqual([
       notFound,
+      `The link preview's title is just "${hostname}": the page could not be read. Pass article.title (and description) to set it.`,
+      'The link preview has no image. Pass article.thumbnail to add one.',
+    ]);
+    const botCheck = `${web.url}/bot-check`;
+    const checked = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: botCheck } });
+    expect(checked.data!.linkPreview).toEqual({ url: botCheck, title: hostname, thumbnail: false });
+    expect(checked.data!.warnings).toEqual([
+      unread(botCheck, 'The site answered with a check for bots instead of the page.'),
       `The link preview's title is just "${hostname}": the page could not be read. Pass article.title (and description) to set it.`,
       'The link preview has no image. Pass article.thumbnail to add one.',
     ]);

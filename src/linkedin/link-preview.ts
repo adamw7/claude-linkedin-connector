@@ -1,5 +1,6 @@
 import { decodeHtmlEntities } from '../html.js';
-import { safeFetch } from '../net/safe-fetch.js';
+import { FetchError, safeFetch } from '../net/safe-fetch.js';
+import { markedEncoding, straightApostrophes } from './text.js';
 
 export interface LinkPreview {
   title?: string;
@@ -11,14 +12,6 @@ export interface LinkPreview {
 const TITLE_KEYS = ['og:title', 'twitter:title'];
 const DESCRIPTION_KEYS = ['og:description', 'twitter:description', 'description'];
 const IMAGE_KEYS = ['og:image:secure_url', 'og:image:url', 'og:image', 'twitter:image', 'twitter:image:src'];
-
-/** The encoding a byte order mark at the start of a page stands for. */
-function markedEncoding(data: Buffer): string | undefined {
-  const mark = data.toString('hex', 0, 3);
-  if (mark === 'efbbbf') return 'utf-8';
-  if (mark.startsWith('feff')) return 'utf-16be';
-  return mark.startsWith('fffe') ? 'utf-16le' : undefined;
-}
 
 /**
  * The page's text in the encoding its Content-Type header or a <meta> tag names (Windows-1252, ISO-8859-2,
@@ -101,6 +94,17 @@ export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
   return preview;
 }
 
+/**
+ * Titles of the pages that services against bots show instead of the one asked for, with a status that says all is well:
+ * those of Fastly (as on pypi.org), Cloudflare, Imperva, Amazon and Anubis.
+ */
+const BOT_CHECK = /^(?:client challenge|just a moment|pardon our interruption|robot check|making sure you're not a bot)[.!…]*$/i;
+
+/** Whether a preview is that of a check for bots. One has nothing but its title; a page that has more to show is a real one. */
+const isBotCheck = ({ title, description, imageUrl }: LinkPreview) =>
+  title !== undefined && description === undefined && imageUrl === undefined && BOT_CHECK.test(straightApostrophes(title));
+
+/** Reads what a page says about itself; fails when it can't be read, also when the site shows a check for bots instead. */
 export async function fetchLinkPreview(url: string, options: { allowPrivateNetwork?: boolean; signal?: AbortSignal } = {}): Promise<LinkPreview> {
   const page = await safeFetch(url, {
     maxBytes: 1024 * 1024,
@@ -111,5 +115,7 @@ export async function fetchLinkPreview(url: string, options: { allowPrivateNetwo
     signal: options.signal,
   });
   if (page.contentType && !/html|xml/i.test(page.contentType)) return {};
-  return parseLinkPreview(decodePage(page.data, page.contentType), page.url);
+  const preview = parseLinkPreview(decodePage(page.data, page.contentType), page.url);
+  if (isBotCheck(preview)) throw new FetchError('The site answered with a check for bots instead of the page.');
+  return preview;
 }
