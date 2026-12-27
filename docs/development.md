@@ -1,19 +1,49 @@
 # Development
 
+With Node.js 24 or later:
+
 ```sh
-npm ci
-npm run check          # typecheck + tests
-npm run test:coverage  # tests with a coverage report in coverage/
-npm run test:mutation  # Stryker mutation tests, report in reports/mutation/ (slow)
-npm run bench          # benchmarks, about a minute; see below
-npm run build          # dist/
-npm run bundle         # single-file build for the .mcpb
-npm run build:npm      # the npm package, in npm-package/
-node scripts/smoke-test-package.mjs  # builds, installs and runs the npm package
-node scripts/live-test.mjs  # runs dist/ against the real LinkedIn API; changes nothing there without options
+npm ci                 # also builds dist/
+npm run check          # typecheck + tests; run it before every push
 ```
 
+[Commands](#commands) · [Making a change](#making-a-change) · [Tests](#tests) · [Benchmarks](#benchmarks) ·
+[Real LinkedIn API](#testing-against-the-real-linkedin-api) · [Merging](#merging) · [Releasing](#releasing) ·
+[Dependencies](#dependencies)
+
 [`architecture.md`](architecture.md) has the code layout, its module layering and C4 diagrams.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter |
+| `npx vitest run test/text.test.ts` | Runs one test file |
+| `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
+| `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow) |
+| `npm run bench` | [Benchmarks](#benchmarks), about a minute |
+| `npm run build` | Compiles `src/` to `dist/` |
+| `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
+| `npm run build:npm` | Builds the [npm package](#tests), with its dependencies bundled, in `npm-package/` |
+| `node scripts/smoke-test-package.mjs` | Builds that, installs it and runs it |
+| `docker build -t connector . && scripts/smoke-test-image.sh connector` | Builds the Docker image and checks that it runs |
+| `node scripts/live-test.mjs` | Runs `dist/` against the [real LinkedIn API](#testing-against-the-real-linkedin-api); changes nothing there without options |
+
+## Making a change
+
+- **Keep to the layering** in [`architecture.md`](architecture.md#module-layering); a test fails otherwise.
+- **Tools** (`linkedin_*`) touch the code, tests, docs, the extension's manifest and more. The checklist for adding or
+  changing one is [`add-linkedin-tool`](../.claude/skills/add-linkedin-tool/SKILL.md), a skill that Claude Code follows by
+  itself and people can read too.
+- **Test the exact requests and messages**, not fragments: the mutation tests show what a loose assertion misses.
+- **Add a line to the [changelog](../CHANGELOG.md)** under `## [Unreleased]` for everything users would notice, saying what
+  they can do now rather than which code changed.
+- **Open the pull request as a draft, or label it `no-automerge`,** if it isn't ready: others [merge
+  themselves](#merging) once green.
+
+[`CLAUDE.md`](../CLAUDE.md) has the same conventions in short, for Claude Code.
+
+## Tests
 
 Tests run against an in-memory fake of LinkedIn, including an end-to-end OAuth flow driven by the official MCP
 client SDK. `test/architecture.test.ts` keeps the layering in place with
@@ -48,8 +78,8 @@ LinkedIn's own response times; `npx vitest bench --run --reporter=default bench/
 
 Each is also a test: it first checks what the calls return and which LinkedIn requests they make, and fails if a call
 fails. `connections.bench.ts` also fails when parsing or searching ten times the connections, or text ten times as long,
-takes more than 25 times as long, as a step that grows quadratically would. CI runs them on every push; to see whether a change makes the
-connector slower, compare their tables before and after it on the same machine.
+takes more than 25 times as long, as a step that grows quadratically would. CI runs them on every push; to see whether a
+change makes the connector slower, compare their tables before and after it on the same machine.
 
 ## Testing against the real LinkedIn API
 
@@ -97,6 +127,9 @@ Actions updates, which then wait for a person, and its merges start no workflow,
 
 ## Releasing
 
+In Claude Code, "release a new version" follows the [`release`](../.claude/skills/release/SKILL.md) skill, which also covers
+choosing the version, checking what was published and recovering from a failed release. In short:
+
 1. Set the new version in `package.json` (`npm version --no-git-tag-version <version>` also updates
    `package-lock.json`), `mcpb/manifest.json`, `src/version.ts` and, twice, `server.json`; a test fails if they disagree.
 2. Move the `Unreleased` notes in [`CHANGELOG.md`](../CHANGELOG.md) under a `## [<version>] - <date>` heading.
@@ -127,6 +160,8 @@ of the registry's publisher in the workflow is updated by hand, as Renovate does
 
 ## Dependencies
 
+### Updates
+
 Renovate proposes npm, base image and GitHub Actions updates weekly. It is self-hosted, and its own settings enable
 other package managers and leave lock files alone, so `.github/renovate.json` sets `enabledManagers` and
 `skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. Dependabot also proposes npm and
@@ -136,14 +171,18 @@ base image updates until the [Dependency Dashboard](https://github.com/adamw7/cl
 other, so both wait until a release is a week old, by when a compromised one has usually been found; security updates
 don't wait.
 
-The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
-Docker image also runs, on Linux, Windows and macOS, and on Node.js 26 on Linux; the other workflows, `Release` included, use Node.js 26. Dependabot and Renovate leave new
-major versions of the base image and `@types/node` alone, so moving those is a deliberate step, together with
-`engines` and `CI`. Renovate does propose new majors for the `node-version` of the workflows, as part of its GitHub
-Actions updates.
-
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
+
+### Node.js versions
+
+The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
+Docker image also runs, on Linux, Windows and macOS, and on Node.js 26 on Linux; the other workflows, `Release`
+included, use Node.js 26. Dependabot and Renovate leave new major versions of the base image and `@types/node` alone, so
+moving those is a deliberate step, together with `engines` and `CI`. Renovate does propose new majors for the
+`node-version` of the workflows, as part of its GitHub Actions updates.
+
+### Vulnerabilities
 
 The `Audit` workflow runs `npm audit --omit=dev --audit-level=high` on every push to `main`, every pull request and
 every day, so an advisory published since the last push shows up without one. It fails when a dependency that ships
