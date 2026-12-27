@@ -1,0 +1,269 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { openBrowser } from './auth/open-browser.js';
+import { PostHistory } from './auth/post-history.js';
+import { loadLocalConfig, loadRemoteConfig } from './config.js';
+import { ConfigError, LinkedInOAuthError } from './errors.js';
+import { describeNetworkFailure } from './linkedin/network-failure.js';
+import { ApiVersion } from './linkedin/versions.js';
+import { createConnectorServer } from './mcp/server.js';
+import { requireModernTls } from './net/tls.js';
+import { createRemoteApp } from './remote/app.js';
+import { jsonLogger } from './remote/logger.js';
+import { drainServer } from './remote/shutdown.js';
+import { HOMEPAGE, NAME, VERSION } from './version.js';
+
+const HELP = `${NAME} ${VERSION} — LinkedIn connector (MCP server) for Claude
+
+New here? For Claude Code, run "npx ${NAME}@latest setup": it takes you from creating your LinkedIn
+app to being signed in. For Claude Desktop, and Claude on the web and mobile, follow the quick start:
+  ${HOMEPAGE}#quick-start
+
+Usage: ${NAME} [command]
+
+Commands:
+  setup     Register the connector with Claude Code and sign in. See setup --help.
+  login     Sign in to LinkedIn in your browser and store the token locally.
+            Add --no-browser to print the link instead of opening it. To switch
+            accounts, sign out of linkedin.com in the browser first.
+  logout    Delete the locally stored LinkedIn token.
+  status    Show whether you are signed in to LinkedIn.
+  stdio     Run the MCP server over stdio, as Claude Desktop and Claude Code do. The default, except in a terminal,
+            where no command shows this help.
+  http      Run the remote MCP server (Streamable HTTP + OAuth). For claude.ai custom connectors.
+  help      Show this help.
+  version   Show the version.
+
+Configuration is read from environment variables; see the README:
+  ${HOMEPAGE}#configuration`;
+
+/** stdout belongs to the MCP protocol in stdio mode, so diagnostics go to stderr. */
+function log(message: string): void {
+  process.stderr.write(`[${NAME}] ${message}\n`);
+}
+
+/**
+ * One line on what was wrong and, for a typo, what was meant: the whole help would push the error off the screen.
+ * The help is named, not the command, which may be the installed one, npx, or node and a path.
+ */
+function usageError(message: string, meant?: string): void {
+  log(`${message}${meant ? ` Did you mean "${meant}"?` : ''} Add --help to see the commands and their options.`);
+  process.exitCode = 2;
+}
+
+/** Edits (insertions, deletions, substitutions) turning one word into the other. */
+function distance(from: string, to: string): number {
+  let previous = Array.from({ length: to.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= from.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= to.length; j++) {
+      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (from[i - 1] === to[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return previous[to.length]!;
+}
+
+/** The candidate `input` was most likely a typo of: the nearest within two edits, as "lgoin" is of "login". */
+function nearest(input: string, candidates: readonly string[]): string | undefined {
+  const edits = candidates.map((candidate) => ({ candidate, count: distance(input, candidate) })).filter(({ count }) => count <= 2);
+  return edits.sort((a, b) => a.count - b.count)[0]?.candidate;
+}
+
+function localSetup(browser = true) {
+  const config = loadLocalConfig();
+  const version = new ApiVersion(config.apiVersion, undefined, log);
+  return { config, version, auth: new LocalAuth({ config, version, ...(browser ? { openBrowser } : {}) }) };
+}
+
+/** How long a post on its way may keep the process from quitting: a little over the 30 seconds LinkedIn gets to answer. */
+const QUIT_WITHIN_MS = 35_000;
+
+function runStdio(): void {
+  const { config, version, auth } = localSetup();
+  if (process.stdin.isTTY) {
+    log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
+  }
+  // Nobody may be reading the diagnostics any more, as when the client crashed. That mustn't end the process, and with it
+  // the calls under way.
+  process.stderr.on('error', () => {});
+  const calls = new Set<Promise<unknown>>();
+  const track = (call: Promise<unknown>) => {
+    calls.add(call);
+    void call.catch(() => {}).finally(() => calls.delete(call));
+  };
+  const connection = serveStdio(
+    () =>
+      createConnectorServer({
+        mode: 'local',
+        auth,
+        version,
+        scopes: config.scopes,
+        apiBaseUrl: config.apiBaseUrl,
+        localFileDirs: config.fileDirs,
+        history: new PostHistory(config.postHistoryFile),
+        askApproval: config.askApproval,
+        track,
+      }),
+    { onerror: (error) => log(`MCP error: ${error.message}`) },
+  );
+  // Exit with the client even if a sign-in listener is still waiting for the browser, but not before a post LinkedIn is
+  // publishing: it would come out, and be missing from the post history. Closing the connection cancels everything else.
+  let quitting = false;
+  const quit = async () => {
+    if (quitting) return;
+    quitting = true;
+    await connection.close().catch(() => {});
+    await Promise.race([Promise.allSettled(calls), delay(QUIT_WITHIN_MS, undefined, { ref: false })]);
+    setTimeout(() => process.exit(0), 100).unref();
+  };
+  process.stdin.once('close', quit);
+  // Clients send one soon after closing the connection. Ctrl+C and closing the terminal reach the servers Claude Code
+  // started too.
+  process.on('SIGTERM', quit);
+  process.on('SIGINT', quit);
+  process.on('SIGHUP', quit);
+}
+
+/** The HTTP server logs JSON lines to stderr, for log collectors. */
+function runHttp(): void {
+  const logger = jsonLogger();
+  const warn = (message: string) => logger('warn', 'warning', { message });
+  const config = loadRemoteConfig(process.env, warn);
+  const version = new ApiVersion(config.apiVersion, undefined, warn);
+  const { app, mcpUrl, close } = createRemoteApp({ config, version, logger });
+  const server = app.listen(config.port, config.host, (error?: Error) => {
+    if (error) {
+      logger('error', 'listen_failed', { error });
+      process.exit(1);
+    }
+    logger('info', 'listening', {
+      version: VERSION,
+      address: `${config.host}:${config.port}`,
+      mcpUrl: mcpUrl.href,
+      linkedInRedirectUrl: new URL('/oauth/callback', config.publicUrl).href,
+      allowedMembers: config.allowedMembers.includes('*') ? 'anyone' : config.allowedMembers.length,
+    });
+  });
+  // Outlast the idle timeout of a load balancer in front, which otherwise reuses a connection just as the server
+  // closes it and answers 502 (Node's default is 5 seconds; AWS load balancers keep connections for 60).
+  server.keepAliveTimeout = config.keepAliveTimeoutMs;
+  let stopping = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (stopping) return;
+    stopping = true;
+    logger('info', 'shutting_down', { signal });
+    void drainServer(server, close, config.shutdownTimeoutMs, logger).then((clean) => process.exit(clean ? 0 : 1));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  process.on('uncaughtException', (error) => {
+    logger('error', 'uncaught_exception', { error });
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (error) => logger('error', 'unhandled_rejection', { error }));
+}
+
+async function runLogin(browser: boolean): Promise<void> {
+  const { config, auth } = localSetup(browser);
+  if (config.accessToken) {
+    log('Note: LINKEDIN_ACCESS_TOKEN is set and takes precedence over the token stored by this login.');
+  }
+  // Only to tell whether the account changed: a stored sign-in that can't be refreshed now mustn't stop a new one.
+  const before = (await auth.status().catch(() => undefined))?.memberUrn;
+  const name = await auth.loginAndWait(
+    (url) => {
+      console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
+      console.log(signInPageHint(config.redirectUri));
+      console.log(`Waiting for LinkedIn to redirect to ${config.redirectUri} ...`);
+    },
+    () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
+  );
+  console.log(`Signed in to LinkedIn${name ? ` as ${name}` : ''}. Token saved to ${auth.store.path}`);
+  if (before !== undefined && (await auth.status()).memberUrn === before) {
+    console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);
+  }
+}
+
+async function runLogout(): Promise<void> {
+  const { config, auth } = localSetup();
+  const removed = await auth.logout();
+  console.log(removed ? `Deleted ${auth.store.path}.` : 'No stored LinkedIn token found.');
+  if (config.accessToken) console.log(STILL_CONNECTED_HINT);
+}
+
+async function runStatus(): Promise<void> {
+  const { auth } = localSetup();
+  const status = await auth.status();
+  console.log(status.message);
+  if (status.authenticated && status.scopes.length > 0) console.log(`Scopes: ${status.scopes.join(' ')}`);
+  // Non-zero whenever signing in would help, so `npm run setup` signs in again after scopes were added.
+  if (!status.authenticated || status.missingScopes) {
+    // However this was started (the installed command, npx, node and a path), the same again works. Without the app's
+    // credentials it would only fail, and the message above says to set them.
+    if (auth.canSignIn) console.log('To sign in from this terminal, run the same command with "login" in place of "status".');
+    process.exitCode = 1;
+  }
+}
+
+/** Runs the setup script, which has its own options. It is a file of its own because in a clone it runs before this is built. */
+function runSetup(args: string[]): void {
+  const script = join(import.meta.dirname, '..', 'scripts', 'setup-claude-code.mjs');
+  if (!existsSync(script)) {
+    // The Claude Desktop extension and the Docker image.
+    throw new ConfigError(`This copy of the connector can't set up Claude Code. Run "npx ${NAME} setup" instead.`);
+  }
+  // Ctrl+C reaches the script too, which may go on after it: quitting here would leave it behind, still reading the terminal.
+  process.on('SIGINT', () => {});
+  process.exitCode = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit' }).status ?? 1;
+}
+
+interface Command {
+  /** The options it takes besides --help, which shows the help instead of running it. Anything else is an error. */
+  options?: ParseArgsOptionsConfig;
+  run: (values: Record<string, unknown>) => void | Promise<void>;
+}
+
+const COMMANDS = new Map<string, Command>([
+  ['stdio', { run: runStdio }],
+  ['http', { run: runHttp }],
+  ['login', { options: { 'no-browser': { type: 'boolean' } }, run: (values) => runLogin(!values['no-browser']) }],
+  ['logout', { run: runLogout }],
+  ['status', { run: runStatus }],
+]);
+
+async function main(argv: string[]): Promise<void> {
+  // Claude starts the server without a terminal. Someone who runs just the command in one wants to know what to do with it.
+  const [command = process.stdin.isTTY ? 'help' : 'stdio', ...rest] = argv;
+  if (['help', '--help', '-h'].includes(command)) return console.log(HELP);
+  if (['version', '--version', '-v'].includes(command)) return console.log(VERSION);
+  if (command === 'setup') return runSetup(rest);
+  const entry = COMMANDS.get(command);
+  if (!entry) return usageError(`Unknown command "${command}".`, nearest(command, [...COMMANDS.keys(), 'setup', 'help', 'version']));
+  const options = { ...entry.options, help: { type: 'boolean', short: 'h' } } satisfies ParseArgsOptionsConfig;
+  let values: Record<string, unknown>;
+  try {
+    ({ values } = parseArgs({ args: rest, options }));
+  } catch (error) {
+    // The first sentence names the problem; the rest is about positional arguments starting with "-".
+    const message = (error as Error).message;
+    const unknown = /^Unknown option '(--[^']+)'/.exec(message)?.[1];
+    const meant = unknown && nearest(unknown, Object.keys(options).map((name) => `--${name}`));
+    return usageError(`${command}: ${message.split('. ')[0]}.`, meant);
+  }
+  return values.help ? console.log(HELP) : entry.run(values);
+}
+
+/** The exit code when LinkedIn refused the Client ID or Client Secret, by which `setup` asks for them again. */
+const CREDENTIALS_REFUSED = 3;
+
+requireModernTls();
+main(process.argv.slice(2)).catch((error: unknown) => {
+  log(error instanceof ConfigError ? error.message : `Error: ${describeNetworkFailure(error) ?? (error as Error).message ?? String(error)}`);
+  process.exit(error instanceof LinkedInOAuthError && error.refusedCredentials ? CREDENTIALS_REFUSED : 1);
+});

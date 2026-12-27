@@ -78,7 +78,7 @@ C4Component
   ContainerDb(tokenFile, "Token and post history", "JSON")
 
   Container_Boundary(stdio, "Local MCP server") {
-    Component(cli, "CLI / composition root", "src/index.ts", "Parses the command and wires everything together")
+    Component(cli, "CLI / composition root", "src/cli.ts", "Parses the command and wires everything together")
     Component(config, "Configuration", "src/config.ts", "Reads LINKEDIN_* environment variables")
     Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; has the user approve what they publish, change or delete; maps errors to tool results")
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
@@ -168,4 +168,5 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
 | MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
-| Composition root | `index.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported by nothing |
+| Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |
+| Entry | `index.ts` | What `dist/index.js` starts: loads the CLI, or says which Node.js version it needs when an older one can't; imports nothing statically that could fail there |

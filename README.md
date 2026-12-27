@@ -1,5 +1,10 @@
 # claude-linkedin-connector
 
+An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
+your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
+PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
+extra LinkedIn API access, comment, react and post as a LinkedIn Page.
+
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated)
 
 Two things it says depend on how you use the connector:
@@ -10,11 +15,6 @@ Two things it says depend on how you use the connector:
 - *"Fix it later, from any conversation"*: Claude finds the last 100 posts published with the connector on the same
   computer. For other posts, or with a remote server, give it the URL Claude gave you when it published the post, or the
   code from the post's **Embed this post** menu item on LinkedIn.
-
-An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
-your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
-PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
-extra LinkedIn API access, comment, react and post as a LinkedIn Page.
 
 ## Quick start
 
@@ -40,8 +40,13 @@ this.
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then
-"Draft a LinkedIn post announcing our 2.0 release" or "Who do I know at Acme?". The [usage guide](docs/usage.md)
-walks through this with screenshots, lists more requests to try and explains what to expect when posting.
+"Show my LinkedIn profile" or "Draft a LinkedIn post announcing our 2.0 release". Nothing is published before you
+approve it. The [usage guide](docs/usage.md) walks through this with screenshots, lists more requests to try and explains
+what to expect when posting.
+
+To also ask "Who do I know at Acme?", [request your connections from LinkedIn](https://www.linkedin.com/mypreferences/d/download-my-data)
+now (choose **Connections**), as it takes LinkedIn a while to send them. Save the zip archive it emails you in your Downloads
+folder, and Claude [finds it there](docs/usage.md#your-connections).
 
 ## Tools
 
@@ -195,6 +200,7 @@ The connector's error messages say how to fix what they report. For the rest:
 
 | Problem | Fix |
 |---|---|
+| `Node.js 24 or later is required`, or a `SyntaxError` as soon as the connector starts | Install the LTS release from [nodejs.org](https://nodejs.org) and open a new terminal; `node --version` shows the one in use. Then run setup again, or restart Claude |
 | LinkedIn shows an error instead of asking you to approve, e.g. that the redirect URI doesn't match | Add the exact callback URL (scheme, host, port, path) on the app's **Auth** tab, and check that the Client ID is the one shown there |
 | After you approve, the browser says that `localhost` can't be reached | The connector runs on another computer than your browser, e.g. because you use Claude Code over SSH. On the computer with the browser, run `ssh -L 8723:localhost:8723 <server>`, leave it open and sign in again |
 | Signing in again keeps the same LinkedIn account | LinkedIn signs in whoever is signed in to linkedin.com in your browser: sign out there first |

@@ -303,6 +303,12 @@ describe('secrets from files', () => {
     expect(loadLocalConfig({ LINKEDIN_CLIENT_SECRET_FILE: secretFile('local', 'local-secret') }).clientSecret).toBe('local-secret');
   });
 
+  it('refuses a Client Secret as the Client ID, which everyone who connects would see in the sign-in link', () => {
+    expect(() => loadRemoteConfig({ ...remoteEnv, LINKEDIN_CLIENT_ID: 'WPL_AP1.secret' })).toThrow(/^"LinkedIn Client ID" \(LINKEDIN_CLIENT_ID\) is set to a Client Secret/);
+    // Not in local mode, where the server would fail to start without Claude learning why: signing in says it there.
+    expect(loadLocalConfig({ LINKEDIN_CLIENT_ID: 'WPL_AP1.secret' }).clientId).toBe('WPL_AP1.secret');
+  });
+
   it('explains unusable secret files', () => {
     const missing = join(dir, 'missing');
     expect(() => loadRemoteConfig({ ...remoteEnv, SERVER_SECRET: undefined, SERVER_SECRET_FILE: missing })).toThrow(

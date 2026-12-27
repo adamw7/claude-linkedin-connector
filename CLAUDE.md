@@ -34,7 +34,8 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 | Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, token storage, `LINKEDIN_*` env vars |
 | MCP | `src/mcp/` | Tools (`tools/`, on the shared `toolkit.ts`; `server.ts` puts them together), transport agnostic |
 | Remote | `src/remote/` | The only code that may use Express; never uses local token storage |
-| Composition root | `src/index.ts` | CLI; imported by nothing |
+| Composition root | `src/cli.ts` | CLI; imported only by `src/index.ts` |
+| Entry | `src/index.ts` | Loads the CLI, or says which Node.js it needs; imports nothing statically that an old version can't load |
 
 ## Conventions
 
@@ -45,8 +46,8 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 - Errors the user can fix are `UserInputError`; their message reaches Claude verbatim, so write it for the user.
 - Security is load-bearing: third-party URLs go through `safeFetch`; local files are read only from
   `LINKEDIN_FILE_DIRS` (never in remote mode); media is checked by content, not extension.
-- Logging: only `src/index.ts` writes to the console (stdout is the MCP protocol in stdio mode; diagnostics go to
-  stderr); other modules take an injected `Logger` or `warn` callback. Remote log events are snake_case string
+- Logging: only `src/cli.ts` (and `src/index.ts`, when it can't load it) writes to the console (stdout is the MCP
+  protocol in stdio mode; diagnostics go to stderr); other modules take an injected `Logger` or `warn` callback. Remote log events are snake_case string
   literals with object-literal fields, listed in the `docs/deployment.md` Monitoring table, and never carry
   tokens, codes, query strings, bodies or post text. `test/logging.test.ts` enforces this.
 - Tests run against `test/helpers/fake-linkedin.ts` (an in-memory LinkedIn used as `fetch`), never the real API.

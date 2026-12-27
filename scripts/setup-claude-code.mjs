@@ -28,7 +28,9 @@ const FEATURES = {
   pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
 };
 const APPS = 'https://www.linkedin.com/developers/apps';
-/** The exit code of `login` when LinkedIn refused the Client ID or Client Secret (src/index.ts). */
+/** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
+const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
+/** The exit code of `login` when LinkedIn refused the Client ID or Client Secret (src/cli.ts). */
 const CREDENTIALS_REFUSED = 3;
 const IS_WINDOWS = process.platform === 'win32';
 /** How to run this script again with options, for messages. */
@@ -450,6 +452,18 @@ async function signIn(name, server, configScope, interactive) {
   }
 }
 
+/**
+ * What to do first. LinkedIn takes a while to send the export, so whoever wants to search their connections had better
+ * request it now, rather than learn of it once they ask Claude.
+ */
+function firstSteps(fileDirs) {
+  return `
+"Draft a LinkedIn post about ..." works too: nothing is published before you approve it.
+To ask who you know at a company, request your connections from LinkedIn first (choose Connections), which takes a while:
+  ${DATA_EXPORT}
+Save the zip archive LinkedIn emails you in ${fileDirs ? 'a folder you allowed with --file-dirs' : 'your Downloads folder'}, where Claude finds it.`;
+}
+
 /** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
 function startCommand() {
   if (!IS_NPX) return { command: process.execPath, args: [ENTRY] };
@@ -584,12 +598,15 @@ async function main() {
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);
 
   if (options['no-login']) {
-    console.log('\nDone. In Claude Code, ask Claude to "connect my LinkedIn account" to sign in.');
+    console.log(`\nDone. In Claude Code, ask Claude to "connect my LinkedIn account" to sign in.${exists ? '' : firstSteps(fileDirs)}`);
     return;
   }
   step('Signing in to LinkedIn');
-  if (run(process.execPath, [ENTRY, 'status'], { env, quiet: true }).status === 0) {
-    console.log('Already signed in.');
+  const status = run(process.execPath, [ENTRY, 'status'], { env, quiet: true });
+  const signedIn = status.status === 0;
+  if (signedIn) {
+    // As whom, on the first line: another account may still be signed in here than the one they expect.
+    console.log(`Already done: ${status.stdout.split('\n')[0]}`);
   } else if (!(await signIn(options.name, server, configScope, interactive))) {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
@@ -597,7 +614,9 @@ async function main() {
         '--no-comments and --no-pages turn those off).',
     );
   }
-  console.log('\nDone. Start `claude` (if it is open, restart it) and ask it to, for example, "show my LinkedIn profile".');
+  // Not to someone who only updates the connector or changes a setting.
+  const next = exists && signedIn ? '' : firstSteps(fileDirs);
+  console.log(`\nDone. Start \`claude\` (if it is open, restart it) and ask it to, for example, "show my LinkedIn profile".${next}`);
 }
 
 main().catch((error) => {

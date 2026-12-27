@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 //   auth, config                 — local sign-in and token storage, configuration
 //   mcp                          — the MCP server and its tools, transport agnostic
 //   remote                       — the HTTP transport and connector OAuth server
-//   index                        — composition root
+//   cli                          — composition root
+//   index                        — starts the CLI, or explains why this Node.js version can't
 //
 // Type-only imports count as dependencies too.
 
@@ -71,6 +72,13 @@ describe('architecture', () => {
 
   it('imports the composition root from nowhere', async () => {
     await expect(projectFiles().inPath(srcExcept('index.ts')).shouldNot().dependOnFiles().inPath('src/index.ts')).toPassAsync();
+    await expect(projectFiles().inPath(/^src\/(?!(cli|index)\.ts$)/).shouldNot().dependOnFiles().inPath('src/cli.ts')).toPassAsync();
+  });
+
+  // Node.js links everything imported statically before it runs a line, and an older version fails at that.
+  it('imports nothing statically into src/index.ts that an old Node.js version could fail to load', () => {
+    const source = readFileSync('src/index.ts', 'utf8');
+    expect(source.match(/^import\b.*$/gm)).toEqual(["import { NAME } from './version.js';", "import('./cli.js').catch((error: unknown) => {"]);
   });
 
   it('never imports test code from src', async () => {
@@ -96,9 +104,9 @@ describe('architecture', () => {
       .should()
       .adhereTo(
         (file) =>
-          file.path.endsWith('src/index.ts') ||
-          (file.path.endsWith('src/remote/logger.ts') ? notImporting(/\bconsole\.|process\.stdout\b/)(file) : notImporting(/\bconsole\.|process\.(stdout|stderr)\b/)(file)),
-        'only src/index.ts may write to the console; src/remote/logger.ts may write to stderr',
+          file.path.endsWith('src/cli.ts') ||
+          (/src\/(index|remote\/logger)\.ts$/.test(file.path) ? notImporting(/\bconsole\.|process\.stdout\b/)(file) : notImporting(/\bconsole\.|process\.(stdout|stderr)\b/)(file)),
+        'only src/cli.ts may write to the console; src/index.ts and src/remote/logger.ts may write to stderr',
       );
     await expect(rule).toPassAsync();
   });
@@ -109,7 +117,7 @@ describe('architecture', () => {
   });
 
   it('keeps stdout to the MCP protocol in stdio mode', () => {
-    const source = readFileSync('src/index.ts', 'utf8');
+    const source = readFileSync('src/cli.ts', 'utf8');
     const runStdio = /^function runStdio\(\)[^\n]*\n([\s\S]*?)^\}$/m.exec(source)?.[1];
     expect(runStdio).toBeDefined();
     expect(runStdio).not.toMatch(/\bconsole\.|process\.stdout\b/);
@@ -119,7 +127,7 @@ describe('architecture', () => {
     const rule = projectFiles()
       .inFolder('src/**')
       .should()
-      .adhereTo((file) => /src\/(index|remote\/logger)\.ts$/.test(file.path) || notImporting(/\bjsonLogger\(/)(file), 'only src/index.ts may call jsonLogger');
+      .adhereTo((file) => /src\/(cli|remote\/logger)\.ts$/.test(file.path) || notImporting(/\bjsonLogger\(/)(file), 'only src/cli.ts may call jsonLogger');
     await expect(rule).toPassAsync();
   });
 

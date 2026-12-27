@@ -1,4 +1,4 @@
-import { LinkedInOAuthError, refusesCredentials, sentence } from '../errors.js';
+import { ConfigError, LinkedInOAuthError, refusesCredentials, sentence } from '../errors.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
@@ -66,6 +66,18 @@ export function refreshAccessToken(app: LinkedInOAuthApp, refreshToken: string):
 export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
   const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000).catch(() => undefined);
   if (answer && refusesCredentials(answer.json.error)) throw refusalFrom(answer);
+}
+
+/**
+ * Throws if the Client Secret was pasted as the Client ID, which nothing hides: it would be in the sign-in link, and LinkedIn
+ * quotes a Client ID it doesn't know in its refusal, which Claude gets to see.
+ */
+export function checkClientId(clientId: string | undefined): void {
+  if (!clientId?.startsWith('WPL_')) return;
+  throw new ConfigError(
+    '"LinkedIn Client ID" (LINKEDIN_CLIENT_ID) is set to a Client Secret, so the two may be swapped. The Client ID is the shorter code above it ' +
+      'on the Auth tab of your LinkedIn app at https://www.linkedin.com/developers/apps. Correct it where you entered it, then restart Claude or the connector.',
+  );
 }
 
 interface OAuthAnswer {

@@ -7,6 +7,7 @@
   "mutate": [
     "src/**/*.ts",
     "!src/index.ts",
+    "!src/cli.ts",
     "!src/version.ts",
     "!src/auth/types.ts"
   ],

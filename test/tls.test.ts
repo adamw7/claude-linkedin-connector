@@ -51,7 +51,7 @@ describe('TLS', () => {
   });
 
   it('is required at startup, before any command runs', () => {
-    expect(readFileSync('src/index.ts', 'utf8')).toMatch(/^requireModernTls\(\);\nmain\(/m);
+    expect(readFileSync('src/cli.ts', 'utf8')).toMatch(/^requireModernTls\(\);\nmain\(/m);
   });
 
   it('makes the global fetch refuse servers older than TLS 1.3', async () => {
