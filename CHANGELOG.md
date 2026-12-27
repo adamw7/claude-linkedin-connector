@@ -37,6 +37,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Installing with `npx` or `npm` is several times faster: the connector comes as one package of about 1 MB. Before, npm fetched 75
+  more, with 3,000 files. The connector also starts faster.
+- `setup` for Claude Code, run with `npx`, fetches what Claude Code will start and checks that it starts. Before, Claude Code
+  fetched it when it first started the connector, which could take too long, and only then showed when that failed.
+- The [README](README.md#quick-start) links straight to the Claude Desktop extension, instead of to the page of the latest release.
 - `setup` for Claude Code ends with what to ask Claude first, and with the link to request your connections from LinkedIn, which
   takes it a while: without them, Claude can't say who you know at a company. If you are signed in already, it says as whom.
 - Running just `claude-linkedin-connector` in a terminal shows how to get started. Before, it waited for messages from Claude, and

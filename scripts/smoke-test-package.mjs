@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Packs the npm package, installs it the way `npm install -g` does (production dependencies only) and runs the
-// installed command against a fake LinkedIn on loopback: registering it with a stand-in for Claude Code, signing in
+// Builds and packs the npm package, installs it the way `npm install -g` does and runs the installed command against a fake LinkedIn on loopback: registering it with a stand-in for Claude Code, signing in
 // from the terminal, an MCP session over stdio that publishes a post with an image, another that starts signed out and
 // signs in through a stand-in browser on the way to its first post, and the remote server's startup and shutdown.
-// Catches what the tests, which run src/, can't: a file left out of "files", a runtime dependency listed under
-// devDependencies, a broken bin.
+// Catches what the tests, which run src/, can't: a file left out of the package, a dependency that doesn't work bundled, a
+// broken bin.
 //
 // Usage: node scripts/smoke-test-package.mjs [package]   (after npm ci; Linux and macOS)
-//   package: anything `npm pack` takes; default: this checkout. E.g. claude-linkedin-connector@0.3.0 tests a release.
+//   package: anything `npm pack` takes; default: this checkout, built into npm-package/ (scripts/build-npm-package.mjs).
+//   E.g. claude-linkedin-connector@0.3.0 tests a release.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -129,25 +129,33 @@ async function connect(bin, env, onQuestion) {
 
 async function main() {
   console.log(`Packs ${spec ?? ROOT}`);
-  const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : ROOT));
+  if (!spec) {
+    const built = spawnSync(process.execPath, [join(ROOT, 'scripts', 'build-npm-package.mjs')], { encoding: 'utf8' });
+    check(built.status === 0, 'the package does not build', built.stderr);
+  }
+  const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : join(ROOT, 'npm-package')));
   const files = pack.files.map((file) => file.path);
-  const stray = files.filter((path) => !path.startsWith('dist/') && !['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'scripts/setup-claude-code.mjs'].includes(path));
-  check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, README, changelog and license', stray);
+  const expected = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'scripts/setup-claude-code.mjs'];
+  const stray = files.filter((path) => !path.startsWith('dist/') && !expected.includes(path));
+  check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, README, changelog and licenses', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
   const unmapped = files.filter((path) => path.endsWith('.js') && !files.includes(`${path}.map`));
   check(unmapped.length === 0, 'compiled files without a source map', unmapped);
 
-  console.log(`Installs ${pack.filename} with production dependencies only`);
+  console.log(`Installs ${pack.filename}`);
   const prefix = join(work, 'prefix');
   npm(['install', '--global', '--prefix', prefix, join(work, pack.filename)]);
   const installed = join(prefix, 'lib', 'node_modules', pack.name);
   const bin = join(prefix, 'bin', pack.name);
+  // Releases up to 0.6.0 had their dependencies installed with them.
+  if (!spec) check(!existsSync(join(installed, 'node_modules')), 'the package installs dependencies, which it should have bundled');
   const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), ...extra });
   const version = await run(bin, ['--version'], env());
   check(version.status === 0 && version.stdout.trim() === pack.version, `--version does not print ${pack.version}`, version);
   for (const map of readdirSync(join(installed, 'dist'), { recursive: true }).filter((path) => path.endsWith('.map'))) {
-    const { sourcesContent = [] } = JSON.parse(readFileSync(join(installed, 'dist', map), 'utf8'));
-    check(sourcesContent.length > 0 && sourcesContent.every(Boolean), `dist/${map} does not carry its sources`);
+    const { sources, sourcesContent = [] } = JSON.parse(readFileSync(join(installed, 'dist', map), 'utf8'));
+    const missing = sources.filter((source, index) => source.includes('/src/') && !source.includes('node_modules') && !sourcesContent[index]);
+    check(missing.length === 0, `dist/${map} does not carry its sources`, missing);
   }
 
   console.log('Registers itself with Claude Code');

@@ -74,7 +74,7 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci
-      - name: Smoke test the package
+      - name: Build and smoke test the package
         run: node scripts/smoke-test-package.mjs
       - name: Publish to npm
         env:
@@ -84,7 +84,8 @@ jobs:
           # Pre-releases (1.2.0-rc.1) go to the next tag so `npm install` keeps getting the latest release.
           tag=latest
           [[ "$version" == *-* ]] && tag=next
-          npm publish --provenance --access public --tag "$tag"
+          # What the smoke test has just built. The repository itself would install 75 dependencies with it.
+          npm publish ./npm-package --provenance --access public --tag "$tag"
       - name: Smoke test the published package
         run: |
           version="${GITHUB_REF_NAME#v}"

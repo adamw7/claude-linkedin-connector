@@ -22,6 +22,15 @@ describe('release metadata', () => {
     expect(description.length).toBeLessThanOrEqual(100);
   });
 
+  // GitHub answers releases/latest/download/<file> only with a file of exactly that name.
+  it('links to the Claude Desktop extension by the name the Release workflow gives it', () => {
+    const file = /mcpb pack mcpb (\S+)$/.exec(json('package.json').scripts['pack:mcpb'])![1]!;
+    for (const path of ['README.md', 'docs/usage.md', 'scripts/setup-claude-code.mjs']) {
+      expect(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')).toContain(`/releases/latest/download/${file}`);
+    }
+    expect(readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')).toContain(`gh release create "$GITHUB_REF_NAME" ${file}`);
+  });
+
   it('offers the settings of the Claude Desktop extension in the MCP Registry too', () => {
     const { server, user_config } = json('mcpb/manifest.json');
     const settings = Object.entries<string>(server.mcp_config.env).map(([name, value]) => {
@@ -43,8 +52,7 @@ describe('release metadata', () => {
     expect(changelog).toMatch(new RegExp(`^## \\[${VERSION.replaceAll('.', '\\.')}\\] - \\d{4}-\\d{2}-\\d{2}$`, 'm'));
   });
 
-  it('publishes source maps that carry their sources, since src/ is not in the npm package', () => {
-    expect(json('package.json').files).not.toContain('src');
+  it('builds source maps that carry their sources, since src/ is not in the Docker image', () => {
     expect(json('tsconfig.build.json').compilerOptions).toMatchObject({ sourceMap: true, inlineSources: true });
   });
 });

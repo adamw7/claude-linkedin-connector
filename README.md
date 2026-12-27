@@ -35,8 +35,8 @@ this.
 
 | You use | Do this |
 |---|---|
-| **Claude Desktop** | Download `claude-linkedin-connector.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest), double-click it and enter the Client ID and Client Secret. |
-| **Claude Code** | With Node.js 24 or later: `npx claude-linkedin-connector@latest setup`. It shows the steps above (press Enter to open LinkedIn's page for them and copy the redirect URL), asks for the Client ID and Client Secret, registers the connector and signs you in. If signing in fails, correct what was wrong and try again right there. |
+| **Claude Desktop** | [Download the extension](https://github.com/adamw7/claude-linkedin-connector/releases/latest/download/claude-linkedin-connector.mcpb), double-click it and enter the Client ID and Client Secret. |
+| **Claude Code** | With [Node.js](https://nodejs.org) 24 or later: `npx claude-linkedin-connector@latest setup`. It shows the steps above (press Enter to open LinkedIn's page for them and copy the redirect URL), asks for the Client ID and Client Secret, registers the connector and signs you in. If signing in fails, correct what was wrong and try again right there. |
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS. |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account" (LinkedIn's sign-in page opens in your browser), then
@@ -134,7 +134,7 @@ stay:
 
 | Installed as | Update | Uninstall |
 |---|---|---|
-| **Claude Desktop extension** | Download the new `.mcpb` from the [latest release](https://github.com/adamw7/claude-linkedin-connector/releases/latest) and double-click it | Remove it under **Settings → Extensions** |
+| **Claude Desktop extension** | [Download the new `.mcpb`](https://github.com/adamw7/claude-linkedin-connector/releases/latest/download/claude-linkedin-connector.mcpb) and double-click it | Remove it under **Settings → Extensions** |
 | **Claude Code, with `npx … setup`** | `npx claude-linkedin-connector@latest setup --yes` | `claude mcp remove linkedin` |
 | **npm package, installed globally** | `npm install -g claude-linkedin-connector@latest` | `claude mcp remove linkedin`, then `npm uninstall -g claude-linkedin-connector` |
 | **Clone** | `git pull && npm ci` in it | `claude mcp remove linkedin`, then delete the clone |

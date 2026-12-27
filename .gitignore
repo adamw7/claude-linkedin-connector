@@ -3,6 +3,7 @@ dist/
 coverage/
 mcpb/server/
 mcpb/LICENSE
+npm-package/
 *.mcpb
 .env
 .env.*

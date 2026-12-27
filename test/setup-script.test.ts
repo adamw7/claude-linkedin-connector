@@ -19,6 +19,12 @@ if [ "$1 $2" = "mcp get" ]; then [ -n "$FAKE_EXISTS" ]; exit $?; fi
 exit 0
 `;
 
+/** A stand-in for npx, which fails when FAKE_NPX_ERROR is set. */
+const FAKE_NPX = `#!/bin/sh
+printf 'npx %s%s\\n' "$*" "\${npm_config_package+ with npm_config_package}" >> "$FAKE_LOG"
+if [ -n "$FAKE_NPX_ERROR" ]; then echo "$FAKE_NPX_ERROR" >&2; exit 7; fi
+`;
+
 /** A stand-in for what opens a page in the browser, on Linux and macOS. */
 const FAKE_OPENER = `#!/bin/sh
 printf 'browser %s\\n' "$1" >> "$FAKE_LOG"
@@ -42,6 +48,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     writeFileSync(join(dir, 'claude'), FAKE_CLAUDE);
     chmodSync(join(dir, 'claude'), 0o755);
     for (const opener of ['xdg-open', 'open']) writeFileSync(join(dir, opener), FAKE_OPENER, { mode: 0o755 });
+    writeFileSync(join(dir, 'npx'), FAKE_NPX, { mode: 0o755 });
     for (const tool of ['xclip', 'pbcopy']) writeFileSync(join(dir, tool), FAKE_CLIPBOARD, { mode: 0o755 });
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -360,7 +367,7 @@ esac
 
   describe('from the npm package', () => {
     /** Installs what setup needs of the package at `path`, and runs it there from a project folder. */
-    function installed(path: string, args: string[] = []) {
+    function installed(path: string, args: string[] = [], env: Record<string, string> = {}) {
       const root = join(realpathSync(dir), path, 'node_modules', 'claude-linkedin-connector');
       const project = join(realpathSync(dir), 'project');
       mkdirSync(join(root, 'scripts'), { recursive: true });
@@ -372,12 +379,12 @@ esac
         encoding: 'utf8',
         cwd: project,
         // As npx runs it: npm's variables are set, but its options are not for npm.
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_CLIENT_ID: 'id-123', npm_lifecycle_event: 'npx', npm_config_scope: 'local' },
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_CLIENT_ID: 'id-123', npm_lifecycle_event: 'npx', npm_config_scope: 'local', ...env },
       });
       const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : [];
       const add = calls.find((call) => call.startsWith('mcp add-json'));
       const server = add && JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1));
-      return { ...result, root, project, server, scope: add?.split(' ').at(-1) };
+      return { ...result, root, project, calls, server, scope: add?.split(' ').at(-1) };
     }
     const secret = ['--client-secret', 'secret-456'];
 
@@ -388,9 +395,28 @@ esac
       expect(stdout).not.toContain('Building');
     });
 
+    it('has npx fetch what Claude Code will start before registering it, so that its first start is quick', () => {
+      const commands = (calls: string[]) => calls.filter(Boolean).map((call) => call.split(' {')[0]);
+      const expected = ['--version', 'mcp get linkedin', 'npx -y claude-linkedin-connector@9.8.7 --version', 'mcp add-json linkedin'];
+      expect(commands(installed('_npx/1a2b', secret).calls)).toEqual(expected);
+      // As `npx -p claude-linkedin-connector@latest claude-linkedin-connector setup` runs it.
+      expect(commands(installed('_npx/1a2b', secret, { npm_config_package: 'claude-linkedin-connector@latest' }).calls)).toEqual(expected);
+    });
+
+    it('registers nothing when npx cannot start the connector, and says why', () => {
+      const { status, stderr, server } = installed('_npx/1a2b', secret, { FAKE_NPX_ERROR: 'npm error code E404' });
+      expect(status).toBe(1);
+      expect(stderr).toBe(
+        "\nSetup failed: Claude Code couldn't start the connector: `npx -y claude-linkedin-connector@9.8.7` failed (exit code 7).\n" +
+          'npm error code E404\nNothing was changed. Once the problem is fixed, run this again.\n',
+      );
+      expect(server).toBeUndefined();
+    });
+
     it('registers the installed script when installed globally, so updating the package is enough', () => {
-      const { status, server, root } = installed('lib', secret);
+      const { status, server, root, calls } = installed('lib', secret);
       expect(status).toBe(0);
+      expect(calls.some((call) => call.startsWith('npx'))).toBe(false);
       expect(server).toMatchObject({ command: process.execPath, args: [join(root, 'dist', 'index.js')] });
     });
 
@@ -415,7 +441,10 @@ esac
     const { status, stderr } = setup([], { PATH: join(dir, 'empty') });
     expect(status).toBe(1);
     expect(stderr).toContain('`claude` was not found on your PATH. This sets up Claude Code: install it from https://code.claude.com/docs/en/setup');
-    expect(stderr).toContain('If you use Claude Desktop, install the extension (.mcpb) from');
+    expect(stderr).toContain(
+      'If you use Claude Desktop, install the extension instead: download ' +
+        'https://github.com/adamw7/claude-linkedin-connector/releases/latest/download/claude-linkedin-connector.mcpb and double-click it.',
+    );
   });
 
   it('refuses swapped credentials without repeating them', () => {

@@ -44,6 +44,7 @@
     "start": "node dist/index.js",
     "setup": "node scripts/setup-claude-code.mjs",
     "bundle": "node scripts/bundle.mjs",
+    "build:npm": "node scripts/build-npm-package.mjs",
     "pack:mcpb": "npm run bundle && mcpb pack mcpb claude-linkedin-connector.mcpb",
     "test:mutation": "stryker run"
   },

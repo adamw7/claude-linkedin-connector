@@ -13,9 +13,6 @@ import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
 import { requireModernTls } from './net/tls.js';
-import { createRemoteApp } from './remote/app.js';
-import { jsonLogger } from './remote/logger.js';
-import { drainServer } from './remote/shutdown.js';
 import { HOMEPAGE, NAME, VERSION } from './version.js';
 
 const HELP = `${NAME} ${VERSION} — LinkedIn connector (MCP server) for Claude
@@ -131,7 +128,13 @@ function runStdio(): void {
 }
 
 /** The HTTP server logs JSON lines to stderr, for log collectors. */
-function runHttp(): void {
+async function runHttp(): Promise<void> {
+  // Loaded only here: Express and all it needs would slow down every start of the local server, which Claude waits for.
+  const [{ createRemoteApp }, { jsonLogger }, { drainServer }] = await Promise.all([
+    import('./remote/app.js'),
+    import('./remote/logger.js'),
+    import('./remote/shutdown.js'),
+  ]);
   const logger = jsonLogger();
   const warn = (message: string) => logger('warn', 'warning', { message });
   const config = loadRemoteConfig(process.env, warn);
