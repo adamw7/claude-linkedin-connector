@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
 
 /** The real file system, with what the tests make fail, or look at, observable: what a crash would leave is decided before `rename`. */
@@ -170,22 +170,19 @@ describe('withFileLock', () => {
     let passed = 0;
     const real = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed);
+    onTestFinished(() => clock.mockRestore());
     const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
-    try {
-      let done = false;
-      const waiting = withFileLock(path, async () => (done = true));
-      await pause();
-      passed = 4_000;
-      await lockedUntil(7_200_000);
-      await pause();
-      passed = 8_000;
-      await pause();
-      expect(done).toBe(false);
-      passed = 9_000;
-      expect(await waiting).toBe(true);
-    } finally {
-      clock.mockRestore();
-    }
+    let done = false;
+    const waiting = withFileLock(path, async () => (done = true));
+    await pause();
+    passed = 4_000;
+    await lockedUntil(7_200_000);
+    await pause();
+    passed = 8_000;
+    await pause();
+    expect(done).toBe(false);
+    passed = 9_000;
+    expect(await waiting).toBe(true);
   });
 
   it('lets only one of those waiting take over a lock left behind', async () => {
@@ -240,14 +237,11 @@ describe('withFileLock', () => {
     let passed = 0;
     const real = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed);
-    try {
-      const waiting = withFileLock(path, async () => 'done');
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(await readdir(join(path, '..'))).toEqual(['value.json.lock']);
-      passed = 5_000;
-      expect(await waiting).toBe('done');
-    } finally {
-      clock.mockRestore();
-    }
+    onTestFinished(() => clock.mockRestore());
+    const waiting = withFileLock(path, async () => 'done');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(await readdir(join(path, '..'))).toEqual(['value.json.lock']);
+    passed = 5_000;
+    expect(await waiting).toBe('done');
   });
 });

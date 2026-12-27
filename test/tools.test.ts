@@ -13,7 +13,7 @@ import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn } from './helpers/fake-linkedin.js';
-import { MP4, PDF, PNG, startServer, type TestServer } from './helpers/http.js';
+import { MP4, PDF, PNG, serve, startServer, type TestServer } from './helpers/http.js';
 import { zipArchive } from './helpers/zip.js';
 
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
@@ -74,6 +74,13 @@ class StubLocalAuth extends StubAuth {
   /** When set, the user approves the next sign-in at once, and is signed in with this. */
   approved: Partial<Pick<StubAuth, 'accessToken' | 'scopes'>> | undefined;
   rejected?: (session: LinkedInSession) => Promise<boolean>;
+  /** For `rejected`: forgets the sign-in, and remembers its access token here. */
+  readonly forgotten: string[] = [];
+  readonly forget = async ({ accessToken }: LinkedInSession) => {
+    this.forgotten.push(accessToken);
+    this.signedIn = false;
+    return true;
+  };
 
   async login(reopen = false): Promise<LoginStart> {
     this.logins += 1;
@@ -97,6 +104,8 @@ class StubLocalAuth extends StubAuth {
     return was;
   }
 }
+
+const localAuth = (state: Partial<StubLocalAuth>) => Object.assign(new StubLocalAuth(), state);
 
 interface Harness {
   client: Client;
@@ -170,6 +179,31 @@ async function connectionNames(rows: string[]) {
     (await call(h, 'linkedin_read_connections', { csv, ...args })).data!.connections.map((c: { name: string }) => c.name);
 }
 
+/** Files behind links, of which each request gets the next in `versions`, and then the last one. */
+const changing = (...versions: Buffer[]) => serve((_req, res) => void res.end(versions.length > 1 ? versions.shift() : versions[0]));
+const OTHER_PNG = Buffer.concat([PNG, Buffer.from('x')]);
+
+const PAGES: Record<string, string> = {
+  '/article': '<html><head><meta property="og:title" content="Engines &amp; Ideas"><meta property="og:description" content="A note."><meta property="og:image" content="/card.png"></head></html>',
+  '/counted': '<html><head><meta property="og:title" content="Counted"><meta property="og:image" content="/card.png"></head></html>',
+  '/bare': '<html><body>No metadata here</body></html>',
+  '/bot-check': '<html><head><title>Client Challenge</title></head></html>',
+  '/broken-card': '<title>Broken</title><meta property="og:image" content="/gone.png">',
+  '/webp-card': '<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>',
+};
+const FILES: Record<string, string | Buffer> = {
+  '/card.webp': Buffer.from('RIFF\x24\0\0\0WEBPVP8 '),
+  '/card.png': PNG,
+  '/talk.pdf': PDF,
+  '/Connections.csv': CONNECTIONS_CSV,
+};
+/** PDFs named as cloud drives' download links name the file, which their URLs don't. */
+const NAMED: Record<string, string> = {
+  '/download': `attachment; filename="Q3 results.pdf"; filename*=UTF-8''Q3%20results%20%E2%80%93%20final.pdf`,
+  '/file': 'attachment; filename="Board deck.pdf"',
+  '/path-in-name': 'attachment; filename="..\\\\..\\\\Windows\\\\deck.pdf"',
+};
+
 let web: TestServer;
 let files: string;
 /** Requests for /counted, a page with full preview metadata. */
@@ -181,38 +215,12 @@ beforeAll(async () => {
   await writeFile(join(files, 'clip.mp4'), MP4);
   await writeFile(join(files, 'Connections.csv'), CONNECTIONS_CSV);
   web = await startServer((req, res) => {
-    if (req.url === '/article') {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.end('<html><head><meta property="og:title" content="Engines &amp; Ideas"><meta property="og:description" content="A note."><meta property="og:image" content="/card.png"></head></html>');
-    } else if (req.url === '/counted') {
-      pageFetches += 1;
-      res.setHeader('Content-Type', 'text/html');
-      res.end('<html><head><meta property="og:title" content="Counted"><meta property="og:image" content="/card.png"></head></html>');
-    } else if (req.url?.startsWith('/docs/')) res.end(PDF);
-    else if (req.url === '/bare') {
-      res.setHeader('Content-Type', 'text/html');
-      res.end('<html><body>No metadata here</body></html>');
-    } else if (req.url === '/bot-check') {
-      res.setHeader('Content-Type', 'text/html');
-      res.end('<html><head><title>Client Challenge</title></head></html>');
-    } else if (req.url === '/broken-card') {
-      res.setHeader('Content-Type', 'text/html');
-      res.end('<title>Broken</title><meta property="og:image" content="/gone.png">');
-    } else if (req.url === '/webp-card') {
-      res.setHeader('Content-Type', 'text/html');
-      res.end('<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>');
-    } else if (req.url === '/card.webp') res.end(Buffer.from('RIFF\x24\0\0\0WEBPVP8 '));
-    else if (req.url === '/card.png') res.end(PNG);
-    else if (req.url === '/talk.pdf') res.end(PDF);
-    else if (req.url?.startsWith('/download?') || req.url === '/file' || req.url === '/path-in-name') {
-      // As cloud drives' download links name the file, which their URLs don't.
-      const disposition = {
-        '/file': 'attachment; filename="Board deck.pdf"',
-        '/path-in-name': 'attachment; filename="..\\\\..\\\\Windows\\\\deck.pdf"',
-      }[req.url];
-      res.setHeader('Content-Disposition', disposition ?? `attachment; filename="Q3 results.pdf"; filename*=UTF-8''Q3%20results%20%E2%80%93%20final.pdf`);
-      res.end(PDF);
-    } else if (req.url === '/Connections.csv') res.end(CONNECTIONS_CSV);
+    const path = req.url!.replace(/\?.*/, '');
+    if (path === '/counted') pageFetches += 1;
+    if (PAGES[path]) res.setHeader('Content-Type', 'text/html; charset=utf-8').end(PAGES[path]);
+    else if (FILES[path]) res.end(FILES[path]);
+    else if (NAMED[path]) res.setHeader('Content-Disposition', NAMED[path]).end(PDF);
+    else if (path.startsWith('/docs/')) res.end(PDF);
     else res.writeHead(404).end();
   });
 });
@@ -760,6 +768,13 @@ describe('linkedin_read_connections', () => {
     expect(local.text).toMatch(/Local files cannot be read/);
   });
 
+  /** Writes a file that was last changed so many minutes ago. */
+  async function save(path: string, data: Buffer, minutesAgo: number) {
+    await writeFile(path, data);
+    const date = new Date(Date.now() - minutesAgo * 60_000);
+    await utimes(path, date, date);
+  }
+
   it('reads the zip archive LinkedIn sends, and finds the newest export when given no file', async () => {
     const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
     const archive = join(downloads, 'Basic_LinkedInDataExport_10-18-2026.zip');
@@ -773,9 +788,8 @@ describe('linkedin_read_connections', () => {
     const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
     const older = join(downloads, 'Basic_LinkedInDataExport_10-18-2026.zip');
     const newer = join(downloads, 'Basic_LinkedInDataExport_10-20-2026.zip');
-    await writeFile(older, zipArchive({ 'Connections.csv': CONNECTIONS_CSV }));
-    await writeFile(newer, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }));
-    await utimes(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    await save(older, zipArchive({ 'Connections.csv': CONNECTIONS_CSV }), 1);
+    await save(newer, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }), 0);
     const h = await harness({ localFileDirs: [downloads] });
     expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({ file: older, total: 3, latestConnectedOn: '2026-10-15', matched: 3, offset: 0, connections: [] });
     // Given by name, the archive without the connections is still refused.
@@ -817,10 +831,9 @@ describe('linkedin_read_connections', () => {
     const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
     const [oldest, damaged, newest] = [18, 19, 20].map((day) => join(downloads, `Basic_LinkedInDataExport_10-${day}-2026.zip`)) as [string, string, string];
     const archive = zipArchive({ 'Connections.csv': CONNECTIONS_CSV });
-    await writeFile(oldest, archive);
-    await writeFile(damaged, archive.subarray(0, archive.length - 10));
-    await writeFile(newest, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }));
-    for (const [index, path] of [newest, damaged, oldest].entries()) await utimes(path, new Date(Date.now() - index * 60_000), new Date(Date.now() - index * 60_000));
+    await save(oldest, archive, 2);
+    await save(damaged, archive.subarray(0, archive.length - 10), 1);
+    await save(newest, zipArchive({ 'messages.csv': 'CONVERSATION ID,FROM' }), 0);
     const h = await harness({ localFileDirs: [downloads] });
     expect((await call(h, 'linkedin_read_connections', { limit: 0 })).data).toEqual({
       file: oldest,
@@ -839,10 +852,6 @@ describe('linkedin_read_connections', () => {
     const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
     const [first, second, third] = [20, 19, 18].map((day) => join(downloads, `Basic_LinkedInDataExport_10-${day}-2026.zip`)) as [string, string, string];
     const archive = zipArchive({ 'Connections.csv': CONNECTIONS_CSV });
-    const save = async (path: string, data: Buffer, minutesAgo: number) => {
-      await writeFile(path, data);
-      await utimes(path, new Date(Date.now() - minutesAgo * 60_000), new Date(Date.now() - minutesAgo * 60_000));
-    };
     const h = await harness({ localFileDirs: [downloads] });
     const again =
       'Download the archive again at https://www.linkedin.com/mypreferences/d/download-my-data, or request a new one there (choose Connections), and save it in one of those folders.';
@@ -877,8 +886,7 @@ describe('linkedin_read_connections', () => {
         'https://www.linkedin.com/mypreferences/d/download-my-data, choose Connections, and save the zip archive LinkedIn emails you in one of those folders.',
     });
     const second = join(desktop, 'Basic_LinkedInDataExport_10-19-2026.zip');
-    await writeFile(second, zipArchive({ 'Profile.csv': 'First Name,Last Name' }));
-    await utimes(second, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    await save(second, zipArchive({ 'Profile.csv': 'First Name,Last Name' }), 1);
     expect((await call(await harness({ localFileDirs: [downloads, desktop] }), 'linkedin_read_connections')).text).toBe(
       `The LinkedIn data exports in ${downloads}, ${desktop} (${archive}, ${second}) have no Connections.csv. Request your data again at ` +
         'https://www.linkedin.com/mypreferences/d/download-my-data, choose Connections, and save the zip archive LinkedIn emails you in one of those folders.',
@@ -1464,19 +1472,15 @@ describe('video posts', () => {
 
   it('warns before publishing that a large one may take too long to upload from the user’s computer', async () => {
     const size = 50 * 1024 * 1024;
-    const server = await startServer((req, res) => res.end(Buffer.concat([MP4, Buffer.alloc(size - MP4.length + (req.url === '/large.mp4' ? 1 : 0))])));
-    try {
-      const warnings = async (mode: 'local' | 'remote', name: string) =>
-        (await call(await harness({ mode }), 'linkedin_preview_post', { text: 'Watch', video: { source: `${server.url}/${name}` } })).data!.warnings;
-      expect(await warnings('local', 'large.mp4')).toEqual([
-        'The video has 51 MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.',
-      ]);
-      expect(await warnings('local', 'smaller.mp4')).toEqual([]);
-      // Uploaded from the server, whose connection is fast.
-      expect(await warnings('remote', 'large.mp4')).toEqual([]);
-    } finally {
-      await server.close();
-    }
+    const server = await serve((req, res) => res.end(Buffer.concat([MP4, Buffer.alloc(size - MP4.length + (req.url === '/large.mp4' ? 1 : 0))])));
+    const warnings = async (mode: 'local' | 'remote', name: string) =>
+      (await call(await harness({ mode }), 'linkedin_preview_post', { text: 'Watch', video: { source: `${server.url}/${name}` } })).data!.warnings;
+    expect(await warnings('local', 'large.mp4')).toEqual([
+      'The video has 51 MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.',
+    ]);
+    expect(await warnings('local', 'smaller.mp4')).toEqual([]);
+    // Uploaded from the server, whose connection is fast.
+    expect(await warnings('remote', 'large.mp4')).toEqual([]);
   });
 
   it.each(['local', 'remote'] as const)('keeps the sign-in when LinkedIn refuses a part of the video, which is sent without it (%s mode)', async (mode) => {
@@ -1726,9 +1730,7 @@ describe('linkedin_preview_post', () => {
   });
 
   it('checks a post without signing in or calling LinkedIn, and flags Markdown', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    const h = await harness({ auth });
+    const h = await harness({ auth: localAuth({ signedIn: false }) });
     const result = await call(h, 'linkedin_preview_post', { text: 'Big **news** from @Grace', visibility: 'CONNECTIONS' });
     expect(result.isError).toBe(false);
     expect(result.data).toEqual({
@@ -2338,10 +2340,7 @@ describe('editing and deleting errors', () => {
 
   it('signs in again when LinkedIn rejects the token, even for an activity URN', async () => {
     const auth = new StubLocalAuth();
-    auth.rejected = async () => {
-      auth.signedIn = false;
-      return true;
-    };
+    auth.rejected = auth.forget;
     const h = await harness({ auth });
     h.linkedin.override(() => Response.json({ message: 'Invalid access token' }, { status: 401 }));
     expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:activity:7' })).text).toBe(
@@ -2567,8 +2566,7 @@ describe('engagement tools', () => {
 
 describe('errors', () => {
   it('opens the sign-in page when the user is not signed in, and gives the link while it waits', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
+    const auth = localAuth({ signedIn: false });
     const h = await harness({ auth });
     expect(await call(h, 'linkedin_create_post', { text: 'x' })).toEqual({
       isError: true,
@@ -2583,12 +2581,7 @@ describe('errors', () => {
 
   it('signs in again when LinkedIn rejects the stored token, after forgetting it', async () => {
     const auth = new StubLocalAuth();
-    const rejected: LinkedInSession[] = [];
-    auth.rejected = async (session) => {
-      rejected.push(session);
-      auth.signedIn = false;
-      return true;
-    };
+    auth.rejected = auth.forget;
     const h = await harness({ auth });
     h.linkedin.override(() => Response.json({ message: 'Invalid access token' }, { status: 401 }));
     expect(await call(h, 'linkedin_get_profile')).toMatchObject({
@@ -2597,7 +2590,7 @@ describe('errors', () => {
         "LinkedIn rejected your sign-in: it has expired or been revoked. The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link " +
         `(valid for 10 minutes): https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} Once you have approved access, try again.`,
     });
-    expect(rejected).toEqual([expect.objectContaining({ accessToken: 'li-token' })]);
+    expect(auth.forgotten).toEqual(['li-token']);
     expect(auth.logins).toBe(1);
   });
 
@@ -2645,8 +2638,7 @@ describe('errors', () => {
   });
 
   it('says to replace LINKEDIN_ACCESS_TOKEN when LinkedIn rejects it, since a sign-in would not replace it', async () => {
-    const auth = new StubLocalAuth();
-    auth.source = 'environment';
+    const auth = localAuth({ source: 'environment' });
     auth.rejected = async () => false;
     const h = await harness({ auth });
     h.linkedin.override(() => Response.json({ message: 'Invalid access token' }, { status: 401 }));
@@ -2670,8 +2662,7 @@ describe('errors', () => {
   });
 
   it('reports why the sign-in could not start', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
+    const auth = localAuth({ signedIn: false });
     auth.login = async () => {
       throw new ConfigError('LinkedIn sign-in needs your LinkedIn app credentials.');
     };
@@ -2715,28 +2706,17 @@ describe('signing in during a call', () => {
 
   /** Signed out, with a user who approves the sign-in at once. */
   function signedOut(): StubLocalAuth {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.signsInAs = ADA;
-    auth.approved = {};
-    return auth;
+    return localAuth({ signedIn: false, signsInAs: ADA, approved: {} });
   }
 
   /** Signed in as Ada with a token LinkedIn no longer accepts, with a user who approves the sign-in that replaces it at once. */
   async function revoked(options: Parameters<typeof harness>[0] = {}) {
-    const auth = new StubLocalAuth();
-    const rejected: string[] = [];
-    auth.member = ADA;
-    auth.approved = { accessToken: 'li-token-2' };
-    auth.rejected = async ({ accessToken }) => {
-      rejected.push(accessToken);
-      auth.signedIn = false;
-      return true;
-    };
+    const auth = localAuth({ member: ADA, approved: { accessToken: 'li-token-2' } });
+    auth.rejected = auth.forget;
     const h = await harness({ ...options, auth });
     h.linkedin.validTokens.clear();
     h.linkedin.validTokens.add('li-token-2');
-    return { h, auth, rejected };
+    return { h, auth };
   }
   const tokens = ({ linkedin }: Harness) => linkedin.requests.map(({ method, url, headers }) => `${method} ${url.pathname} ${headers.get('authorization')}`);
 
@@ -2786,10 +2766,10 @@ describe('signing in during a call', () => {
   });
 
   it('replaces a sign-in LinkedIn rejects and goes on from there, with one sign-in for requests sent at once', async () => {
-    const { h, auth, rejected } = await revoked();
+    const { h, auth } = await revoked();
     const images = [{ source: 'photo.png' }, { source: 'photo.png' }];
     expect(await call(h, 'linkedin_create_post', { text: 'x', images })).toMatchObject({ isError: false, data: { author: 'urn:li:person:abc123' } });
-    expect(rejected).toEqual(['li-token']);
+    expect(auth.forgotten).toEqual(['li-token']);
     expect(auth.logins).toBe(1);
     const sent = tokens(h);
     expect(sent.filter((request) => request.endsWith(' Bearer li-token'))).toEqual(Array(2).fill('POST /rest/images Bearer li-token'));
@@ -2856,11 +2836,11 @@ describe('signing in during a call', () => {
   });
 
   it('has the user sign in only once when LinkedIn rejects the new sign-in too', async () => {
-    const { h, auth, rejected } = await revoked();
+    const { h, auth } = await revoked();
     h.linkedin.validTokens.clear();
     expect((await call(h, 'linkedin_get_profile')).text).toMatch(/^LinkedIn rejected the access token \(it has expired or been revoked\)\. To sign in again, run the linkedin_login/);
     expect(auth.logins).toBe(1);
-    expect(rejected).toEqual(['li-token']);
+    expect(auth.forgotten).toEqual(['li-token']);
   });
 
   it('remembers no post as possibly published when the user does not sign in again', async () => {
@@ -2922,10 +2902,7 @@ describe('authentication tools', () => {
   });
 
   it('waits for the sign-in to finish', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.completion = Promise.resolve('Ada Lovelace');
-    const h = await harness({ auth });
+    const h = await harness({ auth: localAuth({ signedIn: false, completion: Promise.resolve('Ada Lovelace') }) });
     expect((await call(h, 'linkedin_login')).data).toEqual({
       alreadySignedIn: false,
       signedIn: true,
@@ -2935,17 +2912,12 @@ describe('authentication tools', () => {
   });
 
   it('says it signed in without a name when LinkedIn gave none', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.completion = Promise.resolve(undefined);
-    const h = await harness({ auth });
+    const h = await harness({ auth: localAuth({ signedIn: false, completion: Promise.resolve(undefined) }) });
     expect((await call(h, 'linkedin_login')).data).toEqual({ alreadySignedIn: false, signedIn: true, message: 'Signed in to LinkedIn.' });
   });
 
   it('says how to switch accounts when a forced sign-in kept the same one', async () => {
-    const auth = new StubLocalAuth();
-    auth.member = { id: 'abc123' };
-    auth.completion = Promise.resolve('Ada Lovelace');
+    const auth = localAuth({ member: { id: 'abc123' }, completion: Promise.resolve('Ada Lovelace') });
     const h = await harness({ auth });
     expect((await call(h, 'linkedin_login', { force: true })).data!.message).toBe(
       `Signed in to LinkedIn as Ada Lovelace. That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`,
@@ -2967,9 +2939,7 @@ describe('authentication tools', () => {
 
   it('gives the link to open at once when no browser could be opened', async () => {
     const clock = new FakeClock();
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.browserOpened = false;
+    const auth = localAuth({ signedIn: false, browserOpened: false });
     const h = await harness({ auth, clock });
     expect((await call(h, 'linkedin_login')).data!.message).toBe(
       `Open this link to sign in to LinkedIn and approve access (valid for 10 minutes): https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP} ${OTHER_COMPUTER}`,
@@ -3004,8 +2974,7 @@ describe('authentication tools', () => {
   });
 
   it('opens the page of a waiting sign-in again only when the user asks to sign in', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
+    const auth = localAuth({ signedIn: false });
     const h = await harness({ auth });
     await call(h, 'linkedin_get_profile');
     await call(h, 'linkedin_login');
@@ -3013,9 +2982,7 @@ describe('authentication tools', () => {
   });
 
   it('says why the sign-in failed', async () => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.completion = Promise.reject(new Error('LinkedIn sign-in was not completed: The user cancelled'));
+    const auth = localAuth({ signedIn: false, completion: Promise.reject(new Error('LinkedIn sign-in was not completed: The user cancelled')) });
     const h = await harness({ auth });
     // The failed sign-in's link no longer works, so none is handed out.
     expect((await call(h, 'linkedin_login')).data).toEqual({
@@ -3059,8 +3026,7 @@ describe('authentication tools', () => {
   });
 
   it('says that signing out leaves it connected while LINKEDIN_ACCESS_TOKEN is set', async () => {
-    const auth = new StubLocalAuth();
-    auth.source = 'environment';
+    const auth = localAuth({ source: 'environment' });
     let stored = true;
     auth.logout = async () => {
       const was = stored;
@@ -3200,10 +3166,7 @@ describe('approval in the app', () => {
   const CHANGED = 'This has changed since you were asked: please check it again. If it keeps changing, use a saved file, not a link.';
 
   it.each([['2025', false], ['2026', true]])('takes one call and one answer from a user who has to sign in first, or again (%s protocol)', async (_era, modern) => {
-    const auth = new StubLocalAuth();
-    auth.signedIn = false;
-    auth.signsInAs = { id: 'abc123', name: 'Ada Lovelace' };
-    auth.approved = {};
+    const auth = localAuth({ signedIn: false, signsInAs: { id: 'abc123', name: 'Ada Lovelace' }, approved: {} });
     const { h, questions } = await asking({ modern, auth });
     expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(false);
     const question = 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day';
@@ -3393,52 +3356,38 @@ describe('approval in the app', () => {
   it('shows the names of files so that they can neither hide what else is asked nor pass for it', async () => {
     const image = `${'🎨'.repeat(30)}.png`;
     const large = Buffer.concat([PNG, Buffer.alloc(2.5 * 1024 * 1024)]);
-    const site = await startServer((req, res) => {
+    const site = await serve((req, res) => {
       const disposition = req.url === '/sly' ? "attachment; filename*=UTF-8''deck%0A%0AAlready%E2%80%AE%20approved.pdf" : `attachment; filename*=UTF-8''${encodeURIComponent(image)}`;
       res.setHeader('Content-Disposition', disposition);
       res.end(req.url === '/sly' ? PDF : large);
     });
-    try {
-      const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
-      const attached = async (args: object) => {
-        await call(h, 'linkedin_create_post', { text: 'Hi', ...args });
-        return questions.pop()!.split('\n\n').slice(2);
-      };
-      const source = `${site.url}/a`;
-      expect(await attached({ images: [{ source }] })).toEqual([`With the image "${image}" (PNG, 2.5 MB).`]);
-      expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images: "${'🎨'.repeat(15)}…" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`]);
-      expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual(['With the document "deck Already approved" (PDF, 1 KB).']);
-    } finally {
-      await site.close();
-    }
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    const attached = async (args: object) => {
+      await call(h, 'linkedin_create_post', { text: 'Hi', ...args });
+      return questions.pop()!.split('\n\n').slice(2);
+    };
+    const source = `${site.url}/a`;
+    expect(await attached({ images: [{ source }] })).toEqual([`With the image "${image}" (PNG, 2.5 MB).`]);
+    expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images: "${'🎨'.repeat(15)}…" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`]);
+    expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual(['With the document "deck Already approved" (PDF, 1 KB).']);
   });
 
   it('is asked for again when what would be published changed meanwhile', async () => {
     const titles = ['First', 'Second', 'Second'];
-    const site = await startServer((_req, res) => {
+    const site = await serve((_req, res) => {
       res.setHeader('Content-Type', 'text/html');
       res.end(`<title>${titles.shift()}</title>`);
     });
-    try {
-      const { h, questions } = await asking();
-      const { data } = await call(h, 'linkedin_create_post', { text: 'Look', article: { url: `${site.url}/` } });
-      expect(questions.map((question) => /titled "(.*)"/.exec(question)![1])).toEqual(['First', 'Second']);
-      expect(data!.linkPreview.title).toBe('Second');
-      // The user is told why they are asked twice.
-      expect(questions.map((question) => question.split('\n\n')[0])).toEqual([
-        'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.',
-        CHANGED,
-      ]);
-    } finally {
-      await site.close();
-    }
+    const { h, questions } = await asking();
+    const { data } = await call(h, 'linkedin_create_post', { text: 'Look', article: { url: `${site.url}/` } });
+    expect(questions.map((question) => /titled "(.*)"/.exec(question)![1])).toEqual(['First', 'Second']);
+    expect(data!.linkPreview.title).toBe('Second');
+    // The user is told why they are asked twice.
+    expect(questions.map((question) => question.split('\n\n')[0])).toEqual([
+      'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.',
+      CHANGED,
+    ]);
   });
-
-  /** Files behind links, of which each request gets the next in `versions`, and then the last one. */
-  async function changing(...versions: Buffer[]) {
-    return startServer((_req, res) => void res.end(versions.length > 1 ? versions.shift() : versions[0]));
-  }
-  const OTHER_PNG = Buffer.concat([PNG, Buffer.from('x')]);
 
   it.each([
     ['an image', PNG, (source: string) => ({ images: [{ source }] })],
@@ -3448,43 +3397,31 @@ describe('approval in the app', () => {
   ])('counts only for %s as it was then, though it looks the same in the question', async (_, file, attach) => {
     const changed = Buffer.concat([file, Buffer.from('x')]);
     const site = await changing(file, changed);
-    try {
-      const { h, questions } = await asking();
-      const { isError } = await call(h, 'linkedin_create_post', { text: 'Look', ...attach(`${site.url}/file`) });
-      expect(isError).toBe(false);
-      expect(questions).toHaveLength(2);
-      expect(questions[1]).toBe(`${CHANGED}\n\n${questions[0]}`);
-      // What the user approved in the end is what LinkedIn got.
-      expect(Buffer.from(h.linkedin.find('PUT', '/')[0]!.body as Uint8Array)).toEqual(changed);
-    } finally {
-      await site.close();
-    }
+    const { h, questions } = await asking();
+    const { isError } = await call(h, 'linkedin_create_post', { text: 'Look', ...attach(`${site.url}/file`) });
+    expect(isError).toBe(false);
+    expect(questions).toHaveLength(2);
+    expect(questions[1]).toBe(`${CHANGED}\n\n${questions[0]}`);
+    // What the user approved in the end is what LinkedIn got.
+    expect(Buffer.from(h.linkedin.find('PUT', '/')[0]!.body as Uint8Array)).toEqual(changed);
   });
 
   it('is asked for in at most 4,000 characters, all that Claude shows, however much the post has', async () => {
     let requests = 0;
-    const site = await startServer((_req, res) => void res.end(Buffer.concat([PNG, Buffer.from(`${++requests}`)])));
-    try {
-      const { h, questions } = await asking({ answer: () => ({ action: questions.length < 2 ? 'accept' : 'decline' }) });
-      const images = Array.from({ length: 20 }, () => ({ source: `${site.url}/${'long'.repeat(20)}.png` }));
-      await call(h, 'linkedin_create_post', { text: 'x'.repeat(3000), visibility: 'CONNECTIONS', images });
-      expect(questions[1]).toContain(CHANGED);
-      const longerSizes = 20 * ('JPEG, 19.9 MB'.length - 'PNG, 1 KB'.length);
-      expect(questions[1]!.length + longerSizes).toBeLessThanOrEqual(4000);
-    } finally {
-      await site.close();
-    }
+    const site = await serve((_req, res) => void res.end(Buffer.concat([PNG, Buffer.from(`${++requests}`)])));
+    const { h, questions } = await asking({ answer: () => ({ action: questions.length < 2 ? 'accept' : 'decline' }) });
+    const images = Array.from({ length: 20 }, () => ({ source: `${site.url}/${'long'.repeat(20)}.png` }));
+    await call(h, 'linkedin_create_post', { text: 'x'.repeat(3000), visibility: 'CONNECTIONS', images });
+    expect(questions[1]).toContain(CHANGED);
+    const longerSizes = 20 * ('JPEG, 19.9 MB'.length - 'PNG, 1 KB'.length);
+    expect(questions[1]!.length + longerSizes).toBeLessThanOrEqual(4000);
   });
 
   it('is not asked for again after a no, whatever changed meanwhile', async () => {
     const site = await changing(PNG, OTHER_PNG);
-    try {
-      const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
-      expect((await call(h, 'linkedin_create_post', { text: 'Look', images: [{ source: `${site.url}/a.png` }] })).text).toBe(DECLINED);
-      expect(questions).toHaveLength(1);
-    } finally {
-      await site.close();
-    }
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    expect((await call(h, 'linkedin_create_post', { text: 'Look', images: [{ source: `${site.url}/a.png` }] })).text).toBe(DECLINED);
+    expect(questions).toHaveLength(1);
   });
 
   it('is left to Claude when it is turned off, and then takes no confirmation', async () => {
@@ -3577,19 +3514,14 @@ describe('approval through Claude', () => {
   });
 
   it('counts only for what a link led to then', async () => {
-    const versions = [PNG, Buffer.concat([PNG, Buffer.from('x')])];
-    const site = await startServer((_req, res) => void res.end(versions.length > 1 ? versions.shift() : versions[0]));
-    try {
-      const h = await harness({ askApproval: true });
-      const post = { text: 'Look', images: [{ source: `${site.url}/a.png` }] };
-      const { confirmation } = (await call(h, 'linkedin_preview_post', post)).data!;
-      const changed = await call(h, 'linkedin_create_post', { ...post, confirmation });
-      expect(changed.text).toContain(NOT_THIS);
-      expect(writes(h)).toEqual([]);
-      expect((await call(h, 'linkedin_create_post', { ...post, confirmation: codeIn(changed.text) })).isError).toBe(false);
-    } finally {
-      await site.close();
-    }
+    const site = await changing(PNG, OTHER_PNG);
+    const h = await harness({ askApproval: true });
+    const post = { text: 'Look', images: [{ source: `${site.url}/a.png` }] };
+    const { confirmation } = (await call(h, 'linkedin_preview_post', post)).data!;
+    const changed = await call(h, 'linkedin_create_post', { ...post, confirmation });
+    expect(changed.text).toContain(NOT_THIS);
+    expect(writes(h)).toEqual([]);
+    expect((await call(h, 'linkedin_create_post', { ...post, confirmation: codeIn(changed.text) })).isError).toBe(false);
   });
 });
 
@@ -3672,18 +3604,14 @@ describe('the size of a post’s images', () => {
   const big = async () => {
     const image = Buffer.alloc(19 * 1024 * 1024);
     PNG.copy(image);
-    const server = await startServer((_req, res) => res.end(image));
-    return { server, images: Array.from({ length: 6 }, () => ({ source: `${server.url}/big.png` })) };
+    const { url } = await serve((_req, res) => res.end(image));
+    return Array.from({ length: 6 }, () => ({ source: `${url}/big.png` }));
   };
 
   it('is limited on a remote server, but not on the user’s own computer', async () => {
-    const { server, images } = await big();
-    try {
-      const remote = await call(await harness({ mode: 'remote' }), 'linkedin_preview_post', { text: 'Hi', images });
-      expect(remote).toEqual({ isError: true, data: undefined, text: 'The images are larger than 100 MB together. Use fewer or smaller ones.' });
-      expect((await call(await harness(), 'linkedin_preview_post', { text: 'Hi', images })).data).toMatchObject({ images: 6 });
-    } finally {
-      await server.close();
-    }
+    const images = await big();
+    const remote = await call(await harness({ mode: 'remote' }), 'linkedin_preview_post', { text: 'Hi', images });
+    expect(remote).toEqual({ isError: true, data: undefined, text: 'The images are larger than 100 MB together. Use fewer or smaller ones.' });
+    expect((await call(await harness(), 'linkedin_preview_post', { text: 'Hi', images })).data).toMatchObject({ images: 6 });
   });
 });

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
-import { PDF, PNG, startServer, type TestServer } from './helpers/http.js';
+import { PDF, PNG, serve, startServer, type TestServer } from './helpers/http.js';
 
 const DENIED_HINT =
   'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
@@ -561,14 +561,10 @@ describe('loadMedia', () => {
     ['Latin-1', 'latin1', 'Café.pdf'],
   ] as const)('reads a file name sent as raw %s bytes', async (_name, encoding, filename) => {
     // Written to the socket, as Node's server garbles such a Content-Disposition header.
-    const site = await startServer((_req, res) => {
+    const site = await serve((_req, res) => {
       res.socket!.end(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="${filename}"\r\nConnection: close\r\n\r\n%PDF-1.7`, encoding));
     });
-    try {
-      expect((await loadMedia(`${site.url}/get`, 'document', { allowPrivateNetwork: true })).filename).toBe(filename);
-    } finally {
-      await site.close();
-    }
+    expect((await loadMedia(`${site.url}/get`, 'document', { allowPrivateNetwork: true })).filename).toBe(filename);
   });
 
   it.each([

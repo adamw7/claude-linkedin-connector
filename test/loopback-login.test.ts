@@ -5,24 +5,16 @@ import { ConfigError } from '../src/errors.js';
 import { escapeHtml } from '../src/html.js';
 import type { LinkedInTokens } from '../src/linkedin/oauth.js';
 import { FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
-import { freePort, startServer, type TestServer } from './helpers/http.js';
+import { callbackUrl, freePort, serve } from './helpers/http.js';
 
 const pending: LoopbackLoginHandle[] = [];
-const servers: TestServer[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   // Finish any flow a test left open so its listener is released.
   await Promise.all(pending.splice(0).map((flow) => fetch(callback(flow, { error: 'cleanup' })).catch(() => {})));
-  await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
-function callback(flow: LoopbackLoginHandle, params: Record<string, string>, path = '/callback'): string {
-  const authorization = new URL(flow.authorizationUrl);
-  const redirect = new URL(authorization.searchParams.get('redirect_uri')!);
-  const url = new URL(path, redirect.href.replace('localhost', '127.0.0.1'));
-  url.search = new URLSearchParams({ state: authorization.searchParams.get('state')!, ...params }).toString();
-  return url.href;
-}
+const callback = (flow: LoopbackLoginHandle, params: Record<string, string>) => callbackUrl(flow.authorizationUrl, params);
 
 async function login(
   options: { onTokens?: (tokens: LinkedInTokens) => Promise<string | undefined>; timeoutMs?: number; host?: string; port?: number; scopes?: string[] } = {},
@@ -114,7 +106,7 @@ describe('LoopbackLogin', () => {
     const { loopback, received, linkedin } = await login();
     const flow = await loopback.start();
 
-    const notFound = await fetch(callback(flow, { code: 'li-code' }, '/elsewhere'));
+    const notFound = await fetch(callback(flow, { code: 'li-code' }).replace('/callback', '/elsewhere'));
     expect(notFound.status).toBe(404);
     const missing = await fetch(callback(flow, {}));
     expect(missing.status).toBe(400);
@@ -393,8 +385,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('explains when the callback port is taken', async () => {
-    const busy = await startServer((_req, res) => res.end());
-    servers.push(busy);
+    const busy = await serve((_req, res) => res.end());
     const { loopback } = await login({ port: Number(new URL(busy.url).port) });
     await expect(loopback.start()).rejects.toThrow(/Port \d+ is already in use/);
     await expect(loopback.start()).rejects.toThrow('or set "Redirect URL" (LINKEDIN_REDIRECT_URI) to another localhost port');

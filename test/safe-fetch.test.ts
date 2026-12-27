@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { FetchError, isBlockedAddress, safeFetch } from '../src/net/safe-fetch.js';
 import { USER_AGENT } from '../src/version.js';
 import { fakeTransport } from './helpers/fake-transport.js';
-import { startServer, type TestServer } from './helpers/http.js';
+import { serve, startServer, type TestServer } from './helpers/http.js';
 
 /** What DNS answers for these names; any other name is looked up for real. */
 const dnsAnswers = vi.hoisted(() => new Map<string, LookupAddress[] | NodeJS.ErrnoException>());
@@ -118,16 +118,12 @@ describe('safeFetch', () => {
   const announced: ServerResponse[] = [];
 
   it('follows a redirect whose address is sent as raw UTF-8', async () => {
-    const site = await startServer((req, res) => {
+    const site = await serve((req, res) => {
       if (req.url === '/start') res.writeHead(302, { Location: Buffer.from('/łódź').toString('latin1') }).end();
       else res.end(req.url);
     });
-    try {
-      const result = await safeFetch(`${site.url}/start`, { maxBytes: 100, allowPrivateNetwork: true });
-      expect(result.data.toString()).toBe('/%C5%82%C3%B3d%C5%BA');
-    } finally {
-      await site.close();
-    }
+    const result = await safeFetch(`${site.url}/start`, { maxBytes: 100, allowPrivateNetwork: true });
+    expect(result.data.toString()).toBe('/%C5%82%C3%B3d%C5%BA');
   });
 
   beforeAll(async () => {
@@ -189,7 +185,7 @@ describe('safeFetch', () => {
   it("stops when its signal is aborted, with the signal's reason", async () => {
     let requests = 0;
     let closed = false;
-    const slow = await startServer((_req, res) => {
+    const slow = await serve((_req, res) => {
       requests += 1;
       res.on('close', () => (closed = true));
       res.write('some');
@@ -198,14 +194,10 @@ describe('safeFetch', () => {
     const controller = new AbortController();
     const reason = new Error('No longer needed');
     const options = { maxBytes: 100, allowPrivateNetwork: true, signal: controller.signal };
-    try {
-      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
-      await vi.waitFor(() => expect(closed).toBe(true));
-      await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
-      expect(requests).toBe(1);
-    } finally {
-      await slow.close();
-    }
+    await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+    await vi.waitFor(() => expect(closed).toBe(true));
+    await expect(safeFetch(slow.url, options)).rejects.toBe(reason);
+    expect(requests).toBe(1);
   });
 
   it('enforces the size limit, or truncates when asked', async () => {
@@ -232,18 +224,14 @@ describe('safeFetch', () => {
     ['an error page', 404, { timeoutMs: 5_000 }, /failed with HTTP 404/],
   ])('hangs up on %s instead of downloading its body, which no size limit covers', async (_name, status, limits, message) => {
     let closed = false;
-    const site = await startServer((_req, res) => {
+    const site = await serve((_req, res) => {
       res.on('close', () => (closed = true));
       // A body that never ends: only hanging up stops it.
       res.writeHead(status, { Location: '/hello' }).write('some');
     });
-    try {
-      await expect(safeFetch(site.url, { ...open, ...limits })).rejects.toThrow(message);
-      // Well before the timeout, which would close it too.
-      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 1_000 });
-    } finally {
-      await site.close();
-    }
+    await expect(safeFetch(site.url, { ...open, ...limits })).rejects.toThrow(message);
+    // Well before the timeout, which would close it too.
+    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 1_000 });
   });
 
   it('enforces the size limit on bodies without a Content-Length', async () => {
@@ -361,15 +349,11 @@ describe('safeFetch from a site that compresses although asked not to', () => {
   });
 
   it('reports a connection that broke halfway as that', async () => {
-    const broken = await startServer((_req, res) => {
+    const broken = await serve((_req, res) => {
       res.writeHead(200, { 'Content-Encoding': 'gzip' });
       res.write(gzipSync(page).subarray(0, 30), () => res.destroy());
     });
-    try {
-      await expect(safeFetch(broken.url, open)).rejects.toThrow(new FetchError(`Fetching ${broken.url}/ failed: aborted`));
-    } finally {
-      await broken.close();
-    }
+    await expect(safeFetch(broken.url, open)).rejects.toThrow(new FetchError(`Fetching ${broken.url}/ failed: aborted`));
   });
 });
 

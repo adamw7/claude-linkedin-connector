@@ -1,11 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { freePort, startServer, type TestServer } from './helpers/http.js';
+import { callbackUrl, freePort, startServer, type TestServer } from './helpers/http.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/setup-claude-code.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -35,6 +35,8 @@ const FAKE_CLIPBOARD = `#!/bin/sh
 printf 'clipboard %s\\n' "$(cat)" >> "$FAKE_LOG"
 `;
 
+const FAKES = { claude: FAKE_CLAUDE, npx: FAKE_NPX, 'xdg-open': FAKE_OPENER, open: FAKE_OPENER, xclip: FAKE_CLIPBOARD, pbcopy: FAKE_CLIPBOARD };
+
 /** Makes the script take its piped stdin for a terminal, so that it asks. */
 const FAKE_TERMINAL = `data:text/javascript,${encodeURIComponent('process.stdin.isTTY = true; process.stdin.setRawMode = () => process.stdin;')}`;
 
@@ -45,45 +47,38 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'setup-test-'));
     log = join(dir, 'claude.log');
-    writeFileSync(join(dir, 'claude'), FAKE_CLAUDE);
-    chmodSync(join(dir, 'claude'), 0o755);
-    for (const opener of ['xdg-open', 'open']) writeFileSync(join(dir, opener), FAKE_OPENER, { mode: 0o755 });
-    writeFileSync(join(dir, 'npx'), FAKE_NPX, { mode: 0o755 });
-    for (const tool of ['xclip', 'pbcopy']) writeFileSync(join(dir, tool), FAKE_CLIPBOARD, { mode: 0o755 });
+    for (const [name, script] of Object.entries(FAKES)) writeFileSync(join(dir, name), script, { mode: 0o755 });
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** An environment for a new run of the script, which finds the stand-ins first. They log to an empty file. */
+  function environment(env: Record<string, string>) {
+    rmSync(log, { force: true });
+    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env };
+  }
+
+  /** What the last run called, the registrations among it (`adds`) with their settings, and the first one in full. */
+  function logged() {
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    const adds = calls.filter((call) => call.startsWith('mcp add-json'));
+    const servers = adds.map((add) => JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)));
+    const envs: Record<string, string>[] = servers.map((server) => server.env);
+    return { calls, adds, envs, env: envs[0], server: servers[0], scope: adds[0]?.split(' ').at(-1) };
+  }
 
   function setup(args: string[], env: Record<string, string> = {}, { login = false } = {}) {
     const result = spawnSync(process.execPath, [SCRIPT, '--skip-build', ...(login ? [] : ['--no-login']), ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        PATH: `${dir}${delimiter}${process.env.PATH}`,
-        HOME: dir,
-        FAKE_LOG: log,
-        LINKEDIN_CLIENT_ID: 'id-123',
-        LINKEDIN_CLIENT_SECRET: 'secret-456',
-        ...env,
-      },
+      env: environment({ LINKEDIN_CLIENT_ID: 'id-123', LINKEDIN_CLIENT_SECRET: 'secret-456', ...env }),
     });
-    const calls = (() => {
-      try {
-        return readFileSync(log, 'utf8').trim().split('\n');
-      } catch {
-        return [];
-      }
-    })();
-    return { ...result, calls };
+    return { ...result, ...logged() };
   }
 
   it('registers the built server with the LinkedIn credentials in user scope', () => {
-    const { status, calls } = setup([]);
+    const { status, adds, server } = setup([]);
     expect(status).toBe(0);
-    const add = calls.find((call) => call.startsWith('mcp add-json'));
-    expect(add).toBeDefined();
-    expect(add!.startsWith('mcp add-json linkedin {')).toBe(true);
-    expect(add!.endsWith('} --scope user')).toBe(true);
-    const server = JSON.parse(add!.slice(add!.indexOf('{'), add!.lastIndexOf('}') + 1));
+    expect(adds).toEqual([expect.stringMatching(/^mcp add-json linkedin \{.*\} --scope user$/)]);
     expect(server).toEqual({
       type: 'stdio',
       command: process.execPath,
@@ -93,50 +88,39 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   });
 
   it('takes credentials, scopes, name and config scope from flags', () => {
-    const { status, calls } = setup(
+    const { status, adds, env } = setup(
       ['--client-id', 'flag-id', '--client-secret', 'flag-secret', '--scopes', 'openid', '--name', 'li', '--scope', 'local'],
       { LINKEDIN_CLIENT_ID: '', LINKEDIN_CLIENT_SECRET: '' },
     );
     expect(status).toBe(0);
-    const add = calls.find((call) => call.startsWith('mcp add-json li '))!;
-    expect(add.endsWith('--scope local')).toBe(true);
-    expect(JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env).toEqual({
-      LINKEDIN_CLIENT_ID: 'flag-id',
-      LINKEDIN_CLIENT_SECRET: 'flag-secret',
-      LINKEDIN_SCOPES: 'openid',
-    });
+    expect(adds).toEqual([expect.stringMatching(/^mcp add-json li \{.*\} --scope local$/)]);
+    expect(env).toEqual({ LINKEDIN_CLIENT_ID: 'flag-id', LINKEDIN_CLIENT_SECRET: 'flag-secret', LINKEDIN_SCOPES: 'openid' });
   });
 
   it('registers the redirect URL and folders the sign-in uses, so the server uses them too', () => {
-    const registered = (args: string[], env: Record<string, string> = {}) => {
-      rmSync(log, { force: true });
-      const add = setup(args, env).calls.find((call) => call.startsWith('mcp add-json'))!;
-      return JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env;
-    };
     for (const folder of ['Documents', 'Downloads']) mkdirSync(join(dir, folder));
-    expect(registered(['--redirect-uri', 'http://localhost:9000/cb', '--file-dirs', '~/Documents,~/Downloads'])).toEqual({
+    expect(setup(['--redirect-uri', 'http://localhost:9000/cb', '--file-dirs', '~/Documents,~/Downloads']).env).toEqual({
       LINKEDIN_CLIENT_ID: 'id-123',
       LINKEDIN_CLIENT_SECRET: 'secret-456',
       LINKEDIN_SCOPES: 'openid profile email w_member_social',
       LINKEDIN_REDIRECT_URI: 'http://localhost:9000/cb',
       LINKEDIN_FILE_DIRS: '~/Documents,~/Downloads',
     });
-    expect(registered([], { LINKEDIN_REDIRECT_URI: ' http://127.0.0.1:9001/callback ', LINKEDIN_FILE_DIRS: '/srv/media' })).toMatchObject({
+    expect(setup([], { LINKEDIN_REDIRECT_URI: ' http://127.0.0.1:9001/callback ', LINKEDIN_FILE_DIRS: '/srv/media' }).env).toMatchObject({
       LINKEDIN_REDIRECT_URI: 'http://127.0.0.1:9001/callback',
       LINKEDIN_FILE_DIRS: '/srv/media',
     });
-    expect(registered(['--redirect-uri', 'http://[::1]:9002/cb'], { LINKEDIN_REDIRECT_URI: 'http://localhost:9001/callback' })).toMatchObject({
+    expect(setup(['--redirect-uri', 'http://[::1]:9002/cb'], { LINKEDIN_REDIRECT_URI: 'http://localhost:9001/callback' }).env).toMatchObject({
       LINKEDIN_REDIRECT_URI: 'http://[::1]:9002/cb',
     });
   });
 
   it('refuses a redirect URL the connector cannot listen on before registering anything', () => {
     for (const uri of ['not a url', 'https://localhost:9000/cb', 'http://example.com:9000/cb', 'http://localhost/cb', 'http://localhost:0/cb']) {
-      rmSync(log, { force: true });
-      const { status, stderr, calls } = setup(['--redirect-uri', uri]);
+      const { status, stderr, adds } = setup(['--redirect-uri', uri]);
       expect(status).toBe(1);
       expect(stderr).toContain(`--redirect-uri must look like http://localhost:<port>/<path> (got "${uri}").`);
-      expect(calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+      expect(adds).toEqual([]);
     }
     expect(setup([], { LINKEDIN_REDIRECT_URI: 'localhost:8723/callback' }).stderr).toContain(
       'LINKEDIN_REDIRECT_URI must look like http://localhost:<port>/<path> (got "localhost:8723/callback").',
@@ -146,9 +130,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   it('refuses folders that are not there before registering anything', () => {
     mkdirSync(join(dir, 'Documents'));
     const refusal = (dirs: string) => {
-      rmSync(log, { force: true });
-      const { status, stderr, calls } = setup(['--file-dirs', dirs]);
-      expect(calls.some((call) => call.startsWith('mcp add-json'))).toBe(status === 0);
+      const { status, stderr, adds } = setup(['--file-dirs', dirs]);
+      expect(adds).toHaveLength(status === 0 ? 1 : 0);
       return stderr;
     };
     expect(refusal(`~/Documnts, ~/Documents,${dir}/claude`)).toBe(
@@ -161,11 +144,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   });
 
   it('adds the scopes for --comments and --pages', () => {
-    const scopes = (args: string[]) => {
-      rmSync(log, { force: true });
-      const add = setup(args).calls.find((call) => call.startsWith('mcp add-json'))!;
-      return JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env.LINKEDIN_SCOPES;
-    };
+    const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
   });
@@ -185,16 +164,9 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
 
     /** Runs setup with Claude Code's config file holding `config`, and returns what it registers. */
     function change(config: unknown, args: string[], env: Record<string, string> = {}, configDir = dir) {
-      rmSync(log, { force: true });
       mkdirSync(configDir, { recursive: true });
       writeFileSync(join(configDir, '.claude.json'), typeof config === 'string' ? config : JSON.stringify(config));
-      const result = setup(args, { ...NO_CREDENTIALS, ...env });
-      const add = result.calls.find((call) => call.startsWith('mcp add-json'));
-      return {
-        ...result,
-        env: add && (JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env as Record<string, string>),
-        scope: add?.split(' ').at(-1),
-      };
+      return setup(args, { ...NO_CREDENTIALS, ...env });
     }
 
     it('keeps the settings that are not given', () => {
@@ -257,9 +229,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     const refused = setup([], { FAKE_EXISTS: '1' });
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain('already exists. Run "node scripts/setup-claude-code.mjs --yes" to replace it');
-    expect(refused.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+    expect(refused.adds).toEqual([]);
 
-    rmSync(log);
     const replaced = setup(['--yes'], { FAKE_EXISTS: '1' });
     expect(replaced.status).toBe(0);
     const removeAt = replaced.calls.indexOf('mcp remove linkedin --scope local');
@@ -271,11 +242,9 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   describe('when Claude Code refuses the new registration', () => {
     /** A registration from an earlier setup. */
     const old = (secret: string) => ({ type: 'stdio', command: 'node', args: ['old.js'], env: { LINKEDIN_CLIENT_ID: 'old-id', LINKEDIN_CLIENT_SECRET: secret } });
-    const adds = (calls: string[]) => calls.filter((call) => call.startsWith('mcp add-json'));
 
     /** Replaces the servers registered in `scopes`, with a `claude` that refuses the first `refusals` additions. */
     function replace(scopes: Array<'user' | 'local'>, refusals: number, { readable = true } = {}) {
-      rmSync(log, { force: true });
       writeFileSync(
         join(dir, 'claude'),
         `#!/bin/sh
@@ -295,16 +264,16 @@ esac
     }
 
     it('puts the old one back, and says so', () => {
-      const { status, stderr, calls } = replace(['user'], 1);
+      const { status, stderr, adds } = replace(['user'], 1);
       expect(status).toBe(1);
-      expect(adds(calls)).toHaveLength(2);
-      expect(adds(calls)[1]).toBe(`mcp add-json linkedin ${JSON.stringify(old('user-secret'))} --scope user`);
+      expect(adds).toHaveLength(2);
+      expect(adds[1]).toBe(`mcp add-json linkedin ${JSON.stringify(old('user-secret'))} --scope user`);
       expect(stderr).toBe('\nSetup failed: `claude mcp` failed (exit code 1).\nRefused by policy\n"linkedin" is still registered as it was before.\n');
     });
 
     it('puts both back when it was registered in both scopes', () => {
-      const { calls, stderr } = replace(['user', 'local'], 1);
-      expect(adds(calls).slice(1)).toEqual([
+      const { adds, stderr } = replace(['user', 'local'], 1);
+      expect(adds.slice(1)).toEqual([
         `mcp add-json linkedin ${JSON.stringify(old('user-secret'))} --scope user`,
         `mcp add-json linkedin ${JSON.stringify(old('local-secret'))} --scope local`,
       ]);
@@ -321,9 +290,9 @@ esac
       expect(replace(['user', 'local'], 2).stderr).toBe(lost('user'));
       expect(replace(['user', 'local'], 9).stderr).toBe(lost('user and local'));
       // Without Claude Code's file, there is nothing to put back.
-      const { stderr, calls } = replace(['user'], 1, { readable: false });
+      const { stderr, adds } = replace(['user'], 1, { readable: false });
       expect(stderr).toBe(lost('user'));
-      expect(adds(calls)).toHaveLength(1);
+      expect(adds).toHaveLength(1);
     });
 
     it('says nothing about the old one when none was removed', () => {
@@ -332,10 +301,10 @@ esac
   });
 
   it('fails without credentials when it cannot ask for them', () => {
-    const { status, stderr, calls } = setup([], { LINKEDIN_CLIENT_ID: '' });
+    const { status, stderr, adds } = setup([], { LINKEDIN_CLIENT_ID: '' });
     expect(status).toBe(1);
     expect(stderr).toContain('Pass --client-id or set LINKEDIN_CLIENT_ID');
-    expect(calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+    expect(adds).toEqual([]);
   });
 
   it('rejects project scope, which would put the secret in the shared .mcp.json', () => {
@@ -358,7 +327,7 @@ esac
     expect(kept.status).toBe(1);
     expect(kept.stderr).toContain('npm kept --scope, --no-login for itself');
     expect(kept.stderr).toContain('npm run setup -- <options>');
-    expect(kept.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+    expect(kept.adds).toEqual([]);
     // npm keeps --no-ask-approval under this name.
     expect(setup([], { npm_lifecycle_event: 'setup', npm_config_ask_approval: '' }).stderr).toContain('npm kept --ask-approval for itself');
     // An npm scope, e.g. from .npmrc, is npm's own.
@@ -374,17 +343,13 @@ esac
       mkdirSync(project, { recursive: true });
       cpSync(SCRIPT, join(root, 'scripts', 'setup-claude-code.mjs'));
       writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'claude-linkedin-connector', version: '9.8.7' }));
-      rmSync(log, { force: true });
       const result = spawnSync(process.execPath, [join(root, 'scripts', 'setup-claude-code.mjs'), '--no-login', ...args], {
         encoding: 'utf8',
         cwd: project,
         // As npx runs it: npm's variables are set, but its options are not for npm.
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_CLIENT_ID: 'id-123', npm_lifecycle_event: 'npx', npm_config_scope: 'local', ...env },
+        env: environment({ LINKEDIN_CLIENT_ID: 'id-123', npm_lifecycle_event: 'npx', npm_config_scope: 'local', ...env }),
       });
-      const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : [];
-      const add = calls.find((call) => call.startsWith('mcp add-json'));
-      const server = add && JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1));
-      return { ...result, root, project, calls, server, scope: add?.split(' ').at(-1) };
+      return { ...result, ...logged(), root };
     }
     const secret = ['--client-secret', 'secret-456'];
 
@@ -396,7 +361,7 @@ esac
     });
 
     it('has npx fetch what Claude Code will start before registering it, so that its first start is quick', () => {
-      const commands = (calls: string[]) => calls.filter(Boolean).map((call) => call.split(' {')[0]);
+      const commands = (calls: string[]) => calls.map((call) => call.split(' {')[0]);
       const expected = ['--version', 'mcp get linkedin', 'npx -y claude-linkedin-connector@9.8.7 --version', 'mcp add-json linkedin'];
       expect(commands(installed('_npx/1a2b', secret).calls)).toEqual(expected);
       // As `npx -p claude-linkedin-connector@latest claude-linkedin-connector setup` runs it.
@@ -455,7 +420,7 @@ esac
     expect(setup(['--client-id', 'me@example.com']).stderr).toContain('--client-id: That is not a Client ID');
     const twice = setup(['--client-secret', 'id-123']);
     expect(twice.stderr).toContain('--client-secret: That is the Client ID again.');
-    expect(twice.calls.some((call) => call.startsWith('mcp add-json'))).toBe(false);
+    expect(twice.adds).toEqual([]);
   });
 
   describe('in a terminal', () => {
@@ -468,7 +433,7 @@ esac
     /** Runs setup without credentials, giving each answer once its question appears. */
     async function talk(answers: [question: string, answer: Answer][], args: string[] = [], env: Record<string, string> = {}, { login = false } = {}) {
       const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', ...(login ? [] : ['--no-login']), ...args], {
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env },
+        env: environment(env),
         // A process group of its own, which a terminal sends Ctrl+C to.
         detached: true,
       });
@@ -490,9 +455,7 @@ esac
       });
       const status = await new Promise((resolve) => child.once('close', resolve));
       expect(left).toEqual([]);
-      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
-      const envs = calls.filter((call) => call.startsWith('mcp add-json')).map((add) => JSON.parse(add.slice(add.indexOf('{'), add.lastIndexOf('}') + 1)).env);
-      return { status, stdout, stderr, calls, envs, env: envs[0] };
+      return { status, stdout, stderr, ...logged() };
     }
 
     it('shows how to create the LinkedIn app, and asks again after an answer that cannot be right', async () => {
@@ -539,7 +502,6 @@ esac
       const local = await talk(start, redirect);
       expect(local.calls).toContain('clipboard http://localhost:9000/cb');
       expect(local.stdout).toContain(copied);
-      rmSync(log);
       const overSsh = await talk(start, redirect, { SSH_CONNECTION: '192.0.2.1 50000 192.0.2.2 22' });
       expect(overSsh.calls.filter((call) => call.startsWith('clipboard'))).toEqual([]);
       expect(overSsh.stdout).not.toContain(copied);
@@ -612,30 +574,23 @@ esac
       afterEach(() => linkedin.close());
 
       /** Approves access on the sign-in page last linked to, which sends the browser back to the connector. */
-      const approve = (stdout: string) => {
-        const link = new URL(stdout.match(/http\S+\/oauth\/v2\/authorization\S+/g)!.at(-1)!);
-        void fetch(`${link.searchParams.get('redirect_uri')}?${new URLSearchParams({ code: 'code', state: link.searchParams.get('state')! })}`);
-      };
+      const approve = (stdout: string) => void fetch(callbackUrl(stdout.match(/http\S+\/oauth\/v2\/authorization\S+/g)!.at(-1)!, { code: 'code' }));
       const ctrlC = (_: string, pid: number) => void process.kill(-pid, 'SIGINT');
+      const signIn = (answers: [string, Answer][]) => talk(answers, [], env, { login: true });
 
       it.each([
         ['before the user signs in', true],
         ['once the user has approved access', false],
       ])('asks for a Client Secret LinkedIn refuses %s again, registers it and signs in', async (_label, early) => {
         checks = early;
-        const { status, stdout, stderr, envs, calls } = await talk(
-          [
-            [ID, 'id-123\n'],
-            [SECRET, 'WPL_AP1.wrong\r'],
-            ...(early ? [] : [[waiting, approve] satisfies [string, Answer]]),
-            ['LinkedIn Client ID [Enter keeps id-123]: ', '\n'],
-            ['LinkedIn Client Secret (stays hidden as you paste it) [Enter keeps the current one]: ', 'WPL_AP1.right\r'],
-            [waiting, approve],
-          ],
-          [],
-          env,
-          { login: true },
-        );
+        const { status, stdout, stderr, envs, calls } = await signIn([
+          [ID, 'id-123\n'],
+          [SECRET, 'WPL_AP1.wrong\r'],
+          ...(early ? [] : [[waiting, approve] satisfies [string, Answer]]),
+          ['LinkedIn Client ID [Enter keeps id-123]: ', '\n'],
+          ['LinkedIn Client Secret (stays hidden as you paste it) [Enter keeps the current one]: ', 'WPL_AP1.right\r'],
+          [waiting, approve],
+        ]);
         expect(stderr).toContain('Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.');
         expect(stdout).toContain('\nEnter them again, or press Ctrl+C to sign in later.\n');
         expect(stdout.split(waiting)).toHaveLength(early ? 2 : 3);
@@ -656,24 +611,19 @@ esac
       });
 
       it("asks for the other app's Client Secret after a corrected Client ID", async () => {
-        const { status, envs } = await talk(
-          [
-            [ID, 'id-typo\n'],
-            [SECRET, 'WPL_AP1.right\r'],
-            ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
-            [SECRET, 'WPL_AP1.right\r'],
-            [waiting, approve],
-          ],
-          [],
-          env,
-          { login: true },
-        );
+        const { status, envs } = await signIn([
+          [ID, 'id-typo\n'],
+          [SECRET, 'WPL_AP1.right\r'],
+          ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
+          [SECRET, 'WPL_AP1.right\r'],
+          [waiting, approve],
+        ]);
         expect(status).toBe(0);
         expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_ID: 'id-123' });
       });
 
       it('leaves the server registered when stopped instead of correcting the credentials', async () => {
-        const stopped = await talk([[ID, 'id-typo\n'], [SECRET, 'WPL_AP1.right\r'], ['LinkedIn Client ID [Enter keeps id-typo]: ', undefined]], [], env, { login: true });
+        const stopped = await signIn([[ID, 'id-typo\n'], [SECRET, 'WPL_AP1.right\r'], ['LinkedIn Client ID [Enter keeps id-typo]: ', undefined]]);
         expect(stopped.status).toBe(1);
         expect(stopped.stderr).toContain('"linkedin" is registered with Claude Code: once the problem is fixed');
         expect(stopped.envs).toHaveLength(1);
@@ -681,21 +631,16 @@ esac
 
       it('lets the user correct the credentials after Ctrl+C, for when LinkedIn shows an error on its own page', async () => {
         checks = false;
-        const { status, envs } = await talk(
-          [
-            [ID, 'id-typo\n'],
-            [SECRET, 'WPL_AP1.right\r'],
-            [waiting, ctrlC],
-            [CHOICE, 'what?\n'],
-            [CHOICE, 'C\n'],
-            ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
-            [SECRET, 'WPL_AP1.right\r'],
-            [waiting, approve],
-          ],
-          [],
-          env,
-          { login: true },
-        );
+        const { status, envs } = await signIn([
+          [ID, 'id-typo\n'],
+          [SECRET, 'WPL_AP1.right\r'],
+          [waiting, ctrlC],
+          [CHOICE, 'what?\n'],
+          [CHOICE, 'C\n'],
+          ['LinkedIn Client ID [Enter keeps id-typo]: ', 'id-123\n'],
+          [SECRET, 'WPL_AP1.right\r'],
+          [waiting, approve],
+        ]);
         expect(status).toBe(0);
         expect(envs[1]).toEqual({ ...envs[0], LINKEDIN_CLIENT_ID: 'id-123' });
       });
@@ -707,15 +652,13 @@ esac
           [waiting, ctrlC],
         ];
         for (const stop of ['s\n', undefined]) {
-          rmSync(log, { force: true });
-          const stopped = await talk([...start, [CHOICE, stop]], [], env, { login: true });
+          const stopped = await signIn([...start, [CHOICE, stop]]);
           expect(stopped.status).toBe(1);
           expect(stopped.stderr).toContain('"linkedin" is registered with Claude Code: once the problem is fixed, ask Claude to "connect my LinkedIn account"');
           expect(stopped.stderr).not.toContain('nothing was changed');
           expect(stopped.envs).toHaveLength(1);
         }
-        rmSync(log);
-        const retried = await talk([...start, [CHOICE, '\n'], [waiting, approve]], [], env, { login: true });
+        const retried = await signIn([...start, [CHOICE, '\n'], [waiting, approve]]);
         expect(retried).toMatchObject({ status: 0, stderr: '' });
         expect(retried.stdout).toContain('To correct the Client ID or Client Secret, or to start over, press Ctrl+C here.');
         expect(retried.envs).toHaveLength(1);
@@ -758,9 +701,9 @@ esac
   });
 
   it('says what to do when signing in fails after registering', () => {
-    const { status, stderr, calls } = setup([], { LINKEDIN_API_VERSION: 'soon' }, { login: true });
+    const { status, stderr, adds } = setup([], { LINKEDIN_API_VERSION: 'soon' }, { login: true });
     expect(status).toBe(1);
-    expect(calls.some((call) => call.startsWith('mcp add-json'))).toBe(true);
+    expect(adds).toHaveLength(1);
     expect(stderr).toContain('LINKEDIN_API_VERSION must look like YYYYMM (e.g. 202609), got "soon".');
     expect(stderr).toContain('Signing in to LinkedIn failed (see above). "linkedin" is registered with Claude Code');
   });

@@ -1,12 +1,7 @@
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { jsonLogger, requestLogger, type Logger } from '../src/remote/logger.js';
-import { startServer, type TestServer } from './helpers/http.js';
-
-const servers: TestServer[] = [];
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.close()));
-});
+import { serve } from './helpers/http.js';
 
 describe('jsonLogger', () => {
   it('writes one JSON object per line, with errors serialized and undefined fields dropped', () => {
@@ -56,8 +51,7 @@ describe('requestLogger', () => {
     app.use(requestLogger(logger));
     app.get('/slow', () => arrived.resolve());
     app.get('/partial', (_req, res) => void res.status(202).write('some'));
-    const server = await startServer(app);
-    servers.push(server);
+    const server = await serve(app);
 
     const slow = new AbortController();
     const unanswered = fetch(`${server.url}/slow`, { signal: slow.signal });
@@ -86,8 +80,7 @@ describe('requestLogger', () => {
     app.get('/ok', (_req, res) => void res.send('ok'));
     app.get('/fail', (_req, res) => void res.status(503).end());
     app.get('/healthz', (_req, res) => void res.send('ok'));
-    const server = await startServer(app);
-    servers.push(server);
+    const server = await serve(app);
     await (await fetch(`${server.url}/ok?code=secret`)).text();
     await (await fetch(`${server.url}/fail`)).text();
     await (await fetch(`${server.url}/healthz`)).text();

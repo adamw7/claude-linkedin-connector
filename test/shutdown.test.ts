@@ -1,20 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { drainServer } from '../src/remote/shutdown.js';
-import { startServer, type TestServer } from './helpers/http.js';
-
-const servers: TestServer[] = [];
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.close()));
-});
+import { serve } from './helpers/http.js';
 
 /** A server whose responses take `delayMs`; once `received` resolves, a request is in flight. */
 async function slowServer(delayMs: number) {
   const received = Promise.withResolvers<void>();
-  const server = await startServer((_req, res) => {
+  const server = await serve((_req, res) => {
     received.resolve();
     setTimeout(() => res.end('done'), delayMs);
   });
-  servers.push(server);
   return { ...server, received: received.promise };
 }
 
