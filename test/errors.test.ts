@@ -10,6 +10,15 @@ describe('sentence', () => {
     expect(sentence('Scope not authorized.')).toBe('Scope not authorized.');
     expect(sentence('')).toBe('.');
   });
+
+  it.each(['Slow down!', 'Is that your post?', 'Try again later…'])('leaves the mark that ends "%s"', (text) => {
+    expect(sentence(text)).toBe(text);
+  });
+
+  it('puts the full stop before no line break or space', () => {
+    expect(sentence('Bad gateway\n')).toBe('Bad gateway.');
+    expect(sentence('Bad gateway. \r\n')).toBe('Bad gateway.');
+  });
 });
 
 describe('describeError', () => {

@@ -33,6 +33,68 @@ const filterText = z.string().max(MAX_FILTER_CHARACTERS, {
   error: `A filter can have at most ${MAX_FILTER_CHARACTERS} characters. Shorten it: the first words are enough to match.`,
 });
 
+/** The connections in an export and, when it was looked for rather than passed, which file has them and what newer ones it was read instead of. */
+interface ReadExport {
+  connections: Connection[];
+  file?: string;
+  damagedFiles?: string[];
+  skippedFiles?: Array<{ file: string; reason: string }>;
+}
+
+/**
+ * Reads the newest export in `dirs` that has the connections: one requested for other data, such as messages, lacks them, one
+ * whose download was cut off can't be read, and a file may only be named like one. When there is none, the error says why.
+ */
+async function readNewestExport(dirs: string[], read: (path: string) => Promise<Connection[]>): Promise<ReadExport> {
+  const exports = await findConnectionsExports(dirs);
+  const searched = dirs.join(', ') || 'any folder: local files are disabled';
+  if (exports.length === 0) {
+    // An export may well be in a folder that couldn't be looked in, and a new one takes LinkedIn a while.
+    const unsearched = await unsearchedFolders(dirs);
+    throw new UserInputError(
+      `No LinkedIn data export was found in ${searched}.${unsearched} ${unsearched ? 'If you have none yet, request' : 'Request'} ` +
+        `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
+    );
+  }
+  const damaged: string[] = [];
+  const skipped: Array<{ file: string; reason: string }> = [];
+  for (const file of exports) {
+    try {
+      const connections = await read(file);
+      return {
+        connections,
+        file,
+        damagedFiles: damaged.length > 0 ? damaged : undefined,
+        skippedFiles: skipped.length > 0 ? skipped : undefined,
+      };
+    } catch (error) {
+      if (error instanceof DamagedZipError) damaged.push(file);
+      else if (!(error instanceof UserInputError)) throw error;
+      else if (!(error instanceof NoConnectionsCsvError)) skipped.push({ file, reason: error.message });
+    }
+  }
+  if (skipped.length > 0) {
+    const others = exports.length - skipped.length;
+    throw new UserInputError(
+      `No LinkedIn data export that could be read was found in ${searched}. ${skipped.map(({ file, reason }) => `${file}: ${reason}`).join(' ')} ` +
+        `${others > 0 ? `The other ${others === 1 ? 'export there is' : `${others} exports there are`} damaged or without a Connections.csv. ` : ''}` +
+        `If the user has another export, pass its path; otherwise request one at ${DATA_EXPORT_URL} (choose Connections).`,
+    );
+  }
+  if (damaged.length > 0) {
+    const others = exports.filter((path) => !damaged.includes(path));
+    throw new UserInputError(
+      `The LinkedIn data export${damaged.length > 1 ? 's' : ''} in ${searched} (${damaged.join(', ')}) ${damaged.length > 1 ? 'are' : 'is'} damaged or incomplete` +
+        `${others.length > 0 ? `, and ${others.join(', ')} ${others.length > 1 ? 'have' : 'has'} no Connections.csv` : ''}. ` +
+        `Download the archive again at ${DATA_EXPORT_URL}, or request a new one there (choose Connections), and save it in one of those folders.`,
+    );
+  }
+  throw new UserInputError(
+    `The LinkedIn data export${exports.length > 1 ? 's' : ''} in ${searched} (${exports.join(', ')}) ${exports.length > 1 ? 'have' : 'has'} no Connections.csv. ` +
+      `Request your data again at ${DATA_EXPORT_URL}, choose Connections, and save the zip archive LinkedIn emails you in one of those folders.`,
+  );
+}
+
 /** Searching the member's exported connections. */
 export function registerConnectionTools(toolkit: Toolkit): void {
   const { mode, localFileDirs, mediaSources, tool, sources } = toolkit;
@@ -118,61 +180,13 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       // A remote server doesn't hold whole export archives in memory for anyone who asks.
       const maxBytes = mode === 'local' ? MAX_EXPORT_BYTES : MAX_CONNECTIONS_BYTES;
       const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', { ...sources, signal })).data);
-      let found: string | undefined;
-      const damaged: string[] = [];
-      const skipped: Array<{ file: string; reason: string }> = [];
-      let all: Connection[] | undefined;
-      if (file === undefined && csv === undefined) {
+      const readExport = async (): Promise<ReadExport> => {
+        if (file !== undefined) return { connections: await read(file) };
+        if (csv !== undefined) return { connections: parseConnections(csv) };
         if (localFileDirs === undefined) throw new UserInputError('Pass either file or csv.');
-        const exports = await findConnectionsExports(localFileDirs);
-        const searched = localFileDirs.join(', ') || 'any folder: local files are disabled';
-        if (exports.length === 0) {
-          // An export may well be in a folder that couldn't be looked in, and a new one takes LinkedIn a while.
-          const unsearched = await unsearchedFolders(localFileDirs);
-          throw new UserInputError(
-            `No LinkedIn data export was found in ${searched}.${unsearched} ${unsearched ? 'If you have none yet, request' : 'Request'} ` +
-              `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
-          );
-        }
-        // The newest export that has the connections: one requested for other data, such as messages, lacks them, one
-        // whose download was cut off can't be read, and a file may only be named like one.
-        for (const path of exports) {
-          all = await read(path).catch((error: unknown) => {
-            if (error instanceof DamagedZipError) damaged.push(path);
-            else if (!(error instanceof UserInputError)) throw error;
-            else if (!(error instanceof NoConnectionsCsvError)) skipped.push({ file: path, reason: error.message });
-            return undefined;
-          });
-          if (all) {
-            found = path;
-            break;
-          }
-        }
-        if (!all && skipped.length > 0) {
-          const others = exports.length - skipped.length;
-          throw new UserInputError(
-            `No LinkedIn data export that could be read was found in ${searched}. ${skipped.map(({ file, reason }) => `${file}: ${reason}`).join(' ')} ` +
-              `${others > 0 ? `The other ${others === 1 ? 'export there is' : `${others} exports there are`} damaged or without a Connections.csv. ` : ''}` +
-              `If the user has another export, pass its path; otherwise request one at ${DATA_EXPORT_URL} (choose Connections).`,
-          );
-        }
-        if (!all && damaged.length > 0) {
-          const others = exports.filter((path) => !damaged.includes(path));
-          throw new UserInputError(
-            `The LinkedIn data export${damaged.length > 1 ? 's' : ''} in ${searched} (${damaged.join(', ')}) ${damaged.length > 1 ? 'are' : 'is'} damaged or incomplete` +
-              `${others.length > 0 ? `, and ${others.join(', ')} ${others.length > 1 ? 'have' : 'has'} no Connections.csv` : ''}. ` +
-              `Download the archive again at ${DATA_EXPORT_URL}, or request a new one there (choose Connections), and save it in one of those folders.`,
-          );
-        }
-        if (!all) {
-          throw new UserInputError(
-            `The LinkedIn data export${exports.length > 1 ? 's' : ''} in ${searched} (${exports.join(', ')}) ${exports.length > 1 ? 'have' : 'has'} no Connections.csv. ` +
-              `Request your data again at ${DATA_EXPORT_URL}, choose Connections, and save the zip archive LinkedIn emails you in one of those folders.`,
-          );
-        }
-      } else {
-        all = file !== undefined ? await read(file) : parseConnections(csv!);
-      }
+        return readNewestExport(localFileDirs, read);
+      };
+      const { connections: all, ...found } = await readExport();
       const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().map(foldText).filter(Boolean);
       const companies = anyOf(args.company);
       const positions = anyOf(args.position).map(positionWords);
@@ -198,9 +212,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
       return {
-        file: found,
-        damagedFiles: damaged.length > 0 ? damaged : undefined,
-        skippedFiles: skipped.length > 0 ? skipped : undefined,
+        ...found,
         total: all.length,
         latestConnectedOn: latest || undefined,
         matched: matches.length,
