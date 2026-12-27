@@ -1,16 +1,5 @@
 import { LinkedInApiError, sentence, UnconfirmedError } from '../errors.js';
-import { isFetchFailure, isTimeout } from './errors.js';
-
-/** Errors from connecting to LinkedIn: the request never reached it. */
-const NOT_SENT = new Set<string | undefined>([
-  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
-  // The certificate was refused, as on a network that inspects traffic with one of its own. Nothing is sent before it is checked.
-  'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_SIGNATURE_FAILURE', 'CERT_NOT_YET_VALID', 'CERT_HAS_EXPIRED', 'CERT_REVOKED', 'CERT_UNTRUSTED',
-  'CERT_REJECTED', 'CERT_CHAIN_TOO_LONG', 'INVALID_CA', 'INVALID_PURPOSE', 'ERR_TLS_CERT_ALTNAME_INVALID',
-  // No TLS version in common. Other ERR_SSL_* codes can also come once connected.
-  'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION', 'ERR_SSL_UNSUPPORTED_PROTOCOL',
-]);
+import { isFetchFailure, isTimeout, neverSent } from '../linkedin/network-failure.js';
 
 /**
  * Why LinkedIn may have published something although the request failed: it didn't answer in time, the connection
@@ -22,9 +11,8 @@ function unconfirmedReason(error: unknown): string | undefined {
     return [500, 502, 504].includes(error.status) ? `LinkedIn had an internal problem (HTTP ${error.status}): ${sentence(error.message)}` : undefined;
   }
   if (isTimeout(error)) return 'LinkedIn did not answer in time.';
-  if (!isFetchFailure(error)) return undefined;
+  if (!isFetchFailure(error) || neverSent(error)) return undefined;
   const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
-  if (NOT_SENT.has(code)) return undefined;
   return `The connection to LinkedIn broke${code ? ` (${code})` : ''}.`;
 }
 

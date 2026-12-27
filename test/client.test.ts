@@ -374,6 +374,17 @@ describe('LinkedInClient', () => {
         expect(bodies).toHaveLength(3);
       });
 
+      it.each<[string, Error]>([
+        ['connecting to all its addresses took too long', Object.assign(new AggregateError([Object.assign(new Error('connect'), { syscall: 'connect' })]), { code: 'ETIMEDOUT' })],
+        ['it hung up before the connection was secure', Object.assign(new Error('Client network socket disconnected before secure TLS connection was established'), { code: 'ECONNRESET' })],
+      ])('is sent again when %s, although the code alone would not tell', async (_label, cause) => {
+        for (const run of visible) {
+          const { flakyClient, bodies } = flaky(() => { throw new TypeError('fetch failed', { cause }); }, () => new Response(null, { status: 201, headers: { 'x-restli-id': 'urn:li:share:1' } }));
+          await run(flakyClient);
+          expect(bodies).toHaveLength(2);
+        }
+      });
+
       it('is not sent again once the caller gave up', async () => {
         const { flakyClient, bodies, controller } = flaky(() => {
           controller.abort(new Error('Given up'));

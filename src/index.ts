@@ -10,6 +10,7 @@ import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
 import { ConfigError, LinkedInOAuthError } from './errors.js';
+import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
 import { requireModernTls } from './net/tls.js';
@@ -258,6 +259,6 @@ const CREDENTIALS_REFUSED = 3;
 
 requireModernTls();
 main(process.argv.slice(2)).catch((error: unknown) => {
-  log(error instanceof ConfigError ? error.message : `Error: ${(error as Error).message ?? String(error)}`);
+  log(error instanceof ConfigError ? error.message : `Error: ${describeNetworkFailure(error) ?? (error as Error).message ?? String(error)}`);
   process.exit(error instanceof LinkedInOAuthError && error.refusedCredentials ? CREDENTIALS_REFUSED : 1);
 });

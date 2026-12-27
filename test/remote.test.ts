@@ -1185,6 +1185,24 @@ describe('authorization endpoint', () => {
     ]);
   });
 
+  it('tells the client when LinkedIn could not be reached for the token, rather than just "fetch failed"', async () => {
+    const remote = await startRemote();
+    const clientId = await client(remote);
+    const params = { response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'abc' };
+    remote.linkedin.override(({ url }) => {
+      if (url.pathname === '/oauth/v2/accessToken') throw new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) });
+      return undefined;
+    });
+    const back = await approve(new Browser(), authorizeUrl(remote, params));
+    expect(back.searchParams.get('error_description')).toBe(
+      'LinkedIn sign-in failed: Could not reach LinkedIn (ECONNREFUSED). Check the internet connection and try again.',
+    );
+    // The operator gets the error itself, with its cause.
+    expect(remote.logs).toContainEqual(
+      expect.objectContaining({ event: 'linkedin_token_exchange_failed', error: expect.objectContaining({ message: 'fetch failed', cause: expect.objectContaining({ code: 'ECONNREFUSED' }) }) }),
+    );
+  });
+
   it('tells the client when LinkedIn sends back neither a code nor an error', async () => {
     const remote = await startRemote();
     const clientId = await client(remote);

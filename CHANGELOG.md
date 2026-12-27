@@ -24,7 +24,8 @@ All notable changes to this project are documented here. The format follows
 - The question whether to edit a post published from Claude on your computer lists the words that change, unless there are many,
   such as "Tuesday" → "Wednesday". Before, it had only the whole new text, in which you had to find them.
 - You can undo an edit of such a post: Claude gets the text it had before, as it already does when it deletes one.
-- The question whether to publish shows how Claude describes your images to screen readers, which is published with them.
+- The question whether to publish shows how Claude describes your images to screen readers, and the description on a link's
+  preview card, which are published with them.
 - `setup --no-ask-approval` turns off **Ask before publishing** in Claude Code, and `--ask-approval` turns it on again. Before,
   only the Claude Desktop extension had a setting for it.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
@@ -60,6 +61,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A post or comment that never left your computer is no longer reported as one that may have been published anyway, nor is a
+  post listed as unconfirmed, when none of LinkedIn's addresses could be connected to in time, the connection ended before it
+  was secure, or a proxy turned it away. In the first two cases, the connector now also tries again by itself.
+- When a company proxy doesn't let the connector through to LinkedIn, the error says so, and which addresses the proxy has to
+  allow. Before, it said to check the internet connection.
+- When LinkedIn can't be reached to finish or renew your sign-in, the message in the browser, in Claude and in the terminal says
+  so and what to do. Before, it was just "fetch failed".
+- Remote server: the log gives LinkedIn's HTTP status and error code also for refusals that the connector explains to the user, as
+  in `UserInputError: LinkedInApiError: HTTP 403 ACCESS_DENIED`. Before, it had only `UserInputError`, as for a mistake of theirs.
 - When LinkedIn has ended your sign-in, which shows only once you have approved a post, that approval still counts after you sign in
   again with the same account. Before, you had to approve the post a second time.
 - With `LINKEDIN_ACCESS_TOKEN`, the first post, comment or reaction in each session is asked about once, and by the name of the
