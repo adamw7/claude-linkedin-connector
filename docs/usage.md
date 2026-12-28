@@ -22,9 +22,10 @@ For Claude Code, run `npx claude-linkedin-connector@latest setup`. It
 If LinkedIn refuses the Client ID or Client Secret, setup asks for them again. If signing in fails otherwise, or LinkedIn
 shows an error and you press Ctrl+C, it lets you try again or correct them, without starting over.
 
-`claude mcp list` then shows the connector as connected:
+`claude mcp list` then shows the connector as connected, if you run it in a folder you have opened in Claude Code before
+(in others, it says `Not checked`):
 
-![Output of npx claude-linkedin-connector@latest setup, from asking for the Client ID to signing in, then claude mcp list showing the linkedin server connected](images/setup.png)
+![Output of npx claude-linkedin-connector@latest setup, from asking for the Client ID to signing in and what to ask Claude first, then claude mcp list showing the linkedin server connected](images/setup.png)
 
 *Drawn from a real run, shortened, with a stand-in for LinkedIn.*
 
@@ -60,7 +61,7 @@ screen, listing what Claude will be able to do, then sends you to LinkedIn:
 ## 3. Ask Claude
 
 Talk to Claude normally; it picks the right tool. For example, with your [data export](#your-connections) saved in
-your Downloads folder, still zipped:
+your Downloads folder, zipped or not:
 
 ![Claude Code calling linkedin_read_connections for two companies and listing the five matching connections](images/claude-code-connections.png)
 

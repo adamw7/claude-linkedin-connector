@@ -165,12 +165,10 @@ of the registry's publisher in the workflow is updated by hand, as Renovate does
 
 Renovate proposes npm, base image and GitHub Actions updates weekly. It is self-hosted, and its own settings enable
 other package managers and leave lock files alone, so `.github/renovate.json` sets `enabledManagers` and
-`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. Dependabot also proposes npm and
-base image updates until the [Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists
-`package.json` and the `Dockerfile`; then delete `.github/dependabot.yml`
-([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)). Their pull requests merge on green like any
-other, so both wait until a release is a week old, by when a compromised one has usually been found; security updates
-don't wait.
+`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. The
+[Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists what it finds and which updates
+are waiting. Renovate's pull requests merge on green like any other, so it waits until a release is a week old, by when a
+compromised one has usually been found; security updates don't wait.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
@@ -179,9 +177,9 @@ Workflows use actions by their major version tag (`actions/checkout@v7`), never 
 
 The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
 Docker image also runs, on Linux, Windows and macOS, and on Node.js 26 on Linux; the other workflows, `Release`
-included, use Node.js 26. Dependabot and Renovate leave new major versions of the base image and `@types/node` alone, so
-moving those is a deliberate step, together with `engines` and `CI`. Renovate does propose new majors for the
-`node-version` of the workflows, as part of its GitHub Actions updates.
+included, use Node.js 26. Renovate leaves new major versions of the base image and `@types/node` alone, so moving those is
+a deliberate step, together with `engines` and `CI`. It does propose new majors for the `node-version` of the workflows, as
+part of its GitHub Actions updates.
 
 ### Vulnerabilities
 
@@ -194,8 +192,9 @@ and `npm audit` doesn't tell the npm package's users about them.
 
 The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities
 that the tools don't allow yet: `qs` and `minimatch` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each
-once `npm audit` no longer reports it without the override. ArchUnitTS keeps its own `minimatch`, which `npm audit`
-still reports: it doesn't work with version 11, the only one with the fixes. It matches only this repository's own
-patterns, so the advisories don't matter there.
+once `npm audit` no longer reports it without the override. ArchUnitTS has a `minimatch` of its own, which `npm audit`
+reports until Renovate has moved it to 2.7.1 or later, which doesn't use `minimatch` any more. An override wouldn't help: it
+doesn't work with version 11, the only one with the fixes. It matches only this repository's own patterns, so the advisories
+don't matter there.
 
 Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).

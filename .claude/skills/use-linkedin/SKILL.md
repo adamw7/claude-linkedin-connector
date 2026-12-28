@@ -108,6 +108,7 @@ The message says what to do; do that rather than trying variations.
 |---|---|
 | A post or comment timed out, or "may have been" published or posted anyway | **Don't call again**, as that can publish it twice. For a post, see whether `linkedin_list_posts` has it, or has it under `unconfirmed`; if it isn't among the `posts`, have the user look on LinkedIn |
 | The user just signed in, "call … again" | Call it again with the same arguments |
+| The question "was closed without an answer" | Ask what they would like instead. If they never saw it, the app can't show it, as in a script (`claude -p`): don't call again, and leave turning it off to them |
 | It returned a sign-in link | Show the link, and call again once they say they approved access |
 | Signing in again "won't help" | Don't suggest it: the reason is in the message, such as a role on the Page |
 | Rate limit | Stop, and tell the user when to go on: the message says so. Daily limits start anew at midnight UTC |
