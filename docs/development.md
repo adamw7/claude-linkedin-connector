@@ -165,12 +165,10 @@ of the registry's publisher in the workflow is updated by hand, as Renovate does
 
 Renovate proposes npm, base image and GitHub Actions updates weekly. It is self-hosted, and its own settings enable
 other package managers and leave lock files alone, so `.github/renovate.json` sets `enabledManagers` and
-`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. Dependabot proposes the same npm and
-base image updates, from the time when Renovate found only the workflows
-([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)). The
-[Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) now lists `package.json` and the
-`Dockerfile` too, so `.github/dependabot.yml` is no longer needed. Their pull requests merge on green like any other, so both
-wait until a release is a week old, by when a compromised one has usually been found; security updates don't wait.
+`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. The
+[Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists what it finds and which updates
+are waiting. Renovate's pull requests merge on green like any other, so it waits until a release is a week old, by when a
+compromised one has usually been found; security updates don't wait.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
@@ -179,9 +177,9 @@ Workflows use actions by their major version tag (`actions/checkout@v7`), never 
 
 The connector supports Node.js 24 and later (`engines` in `package.json`). `CI` tests it on Node.js 24, which the
 Docker image also runs, on Linux, Windows and macOS, and on Node.js 26 on Linux; the other workflows, `Release`
-included, use Node.js 26. Dependabot and Renovate leave new major versions of the base image and `@types/node` alone, so
-moving those is a deliberate step, together with `engines` and `CI`. Renovate does propose new majors for the
-`node-version` of the workflows, as part of its GitHub Actions updates.
+included, use Node.js 26. Renovate leaves new major versions of the base image and `@types/node` alone, so moving those is
+a deliberate step, together with `engines` and `CI`. It does propose new majors for the `node-version` of the workflows, as
+part of its GitHub Actions updates.
 
 ### Vulnerabilities
 
