@@ -70,7 +70,7 @@
   },
   "overrides": {
     "@anthropic-ai/mcpb": {
-      "@inquirer/prompts": "^8.7.3",
+      "@inquirer/prompts": "^10.0.0",
       "zod": "$zod"
     },
     "@stryker-mutator/core": {
