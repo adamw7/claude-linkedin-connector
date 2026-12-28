@@ -18,7 +18,7 @@ import {
 import { readSource } from '../../linkedin/media.js';
 import { DamagedZipError } from '../../linkedin/zip.js';
 import { unsearchedFolders } from '../../paths.js';
-import { checkPeriod, given, inPeriod, isoDate } from '../inputs.js';
+import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
 /** The most connections one call returns: a client such as Claude Code warns above 10,000 tokens, about 200 of them. */
@@ -64,8 +64,8 @@ async function readNewestExport(dirs: string[], read: (path: string) => Promise<
       return {
         connections,
         file,
-        damagedFiles: damaged.length > 0 ? damaged : undefined,
-        skippedFiles: skipped.length > 0 ? skipped : undefined,
+        damagedFiles: nonEmpty(damaged),
+        skippedFiles: nonEmpty(skipped),
       };
     } catch (error) {
       if (error instanceof DamagedZipError) damaged.push(file);

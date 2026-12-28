@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http';
 import { ConfigError, explained, sentence } from '../errors.js';
 import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { refusedScope, type RefusedScope } from '../linkedin/scopes.js';
-import { isLoopbackHostname } from '../net/loopback.js';
+import { isLoopbackUrl } from '../net/loopback.js';
 
 export interface LoopbackLoginOptions {
   app: LinkedInOAuthApp;
@@ -35,7 +35,7 @@ const REDIRECT_SETTING = '"Redirect URL" (LINKEDIN_REDIRECT_URI)';
 export function validateLoopbackRedirect(redirectUri: string): URL {
   const url = URL.parse(redirectUri);
   if (!url) throw new ConfigError(`${REDIRECT_SETTING} "${redirectUri}" is not a valid URL.`);
-  if (url.protocol !== 'http:' || !isLoopbackHostname(url.hostname) || !url.port || url.port === '0') {
+  if (!isLoopbackUrl(url) || !url.port || url.port === '0') {
     throw new ConfigError(`${REDIRECT_SETTING} must look like http://localhost:<port>/<path> (got "${redirectUri}").`);
   }
   return url;
@@ -67,6 +67,33 @@ function respond(res: ServerResponse, status: number, title: string, body: strin
 /** The message as HTML, with the address of the LinkedIn apps as a link: in a new tab, as this page can't be loaded again. */
 function messageHtml(message: string): string {
   return escapeHtml(message).replaceAll(APPS, `<a href="${APPS}" target="_blank" rel="noreferrer">${APPS}</a>`);
+}
+
+/** Listens where the browser returns to, `redirect`: for localhost on both of the addresses it can stand for. */
+async function listen(redirect: URL, onRequest: RequestListener): Promise<Server[]> {
+  const port = Number(redirect.port);
+  const hosts = redirect.hostname === 'localhost' ? ['127.0.0.1', '::1'] : [redirect.hostname.replace(/^\[|\]$/g, '')];
+  const servers: Server[] = [];
+  for (const [index, host] of hosts.entries()) {
+    const server = createServer(onRequest);
+    try {
+      // Rejects with the 'error' the server emits instead of listening, such as EADDRINUSE.
+      await once(server.listen(port, host), 'listening');
+      servers.push(server);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // `localhost` may also resolve to ::1; skip it quietly where IPv6 is unavailable.
+      if (index > 0 && (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT')) continue;
+      for (const started of servers) started.close();
+      if (code !== 'EADDRINUSE') throw error;
+      throw new ConfigError(
+        `Port ${port} is already in use, so the sign-in callback cannot listen on ${redirect.origin}. ` +
+          'Another LinkedIn sign-in may be waiting (for example in another Claude window or terminal): finish it or close it and try again. ' +
+          `Otherwise free the port, or set ${REDIRECT_SETTING} to another localhost port and add it to your LinkedIn app's authorized redirect URLs.`,
+      );
+    }
+  }
+  return servers;
 }
 
 /**
@@ -106,7 +133,7 @@ export class LoopbackLogin {
     // Callers that care await it; don't crash the process if nobody does.
     completion.catch(() => {});
 
-    const servers: Server[] = [];
+    let servers: Server[] = [];
     let timer: NodeJS.Timeout | undefined;
     let flow: ActiveLogin | undefined;
     let finished = false;
@@ -162,29 +189,7 @@ export class LoopbackLogin {
       }
     };
 
-    const port = Number(redirect.port);
-    const hosts = redirect.hostname === 'localhost' ? ['127.0.0.1', '::1'] : [redirect.hostname.replace(/^\[|\]$/g, '')];
-    for (const [index, host] of hosts.entries()) {
-      const server = createServer((req, res) => void onRequest(req, res));
-      try {
-        // Rejects with the 'error' the server emits instead of listening, such as EADDRINUSE.
-        await once(server.listen(port, host), 'listening');
-        servers.push(server);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        // `localhost` may also resolve to ::1; skip it quietly where IPv6 is unavailable.
-        if (index > 0 && (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT')) continue;
-        for (const started of servers) started.close();
-        if (code === 'EADDRINUSE') {
-          throw new ConfigError(
-            `Port ${port} is already in use, so the sign-in callback cannot listen on ${redirect.origin}. ` +
-              'Another LinkedIn sign-in may be waiting (for example in another Claude window or terminal): finish it or close it and try again. ' +
-              `Otherwise free the port, or set ${REDIRECT_SETTING} to another localhost port and add it to your LinkedIn app's authorized redirect URLs.`,
-          );
-        }
-        throw error;
-      }
-    }
+    servers = await listen(redirect, (req, res) => void onRequest(req, res));
 
     const expire = () => {
       // The exchange has time limits of its own, and ends the sign-in: this would report one that works as failed.

@@ -1,5 +1,5 @@
 import { parseJson } from '../json.js';
-import { isLoopbackHostname } from '../net/loopback.js';
+import { isLoopbackUrl, isSecureUrl } from '../net/loopback.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import type { Sealer } from './crypto.js';
 
@@ -38,15 +38,11 @@ function clientName(value: unknown): string | undefined {
 /** Whether client metadata names what it wants to use, but not `needed`, the one the server has. */
 const lacks = (names: unknown, needed: string) => names !== undefined && !(Array.isArray(names) && names.includes(needed));
 
-function isLoopbackUrl(url: URL): boolean {
-  return url.protocol === 'http:' && isLoopbackHostname(url.hostname);
-}
-
 /** Redirect URIs must be absolute, fragment-free, and https unless they are loopback. */
 export function isValidRedirectUri(value: string): boolean {
   const url = URL.parse(value);
   if (!url || url.hash || value.includes('#') || url.username || url.password) return false;
-  return url.protocol === 'https:' || isLoopbackUrl(url);
+  return isSecureUrl(url);
 }
 
 /** Exact match, except loopback ports, which native apps pick at runtime (RFC 8252 §7.3). */

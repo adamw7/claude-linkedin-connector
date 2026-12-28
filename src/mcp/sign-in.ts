@@ -15,6 +15,9 @@ export interface SignInOutcome {
   message: string;
 }
 
+/** Says that the user is signed in, and as whom when that is known. */
+export const signedInAs = (name: string | undefined): string => `Signed in to LinkedIn${name ? ` as ${name}` : ''}.`;
+
 /** Local mode: starts a browser sign-in and waits a while for the user to finish it, or until `signal` is aborted, as nobody waits for the answer then. */
 export async function startSignIn(
   login: NonNullable<LinkedInAuth['login']>,
@@ -29,7 +32,7 @@ export async function startSignIn(
   const finished: SignInOutcome | undefined = start.browserOpened && !signal.aborted
     ? await Promise.race([
         start.completion.then(
-          (name) => ({ signedIn: true, name, message: `Signed in to LinkedIn${name ? ` as ${name}` : ''}.` }),
+          (name) => ({ signedIn: true, name, message: signedInAs(name) }),
           // A failed sign-in has closed its link, so there is nothing to open: the failure says what to do.
           (error: unknown) => ({ signedIn: false, message: sentence(error instanceof Error ? error.message : String(error)) }),
         ),
