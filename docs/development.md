@@ -165,12 +165,12 @@ of the registry's publisher in the workflow is updated by hand, as Renovate does
 
 Renovate proposes npm, base image and GitHub Actions updates weekly. It is self-hosted, and its own settings enable
 other package managers and leave lock files alone, so `.github/renovate.json` sets `enabledManagers` and
-`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. Dependabot also proposes npm and
-base image updates until the [Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists
-`package.json` and the `Dockerfile`; then delete `.github/dependabot.yml`
-([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)). Their pull requests merge on green like any
-other, so both wait until a release is a week old, by when a compromised one has usually been found; security updates
-don't wait.
+`skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. Dependabot proposes the same npm and
+base image updates, from the time when Renovate found only the workflows
+([#43](https://github.com/adamw7/claude-linkedin-connector/issues/43)). The
+[Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) now lists `package.json` and the
+`Dockerfile` too, so `.github/dependabot.yml` is no longer needed. Their pull requests merge on green like any other, so both
+wait until a release is a week old, by when a compromised one has usually been found; security updates don't wait.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
@@ -194,8 +194,9 @@ and `npm audit` doesn't tell the npm package's users about them.
 
 The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities
 that the tools don't allow yet: `qs` and `minimatch` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each
-once `npm audit` no longer reports it without the override. ArchUnitTS keeps its own `minimatch`, which `npm audit`
-still reports: it doesn't work with version 11, the only one with the fixes. It matches only this repository's own
-patterns, so the advisories don't matter there.
+once `npm audit` no longer reports it without the override. ArchUnitTS has a `minimatch` of its own, which `npm audit`
+reports until Renovate has moved it to 2.7.1 or later, which doesn't use `minimatch` any more. An override wouldn't help: it
+doesn't work with version 11, the only one with the fixes. It matches only this repository's own patterns, so the advisories
+don't matter there.
 
 Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).
