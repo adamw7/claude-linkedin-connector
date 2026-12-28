@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LinkedInApiError, UserInputError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
-import { API_BASE, FakeLinkedIn, MEMBER } from './helpers/fake-linkedin.js';
+import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER } from './helpers/fake-linkedin.js';
 import { PNG } from './helpers/http.js';
 
 describe('LinkedInClient', () => {
@@ -110,21 +110,21 @@ describe('LinkedInClient', () => {
 
   it('refuses a video upload LinkedIn did not describe, and a part it gave no ID', async () => {
     let value: unknown;
-    linkedin.override(({ url }) => (url.pathname === '/rest/videos' ? Response.json({ value }) : undefined));
+    linkedin.on('/rest/videos', () => Response.json({ value }));
     const parts = [{ uploadUrl: 'https://upload.linkedin.test/videos/1/0', firstByte: 0, lastByte: 3 }];
     for (value of [undefined, { uploadInstructions: parts }, { video: 'urn:li:video:1' }, { video: 'urn:li:video:1', uploadInstructions: [] }]) {
       await expect(client.initializeVideoUpload('urn:li:person:abc123', 4)).rejects.toThrow('LinkedIn returned an unexpected videos upload response.');
     }
     value = { video: 'urn:li:video:1', uploadInstructions: parts };
     expect(await client.initializeVideoUpload('urn:li:person:abc123', 4)).toEqual({ urn: 'urn:li:video:1', uploadToken: '', parts });
-    linkedin.override(({ method }) => (method === 'PUT' ? new Response(null, { status: 200 }) : undefined));
+    linkedin.on('PUT /', () => new Response(null, { status: 200 }));
     await expect(client.uploadVideoPart(parts[0]!.uploadUrl, Buffer.from('abcd'))).rejects.toThrow(
       'LinkedIn accepted a part of the video but did not return its ID.',
     );
   });
 
   it.each([401, 403])('blames the upload, not the sign-in, when LinkedIn refuses a part of a video with HTTP %i', async (status) => {
-    linkedin.override(({ method }) => (method === 'PUT' ? Response.json({ message: 'Upload URL expired' }, { status }) : undefined));
+    linkedin.refuse('PUT /', status, 'Upload URL expired');
     const uploading = client.uploadVideoPart('https://upload.linkedin.test/videos/1/0', Buffer.from('abcd'));
     await expect(uploading).rejects.toThrow(UserInputError);
     await expect(uploading).rejects.toThrow(
@@ -224,7 +224,7 @@ describe('LinkedInClient', () => {
   describe('a request that fails for the moment', () => {
     const video = { urn: 'urn:li:video:1', uploadToken: '', parts: [] };
     const broken = (code: string) => () => {
-      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+      throw fetchFailed(code);
     };
     /** What undici gives when the connection breaks after the headers and half the body. */
     const brokenOff = () =>
@@ -418,8 +418,8 @@ describe('LinkedInClient', () => {
 
     it('is replaced once for requests sent at once, also for uploads', async () => {
       const { client, renew } = rejected(async () => 'new-token');
-      linkedin.override(({ method, headers }) =>
-        method === 'PUT' && headers.get('authorization') !== 'Bearer new-token' ? Response.json({ message: 'Unauthorized' }, { status: 401 }) : undefined,
+      linkedin.on('PUT /', ({ headers }) =>
+        headers.get('authorization') !== 'Bearer new-token' ? Response.json({ message: 'Unauthorized' }, { status: 401 }) : undefined,
       );
       await Promise.all([client.upload('https://upload.linkedin.test/images/1', PNG), client.upload('https://upload.linkedin.test/images/2', PNG)]);
       expect(sent()).toEqual([1, 2, 1, 2].map((n, index) => `PUT /images/${n} Bearer ${index < 2 ? 'li-token' : 'new-token'}`));
@@ -453,7 +453,7 @@ describe('LinkedInClient', () => {
 
     it.each([403, 500])('is not what HTTP %i is about', async (status) => {
       const { client, renew } = rejected(async () => 'new-token');
-      linkedin.override(() => Response.json({ message: 'No' }, { status }));
+      linkedin.refuse('/', status, 'No');
       await expect(client.deletePost('urn:li:share:1')).rejects.toMatchObject({ status });
       expect(renew).not.toHaveBeenCalled();
     });
@@ -488,7 +488,7 @@ describe('LinkedInClient', () => {
       'Bad Gateway',
     ],
   ])('says what went wrong when LinkedIn answers an error with %s', async (_, answer, message) => {
-    linkedin.override(answer);
+    linkedin.on('/', answer);
     const error = await client.getUserInfo().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(LinkedInApiError);
     expect(error).toMatchObject({ message, details: { code: undefined, serviceErrorCode: undefined, retryAfter: undefined } });
@@ -502,7 +502,7 @@ describe('LinkedInClient', () => {
     ['one that is just short enough', { 'x-li-uuid': 'a'.repeat(128) }, 'a'.repeat(128)],
     ['none when LinkedIn gives none', {}, undefined],
   ])("keeps LinkedIn's ID for a request that failed: %s", async (_, headers, requestId) => {
-    linkedin.override(() => Response.json({ message: 'Oops' }, { status: 400, headers }));
+    linkedin.on('/', () => Response.json({ message: 'Oops' }, { status: 400, headers }));
     const error = await client.deletePost('urn:li:share:1').catch((e: unknown) => e);
     expect((error as LinkedInApiError).details.requestId).toBe(requestId);
   });
@@ -512,21 +512,21 @@ describe('LinkedInClient', () => {
     ['a part of a video without an ID', () => new Response(null, { status: 200, headers: { 'x-li-uuid': 'li-1' } }), () => client.uploadVideoPart('https://upload.example/1', Buffer.from('x'))],
     ['something other than JSON', () => new Response('<html>', { status: 200, headers: { 'x-li-uuid': 'li-1' } }), () => client.getUserInfo()],
   ])("keeps LinkedIn's ID for a request it answered with %s", async (_, answer, request) => {
-    linkedin.override(answer);
+    linkedin.on('/', answer);
     const error = await request().catch((e: unknown) => e);
     expect(error).toMatchObject({ name: 'LinkedInApiError', details: { requestId: 'li-1' } });
   });
 
   it('quotes at most 500 characters of an error body, and passes on Retry-After', async () => {
     const body = `${'x'.repeat(499)}${'😀'.repeat(100)}`;
-    linkedin.override(() => new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));
+    linkedin.on('/', () => new Response(body, { status: 429, headers: { 'Retry-After': '30' } }));
     const error = await client.deletePost('urn:li:share:1').catch((e: unknown) => e);
     expect(error).toMatchObject({ status: 429, message: `${'x'.repeat(499)}😀`, details: { retryAfter: '30' } });
   });
 
   it('refuses an upload LinkedIn registered without saying where to send it', async () => {
     let value: unknown;
-    linkedin.override(({ url }) => (url.pathname === '/rest/images' || url.pathname === '/rest/documents' ? Response.json({ value }) : undefined));
+    for (const path of ['/rest/images', '/rest/documents']) linkedin.on(path, () => Response.json({ value }));
     for (value of [{ image: 'urn:li:image:1' }, { uploadUrl: 'https://upload.linkedin.test/1' }, undefined]) {
       const error = await client.initializeUpload('images', 'urn:li:person:abc123').catch((e: unknown) => e);
       expect(error).toBeInstanceOf(LinkedInApiError);
@@ -541,7 +541,7 @@ describe('LinkedInClient', () => {
   it.each([['a web page', '<html>Sign in to the Wi-Fi</html>'], ['nothing', ''], ['no object', 'null'], ['text', '"ok"']])(
     'says so, without asking again, when the answer is %s instead of data',
     async (_label, body) => {
-      linkedin.override(() => new Response(body));
+      linkedin.on('/', () => new Response(body));
       for (const run of [
         () => client.getUserInfo(),
         () => client.getAssetStatus('images', 'urn:li:image:1'),
@@ -561,7 +561,7 @@ describe('LinkedInClient', () => {
   );
 
   it('returns no comment ID when LinkedIn sends none', async () => {
-    linkedin.override(({ url }) => (url.pathname.endsWith('/comments') ? new Response(null, { status: 201 }) : undefined));
+    linkedin.on('/', ({ url }) => (url.pathname.endsWith('/comments') ? new Response(null, { status: 201 }) : undefined));
     expect(await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice')).toBeUndefined();
   });
 

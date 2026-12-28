@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, open, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
+import { tempDir } from './helpers/files.js';
 import { PDF, PNG, serve, startServer, type TestServer } from './helpers/http.js';
 
 const DENIED_HINT =
@@ -52,7 +52,7 @@ describe('loadMedia', () => {
   let server: TestServer;
 
   beforeAll(async () => {
-    root = await mkdtemp(join(tmpdir(), 'linkedin-media-'));
+    root = await tempDir('media');
     dir = join(root, 'allowed');
     second = join(root, 'second');
     outside = join(root, 'private');

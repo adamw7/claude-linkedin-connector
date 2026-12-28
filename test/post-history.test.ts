@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_REMEMBERED_POSTS, PostHistory } from '../src/auth/post-history.js';
+import { tempDir } from './helpers/files.js';
 
 const post = (n: number) => ({
   postUrn: `urn:li:share:${n}`,
@@ -18,7 +18,7 @@ describe('PostHistory', () => {
   let path: string;
 
   beforeEach(async () => {
-    path = join(await mkdtemp(join(tmpdir(), 'linkedin-history-')), 'nested', 'posts.json');
+    path = join(await tempDir('history'), 'nested', 'posts.json');
   });
 
   it('starts empty and keeps posts newest first in a user-only file', async () => {
@@ -168,7 +168,7 @@ describe('PostHistory', () => {
   });
 
   it('ignores unconfirmed posts it cannot read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-history-'));
+    const dir = await tempDir('history');
     const history = new PostHistory(join(dir, 'posts.json'));
     const valid = { id: 'a', author: 'urn:li:person:1', text: 'Hi', visibility: 'PUBLIC', attachment: 'none', attemptedAt: new Date().toISOString() };
     const unconfirmed = [valid, null, { ...valid, id: 7 }, { ...valid, text: undefined }, { ...valid, attemptedAt: 1 }, { ...valid, attemptedAt: 'soon' }];
@@ -197,7 +197,7 @@ describe('PostHistory', () => {
   });
 
   it('ignores corrupt and unknown files and entries', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-history-'));
+    const dir = await tempDir('history');
     const file = join(dir, 'posts.json');
     const history = new PostHistory(file);
     await writeFile(file, '{not json');

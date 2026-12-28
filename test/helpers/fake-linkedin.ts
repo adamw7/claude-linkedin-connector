@@ -24,6 +24,10 @@ export const API_BASE = 'https://api.linkedin.test';
 export const OAUTH_BASE = 'https://www.linkedin.test';
 const UPLOAD_BASE = 'https://upload.linkedin.test';
 
+/** What `fetch` fails with when it can't reach a server, or loses the connection to it: `code` says why. */
+export const fetchFailed = (code: string, message = code): TypeError =>
+  new TypeError('fetch failed', { cause: Object.assign(new Error(message), { code }) });
+
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }
@@ -70,9 +74,27 @@ export class FakeLinkedIn {
     return this.route(request);
   };
 
-  /** Intercepts matching requests before the default routes. */
-  override(handler: Override): void {
-    this.overrides.push(handler);
+  /**
+   * Answers requests with what `answer` returns, if anything, instead of as usual. `which` is a path, after the method if
+   * only one is meant: "POST /rest/posts". One that ends in a slash stands for every path that starts with it.
+   */
+  on(which: string, answer: Override): void {
+    const [path, method] = which.split(' ').reverse() as [string, string?];
+    this.overrides.push((request) => {
+      const { pathname } = request.url;
+      if (method !== undefined && request.method !== method) return undefined;
+      return pathname === path || (path.endsWith('/') && pathname.startsWith(path)) ? answer(request) : undefined;
+    });
+  }
+
+  /** Turns down requests, named as for {@link on}, with `message` as the reason. */
+  refuse(which: string, status: number, message: string): void {
+    this.on(which, () => json(status, { message }));
+  }
+
+  /** The bodies of the posts it was asked to publish. */
+  get posts(): Array<Record<string, any>> {
+    return this.requests.filter((r) => r.method === 'POST' && r.url.pathname === '/rest/posts').map((r) => r.json as Record<string, any>);
   }
 
   find(method: string, pathPrefix: string): RecordedRequest[] {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigError, LinkedInOAuthError } from '../src/errors.js';
 import { buildAuthorizationUrl, checkClientId, checkCredentials, exchangeAuthorizationCode, parseScopes, refreshAccessToken } from '../src/linkedin/oauth.js';
-import { FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
+import { FakeLinkedIn, fetchFailed, OAUTH_BASE } from './helpers/fake-linkedin.js';
 
 const linkedin = new FakeLinkedIn();
 const app = {
@@ -74,7 +74,7 @@ describe('LinkedIn OAuth helpers', () => {
       const waits: number[] = [];
       let requests = 0;
       const fetch: typeof globalThis.fetch = async () => {
-        if (++requests === 1) throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+        if (++requests === 1) throw fetchFailed(code);
         return Response.json({ access_token: 'li-token' });
       };
       const exchange = exchangeAuthorizationCode({ ...app, fetch, sleep: async (ms) => void waits.push(ms) }, 'li-code', 'http://localhost:8723/callback');
