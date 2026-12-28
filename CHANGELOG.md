@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
 ### Added
 
 - When LinkedIn refuses something or fails, the error gives LinkedIn's ID for the request, which its support asks for. A remote
@@ -36,7 +38,6 @@ All notable changes to this project are documented here. The format follows
 - A [skill for Claude](docs/usage.md#fewer-steps-with-a-skill), `use-linkedin`, teaches it to use the connector with fewer calls
   and questions: the shortest way to do each thing, searching a large network without listing it, and when trying again would
   publish something twice.
-
 - When you ask about a person or company that none of your connections match, Claude is given the names spelled nearly the same, such as
   Goldman Sachs for "Goldmann Sachs", and can ask whether you meant one. Before, it could only say that you know nobody there.
 
@@ -689,7 +690,8 @@ First release.
   IP, `RATE_LIMIT_MCP` per connected account, `TRUST_PROXY` to see client IPs behind a proxy); and a
   graceful shutdown that lets in-flight requests finish for up to `SHUTDOWN_TIMEOUT` seconds.
 
-[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.3.0...v0.5.0
 [0.3.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.1.0...v0.3.0
