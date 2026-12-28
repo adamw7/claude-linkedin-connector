@@ -125,7 +125,7 @@ C4Component
     Component(logger, "Logger", "src/remote/logger.ts", "Request IDs; JSON-lines request, sign-in, tool-call audit and error logs on stderr")
     Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token, /revoke; PKCE, single-use codes, token verifier; ended connections, remembered in memory")
     Component(clients, "ClientRegistry + RedirectPolicy", "src/remote/clients.ts", "Dynamic client registration and client ID metadata documents; redirect URI allow-list")
-    Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM)")
+    Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM); gives each account the key for its approval codes")
     Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages, and the one browsers get at / and /mcp, which says how to add the server to Claude")
     Component(connAuth, "ConnectorAuth", "src/remote/connector-auth.ts", "Implements LinkedInAuth from the verified access token's sealed LinkedIn grant")
     Component(mcp, "Connector MCP server", "src/mcp/", "Same tools as local mode except sign-in and post history, created per request")

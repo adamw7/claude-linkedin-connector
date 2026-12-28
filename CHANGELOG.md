@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format follows
 - You can undo an edit of such a post: Claude gets the text it had before, as it already does when it deletes one.
 - The question whether to publish shows how Claude describes your images to screen readers, and the description on a link's
   preview card, which are published with them.
+- When there is more to approve than the 4,000 characters apps show, as with long descriptions of images, the question starts with
+  how many are missing, so that you can ask Claude for them first. Before, its end was missing without a word.
 - `setup --no-ask-approval` turns off **Ask before publishing** in Claude Code, and `--ask-approval` turns it on again. Before,
   only the Claude Desktop extension had a setting for it.
 - Remote server: the log says for everything published, edited or deleted how it was approved (`approval`): `app` when the
@@ -68,10 +70,10 @@ All notable changes to this project are documented here. The format follows
   differently than you may expect, such as Markdown, an `@mention` or a link without a preview card, is now in the question
   whether to publish.
 - In apps that can't show the connector's question, publishing, editing and deleting now takes a code that Claude gets for exactly
-  what would happen, and may pass on only once you have approved it. Before, the connector went ahead there without a check of its
-  own. Among these apps are all that connect to a remote server with an MCP version before 2026. For a post, the code comes with
-  the preview; other actions take Claude one more call. As before, you can turn this off with **Ask before publishing** or
-  `LINKEDIN_ASK_APPROVAL=false`.
+  what would happen, and may pass on only once you have approved it. Only the connector can make it, so a page that Claude reads
+  can't come with one. Before, the connector went ahead there without a check of its own. Among these apps are all that connect
+  to a remote server with an MCP version before 2026. For a post, the code comes with the preview; other actions take Claude one
+  more call. As before, you can turn this off with **Ask before publishing** or `LINKEDIN_ASK_APPROVAL=false`.
 - The Claude Desktop extension's description lists the steps to create your LinkedIn app, one by one.
 - The question whether to publish names the type and size of each file, and says which preview image a link has. Before, several
   images were only counted.

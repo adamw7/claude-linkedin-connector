@@ -112,13 +112,16 @@ and only their text can be changed afterwards.
   connector asks for your OK with the exact text, the attached files, the description on a link's preview card and how
   Claude describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to
   do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
+- **The question can be too long for the app**, which shows 4,000 characters: a post can have 3,000, and each image a description
+  of up to 4,000. It then starts with how many are missing at its end. To check those first, decline and ask Claude for them,
+  then have it try again.
 - **Claude also asks you to allow each tool call**, unless you've allowed it permanently. Once you have seen the
   connector's own question in the app you use, you can do that for its tools there: the connector still asks each time.
 - **Some apps can't show that question**, among them those that connect to a remote server with an MCP version before
   2026. There, the connector refuses until Claude passes on a code that stands for exactly this text and these files, and
-  tells Claude to do so only after your OK. That way nothing else than what Claude checked gets published, but the
-  connector has to take Claude's word that you approved. So don't permanently allow the tools that publish in such an app,
-  and look at what Claude is about to send.
+  tells Claude to do so only after your OK. Only the connector can make that code, so a page Claude read can't come with one.
+  That way nothing else than what Claude checked gets published, but the connector has to take Claude's word that you
+  approved. So don't permanently allow the tools that publish in such an app, and look at what Claude is about to send.
 - **In a script, nobody can answer that question.** Claude Code closes it by itself when it runs as `claude -p`, so nothing is
   published, edited or deleted, and Claude says why. To let one script do that, start it with the question turned off, which
   leaves it on everywhere else: `LINKEDIN_ASK_APPROVAL=false claude -p "…"`. Nobody is asked then, and Claude goes ahead with

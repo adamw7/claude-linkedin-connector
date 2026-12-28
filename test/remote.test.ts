@@ -10,7 +10,7 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, loadRemoteConfig, type RemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
@@ -1574,6 +1574,53 @@ describe('approval', () => {
     // The operator can tell which posts went without the connector's own question.
     expect(remote.logs.filter(({ tool }) => tool === 'linkedin_create_post')).toEqual([expect.objectContaining({ event: 'tool_call', ok: true, approval: 'claude' })]);
     await client.close();
+  });
+
+  it('takes a code only from the account it was made for, on every replica', async () => {
+    const remote = await startRemote({ askApproval: true });
+    const post = { text: 'Launch day' };
+    const connect = async () => {
+      const client = new Client({ name: 'e2e', version: '1.0.0' });
+      onTestFinished(() => client.close());
+      await client.connect(await signedInTransport(remote));
+      return client;
+    };
+    const codeFor = async (client: Client) =>
+      ((await client.callTool({ name: 'linkedin_preview_post', arguments: post })).structuredContent as { confirmation: string }).confirmation;
+    const publish = async (client: Client, confirmation: string) => (await client.callTool({ name: 'linkedin_create_post', arguments: { ...post, confirmation } })).isError !== true;
+
+    const member = await connect();
+    // Someone else who may use this server can't have it make a code for a page to pass on.
+    remote.linkedin.on('/v2/userinfo', () => Response.json({ ...MEMBER, sub: 'someone-else' }));
+    const code = await codeFor(await connect());
+    expect(await publish(member, code)).toBe(false);
+    expect(remote.linkedin.posts).toHaveLength(0);
+
+    const own = await codeFor(member);
+    // Another process with the same settings.
+    await remote.restart({});
+    expect(await publish(member, own)).toBe(true);
+    expect(remote.linkedin.posts).toHaveLength(1);
+  });
+
+  it('takes a code only from the same connection when LinkedIn does not say whose it is', async () => {
+    const remote = await startRemote({ askApproval: true });
+    remote.linkedin.refuse('/v2/userinfo', 403, 'Not enough permissions');
+    let sent = 0;
+    remote.linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: `li-token-${++sent}`, expires_in: 5_184_000, scope: 'openid profile email w_member_social' }));
+    const connection = async () => {
+      const bearer = await accessToken(remote);
+      return async () => {
+        const answer = await mcp(remote, bearer, 'tools/call', { name: 'linkedin_preview_post', arguments: { text: 'Launch day' } });
+        return /"confirmation":"([0-9a-f]{16})"/.exec(await answer.text())?.[1];
+      };
+    };
+    const [first, second] = [await connection(), await connection()];
+    const code = await first();
+    expect(code).toBeDefined();
+    expect(await first()).toBe(code);
+    expect(await second()).toMatch(/^[0-9a-f]{16}$/);
+    expect(await second()).not.toBe(code);
   });
 });
 
