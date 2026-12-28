@@ -67,12 +67,21 @@ export class CancelledError extends Error {
   }
 }
 
-/** The user was asked whether to go ahead, and didn't say yes. */
+/**
+ * The user was asked whether to go ahead, and didn't say yes. `unanswered` when the question was closed instead: by the user, or
+ * by an app that says it can show questions but has nobody to show them to, as Claude Code does when it runs in a script.
+ */
 export class DeclinedError extends Error {
   override readonly name = 'DeclinedError';
 
-  constructor() {
-    super("The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.");
+  constructor(unanswered = false) {
+    super(
+      unanswered
+        ? "The connector's question was closed without an answer, so nothing was done. If the user closed it, ask them what they would like instead before trying again. " +
+            "If they never saw it, this app can't show it, as when Claude Code runs in a script (claude -p), and trying again won't help, not even after a yes in the chat. " +
+            "Tell them to do this in an app that shows it, or that LINKEDIN_ASK_APPROVAL=false turns the question off: then only Claude can ask them, and in a script nobody does. That is for them to decide: don't change it yourself."
+        : "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.",
+    );
   }
 }
 

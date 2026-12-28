@@ -3165,6 +3165,11 @@ describe('approval in the app', () => {
   }
   const writes = ({ linkedin }: Harness) => linkedin.requests.filter(({ method }) => method !== 'GET').map(({ method, url }) => `${method} ${decodeURIComponent(url.pathname)}`);
   const DECLINED = "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.";
+  // Also what an app answers that has nobody to show the question to, so it mustn't say that the user was asked.
+  const CLOSED =
+    "The connector's question was closed without an answer, so nothing was done. If the user closed it, ask them what they would like instead before trying again. " +
+    "If they never saw it, this app can't show it, as when Claude Code runs in a script (claude -p), and trying again won't help, not even after a yes in the chat. " +
+    "Tell them to do this in an app that shows it, or that LINKEDIN_ASK_APPROVAL=false turns the question off: then only Claude can ask them, and in a script nobody does. That is for them to decide: don't change it yourself.";
 
   const CHANGED = 'This has changed since you were asked: please check it again. If it keeps changing, use a saved file, not a link.';
 
@@ -3210,14 +3215,14 @@ describe('approval in the app', () => {
   });
 
   it.each([['2025', false], ['2026', true]])('is honoured when the user says no or closes the question (%s protocol)', async (_era, modern) => {
-    for (const action of ['decline', 'cancel'] as const) {
+    for (const [action, text] of [['decline', DECLINED], ['cancel', CLOSED]] as const) {
       const { h, questions, events } = await asking({ modern, answer: () => ({ action }) });
       const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
-      expect(result).toEqual({ isError: true, data: undefined, text: DECLINED });
+      expect(result).toEqual({ isError: true, data: undefined, text });
       expect(questions).toHaveLength(1);
       expect(writes(h)).toEqual([]);
       expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
-      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError() });
+      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel') });
     }
   });
 

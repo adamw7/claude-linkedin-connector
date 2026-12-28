@@ -82,7 +82,7 @@ function throughApp({ mcpReq }: ServerContext, tool: string, args: unknown): App
   return async (question, content) => {
     const answer = inputResponse(mcpReq.inputResponses, QUESTION);
     // Whatever changed since they were asked, a no stays one.
-    if (answer.kind === 'elicit' && answer.action !== 'accept') throw new DeclinedError();
+    if (answer.kind === 'elicit' && answer.action !== 'accept') throw new DeclinedError(answer.action === 'cancel');
     // A yes counts only for exactly what was asked.
     const asked = fingerprint(tool, args, content?.(), question).digest('base64url');
     const before = mcpReq.requestState();
