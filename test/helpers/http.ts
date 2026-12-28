@@ -46,6 +46,8 @@ export async function freePort(): Promise<number> {
   return Number(new URL(url).port);
 }
 
+export const dataUri = (mimeType: string, data: Buffer): string => `data:${mimeType};base64,${data.toString('base64')}`;
+
 /** 1x1 transparent PNG. */
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 

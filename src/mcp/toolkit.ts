@@ -15,7 +15,7 @@ import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
 import { CancelledError, explained, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
 import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
-import { type LoadedMedia, loadMedia, type MediaKind } from '../linkedin/media.js';
+import { type LoadedMedia, loadMedia, type MediaKind, megabytes } from '../linkedin/media.js';
 import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
@@ -24,7 +24,7 @@ import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
 import type { MediaBudget, Reservation } from './media-budget.js';
 import { mapParallel } from './parallel.js';
 import { type Report, startProgress } from './progress.js';
-import { signInFor, startSignIn } from './sign-in.js';
+import { signedInAs, signInFor, startSignIn } from './sign-in.js';
 
 export interface ConnectorOptions {
   mode: Mode;
@@ -91,13 +91,11 @@ export interface Call {
 const CONNECTOR_ASKS =
   "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
 
-const ASSET_NOUNS = { images: 'image', documents: 'document', videos: 'video' } as const;
-
-/** What to check when LinkedIn can't process an upload, for which it gives no reason: its limits the connector doesn't check. */
-const ASSET_CHECKS = {
-  images: 'Check that it opens, and that it has at most 36 megapixels, or save it again as a JPEG or PNG.',
-  documents: "Check that it opens, isn't protected by a password and has at most 300 pages, or export it again as PDF.",
-  videos: 'Check that it plays and lasts between 3 seconds and 30 minutes, or export it again as MP4.',
+/** `check` is for when LinkedIn can't process an upload, for which it gives no reason: its limits the connector doesn't check. */
+const ASSETS = {
+  images: { noun: 'image', check: 'Check that it opens, and that it has at most 36 megapixels, or save it again as a JPEG or PNG.' },
+  documents: { noun: 'document', check: "Check that it opens, isn't protected by a password and has at most 300 pages, or export it again as PDF." },
+  videos: { noun: 'video', check: 'Check that it plays and lasts between 3 seconds and 30 minutes, or export it again as MP4.' },
 } as const;
 
 /** The longest wait for LinkedIn to process one image, so a slow one leaves time for the rest. */
@@ -131,8 +129,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** Names a feature's setting for whoever can change it: the user (in the Claude Desktop extension or as a variable), or the server's operator. */
   const settingName = (feature: Feature) => (mode === 'local' ? `"${feature.setting}" (${feature.variable})` : feature.variable);
 
-  /** Local mode: starts a browser sign-in and waits a while, unless `signal` is aborted, for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
   const login = auth.login?.bind(auth);
+  /** Local mode: starts a browser sign-in and waits a while, unless `signal` is aborted, for the user to finish it; `reopen` as for {@link LinkedInAuth.login}. */
   const signIn = login && ((signal: AbortSignal, report: Report, reopen = false) => startSignIn(() => login(reopen), sleep, signal, report));
 
   /**
@@ -173,7 +171,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
         const since = forgotten ? undefined : await currentSession();
         if (since?.accessToken === session.accessToken) return undefined;
         const signedIn = since
-          ? `Signed in to LinkedIn${since.name ? ` as ${since.name}` : ''}.`
+          ? signedInAs(since.name)
           : await signInNow(new NotAuthenticatedError('LinkedIn rejected your sign-in: it has expired or been revoked.'));
         const next = since ?? (await auth.getSession());
         // What the user approved, they approved for the account they were signed in with.
@@ -341,7 +339,6 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     deadline: number,
     report: Report,
   ): Promise<{ urn: string; ready: boolean }> => {
-    const megabytes = (bytes: number) => Math.ceil(bytes / 1024 / 1024);
     let uploaded = 0;
     const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(media.data.length)} MB`);
     uploading();
@@ -358,16 +355,17 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   };
 
   /** Waits until LinkedIn has processed an upload, or can't say; false when it was still at it at `until`. */
-  const processed = async (client: LinkedInClient, kind: keyof typeof ASSET_NOUNS, urn: string, until: number): Promise<boolean> => {
-    for (let delay = 500; ; delay = Math.min(delay * 2, 4_000)) {
+  const processed = async (client: LinkedInClient, kind: keyof typeof ASSETS, urn: string, until: number): Promise<boolean> => {
+    for (let wait = 500; ; wait = Math.min(wait * 2, 4_000)) {
       // Status lookups are best effort; LinkedIn validates the asset when posting.
       const status = await client.getAssetStatus(kind, urn).catch(() => undefined);
       if (status === undefined || status === 'AVAILABLE') return true;
       if (status === 'PROCESSING_FAILED') {
-        throw new UserInputError(`LinkedIn could not process the uploaded ${ASSET_NOUNS[kind]}, so nothing was published. ${ASSET_CHECKS[kind]}`);
+        const { noun, check } = ASSETS[kind];
+        throw new UserInputError(`LinkedIn could not process the uploaded ${noun}, so nothing was published. ${check}`);
       }
-      if (now() + delay > until) return false;
-      await sleep(delay);
+      if (now() + wait > until) return false;
+      await sleep(wait);
     }
   };
 

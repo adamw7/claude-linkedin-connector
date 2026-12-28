@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -376,6 +377,14 @@ describe('stdio command', () => {
     return { child, call, exited };
   }
 
+  /** A LinkedIn that answers posts being published with `answer`, and finds nothing else. */
+  const servePosts = (answer: (req: IncomingMessage, res: ServerResponse) => void) =>
+    serve((req, res) => {
+      if (req.method === 'POST' && req.url === '/rest/posts') answer(req, res);
+      else res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
+    });
+  const publish = (res: ServerResponse) => res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+
   it('serves the LinkedIn tools over stdio', async () => {
     const client = await conversation();
     const { tools } = await client.listTools();
@@ -387,10 +396,7 @@ describe('stdio command', () => {
   });
 
   it('remembers published posts next to the token, for the next conversation', async () => {
-    const linkedin = await serve((req, res) => {
-      if (req.method === 'POST' && req.url === '/rest/posts') res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
-      else res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
-    });
+    const linkedin = await servePosts((_req, res) => publish(res));
     storeToken();
     const env = { LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_ASK_APPROVAL: 'false' };
     const first = await conversation(env);
@@ -421,9 +427,8 @@ describe('stdio command', () => {
   it.each(process.platform === 'win32' ? ['close'] : ['close', 'SIGTERM', 'SIGINT', 'SIGHUP'])('finishes publishing a post before it quits (%s)', async (how) => {
     let answer = () => {};
     const sent = Promise.withResolvers<void>();
-    const linkedin = await serve((req, res) => {
-      if (req.method !== 'POST' || req.url !== '/rest/posts') return void res.writeHead(404).end();
-      answer = () => res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+    const linkedin = await servePosts((_req, res) => {
+      answer = () => publish(res);
       sent.resolve();
     });
     storeToken();
@@ -444,11 +449,10 @@ describe('stdio command', () => {
   });
 
   it('goes on when nobody reads its diagnostics any more', async () => {
-    const linkedin = await serve((req, res) => {
-      if (req.method !== 'POST' || req.url !== '/rest/posts') return void res.writeHead(404).end();
+    const linkedin = await servePosts((req, res) => {
       // The connector notes on stderr that it switched to another version, while the post is on its way.
       if (req.headers['linkedin-version'] === '202001') return void res.writeHead(426, { 'Content-Type': 'application/json' }).end('{}');
-      res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+      publish(res);
     });
     storeToken();
     const { child, call, exited } = await startStdio({ LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_ASK_APPROVAL: 'false', LINKEDIN_API_VERSION: '202001' });

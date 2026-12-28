@@ -12,6 +12,7 @@ import { ConfigError, LinkedInOAuthError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
+import { signedInAs } from './mcp/sign-in.js';
 import { requireModernTls } from './net/tls.js';
 import { HOMEPAGE, NAME, VERSION } from './version.js';
 
@@ -184,7 +185,7 @@ async function runLogin(browser: boolean): Promise<void> {
     },
     () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
   );
-  console.log(`Signed in to LinkedIn${name ? ` as ${name}` : ''}. Token saved to ${auth.store.path}`);
+  console.log(`${signedInAs(name)} Token saved to ${auth.store.path}`);
   if (before !== undefined && (await auth.status()).memberUrn === before) {
     console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);
   }

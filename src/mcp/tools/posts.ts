@@ -2,16 +2,16 @@ import { z } from 'zod';
 import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
 import type { LinkedInSession } from '../../auth/types.js';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
-import { LinkedInClient, type PollDuration, type PostContent } from '../../linkedin/client.js';
+import type { LinkedInClient, PollDuration, PostContent } from '../../linkedin/client.js';
 import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes } from '../../linkedin/media.js';
+import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChanges } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
-import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, publishedWarnings, shownLiterally } from '../inputs.js';
+import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -155,10 +155,13 @@ function describeChanges(before: string | undefined, after: string): string {
   return `Changes to the text last published here: ${listed || (before === after ? 'none' : 'only spaces or line breaks')}.\n\n`;
 }
 
+/** What a message about one of a post's images calls it. */
+const imageName = (index: number, count: number) => (count === 1 ? 'The image' : `Image ${index + 1}`);
+
 /** What a link's card, and the images to those who can't see them, are described as: published too, and written by the page or Claude, so the user should know. */
 function descriptions({ images = [], article }: PreparedPost): string[] {
   const altTexts = images.flatMap(({ altText }, index) =>
-    altText ? [`${images.length === 1 ? 'The image' : `Image ${index + 1}`} is described to screen readers as "${altText}".`] : [],
+    altText ? [`${imageName(index, images.length)} is described to screen readers as "${altText}".`] : [],
   );
   return article?.description ? [`The link preview is described as "${article.description}".`] : altTexts;
 }
@@ -219,74 +222,16 @@ export function registerPostTools(toolkit: Toolkit): void {
     ),
   });
 
-  /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
-  const preparePost = async (args: z.output<typeof createPostInput>, { signal, reserve }: Call): Promise<PreparedPost> => {
-    if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
-      throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
-    }
-    if (args.organization) {
-      organizationUrn(args.organization);
-      if (args.visibility === 'CONNECTIONS') {
-        throw new UserInputError('A Page has followers, not connections, so its posts are public. Leave out visibility, or set it to PUBLIC.');
-      }
-    }
-    const warnings = textWarnings(args.text, 'post');
-    if (args.images) {
-      let size = 0;
-      const largest = maxMediaBytes('image', sources);
-      // Together they may exceed what they can add up to by those loading when it is noticed.
-      const loaded = await reserve(Math.min(args.images.length * largest * (1 + COPIES.image), MAX_REMOTE_IMAGES_BYTES + (PARALLEL_IMAGES - 1) * largest));
-      const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
-        const media = await load(source, 'image', signal);
-        size += media.data.length;
-        if (mode === 'remote' && size > MAX_REMOTE_IMAGES_BYTES) {
-          throw new UserInputError(`The images are larger than ${MAX_REMOTE_IMAGES_BYTES / 1024 / 1024} MB together. Use fewer or smaller ones.`);
-        }
-        return { media, altText: given(altText) };
-      });
-      loaded(images.map(({ media }) => media.data), COPIES.image);
-      images.forEach(({ media }, index) => warnings.push(...pixelWarning(media, images.length === 1 ? 'The image' : `Image ${index + 1}`)));
-      return { attachment: images.length === 1 ? 'image' : 'images', images, warnings };
-    }
-    if (args.document) {
-      const loaded = await reserve(maxMediaBytes('document', sources) * (1 + COPIES.document));
-      const media = await load(args.document.source, 'document', signal);
-      loaded([media.data], COPIES.document);
-      // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
-      const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
-      return { attachment: 'document', document: { media, title }, warnings };
-    }
-    if (args.video) {
-      const loaded = await reserve(maxMediaBytes('video', sources));
-      const media = await load(args.video.source, 'video', signal);
-      loaded([media.data], COPIES.video);
-      const megabytes = Math.ceil(media.data.length / 1024 / 1024);
-      if (mode === 'local' && megabytes > LARGE_VIDEO_MB) {
-        warnings.push(
-          `The video has ${megabytes} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,
-        );
-      }
-      return { attachment: 'video', video: { media, title: given(args.video.title) }, warnings };
-    }
-    if (args.poll) {
-      const options = args.poll.options.map((option) => option.trim());
-      if (new Set(options).size < options.length) throw new UserInputError('Two of the poll options are the same.');
-      return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
-    }
-    if (args.repost !== undefined) {
-      const repostOf = parseWholePost(args.repost, "LinkedIn can't repost comments.");
-      if (repostOf.startsWith('urn:li:activity:')) {
-        warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
-      }
-      return { attachment: 'repost', repostOf, warnings };
-    }
-    if (!args.article) {
-      if (hasLink(args.text)) warnings.push(`${NO_CARD} To show one, also pass the link as article.url.`);
-      return { attachment: 'none', warnings };
-    }
+  type PostArguments = z.output<typeof createPostInput>;
 
-    const { url } = args.article;
-    const [title, description, thumbnail] = [args.article.title, args.article.description, args.article.thumbnail].map(given);
+  /** Puts together the preview card of a link from what is given and what its page says, for {@link preparePost}. */
+  const prepareCard = async (
+    article: NonNullable<PostArguments['article']>,
+    { signal, reserve }: Call,
+  ): Promise<Required<Pick<PreparedPost, 'article' | 'warnings'>>> => {
+    const { url } = article;
+    const [title, description, thumbnail] = [article.title, article.description, article.thumbnail].map(given);
+    const warnings: string[] = [];
     const hostname = new URL(url).hostname;
     // The page is undefined when it can't be read.
     let unreadable = '';
@@ -324,7 +269,6 @@ export function registerPostTools(toolkit: Toolkit): void {
       warnings.push(`The link preview has no image${why} Pass article.thumbnail to add one.`);
     }
     return {
-      attachment: 'article',
       article: {
         url,
         title: title ?? page?.title ?? hostname,
@@ -334,6 +278,120 @@ export function registerPostTools(toolkit: Toolkit): void {
       },
       warnings,
     };
+  };
+
+  /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
+  const preparePost = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
+    const { signal, reserve } = call;
+    if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
+      throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
+    }
+    if (args.organization) {
+      organizationUrn(args.organization);
+      if (args.visibility === 'CONNECTIONS') {
+        throw new UserInputError('A Page has followers, not connections, so its posts are public. Leave out visibility, or set it to PUBLIC.');
+      }
+    }
+    const warnings = textWarnings(args.text, 'post');
+    if (args.images) {
+      let size = 0;
+      const largest = maxMediaBytes('image', sources);
+      // Together they may exceed what they can add up to by those loading when it is noticed.
+      const loaded = await reserve(Math.min(args.images.length * largest * (1 + COPIES.image), MAX_REMOTE_IMAGES_BYTES + (PARALLEL_IMAGES - 1) * largest));
+      const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
+        const media = await load(source, 'image', signal);
+        size += media.data.length;
+        if (mode === 'remote' && size > MAX_REMOTE_IMAGES_BYTES) {
+          throw new UserInputError(`The images are larger than ${MAX_REMOTE_IMAGES_BYTES / 1024 / 1024} MB together. Use fewer or smaller ones.`);
+        }
+        return { media, altText: given(altText) };
+      });
+      loaded(images.map(({ media }) => media.data), COPIES.image);
+      images.forEach(({ media }, index) => warnings.push(...pixelWarning(media, imageName(index, images.length))));
+      return { attachment: images.length === 1 ? 'image' : 'images', images, warnings };
+    }
+    if (args.document) {
+      const loaded = await reserve(maxMediaBytes('document', sources) * (1 + COPIES.document));
+      const media = await load(args.document.source, 'document', signal);
+      loaded([media.data], COPIES.document);
+      // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
+      const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
+      return { attachment: 'document', document: { media, title }, warnings };
+    }
+    if (args.video) {
+      const loaded = await reserve(maxMediaBytes('video', sources));
+      const media = await load(args.video.source, 'video', signal);
+      loaded([media.data], COPIES.video);
+      const size = megabytes(media.data.length);
+      if (mode === 'local' && size > LARGE_VIDEO_MB) {
+        warnings.push(
+          `The video has ${size} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,
+        );
+      }
+      return { attachment: 'video', video: { media, title: given(args.video.title) }, warnings };
+    }
+    if (args.poll) {
+      const options = args.poll.options.map((option) => option.trim());
+      if (new Set(options).size < options.length) throw new UserInputError('Two of the poll options are the same.');
+      return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
+    }
+    if (args.repost !== undefined) {
+      const repostOf = parseWholePost(args.repost, "LinkedIn can't repost comments.");
+      if (repostOf.startsWith('urn:li:activity:')) {
+        warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
+      }
+      return { attachment: 'repost', repostOf, warnings };
+    }
+    if (args.article) {
+      const card = await prepareCard(args.article, call);
+      return { attachment: 'article', article: card.article, warnings: [...warnings, ...card.warnings] };
+    }
+    if (hasLink(args.text)) warnings.push(`${NO_CARD} To show one, also pass the link as article.url.`);
+    return { attachment: 'none', warnings };
+  };
+
+  /**
+   * Uploads what is attached to a post, as `author`. `stillProcessing` when LinkedIn was still at its video at `deadline`;
+   * `linkPreview` is the card as it will be published.
+   */
+  const uploadAttachment = async (
+    { images, document, video, poll, article }: PreparedPost,
+    client: LinkedInClient,
+    author: string,
+    deadline: number,
+    report: Call['report'],
+  ): Promise<{ content?: PostContent; stillProcessing?: boolean; linkPreview?: { title: string; description?: string; thumbnail: boolean } }> => {
+    if (images) {
+      report('Uploading the images');
+      const uploaded = await mapParallel(images, PARALLEL_IMAGES, async ({ media, altText }) => ({
+        id: await upload(client, 'images', author, media, deadline),
+        altText,
+      }));
+      return { content: uploaded.length === 1 ? { media: uploaded[0]! } : { multiImage: { images: uploaded } } };
+    }
+    if (document) {
+      report('Uploading the document');
+      return { content: { media: { id: await upload(client, 'documents', author, document.media, deadline), title: document.title } } };
+    }
+    if (video) {
+      const { urn, ready } = await uploadVideo(client, author, video.media, deadline, report);
+      return { content: { media: { id: urn, title: video.title } }, stillProcessing: !ready };
+    }
+    if (poll) {
+      const { question, options, days } = poll;
+      return { content: { poll: { question, options: options.map((text) => ({ text })), settings: { duration: POLL_DURATIONS[days] } } } };
+    }
+    if (article) {
+      const { url, title, description, thumbnail, pageImageUrl } = article;
+      const uploading = thumbnail && upload(client, 'images', author, thumbnail, deadline);
+      // As when loading it, the page's own image is optional: post without it if LinkedIn won't take it.
+      const thumbnailUrn = await (pageImageUrl ? uploading?.catch(() => undefined) : uploading);
+      return {
+        content: { article: { source: url, title, description, thumbnail: thumbnailUrn } },
+        linkPreview: { title, description, thumbnail: thumbnailUrn !== undefined },
+      };
+    }
+    return {};
   };
 
   /** Keeps the post history up to date. A post that was published must never be reported as failed because it couldn't be remembered. */
@@ -346,7 +404,7 @@ export function registerPostTools(toolkit: Toolkit): void {
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
     error: unknown,
-    { repostOf, stillProcessing, session, organization }: { repostOf?: string; stillProcessing: boolean; session: LinkedInSession; organization?: string },
+    { repostOf, stillProcessing, session, organization }: { repostOf?: string; stillProcessing?: boolean; session: LinkedInSession; organization?: string },
   ): unknown => {
     if (!(error instanceof LinkedInApiError)) return error;
     const duplicate = duplicateOf(error);
@@ -421,10 +479,10 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment,
         images: images?.length,
         document: document && { title: document.title },
-        video: video && { megabytes: Math.ceil(video.media.data.length / 1024 / 1024), title: video.title },
+        video: video && { megabytes: megabytes(video.media.data.length), title: video.title },
         poll,
         repostOf: repostOf ? { postUrn: repostOf, url: postUrl(repostOf) } : undefined,
-        companyTags: tags.length > 0 ? tags : undefined,
+        companyTags: nonEmpty(tags),
         linkPreview: article && {
           url: article.url,
           title: article.title,
@@ -478,34 +536,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
-        let content: PostContent | undefined;
-        let stillProcessing = false;
-        let preview: { title: string; description?: string; thumbnail: boolean } | undefined;
-        if (post.images) {
-          report('Uploading the images');
-          const images = await mapParallel(post.images, PARALLEL_IMAGES, async ({ media, altText }) => ({
-            id: await upload(client, 'images', author, media, deadline),
-            altText,
-          }));
-          content = images.length === 1 ? { media: images[0]! } : { multiImage: { images } };
-        } else if (post.document) {
-          report('Uploading the document');
-          content = { media: { id: await upload(client, 'documents', author, post.document.media, deadline), title: post.document.title } };
-        } else if (post.video) {
-          const { urn, ready } = await uploadVideo(client, author, post.video.media, deadline, report);
-          stillProcessing = !ready;
-          content = { media: { id: urn, title: post.video.title } };
-        } else if (post.poll) {
-          const { question, options, days } = post.poll;
-          content = { poll: { question, options: options.map((text) => ({ text })), settings: { duration: POLL_DURATIONS[days] } } };
-        } else if (post.article) {
-          const { url, title, description, thumbnail, pageImageUrl } = post.article;
-          const uploading = thumbnail && upload(client, 'images', author, thumbnail, deadline);
-          // As when loading it, the page's own image is optional: post without it if LinkedIn won't take it.
-          const thumbnailUrn = await (pageImageUrl ? uploading?.catch(() => undefined) : uploading);
-          content = { article: { source: url, title, description, thumbnail: thumbnailUrn } };
-          preview = { title, description, thumbnail: thumbnailUrn !== undefined };
-        }
+        const { content, stillProcessing, linkPreview } = await uploadAttachment(post, client, author, deadline, report);
         report('Publishing the post');
         const where = isOrganizationUrn(author) ? "the Page's posts" : 'your recent activity';
         // Noted before it is sent, so that it isn't lost if LinkedIn doesn't answer, or Claude is closed before it does.
@@ -529,7 +560,7 @@ export function registerPostTools(toolkit: Toolkit): void {
           }
           throw explainRefusal(error, { repostOf: post.repostOf, stillProcessing, session, organization: args.organization });
         });
-        return { postUrn: urn, linkPreview: preview };
+        return { postUrn: urn, linkPreview };
       });
       const url = postUrl(postUrn);
       await remember((history) => history.add({ postUrn, url, ...details }));
@@ -691,7 +722,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         };
         const matches = (await history.list()).filter((post) => wanted(post, post.publishedAt));
         const unconfirmed = (await history.unconfirmed()).filter((post) => wanted(post, post.attemptedAt)).map(({ id: _id, ...post }) => post);
-        return { posts: matches.slice(0, args.limit), matched: matches.length, unconfirmed: unconfirmed.length > 0 ? unconfirmed : undefined };
+        return { posts: matches.slice(0, args.limit), matched: matches.length, unconfirmed: nonEmpty(unconfirmed) };
       },
     );
   }

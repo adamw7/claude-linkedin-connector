@@ -124,7 +124,7 @@ A new scope also needs all of these:
 ## 4. Tests
 
 - `test/helpers/fake-linkedin.ts`: add a route that answers as LinkedIn documents it. For one test's special answer use
-  `h.linkedin.override(…)`.
+  `h.linkedin.on('POST /rest/posts', () => …)`, or `h.linkedin.refuse('/rest/posts', 422, 'Duplicate')` for an error.
 - `test/tools.test.ts`: call the tool with `harness({ scopes, mode, history })` and `call(h, name, args)`. Cover:
   - the exact request (`h.linkedin.find('POST', '/rest/…')`: path, body, headers) and the exact result
   - text with `( ) [ ] @ #`, if the tool sends text

@@ -3,6 +3,7 @@ import { REAUTH_HINT } from '../src/auth/local-auth.js';
 import { ConfigError, explained, LinkedInApiError, linkedInRequestId, LinkedInOAuthError, NotAuthenticatedError, sentence, UnconfirmedError, UserInputError } from '../src/errors.js';
 import { describeError, errorKind, errorResult } from '../src/mcp/errors.js';
 import { FetchError } from '../src/net/safe-fetch.js';
+import { fetchFailed } from './helpers/fake-linkedin.js';
 
 describe('sentence', () => {
   it('ends text with exactly one full stop', () => {
@@ -101,7 +102,7 @@ describe('describeError', () => {
     );
     expect(describeError(new DOMException('timed out', 'TimeoutError'), 'local')).toBe('LinkedIn did not respond in time. Try again.');
     expect(describeError(new DOMException('aborted', 'AbortError'), 'local')).toBe('LinkedIn did not respond in time. Try again.');
-    const offline = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) });
+    const offline = fetchFailed('ENOTFOUND');
     expect(describeError(offline, 'local')).toBe('Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.');
     expect(describeError(new TypeError('fetch failed'), 'local')).toBe('Could not reach LinkedIn. Check the internet connection and try again.');
     const brokenOff = new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
@@ -156,7 +157,7 @@ describe('errorKind', () => {
     expect(errorKind(denied)).toBe('LinkedInApiError: HTTP 403 ACCESS_DENIED (service error 100)');
     expect(errorKind(new LinkedInApiError(502, 'Bad gateway'))).toBe('LinkedInApiError: HTTP 502');
     expect(errorKind(new LinkedInOAuthError('invalid_grant', 'Code expired'))).toBe('LinkedInOAuthError: invalid_grant');
-    const offline = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.linkedin.com'), { code: 'ENOTFOUND' }) });
+    const offline = fetchFailed('ENOTFOUND', 'getaddrinfo ENOTFOUND api.linkedin.com');
     expect(errorKind(offline)).toBe('TypeError: fetch failed (ENOTFOUND)');
     expect(errorKind(new TypeError('fetch failed'))).toBe('TypeError: fetch failed');
     const brokenOff = new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });

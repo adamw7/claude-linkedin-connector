@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
@@ -7,7 +7,8 @@ import { defaultTokenFile, TokenStore, type StoredToken } from '../src/auth/toke
 import { loadLocalConfig, type LocalConfig } from '../src/config.js';
 import { ConfigError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
-import { API_BASE, FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
+import { API_BASE, FakeLinkedIn, fetchFailed, OAUTH_BASE } from './helpers/fake-linkedin.js';
+import { tempDir } from './helpers/files.js';
 import { callbackUrl, freePort } from './helpers/http.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -20,7 +21,7 @@ describe('TokenStore', () => {
   let dir: string;
   let store: TokenStore;
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'linkedin-store-'));
+    dir = await tempDir('store');
     store = new TokenStore(join(dir, 'token.json'));
   });
 
@@ -86,7 +87,7 @@ describe('LocalAuth', () => {
 
   beforeEach(async () => {
     linkedin = new FakeLinkedIn();
-    const dir = await mkdtemp(join(tmpdir(), 'linkedin-auth-'));
+    const dir = await tempDir('auth');
     config = {
       ...loadLocalConfig({}),
       clientId: 'test-client',
@@ -185,8 +186,7 @@ describe('LocalAuth', () => {
     async function refreshing(meanwhile: (store: TokenStore) => Promise<unknown>, answer?: () => Response) {
       const local = auth();
       await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
-      linkedin.override(async ({ url }) => {
-        if (url.pathname !== '/oauth/v2/accessToken') return undefined;
+      linkedin.on('/oauth/v2/accessToken', async () => {
         await meanwhile(local.store);
         return answer?.();
       });
@@ -229,7 +229,7 @@ describe('LocalAuth', () => {
     });
 
     it('refreshes also where it cannot keep others from doing so, but only once when that fails', async () => {
-      const dir = await mkdtemp(join(tmpdir(), 'linkedin-auth-'));
+      const dir = await tempDir('auth');
       // Too long for the name of a lock beside it.
       const local = auth({ tokenFile: join(dir, `${'x'.repeat(240)}.json`) });
       const expired = token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' });
@@ -298,7 +298,7 @@ describe('LocalAuth', () => {
     ['LinkedIn limits the rate', () => new Response('Slow down', { status: 429 }), new LinkedInApiError(429, 'Slow down', { requestId: undefined })],
   ])('keeps an expired sign-in, and reports the failure, when %s while refreshing it', async (_, answer, failure) => {
     let failing = true;
-    linkedin.override(({ url }) => (failing && url.pathname === '/oauth/v2/accessToken' ? answer() : undefined));
+    linkedin.on('/oauth/v2/accessToken', () => (failing ? answer() : undefined));
     const local = auth();
     await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY }));
     await expect(local.getSession()).rejects.toStrictEqual(failure);
@@ -308,11 +308,11 @@ describe('LocalAuth', () => {
   });
 
   it.each([
-    ['a connection that breaks', () => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }))],
+    ['a connection that breaks', () => Promise.reject(fetchFailed('ECONNRESET'))],
     ['an internal problem of LinkedIn', () => Response.json({ error: 'server_error' }, { status: 503 })],
   ])('refreshes an expired sign-in despite %s', async (_, answer) => {
     let failures = 2;
-    linkedin.override(({ url }) => (url.pathname === '/oauth/v2/accessToken' && failures-- > 0 ? answer() : undefined));
+    linkedin.on('/oauth/v2/accessToken', () => (failures-- > 0 ? answer() : undefined));
     const local = auth();
     await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed' });
@@ -338,9 +338,7 @@ describe('LocalAuth', () => {
   });
 
   it('keeps the refresh token and its expiry when LinkedIn does not issue a new one', async () => {
-    linkedin.override(({ url }) =>
-      url.pathname === '/oauth/v2/accessToken' ? Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, scope: 'openid,w_member_social' }) : undefined,
-    );
+    linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, scope: 'openid,w_member_social' }));
     const local = auth();
     const refreshTokenExpiresAt = Date.now() + 300 * DAY;
     await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt }));
@@ -349,9 +347,7 @@ describe('LocalAuth', () => {
   });
 
   it('keeps the scopes of the sign-in when refreshing it names none, so ones configured since are still missing', async () => {
-    linkedin.override(({ url }) =>
-      url.pathname === '/oauth/v2/accessToken' ? Response.json({ access_token: 'li-token-refreshed', expires_in: 3600 }) : undefined,
-    );
+    linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token-refreshed', expires_in: 3600 }));
     config = { ...config, scopes: ['openid', 'w_member_social', 'w_member_social_feed'] };
     const local = auth();
     await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
@@ -360,9 +356,7 @@ describe('LocalAuth', () => {
   });
 
   it('does not give a new refresh token the expiry of the one it replaces', async () => {
-    linkedin.override(({ url }) =>
-      url.pathname === '/oauth/v2/accessToken' ? Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, refresh_token: 'li-refresh-2' }) : undefined,
-    );
+    linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, refresh_token: 'li-refresh-2' }));
     const local = auth();
     await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + DAY }));
     await local.getSession();
@@ -544,7 +538,7 @@ describe('LocalAuth', () => {
 
   it('tells Claude why the last browser sign-in failed, until the next one starts', async () => {
     // LinkedIn finds fault with the Client Secret only once the user has approved access.
-    linkedin.override(({ url }) => (url.pathname === '/oauth/v2/introspectToken' ? new Response(null, { status: 503 }) : undefined));
+    linkedin.on('/oauth/v2/introspectToken', () => new Response(null, { status: 503 }));
     const signIn = auth({ clientSecret: 'mistyped-secret', redirectUri: await freeRedirect() });
     const start = await signIn.login();
     const page = await redirect(start.authorizationUrl, { code: 'li-code' });

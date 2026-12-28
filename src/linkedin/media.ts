@@ -19,6 +19,10 @@ const KINDS: Record<MediaKind, { maxBytes: number; sniff: (data: Uint8Array) => 
   // LinkedIn takes larger videos, but one is held in memory, and has to be uploaded before Claude gives up on the tool call.
   video: { maxBytes: 200 * MB, sniff: sniffVideo, expected: 'an MP4 video', place: "as the post's video" },
 };
+
+/** A file's size in whole MB, rounded up. */
+export const megabytes = (bytes: number): number => Math.ceil(bytes / MB);
+
 /** On a remote server, which holds the media of everyone it serves. */
 const MAX_REMOTE_VIDEO_BYTES = 100 * MB;
 
@@ -154,10 +158,19 @@ function fileUrlPath(url: string): string {
   }
 }
 
+/** Whether `path` lies in one of `dirs` as it is spelled: a link there may still lead outside, see {@link inAllowedDir}. */
+const spelledInside = (path: string, dirs: string[]): boolean => dirs.some((dir) => isInside(resolve(dir), path));
+
 /** Whether `path` (already resolved) lies in one of `dirs`, comparing real paths so symlinks can't lead outside. */
 async function inAllowedDir(path: string, dirs: string[]): Promise<boolean> {
   const real = await Promise.all(dirs.map((dir) => realpath(dir).catch(() => undefined)));
   return real.some((dir) => dir !== undefined && isInside(dir, path));
+}
+
+/** The real path of the folder `path` is in; undefined when it isn't there, or not in one of `dirs`. */
+async function allowedFolder(path: string, dirs: string[]): Promise<string | undefined> {
+  const folder = await realpath(dirname(path)).catch(() => undefined);
+  return folder !== undefined && (await inAllowedDir(folder, dirs)) ? folder : undefined;
 }
 
 /** A file name as people, and Claude, type it: with ordinary spaces and apostrophes, and accents in one form. */
@@ -171,8 +184,8 @@ function typedName(name: string): string {
  * Undefined without looking when the folder isn't in one of `dirs`.
  */
 async function lookAlike(path: string, dirs: string[]): Promise<string | undefined> {
-  const folder = await realpath(dirname(path)).catch(() => undefined);
-  if (folder === undefined || !(await inAllowedDir(folder, dirs))) return undefined;
+  const folder = await allowedFolder(path, dirs);
+  if (folder === undefined) return undefined;
   const wanted = typedName(basename(path));
   const names = (await readdir(folder).catch(() => [])).filter((name) => typedName(name) === wanted);
   return names.length === 1 ? join(dirname(path), names[0]!) : undefined;
@@ -194,8 +207,7 @@ async function similarFiles(path: string, dirs: string[]): Promise<string> {
   const wanted = nameWords(path);
   if (!wanted) return '';
   const folders = new Set(dirs.map((dir) => resolve(dir)));
-  const own = await realpath(dirname(path)).catch(() => undefined);
-  if (own !== undefined && (await inAllowedDir(own, dirs))) folders.add(resolve(dirname(path)));
+  if (await allowedFolder(path, dirs)) folders.add(resolve(dirname(path)));
   const similar: string[] = [];
   for (const folder of folders) {
     for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
@@ -207,16 +219,17 @@ async function similarFiles(path: string, dirs: string[]): Promise<string> {
   return newest.length > 0 ? ` Files with similar names: ${newest.join(', ')}. Check with the user before using one of them.` : '';
 }
 
+const describeFolders = (dirs: string[]): string => `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
+
 /**
  * The file a relative path such as "photo.jpg" or "Downloads/photo.jpg" names. The working directory comes first, as
  * Claude Code starts the server in the project; but Claude Desktop starts it in /, so otherwise the one file by that
  * path in the allowed folders, or under the home folder, is meant. Names that only look the same count when no file has
  * exactly that one. Nothing outside the folders is looked at.
  */
-async function locate(path: string, dirs: string[], cwd: string, home: string, folders: string): Promise<string> {
+async function locate(path: string, dirs: string[], cwd: string, home: string): Promise<string> {
   /** The real path of an existing candidate inside the folders. */
-  const existing = async (candidate: string) =>
-    dirs.some((dir) => isInside(resolve(dir), candidate)) ? realpath(candidate).catch(() => undefined) : undefined;
+  const existing = async (candidate: string) => (spelledInside(candidate, dirs) ? realpath(candidate).catch(() => undefined) : undefined);
   const inCwd = resolve(cwd, path);
   const elsewhere = [home, ...dirs].map((base) => resolve(base, path));
   for (const spelled of [async (candidate: string) => candidate, (candidate: string) => lookAlike(candidate, dirs)]) {
@@ -235,97 +248,101 @@ async function locate(path: string, dirs: string[], cwd: string, home: string, f
     }
     if (matches.length === 1) return matches[0]!;
   }
-  const notFound = `Cannot find "${path}" in ${folders}.${await unsearchedFolders(dirs)}${await similarFiles(inCwd, dirs)}`;
+  const notFound = `Cannot find "${path}" in ${describeFolders(dirs)}.${await unsearchedFolders(dirs)}${await similarFiles(inCwd, dirs)}`;
   throw new UserInputError(`${notFound} If it is somewhere else, pass its full path.`);
 }
 
-/** Reads up to `maxBytes` from a local path (when allowed), an http(s) URL or a base64 data: URI. */
-export async function readSource(
-  source: string,
-  maxBytes: number,
-  noun: string,
-  options: MediaSourceOptions,
-): Promise<{ data: Buffer; filename?: string }> {
-  const trimmed = source.trim();
-  // An empty path would name the working directory.
-  if (!trimmed) throw new UserInputError(`No ${noun} was given: its name, path or link is empty.`);
+interface SourceFile {
+  data: Buffer;
+  filename?: string;
+}
 
+/** The content of a base64 data: URI; undefined for a source that is no data: URI. */
+function readDataUri(source: string, maxBytes: number, noun: string): Buffer | undefined {
   // The media type may carry parameters (`data:text/csv;charset=utf-8;base64,…`); `;base64` comes last.
-  const dataUri = /^data:([^,]*?)(;base64)?,(.*)$/is.exec(trimmed);
-  if (dataUri) {
-    if (!dataUri[2]) throw new UserInputError('Only base64-encoded data: URIs are supported.');
-    // Some encode the +, / and = of base64, as in other URIs. Buffer would skip the % and read on, for a file that is
-    // damaged but starts like a whole one.
-    const base64 = dataUri[3]!.includes('%') ? decodePercent(dataUri[3]!) : dataUri[3]!;
-    if (base64 === undefined) {
-      throw new UserInputError(`The data: URI of the ${noun} is damaged: it has a "%" that encodes nothing. Pass the whole URI again.`);
-    }
-    const data = Buffer.from(base64, 'base64');
-    if (data.length > maxBytes) throw new UserInputError(`The ${noun} is larger than ${maxBytes / 1024 / 1024} MB.`);
-    return { data };
+  const uri = /^data:[^,]*?(;base64)?,(.*)$/is.exec(source);
+  if (!uri) return undefined;
+  if (!uri[1]) throw new UserInputError('Only base64-encoded data: URIs are supported.');
+  // Some encode the +, / and = of base64, as in other URIs. Buffer would skip the % and read on, for a file that is
+  // damaged but starts like a whole one.
+  const base64 = uri[2]!.includes('%') ? decodePercent(uri[2]!) : uri[2]!;
+  if (base64 === undefined) {
+    throw new UserInputError(`The data: URI of the ${noun} is damaged: it has a "%" that encodes nothing. Pass the whole URI again.`);
   }
+  const data = Buffer.from(base64, 'base64');
+  if (data.length > maxBytes) throw new UserInputError(`The ${noun} is larger than ${maxBytes / MB} MB.`);
+  return data;
+}
 
-  if (/^https?:\/\//i.test(trimmed)) {
-    const result = await safeFetch(trimmed, {
-      maxBytes,
-      timeoutMs: 60_000,
-      allowPrivateNetwork: options.allowPrivateNetwork,
-      signal: options.signal,
-    });
-    const name = basename(new URL(result.url).pathname);
-    // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
-    // slash (%2F), as in links to files in cloud storage, only shows once decoded.
-    return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? nameOnly(decodePercent(name) ?? name) };
-  }
+async function download(url: string, maxBytes: number, { allowPrivateNetwork, signal }: MediaSourceOptions): Promise<SourceFile> {
+  const result = await safeFetch(url, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork, signal });
+  const name = basename(new URL(result.url).pathname);
+  // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
+  // slash (%2F), as in links to files in cloud storage, only shows once decoded.
+  return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? nameOnly(decodePercent(name) ?? name) };
+}
 
-  const dirs = options.localFileDirs;
-  if (dirs === undefined) {
-    throw new UserInputError(`"${source}" is not an http(s) URL or base64 data: URI. Local files cannot be read by a remote connector.`);
-  }
-  const path = /^file:\/\//i.test(trimmed) ? fileUrlPath(trimmed) : expandHome(trimmed);
-  const folders = `the folders this connector may read files from (${dirs.join(', ') || 'none'})`;
-  const home = options.home ?? homedir();
-  const inside = (file: string) => dirs.some((dir) => isInside(resolve(dir), file));
-  // Not even looked at: whoever wrote what Claude reads could make the computer connect to theirs.
-  const unreachable = isNetworkPath(path) && !inside(path);
-  let absolute = path;
-  if (!isAbsolute(path)) absolute = await locate(path, dirs, options.cwd ?? process.cwd(), home, folders);
-  else if (!unreachable) absolute = await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path);
-  const lexicallyInside = inside(absolute);
-  const folder = dirname(absolute);
-  /** `link`: the path lies in an allowed folder but leads out of it, so allowing its folder wouldn't help. */
-  const outside = (link: boolean) => {
-    if (link) return new UserInputError(`${absolute} links to a file outside ${folders}. Move or copy the file itself into one of them.`);
-    // Allowing the home folder, or one holding it such as /, would let a page Claude reads get any of the user's files posted.
-    if (isInside(folder, home)) {
-      return new UserInputError(
-        `${absolute} is outside ${folders}. Move or copy the file into one of them: allowing ${folder} would let the connector read every file in your home folder.`,
-      );
-    }
+/** The error about a file outside `dirs`, which says how to have it read all the same. */
+function outsideFolders(file: string, dirs: string[], home: string): UserInputError {
+  const folder = dirname(file);
+  // Allowing the home folder, or one holding it such as /, would let a page Claude reads get any of the user's files posted.
+  if (isInside(folder, home)) {
     return new UserInputError(
-      `${absolute} is outside ${folders}. Move the file into one of them, or allow its folder by setting ` +
-        `"Folders for local files" (LINKEDIN_FILE_DIRS) to ${[...dirs, folder].join(',')}: ` +
-        'the setting replaces the folders allowed now rather than adding to them, so this keeps them.',
+      `${file} is outside ${describeFolders(dirs)}. Move or copy the file into one of them: allowing ${folder} would let the connector read every file in your home folder.`,
     );
-  };
-  if (unreachable) throw outside(false);
+  }
+  return new UserInputError(
+    `${file} is outside ${describeFolders(dirs)}. Move the file into one of them, or allow its folder by setting ` +
+      `"Folders for local files" (LINKEDIN_FILE_DIRS) to ${[...dirs, folder].join(',')}: ` +
+      'the setting replaces the folders allowed now rather than adding to them, so this keeps them.',
+  );
+}
+
+/** Reads up to `maxBytes` from the file a path or file: URL names, if it is in one of `dirs`. */
+async function readLocalFile(source: string, maxBytes: number, dirs: string[], options: MediaSourceOptions): Promise<SourceFile> {
+  const path = /^file:\/\//i.test(source) ? fileUrlPath(source) : expandHome(source);
+  const home = options.home ?? homedir();
+  // Not even looked at: whoever wrote what Claude reads could make the computer connect to theirs.
+  if (isNetworkPath(path) && !spelledInside(path, dirs)) throw outsideFolders(path, dirs, home);
+  const absolute = isAbsolute(path)
+    ? await realpath(path).then(() => path, async () => (await lookAlike(path, dirs)) ?? path)
+    : await locate(path, dirs, options.cwd ?? process.cwd(), home);
+  const lexicallyInside = spelledInside(absolute, dirs);
   try {
     const real = await realpath(absolute);
     // Checked before anything else about the file, so a path outside the folders reveals nothing about it.
-    if (!(await inAllowedDir(real, dirs))) throw outside(lexicallyInside);
+    if (!(await inAllowedDir(real, dirs))) {
+      if (!lexicallyInside) throw outsideFolders(absolute, dirs, home);
+      // Allowing its folder wouldn't help: it is allowed, but the path leads out of it.
+      throw new UserInputError(`${absolute} links to a file outside ${describeFolders(dirs)}. Move or copy the file itself into one of them.`);
+    }
     const info = await stat(real);
     if (!info.isFile()) throw new UserInputError(`${absolute} is not a file.`);
-    if (info.size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / 1024 / 1024} MB.`);
+    if (info.size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / MB} MB.`);
     return { data: await readFile(real), filename: basename(absolute) };
   } catch (error) {
     if (error instanceof UserInputError) throw error;
     // Not even whether it exists.
-    if (!lexicallyInside) throw outside(false);
+    if (!lexicallyInside) throw outsideFolders(absolute, dirs, home);
     if (isDenied(error)) throw new UserInputError(`Cannot read ${absolute}: permission denied. ${DENIED_HINT}`);
     const { code, message } = error as NodeJS.ErrnoException;
     if (code !== 'ENOENT') throw new UserInputError(`Cannot read ${absolute}: ${message}.`);
     throw new UserInputError(`Cannot read ${absolute}: the file does not exist.${await similarFiles(absolute, dirs)}`);
   }
+}
+
+/** Reads up to `maxBytes` from a local path (when allowed), an http(s) URL or a base64 data: URI. */
+export async function readSource(source: string, maxBytes: number, noun: string, options: MediaSourceOptions): Promise<SourceFile> {
+  const trimmed = source.trim();
+  // An empty path would name the working directory.
+  if (!trimmed) throw new UserInputError(`No ${noun} was given: its name, path or link is empty.`);
+  const data = readDataUri(trimmed, maxBytes, noun);
+  if (data) return { data };
+  if (/^https?:\/\//i.test(trimmed)) return download(trimmed, maxBytes, options);
+  if (options.localFileDirs === undefined) {
+    throw new UserInputError(`"${source}" is not an http(s) URL or base64 data: URI. Local files cannot be read by a remote connector.`);
+  }
+  return readLocalFile(trimmed, maxBytes, options.localFileDirs, options);
 }
 
 /**

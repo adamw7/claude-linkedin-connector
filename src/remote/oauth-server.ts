@@ -95,6 +95,9 @@ function sameResource(a: string, b: string): boolean {
   return left !== undefined && left === normalize(b);
 }
 
+/** The form a request sends, empty when it sends none. */
+const formOf = (req: Request): Record<string, unknown> => req.body ?? {};
+
 function readCookie(req: Request, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const index = part.indexOf('=');
@@ -140,7 +143,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     logger('warn', 'oauth_refused', { path: pathOf(req), error, reason, clientId, requestId: req.get('x-request-id') });
   const nowSeconds = () => Math.floor(now() / 1000);
   const issuer = config.publicUrl.origin;
-  const callbackUrl = new URL('/oauth/callback', config.publicUrl).href;
+  const endpoint = (path: string) => new URL(path, config.publicUrl).href;
+  const callbackUrl = endpoint('/oauth/callback');
   const secureCookies = config.publicUrl.protocol === 'https:';
   const cookieName = (name: string) => (secureCookies ? `__Host-${name}` : name);
   const { clientId, clientSecret, scopes, oauthBaseUrl } = config;
@@ -167,8 +171,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const capabilities = [
     'See your name, email address and profile photo',
     'Publish posts on your behalf, and edit or delete them',
-    ...(config.scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back'] : []),
-    ...(config.scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer'] : []),
+    ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back'] : []),
+    ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer'] : []),
   ];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */
@@ -196,7 +200,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   /** The client that sends a request to /token or /revoke; undefined once it was answered that it isn't known. */
   const authenticated = async (req: Request, res: Response): Promise<OAuthClient | undefined> => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formOf(req);
     const basic = parseBasicAuth(req.headers.authorization);
     const bodyClientId = str(body.client_id);
     if (basic && bodyClientId && bodyClientId !== basic.id) {
@@ -259,7 +263,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   });
 
   router.post('/authorize', formBody, async (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formOf(req);
     const csrf = str(body.csrf);
     const cookieCsrf = readCookie(req, cookieName('csrf'));
     const consent = str(body.consent);
@@ -267,7 +271,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     // Defense in depth; the SameSite=Strict CSRF cookie is what stops cross-site posts. Browsers send
     // `null` from opaque origins, which can't carry that cookie anyway.
     const origin = req.headers.origin;
-    const foreignOrigin = origin !== undefined && origin !== 'null' && origin !== config.publicUrl.origin;
+    const foreignOrigin = origin !== undefined && origin !== 'null' && origin !== issuer;
     clearCookie(res, 'csrf');
     const expired = !payload || payload.exp < nowSeconds();
     if (expired || !csrf || !cookieCsrf || !safeEqual(csrf, cookieCsrf) || !safeEqual(csrf, payload.csrf) || foreignOrigin) {
@@ -304,7 +308,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
       const description = decodeHtmlEntities(str(query.error_description) ?? 'LinkedIn sign-in was cancelled.');
       // The app lacks a product for a scope this server asks for: only its operator can fix that.
-      const denied = refusedScope(error, description, config.scopes);
+      const denied = refusedScope(error, description, scopes);
       if (!denied) return back({ error: 'access_denied', error_description: description });
       logger('warn', 'linkedin_scope_not_authorized', { scope: denied.scope, clientId: request.cid, requestId });
       const product = denied.product ? `the ${denied.product} product` : `the product that grants ${denied.scope}`;
@@ -349,7 +353,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   });
 
   router.post('/token', formBody, async (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formOf(req);
     if (body.grant_type !== 'authorization_code') return turnDown(req, res, 'unsupported_grant_type', 'Only the authorization_code grant is supported.');
     const client = await authenticated(req, res);
     if (!client) return;
@@ -386,7 +390,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const client = await authenticated(req, res);
     if (!client) return;
     const { clientId } = client;
-    const token = str(((req.body ?? {}) as Record<string, unknown>).token);
+    const token = str(formOf(req).token);
     if (!token) return turnDown(req, res, 'invalid_request', 'token is missing.', clientId);
     const payload = sealer.unseal<AccessTokenPayload>('access', token);
     if (payload && payload.cid !== clientId) return turnDown(req, res, 'invalid_grant', 'The token was issued to another client.', clientId);
@@ -408,10 +412,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   const metadata: OAuthMetadata = {
     issuer,
-    authorization_endpoint: new URL('/authorize', config.publicUrl).href,
-    token_endpoint: new URL('/token', config.publicUrl).href,
-    registration_endpoint: new URL('/register', config.publicUrl).href,
-    revocation_endpoint: new URL('/revoke', config.publicUrl).href,
+    authorization_endpoint: endpoint('/authorize'),
+    token_endpoint: endpoint('/token'),
+    registration_endpoint: endpoint('/register'),
+    revocation_endpoint: endpoint('/revoke'),
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code'],
@@ -423,13 +427,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     service_documentation: HOMEPAGE,
   };
 
+  const invalidToken = (reason: string) => new OAuthError(OAuthErrorCode.InvalidToken, reason);
   const verifier: OAuthTokenVerifier = {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       const payload = sealer.unseal<AccessTokenPayload>('access', token);
-      if (!payload) throw new OAuthError(OAuthErrorCode.InvalidToken, 'Invalid access token');
+      if (!payload) throw invalidToken('Invalid access token');
       // Re-checked on every request, so removing someone from LINKEDIN_ALLOWED_MEMBERS cuts off their tokens too.
-      if (!memberAllowed(payload.li)) throw new OAuthError(OAuthErrorCode.InvalidToken, 'This LinkedIn account is no longer allowed');
-      if (revocations.has(identity(payload))) throw new OAuthError(OAuthErrorCode.InvalidToken, 'This connection to LinkedIn has ended. Connect again');
+      if (!memberAllowed(payload.li)) throw invalidToken('This LinkedIn account is no longer allowed');
+      if (revocations.has(identity(payload))) throw invalidToken('This connection to LinkedIn has ended. Connect again');
       const { cid: clientId, exp: expiresAt, li: linkedin } = payload;
       return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin } };
     },

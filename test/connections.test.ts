@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   countCompanies,
@@ -19,6 +18,7 @@ import {
   type Connection,
 } from '../src/linkedin/connections.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
+import { tempDir } from './helpers/files.js';
 import { zipArchive } from './helpers/zip.js';
 
 describe('parseCsv', () => {
@@ -230,8 +230,8 @@ describe('findConnectionsExports', () => {
   };
 
   it('finds export archives, Connections.csv files and extracted export folders, newest first', async () => {
-    const downloads = await mkdtemp(join(tmpdir(), 'linkedin-downloads-'));
-    const desktop = await mkdtemp(join(tmpdir(), 'linkedin-desktop-'));
+    const downloads = await tempDir('downloads');
+    const desktop = await tempDir('desktop');
     expect(await findConnectionsExports([downloads, desktop, join(downloads, 'missing')])).toEqual([]);
 
     await at(join(downloads, 'report.zip'), 0);
@@ -246,7 +246,7 @@ describe('findConnectionsExports', () => {
     expect(await findConnectionsExports([downloads, desktop])).toEqual([join(desktop, 'connections.csv'), join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip')]);
 
     // Browsers number a file saved next to one of the same name.
-    const saved = await mkdtemp(join(tmpdir(), 'linkedin-saved-'));
+    const saved = await tempDir('saved');
     const copies = ['Connections (1).csv', 'Connections(2).csv', 'Connections-3.csv', 'connections 4.csv', 'Connections.csv'];
     for (const [index, name] of copies.entries()) await at(join(saved, name), index);
     await at(join(saved, 'Connections list.csv'), 0);

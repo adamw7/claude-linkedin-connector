@@ -8,7 +8,7 @@ import { LINKEDIN_API_BASE } from './linkedin/client.js';
 import { checkClientId, LINKEDIN_OAUTH_BASE, parseScopes } from './linkedin/oauth.js';
 import { FEATURES } from './linkedin/scopes.js';
 import { isValidApiVersion } from './linkedin/versions.js';
-import { isLoopbackHostname } from './net/loopback.js';
+import { isLoopbackHostname, isSecureUrl } from './net/loopback.js';
 import { expandHome, isInside, isNetworkPath } from './paths.js';
 import { USER_FOLDERS, userFolders, type UserFolders } from './user-folders.js';
 
@@ -112,8 +112,7 @@ function baseUrl(env: Env, name: string, fallback: string): string {
   const raw = value(env, name);
   if (raw === undefined) return fallback;
   const url = URL.parse(raw);
-  const safe = url?.protocol === 'https:' || (url?.protocol === 'http:' && isLoopbackHostname(url.hostname));
-  if (!safe || url.search || url.hash) {
+  if (!url || !isSecureUrl(url) || url.search || url.hash) {
     throw new ConfigError(`${name} must be an https address (plain http is only allowed for localhost), got "${raw}".`);
   }
   return raw;
@@ -223,7 +222,7 @@ function publicOrigin(raw: string | undefined): URL | undefined {
   if (url.pathname !== '/' || url.search || url.hash) {
     throw new ConfigError('PUBLIC_URL must be an origin without a path, e.g. https://linkedin-mcp.example.com');
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHostname(url.hostname))) {
+  if (!isSecureUrl(url)) {
     throw new ConfigError('PUBLIC_URL must use https (plain http is only allowed for localhost testing).');
   }
   return url;

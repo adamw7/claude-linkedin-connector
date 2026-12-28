@@ -35,6 +35,9 @@ export function limitedText(max: number, noun: string) {
 /** A day; the message says how to write one, as zod's own is just "Invalid ISO date". */
 export const isoDate = z.iso.date({ error: (issue) => `"${issue.input}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
 
+/** A list for a result that leaves it out when there is nothing in it. */
+export const nonEmpty = <T>(items: T[]): T[] | undefined => (items.length > 0 ? items : undefined);
+
 /** For results of publishing `text`: what LinkedIn shows differently than meant, in case nobody checked it before. */
 export const shownLiterally = (text: string, kind: 'post' | 'comment'): { warnings?: string[] } => {
   const warnings = textWarnings(text, kind);

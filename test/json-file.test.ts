@@ -1,8 +1,8 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
+import { tempDir } from './helpers/files.js';
 
 /** The real file system, with what the tests make fail, or look at, observable: what a crash would leave is decided before `rename`. */
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -14,7 +14,7 @@ describe('JSON files', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'linkedin-json-'));
+    dir = await tempDir('json');
   });
 
   it('round-trips values, creating missing folders', async () => {
@@ -73,7 +73,7 @@ describe('writing a file when something is in the way', () => {
   const failure = (code: string) => Object.assign(new Error(code), { code });
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'linkedin-json-'));
+    dir = await tempDir('json');
     path = join(dir, 'value.json');
     await writePrivateJsonFile(path, 'before');
     vi.mocked(rename).mockClear();
@@ -121,7 +121,7 @@ describe('withFileLock', () => {
   let path: string;
 
   beforeEach(async () => {
-    path = join(await mkdtemp(join(tmpdir(), 'linkedin-lock-')), 'nested', 'value.json');
+    path = join(await tempDir('lock'), 'nested', 'value.json');
   });
 
   it('runs one operation at a time and leaves no lock behind', async () => {

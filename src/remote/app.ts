@@ -68,30 +68,36 @@ function sendJsonError(req: Request, res: Response, status: number, message: str
   }
 }
 
+/** What Express and its body parser say about a failure, if anything. */
+interface HttpFailure {
+  status?: number;
+  type?: string;
+  limit?: number;
+}
+
+/** What to tell the client about a request to `path` that failed. */
+function failureMessage({ type, limit }: HttpFailure, path: string, status: number): string {
+  if (type === 'entity.too.large') {
+    if (path !== '/mcp') return 'The request body is too large.';
+    return limit === SMALL_BODY_BYTES
+      ? `Requests larger than ${SMALL_BODY_BYTES / 1024} KB must say how large they are: send them uncompressed and with a Content-Length header. Or ${PASS_A_URL}`
+      : `The request is larger than ${MAX_BODY_MB} MB. ${PASS_A_URL[0]!.toUpperCase()}${PASS_A_URL.slice(1)}`;
+  }
+  if (type === 'entity.parse.failed') return 'The request body is not valid JSON.';
+  if (type === 'encoding.unsupported') return 'This Content-Encoding is not supported here. Send the request body uncompressed.';
+  return status < 500 ? 'The request could not be processed.' : 'Internal server error.';
+}
+
 /**
  * Answers body-parser failures (and anything else unhandled) with JSON instead
  * of Express's HTML page, which MCP clients show verbatim and which includes a
  * stack trace outside production. Server errors are logged with their stack.
  */
-const jsonErrors = (logger: Logger): ErrorRequestHandler => (error: { status?: number; type?: string; limit?: number }, req, res, next) => {
+const jsonErrors = (logger: Logger): ErrorRequestHandler => (error: HttpFailure, req, res, next) => {
   const status = typeof error.status === 'number' && error.status >= 400 && error.status < 600 ? error.status : 500;
   if (status >= 500) logger('error', 'unhandled_error', { method: req.method, path: pathOf(req), requestId: req.get('x-request-id'), error });
   if (res.headersSent) return next(error);
-  const message =
-    error.type === 'entity.too.large'
-      ? pathOf(req) !== '/mcp'
-        ? 'The request body is too large.'
-        : error.limit === SMALL_BODY_BYTES
-          ? `Requests larger than ${SMALL_BODY_BYTES / 1024} KB must say how large they are: send them uncompressed and with a Content-Length header. Or ${PASS_A_URL}`
-          : `The request is larger than ${MAX_BODY_MB} MB. ${PASS_A_URL[0]!.toUpperCase()}${PASS_A_URL.slice(1)}`
-      : error.type === 'entity.parse.failed'
-        ? 'The request body is not valid JSON.'
-        : error.type === 'encoding.unsupported'
-          ? 'This Content-Encoding is not supported here. Send the request body uncompressed.'
-          : status < 500
-            ? 'The request could not be processed.'
-            : 'Internal server error.';
-  sendJsonError(req, res, status, message);
+  sendJsonError(req, res, status, failureMessage(error, pathOf(req), status));
 };
 
 /** Browser-based MCP clients need CORS; tokens travel in a header, not cookies, so any origin is fine. */
