@@ -718,6 +718,55 @@ describe('linkedin_read_connections', () => {
     expect(await names({ position: ['Director of Engineering', 'president'] })).toEqual(['Bob Jones', 'Cy Lee']);
   });
 
+  it('finds a company however its name is written, and a job by its plural', async () => {
+    const names = await connectionNames([
+      'Ann,Smith,,,Open AI,Recruiter,05 Oct 2026',
+      'Bob,Jones,,,OpenAI,Senior Recruiter,04 Oct 2026',
+      'Cy,Lee,,,"Acme, Inc.",CTO,03 Oct 2026',
+      'Dan,Poe,,,Acme,Recruiter,02 Oct 2026',
+      'Eve,Roe,,,,Recruiter,01 Oct 2026',
+    ]);
+    expect(await names({ company: 'openai' })).toEqual(['Ann Smith', 'Bob Jones']);
+    expect(await names({ company: 'Acme LLC' })).toEqual(['Cy Lee', 'Dan Poe']);
+    expect(await names({ company: ['Acme LLC', 'open ai'], position: 'recruiters' })).toEqual(['Ann Smith', 'Bob Jones', 'Dan Poe']);
+    expect(await names({ company: [' ', ''] })).toHaveLength(5);
+  });
+
+  it('suggests what a company or person nobody matches may be, whatever the other filters', async () => {
+    const h = await harness();
+    const csv = [
+      'First Name,Last Name,Company,Position,Connected On',
+      'Catherine,Miller,Goldman Sachs,Analyst,05 Oct 2026',
+      'Bob,Jones,"Goldman Sachs & Co.",Analyst,04 Oct 2026',
+      'Cy,Lee,Goldman Sachs,Analyst,03 Oct 2026',
+      'Dan,Goldmann,Accenture,Analyst,02 Oct 2026',
+    ].join('\n');
+    const read = async (args: Record<string, unknown>) => (await call(h, 'linkedin_read_connections', { csv, limit: 0, ...args })).data!;
+    expect(await read({ company: 'Goldmann Sachs' })).toEqual({
+      total: 4,
+      latestConnectedOn: '2026-10-05',
+      matched: 0,
+      offset: 0,
+      connections: [],
+      didYouMean: [{ searched: 'Goldmann Sachs', similar: ['Goldman Sachs'] }],
+    });
+    // One that isn't there, among others that are.
+    expect(await read({ company: ['goldman', 'Accenure', 'Initech'] })).toMatchObject({ matched: 3, didYouMean: [{ searched: 'Accenure', similar: ['Accenture'] }] });
+    // People and companies.
+    expect((await read({ query: 'Katherine Miller' })).didYouMean).toEqual([{ searched: 'Katherine Miller', similar: ['Catherine Miller'] }]);
+    expect((await read({ query: 'Accenure', company: 'goldmen' })).didYouMean).toEqual([
+      { searched: 'Accenure', similar: ['Accenture'] },
+      { searched: 'goldmen', similar: ['Goldman Sachs'] },
+    ]);
+    // Only for what nobody in the whole file matches, not for a combination of filters, and only names that are close.
+    for (const args of [{}, { company: 'Accenture', query: 'Miller' }, { company: 'goldman', connectedAfter: '2027-01-01' }, { company: 'Initech' }, { query: 'nobody' }, { position: 'analist' }]) {
+      expect((await read(args)).didYouMean, JSON.stringify(args)).toBeUndefined();
+    }
+    // The first ten of a long list.
+    const many = (await read({ company: Array.from({ length: 11 }, () => 'Accenure') })).didYouMean;
+    expect(many).toHaveLength(10);
+  });
+
   it('lists 50 connections unless asked for more, up to 200, in as few characters as it can', async () => {
     const h = await harness();
     const csv = ['First Name,Last Name,Company', ...Array.from({ length: 250 }, (_, index) => `Ada,L${index},Acme`)].join('\n');

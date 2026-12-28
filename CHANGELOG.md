@@ -35,8 +35,16 @@ All notable changes to this project are documented here. The format follows
   and questions: the shortest way to do each thing, searching a large network without listing it, and when trying again would
   publish something twice.
 
+- When you ask about a person or company that none of your connections match, Claude is given the names spelled nearly the same, such as
+  Goldman Sachs for "Goldmann Sachs", and can ask whether you meant one. Before, it could only say that you know nobody there.
+
 ### Changed
 
+- Searching your connections finds a company however its name is written: "open ai" finds OpenAI, "jp morgan" finds JPMorgan and J.P.
+  Morgan, "mcdonalds" finds McDonald's, and "Acme Inc." finds those who wrote only Acme. Counts per company put these spellings
+  together too, so companies whose names differ only in the legal form, such as Delta Inc. and Delta Ltd, count as one.
+- People are found without the marks in their name and with "ue" for "ü", as "obrien" for O'Brien and "Mueller" for Müller, and job
+  titles by their plural, as "recruiters" for Recruiter.
 - Installing with `npx` or `npm` is several times faster: the connector comes as one package of about 1 MB. Before, npm fetched 75
   more, with 3,000 files. The connector also starts faster.
 - `setup` for Claude Code, run with `npx`, fetches what Claude Code will start and checks that it starts. Before, Claude Code

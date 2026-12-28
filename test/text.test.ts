@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { companyTags, escapeLittleText, escapePostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
+import { companyTags, edits, escapeLittleText, escapePostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
+
+describe('edits', () => {
+  it('counts the letters to add, remove or replace to get each start of a word', () => {
+    expect(edits('cat', 'cart')).toEqual([3, 2, 1, 1, 1]);
+    expect(edits('lgoin', 'login').at(-1)).toBe(2);
+    expect(edits('kitten', 'sitting').at(-1)).toBe(3);
+    expect(edits('', 'ab')).toEqual([0, 1, 2]);
+    expect(edits('ab', '')).toEqual([2]);
+    expect(edits('same', 'same')).toEqual([4, 3, 2, 1, 0]);
+  });
+
+  it('gives Infinity where that takes more than asked for', () => {
+    expect(edits('cat', 'cart', 1)).toEqual([Infinity, Infinity, 1, 1, 1]);
+    expect(edits('cat', 'cart', 0)).toEqual([Infinity, Infinity, Infinity, Infinity, Infinity]);
+    expect(edits('cat', 'cats', 0)).toEqual([Infinity, Infinity, Infinity, 0, Infinity]);
+    expect(edits('ab', 'ba', 1)).toEqual([Infinity, 1, Infinity]);
+    expect(edits('abcdef', 'ab', 2)).toEqual([Infinity, Infinity, Infinity]);
+    expect(edits('ab', 'abcdef', 2)).toEqual([2, 1, 0, 1, 2, Infinity, Infinity]);
+    expect(edits('goldmannsachs', 'goldmansachsgroup', 2).indexOf(1)).toBe('goldmansachs'.length);
+  });
+});
 
 describe('escapeLittleText', () => {
   it('leaves ordinary text, emoji and line breaks untouched', () => {

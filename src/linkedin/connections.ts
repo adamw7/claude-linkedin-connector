@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { newestFiles } from '../paths.js';
-import { markedEncoding, straightApostrophes, UNSPACED_LETTERS } from './text.js';
+import { edits, markedEncoding, straightApostrophes, UNSPACED_LETTERS } from './text.js';
 import { extractZipEntry, isZip } from './zip.js';
 
 /** One row of the Connections.csv file in LinkedIn's "Get a copy of your data" export. */
@@ -293,6 +293,12 @@ export function foldField(text: string): string {
   return foldText(text.includes('\u200c') ? `${text} ${text.replaceAll('\u200c', ' ')}` : text);
 }
 
+/** Letters people without them on the keyboard write as two, as do many who have them in their name: "Müller" is "Mueller". */
+const WRITTEN_OUT: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ø: 'oe', å: 'aa' };
+
+const writtenOut = (text: string): string =>
+  ASCII.test(text) ? text : text.normalize('NFC').replace(/[äöüøå]/gi, (letter) => WRITTEN_OUT[letter.toLowerCase()]!);
+
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 /**
  * Where a word starts: after what is no part of one, after a letter of a script without spaces between words ("IBM" in
@@ -359,15 +365,128 @@ export function positionWords(title: string): string[] {
   return words.length > 0 ? words : [title];
 }
 
+/** The words of a job title to look for in {@link foldPosition}: like {@link positionWords}, but "recruiters" finds a recruiter. */
+export const titleWords = (title: string): string[] => positionWords(title).map(singular);
+
+/** A word without the s of its plural; left alone when short, as "AWS", or when it ends in two, as "business". */
+const singular = (word: string): string => word.replace(/(?<=\p{L}{2}[^s])s$/u, '');
+
 /** A script in which names are written as one word: 李小龙, 山田太郎, 김철수. */
 const UNSPACED_NAME = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
 
+/** A mark in a name, or after an initial, that people leave out when they type: "O'Brien", "Jean-Luc", "J.R.". */
+const MARK_IN_NAME = /(?<=[\p{L}\p{N}\p{M}])[.'\u2018\u2019\u02bb\u02bc\u2010-\u2015-]/gu;
+
+/** The ways to write a person's name: as it is, without the marks in it, and with letters such as "ü" as two as well. */
+function nameSpellings(name: string): string[] {
+  const unmarked = name.replace(MARK_IN_NAME, '');
+  return [...new Set([name, unmarked, writtenOut(unmarked)])];
+}
+
 /**
- * A name to look for words in, folded: as the export has it and, in a script that takes no space between its parts, also as
+ * A name to look for words in, folded, in all its spellings and, in a script that takes no space between its parts, also as
  * one word. The family name comes first then, but some members enter the parts the other way round.
  */
 function searchableName({ name, firstName, lastName }: Connection): string {
-  return foldField(UNSPACED_NAME.test(name) ? `${name} ${lastName}${firstName} ${firstName}${lastName}` : name);
+  const parts = UNSPACED_NAME.test(name) ? `${name} ${lastName}${firstName} ${firstName}${lastName}` : name;
+  return nameSpellings(parts).map(foldField).join(' ');
+}
+
+/** Folded text as its words, without what stands between them; "&" is one, as in "AT&T", which some write "AT and T". */
+const wordsOf = (folded: string): string[] => folded.replaceAll('&', ' and ').match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+
+/** What kind of company it is, at the end of its name (folded, without periods). People leave that out, or write it in other ways. */
+const LEGAL_FORM =
+  /(?: and)? (?:inc|incorporated|corp|corporation|co|company|llc|llp|lp|(?:pvt |private )?(?:ltd|limited)|pty|pte|plc|gmbh|ag|kg|kgaa|se|sa|sas|sarl|srl|spa|sl|bv|nv|ab|as|a\/s|asa|aps|oy|oyj|sro|doo|ltda|sp z ?oo)$/;
+/** The most of them in a row, as in "GmbH & Co. KG". */
+const MAX_LEGAL_FORMS = 3;
+
+/** Longer than names are. A file from a link can have megabytes in place of one, for which taking it apart takes a server seconds. */
+const MAX_NAME_CHARACTERS = 100;
+
+/** What two ways to write the name of one company (folded) have in common: its letters, without "The" and its legal form. */
+function companyKey(folded: string): string {
+  if (folded.length > MAX_NAME_CHARACTERS) return folded;
+  let name = folded.replaceAll('.', '').replace(/[\s,]+/g, ' ').replace(/^the /, '');
+  for (let left = MAX_LEGAL_FORMS; left > 0; left--) name = name.replace(LEGAL_FORM, '');
+  return wordsOf(name).join('') || folded;
+}
+
+/** One way to write a name, folded and taken apart to compare it with another. */
+interface Spelling {
+  text: string;
+  /** Its words as one, and where in that each of them starts or ends. */
+  joined: string;
+  bounds: number[];
+  key: string;
+}
+
+function takeApart(text: string): Spelling {
+  const words = text.length > MAX_NAME_CHARACTERS ? [] : wordsOf(text);
+  let end = 0;
+  return { text, joined: words.join(''), bounds: [0, ...words.map(({ length }) => (end += length))], key: companyKey(text) };
+}
+
+/**
+ * Whether words of `name` that follow each other make up `typed` once neither has spaces or marks: "open ai" finds "openai", and
+ * "jpmorgan" finds "j.p. morgan chase". They have to end where it does, or "ing" would find "in general". Text of several
+ * words may also start a single one, as "jp morgan" does "jpmorganchase".
+ */
+function matchesJoined(name: Spelling, typed: Spelling): boolean {
+  if (!typed.joined || !name.joined.includes(typed.joined)) return false;
+  return name.bounds.some((start, index) => {
+    const end = start + typed.joined.length;
+    return name.joined.startsWith(typed.joined, start) && (name.bounds.includes(end) || (typed.bounds.length > 2 && end < name.bounds[index + 1]!));
+  });
+}
+
+/** Gives a function that finds the companies among these connections that a text may mean, as the export writes them. */
+export function companyFinder(connections: Connection[]): (typed: string) => Set<string> {
+  const spellings = (name: string, fold: (text: string) => string) => Array.from(new Set([name, writtenOut(name)]), (spelling) => takeApart(fold(spelling)));
+  const names = new Set(connections.flatMap(({ company }) => company || []));
+  const companies = Array.from(names, (name) => ({ name, written: spellings(name, foldField) }));
+  return (typed) => {
+    const wanted = spellings(typed, foldText);
+    const means = (name: Spelling) => wanted.some((text) => matchesWordStart(name.text, text.text) || name.key === text.key || matchesJoined(name, text));
+    return new Set(companies.filter(({ written }) => written.some(means)).map(({ name }) => name));
+  };
+}
+
+/** The most names to suggest for one that isn't there. */
+const MAX_SIMILAR_NAMES = 5;
+
+/** The most words to compare a text from: many times those in a network that have a part of it, but a file from a link can have millions. */
+const MAX_COMPARED = 20_000;
+
+/**
+ * Gives a function that finds those of `names`, of people or companies, that are spelled nearly like a text, or have words in
+ * a row that are: one letter apart, or two when it is long, as in "Goldmann Sachs". The nearest come first, and otherwise
+ * those that do in `names`.
+ */
+export function similarFinder(names: string[]): (typed: string) => string[] {
+  const candidates = Array.from(new Set(names), (name) => ({ name, ...takeApart(foldText(name)) }));
+  return (typed) => {
+    const wanted = companyKey(foldText(typed));
+    // One letter makes another word of a short one.
+    if (wanted.length < 4) return [];
+    const most = wanted.length < 10 ? 1 : 2;
+    // Of this many parts, that many edits leave at least one as it is, which rules out nearly every name at once.
+    const size = Math.ceil(wanted.length / (most + 1));
+    const parts = Array.from({ length: most + 1 }, (_, index) => wanted.slice(index * size, (index + 1) * size));
+    let compared = 0;
+    const similar = candidates.flatMap(({ name, joined, bounds }) => {
+      if (compared >= MAX_COMPARED || !parts.some((part) => joined.includes(part))) return [];
+      const starts = bounds.filter((start) => joined.length - start >= wanted.length - most);
+      compared += starts.length;
+      const counts = starts.map((start) => {
+        const row = edits(wanted, joined.slice(start, start + wanted.length + most), most);
+        return Math.min(...bounds.map((end) => row[end - start] ?? Infinity));
+      });
+      const count = Math.min(...counts);
+      return count <= most ? [{ name, count }] : [];
+    });
+    return similar.sort((a, b) => a.count - b.count).slice(0, MAX_SIMILAR_NAMES).map(({ name }) => name);
+  };
 }
 
 /** The part of a profile's address that names the member; the rest differs from link to link, as in pl.linkedin.com/in/ada/?locale=pl. */
@@ -389,29 +508,35 @@ export function searchConnections(connections: Connection[], query: string): Con
   if (!text) return connections;
   const member = profileName(query);
   if (member !== undefined) return connections.filter(({ profileUrl }) => profileUrl !== undefined && profileName(profileUrl) === member);
+  const names = nameSpellings(query).map(foldText);
+  const companies = companyFinder(connections)(query);
   // Of the address, only what names the member: "linkedin" is in everyone's.
-  const others = ({ company, email, profileUrl }: Connection) => [company, email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []);
-  const asWritten = connections.filter(
-    (connection) =>
-      matchesWords(searchableName(connection), text) ||
-      others(connection).concat(connection.position ?? []).some((field) => matchesWordStart(foldField(field), text)),
-  );
+  const others = ({ email, profileUrl }: Connection) => [email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []);
+  const asWritten = connections.filter((connection) => {
+    const { company, position } = connection;
+    const name = searchableName(connection);
+    return (
+      names.some((words) => matchesWords(name, words)) ||
+      (company !== undefined && companies.has(company)) ||
+      others(connection).concat(position ?? []).some((field) => matchesWordStart(foldField(field), text))
+    );
+  });
   if (asWritten.length > 0) return asWritten;
   const words = positionWords(text);
   return connections.filter((connection) => {
-    const { position } = connection;
-    const fields = [searchableName(connection), ...others(connection).map(foldField)].concat(position ? foldPosition(position) : []);
-    return words.every((word) => fields.some((field) => matchesWordStart(field, word)));
+    const fields = [searchableName(connection), ...others(connection).concat(connection.company ?? []).map(foldField)];
+    const position = foldPosition(connection.position ?? '');
+    return words.every((word) => fields.some((field) => matchesWordStart(field, word)) || matchesWordStart(position, singular(word)));
   });
 }
 
 /**
- * Counts connections per company, most first. Spellings that differ only in case, accents, spacing or hyphens are
- * one company, shown under its most common spelling. Connections without a company are not counted.
+ * Counts connections per company, most first. Spellings that differ only in case, accents, spacing, punctuation or legal form
+ * ("Acme" and "ACME, Inc.") are one company, shown under its most common spelling. Connections without a company are not counted.
  */
 export function countCompanies(connections: Connection[]): Array<{ company: string; count: number }> {
   const names = connections.flatMap(({ company }) => company || []);
-  return [...Map.groupBy(names, (name) => foldText(name)).values()]
+  return [...Map.groupBy(names, (name) => companyKey(foldText(name))).values()]
     .map((group) => {
       const spellings = [...Map.groupBy(group, (name) => name).values()];
       return { company: spellings.reduce((best, same) => (same.length > best.length ? same : best))[0]!, count: group.length };
