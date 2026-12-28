@@ -47,6 +47,12 @@ export interface ConnectorOptions {
    * app, or has Claude do so where the app can't show its question. On by default; otherwise only Claude's instructions say to ask.
    */
   askApproval?: boolean;
+  /**
+   * Makes the codes that show, where the app can't ask, that Claude was given the question for exactly this. Keep it the same from
+   * one call to the next, and known to nobody. On a server for several accounts, each needs its own: else one of them could
+   * have it make a code and hide that in a page for the others.
+   */
+  confirmationKey: string;
   /** Remote mode: shared by all calls, limits how much media they hold in memory together. */
   mediaBudget?: MediaBudget;
   /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */
@@ -115,7 +121,7 @@ export const localFolders = (options: ConnectorOptions): string | undefined => {
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
-  const { mode, auth, history, askApproval = true } = options;
+  const { mode, auth, history, askApproval = true, confirmationKey } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const memberEngagement = scopes.has(COMMENTS.scope);
@@ -195,11 +201,11 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       const by = askedBy(capabilities);
       const approve: Approve = async (question, content) => {
         if (!confirms) return;
-        await approver(by, ctx, name, args, confirmation)(question, content);
+        await approver(by, ctx, name, args, { key: confirmationKey, confirmation })(question, content);
         approved = by;
       };
       const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
-        askApproval && by === 'claude' ? confirmationCode(called, calledWith, content()) : undefined;
+        askApproval && by === 'claude' ? confirmationCode(confirmationKey, called, calledWith, content()) : undefined;
       const reservations: Reservation[] = [];
       const reserve: Call['reserve'] = async (bytes) => {
         const reservation = await options.mediaBudget?.reserve(bytes, signal);

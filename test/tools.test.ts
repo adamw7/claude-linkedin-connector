@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, rm, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client, type ClientCapabilities } from '@modelcontextprotocol/client';
@@ -144,7 +145,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; onToolCall?: (event: ToolCallEvent) => void; askApproval?: boolean; capabilities?: ClientCapabilities; modern?: boolean } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; onToolCall?: (event: ToolCallEvent) => void; askApproval?: boolean; confirmationKey?: string; capabilities?: ClientCapabilities; modern?: boolean } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const mode = options.mode ?? 'local';
@@ -165,6 +166,7 @@ async function harness(
     now: options.clock?.now,
     // What the tools do once the user has approved it; "approval in the app" and "approval through Claude" are about that.
     askApproval: options.askApproval ?? false,
+    confirmationKey: options.confirmationKey ?? 'test-key',
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   // As the CLI does, which serves the older protocols and the one from 2026.
@@ -3306,9 +3308,11 @@ describe('approval in the app', () => {
     expect(await described({ url: `${web.url}/bare`, title: 'Bare', description: 'Buy now' })).toEqual(['Note: The link preview is described as "Buy now".']);
     expect(await described({ url: `${web.url}/bare`, title: 'Bare' })).toEqual([]);
     // What the user has to know about the text comes first, should there not be room for all.
-    expect(await notes([{ source, altText: 'x'.repeat(3900) }], '**Hi**')).toEqual([
-      'Note: The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.',
-    ]);
+    await call(h, 'linkedin_create_post', { text: '**Hi**', images: [{ source, altText: 'x'.repeat(4000) }] });
+    const [cutOff, , , , bold, altText] = questions.pop()!.split('\n\n');
+    expect(cutOff).toMatch(/^This is too long to show in full: the last \d{3} characters are missing\. /);
+    expect(bold).toBe('Note: The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.');
+    expect(altText).toMatch(/^Note: The image is described to screen readers as "x+…$/);
   });
 
   it('says what a post has besides its text', async () => {
@@ -3505,6 +3509,26 @@ describe('approval through Claude', () => {
     expect((await call(h, 'linkedin_edit_post', { post: 'urn:li:share:1', text: 'Look', confirmation })).text).toContain(NOT_THIS);
     expect(writes(h)).toEqual([]);
     expect((await call(h, 'linkedin_create_post', { ...post, confirmation })).data).toMatchObject({ attachment: 'article' });
+  });
+
+  it('takes no confirmation that was made with another key, or none', async () => {
+    const post = { text: 'Hello' };
+    const h = await harness({ askApproval: true });
+    const [mine, others] = await Promise.all([h, await harness({ askApproval: true, confirmationKey: 'another-key' })].map(async (server) => (await call(server, 'linkedin_preview_post', post)).data!.confirmation));
+    // What anyone can work out, who knows this code.
+    const keyless = createHash('sha256').update(JSON.stringify(['linkedin_create_post', { ...post, visibility: 'PUBLIC' }, {}])).digest('hex').slice(0, 16);
+    for (const confirmation of [others, keyless]) {
+      expect((await call(h, 'linkedin_create_post', { ...post, confirmation })).text).toContain(NOT_THIS);
+    }
+    expect(writes(h)).toEqual([]);
+    expect((await call(h, 'linkedin_create_post', { ...post, confirmation: mine })).isError).toBe(false);
+  });
+
+  it('is asked for with everything there is, as a chat has no limit', async () => {
+    const h = await harness({ askApproval: true });
+    const altText = 'x'.repeat(4000);
+    const { text } = await call(h, 'linkedin_create_post', { text: 'Hi', images: [{ source: 'photo.png', altText }] });
+    expect(text.endsWith(`With the image "photo.png" (PNG, 1 KB).\n\nNote: The image is described to screen readers as "${altText}".`)).toBe(true);
   });
 
   it('gives no confirmation where the app asks', async () => {

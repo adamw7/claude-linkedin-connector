@@ -24,7 +24,7 @@ import { ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
 import { Sealer } from './crypto.js';
 import { declaredSize, largeBodies, SMALL_BODY_BYTES } from './large-bodies.js';
 import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './logger.js';
-import { cors, createOAuthServer, MAX_OAUTH_BODY } from './oauth-server.js';
+import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
 import { rateLimit } from './rate-limit.js';
 
@@ -55,6 +55,12 @@ const MAX_BODY_MB = 30;
 const MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024;
 
 const PASS_A_URL = 'pass large images, documents or videos as an http(s) URL instead of a data: URI.';
+
+/**
+ * Stands for the LinkedIn account a request comes from. Without a member ID (no OpenID scopes), the connection's LinkedIn token
+ * does: the client ID can't, as everyone using the same app shares it. Hashed, so nobody who keeps this holds a token.
+ */
+const accountOf = (grant: LinkedInGrant): string => grant.sub ?? createHash('sha256').update(grant.at).digest('base64url');
 
 /** Endpoints a browser or OAuth client calls before it has a token; limited per client IP. */
 const OAUTH_PATHS = ['/authorize', '/oauth/callback', '/token', '/revoke', '/register'];
@@ -192,6 +198,8 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         fetch,
         allowPrivateNetwork,
         askApproval: config.askApproval,
+        // The same on every replica. Nobody is there to approve anything without a grant, which the verifier always gives.
+        confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
@@ -223,10 +231,8 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     expectedResource: mcpUrl,
   });
   const account = ({ auth }: Request) => {
-    const grant = auth && grantFromAuthInfo(auth);
-    // Without a member ID (no OpenID scopes), the connection's LinkedIn token stands for the account: the client ID
-    // can't, as everyone using the same app shares it. Hashed, so the limiter holds no tokens.
-    return grant && (grant.sub ?? createHash('sha256').update(grant.at).digest('base64url'));
+    const grant = grantFromAuthInfo(auth);
+    return grant && accountOf(grant);
   };
   const mcpLimit = rateLimit({ limit: config.mcpRateLimit, key: account, reject: tooMany });
   // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers within their

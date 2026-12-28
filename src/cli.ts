@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -83,6 +84,8 @@ function runStdio(): void {
     calls.add(call);
     void call.catch(() => {}).finally(() => calls.delete(call));
   };
+  // Known only to this process, which Claude keeps running for longer than it takes to approve a post.
+  const confirmationKey = randomBytes(32).toString('base64url');
   const connection = serveStdio(
     () =>
       createConnectorServer({
@@ -94,6 +97,7 @@ function runStdio(): void {
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
         askApproval: config.askApproval,
+        confirmationKey,
         track,
       }),
     { onerror: (error) => log(`MCP error: ${error.message}`) },

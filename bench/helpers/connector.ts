@@ -73,6 +73,7 @@ export async function startLocal(): Promise<Local> {
     localFileDirs: config.fileDirs,
     history: new PostHistory(config.postHistoryFile),
     askApproval: config.askApproval,
+    confirmationKey: 'bench-key',
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

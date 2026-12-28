@@ -69,8 +69,9 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
 - Before the first request that changes anything on LinkedIn, `await approve(question, content)` with exactly what will happen,
   the text included, and register the tool with `approval: '…'`: what Claude has to do first, such as `Confirm with the user first.`,
   when `LINKEDIN_ASK_APPROVAL` is off. Otherwise the description says that the connector asks, so that the user isn't asked twice.
-  Wrap a question with the user's text in `withNotes(question, textWarnings(text, kind))`. `content` returns what the arguments
-  only point to, such as the `digest` of a file behind a link: if it changes before it is published, the user is asked again.
+  Wrap a question with the user's text in `withNotes(question, textWarnings(text, kind))`, and put what matters most first: of a
+  question of more than 4,000 characters, the app shows only the start, with how many are missing. `content` returns what the
+  arguments only point to, such as the `digest` of a file behind a link: if it changes before it is published, the user is asked again.
   Claude's app calls the handler again from the start with the answer, and where the app can't ask, Claude does with a
   `confirmation` (which the handler never sees), so do nothing before it that mustn't be done twice, and ask the same question
   for the same arguments.
