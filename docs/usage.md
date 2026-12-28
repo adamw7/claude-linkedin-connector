@@ -238,13 +238,18 @@ Claude can search the export, and count your connections at each company:
 | By | How it matches |
 |---|---|
 | Name | Every word you give, in any order: "Ann Smith" finds Ann Marie Smith |
-| Company | One or several. "&" and "and" are the same |
-| Position | Every word you give, in any order: "marketing director" finds Director of Marketing. VP and Vice President, Sr and Senior, or cofounder and co-founder are the same |
+| Company | One or several, however the name is written: "open ai" finds OpenAI, "jpmorgan" J.P. Morgan, and "Acme" and "Acme Inc." the same people. "&" and "and" are the same |
+| Position | Every word you give, in any order: "marketing director" finds Director of Marketing. VP and Vice President, Sr and Senior, or cofounder and co-founder are the same, and "recruiters" finds a Recruiter |
 | Connection date | A period, as in "Who did I connect with this year?" |
 | Profile address | Whether you are connected with that person, as in "Am I connected with linkedin.com/in/ada-lovelace?" |
 
 Text matches the start of words, ignoring case, accents and hyphens: "ING" finds ING Bank but not Boeing, and "Lodz" finds
-"Łódź". Email addresses appear only for connections who allow it.
+"Łódź". Names are also found without their apostrophes, periods and hyphens, and with "ue" for "ü": "obrien" finds O'Brien, and
+"Mueller" finds Müller. Email addresses appear only for connections who allow it.
+
+When nobody in the file matches a name or company, Claude gets those that are spelled nearly the same, such as Goldman Sachs for
+"Goldmann Sachs", and can ask whether you meant one. Abbreviations aren't recognized, so for "BCG" ask for Boston Consulting
+Group too.
 
 Names in other scripts are found however people usually type them, such as Arabic and Hebrew without vowel signs, or Persian
 with the letters of an Arabic keyboard. But a name is found only in the script its owner wrote it in: "Wang Wei" doesn't

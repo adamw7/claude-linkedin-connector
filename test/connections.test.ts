@@ -3,6 +3,7 @@ import { UserInputError } from '../src/errors.js';
 import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  companyFinder,
   countCompanies,
   findConnectionsExports,
   foldField,
@@ -15,6 +16,8 @@ import {
   positionWords,
   parseCsv,
   searchConnections,
+  similarFinder,
+  titleWords,
   type Connection,
 } from '../src/linkedin/connections.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
@@ -535,6 +538,173 @@ describe('matchesWordStart where scripts meet', () => {
   });
 });
 
+const person = (name: string, more: Partial<Connection> = {}): Connection => {
+  const [firstName = '', ...rest] = name.split(' ');
+  return { firstName, lastName: rest.join(' '), name, ...more };
+};
+
+describe('companyFinder', () => {
+  const finds = (typed: string, company: string) => companyFinder([person('Ada', { company })])(typed).has(company);
+
+  it.each([
+    // The legal form, which people leave out or write in another way.
+    ['Acme Inc.', 'Acme'],
+    ['acme, inc', 'ACME'],
+    ['Acme Ltd', 'Acme GmbH'],
+    ['Acme GmbH & Co. KG', 'Acme'],
+    ['Acme Sp. z o.o.', 'Acme'],
+    ['Acme S.A.', 'Acme SA'],
+    ['Novo Nordisk A/S', 'Novo Nordisk'],
+    ['Infosys Private Limited', 'Infosys'],
+    ['Infosys', 'Infosys Pvt. Ltd.'],
+    ['McKinsey & Company', 'McKinsey'],
+    ['The Walt Disney Company', 'Walt Disney'],
+    ['Home Depot', 'The Home Depot'],
+    // Spaces and marks.
+    ['open ai', 'OpenAI'],
+    ['openai', 'Open AI'],
+    ['jp morgan', 'J.P. Morgan'],
+    ['j.p. morgan', 'JP Morgan'],
+    ['jpmorgan', 'J.P. Morgan Chase & Co.'],
+    ['jp morgan', 'JPMorganChase'],
+    ['mcdonalds', 'McDonald’s Polska'],
+    ["mcdonald's", 'McDonalds'],
+    ['loreal', "L'Oréal"],
+    ['cocacola', 'Coca-Cola HBC'],
+    ['morganchase', 'J.P. Morgan Chase'],
+    ['at & t', 'AT&T'],
+    ['h and m', 'H&M'],
+    ['yahoo!', 'Yahoo'],
+    // Umlauts, and what people write for them.
+    ['wuerth', 'Würth Group'],
+    ['WÜRTH', 'Wuerth'],
+    ['wurth', 'Würth'],
+    ['Orsted', 'Ørsted'],
+    ['Oersted', 'Ørsted'],
+    ['aalesund', 'Ålesund Kommune'],
+  ])('finds "%s" in "%s"', (typed, company) => expect(finds(typed, company)).toBe(true));
+
+  it.each([
+    // Only whole words count together, and only the start of one on its own.
+    ['ing', 'In General'],
+    ['ing', 'Boeing'],
+    ['ann', 'An Nguyen'],
+    ['openai', 'Open Air'],
+    ['en ai', 'OpenAI'],
+    ['penai', 'Open AI'],
+    // With its legal form, a name is whole: Bain Capital is another company.
+    ['Bain & Company', 'Bain Capital'],
+    ['Acme Inc.', 'Acme Bricks'],
+    // Nothing would be left of these, or only "the".
+    ['The Limited', 'The Walt Disney Company'],
+    ['The Company', 'Acme'],
+    ['!!!', 'Acme Labs'],
+  ])('does not find "%s" in "%s"', (typed, company) => expect(finds(typed, company)).toBe(false));
+
+  it('gives every company meant, as the export writes it, and only those of these connections', () => {
+    const at = (company?: string) => person('Ada', { company });
+    const find = companyFinder([at('Acme'), at('ACME, Inc.'), at('Globex'), at(), at('Acme')]);
+    expect(find('acme ltd')).toEqual(new Set(['Acme', 'ACME, Inc.']));
+    expect(find('globex')).toEqual(new Set(['Globex']));
+    expect(find('initech')).toEqual(new Set());
+  });
+
+  it('takes a server little time for text far longer than a name, which is only looked through as it is', () => {
+    const start = performance.now();
+    const long = `Acme${' Inc'.repeat(1_000_000)}`;
+    expect(finds('acme', long)).toBe(true);
+    expect(finds('acmeinc', long)).toBe(false);
+    expect(countCompanies([person('Ada', { company: long })])).toEqual([{ company: long, count: 1 }]);
+    expect(performance.now() - start).toBeLessThan(5_000);
+    // The longest that is taken apart.
+    expect(finds('open ai', `OpenAI ${'x'.repeat(93)}`)).toBe(true);
+    expect(finds('open ai', `OpenAI ${'x'.repeat(94)}`)).toBe(false);
+  });
+});
+
+describe('searchConnections for names spelled otherwise', () => {
+  const finds = (query: string, name: string) => searchConnections([person(name)], query).length > 0;
+
+  it.each([
+    ['obrien', "Sean O'Brien"],
+    ['o’brien', 'Sean OBrien'],
+    ['JR Smith', 'J.R. Smith'],
+    ['j.r. smith', 'JR Smith'],
+    ['jeanluc picard', 'Jean-Luc Picard'],
+    ['Jean-Luc', 'Jeanluc Picard'],
+    ['thomas mueller', 'Thomas Müller'],
+    ['Müller', 'Thomas Mueller'],
+    ['muller', 'Thomas Müller'],
+    ['MUELLER', 'Thomas MÜLLER'],
+    ['Joergensen', 'Søren Jørgensen'],
+    ['Åse', 'Aase Lund'],
+    ['jaeger', 'Jäger Schmidt'],
+  ])('finds "%s" in "%s"', (query, name) => expect(finds(query, name)).toBe(true));
+
+  it.each([
+    // Words stay apart: Li Na is not Lina.
+    ['Li Na', 'Lina Smith'],
+    ['Anna', 'An Na'],
+    ['brienx', "Sean O'Brien"],
+    ['mullerr', 'Thomas Müller'],
+  ])('does not find "%s" in "%s"', (query, name) => expect(finds(query, name)).toBe(false));
+
+  it('finds a company by any of its spellings too, and a plural job title along with words from elsewhere', () => {
+    const people = [person('Ada L', { company: 'Open AI', position: 'Software Engineer' }), person('Bob J', { company: 'Acme', position: 'Recruiter' })];
+    const found = (query: string) => searchConnections(people, query).map(({ name }) => name);
+    expect(found('OpenAI')).toEqual(['Ada L']);
+    expect(found('recruiters at acme')).toEqual(['Bob J']);
+    expect(found('acmes engineer')).toEqual([]);
+  });
+});
+
+describe('titleWords', () => {
+  it('has the singular of each word, which also starts the plural, but leaves short words and those in -ss alone', () => {
+    expect(titleWords('product managers')).toEqual(['product', 'manager']);
+    expect(titleWords('ctos, sales of apis')).toEqual(['cto', 'sale', 'api']);
+    expect(titleWords('aws business boss')).toEqual(['aws', 'business', 'boss']);
+    expect(titleWords('vice presidents')).toEqual(['vp']);
+  });
+});
+
+describe('similarFinder', () => {
+  it.each([
+    ['Goldmann Sachs', ['Goldman Sachs']],
+    ['goldman sax', []],
+    ['Accenure', ['Accenture Poland']],
+    ['Acenture Ltd.', ['Accenture Poland']],
+    // Within a name, from the start of a word to the end of one.
+    ['obrian', ["Sean O'Brien"]],
+    ['sach', ['Goldman Sachs']],
+    ['cent', []],
+    ['katherine smith', ['Catherine Smith-Jones']],
+    // Two letters off is too many for a short name, three for a long one.
+    ['acentur', []],
+    ['xatharyne smith', []],
+    ['katharine smith', ['Catherine Smith-Jones']],
+    // Too short to tell.
+    ['Ibn', []],
+    ['IBMM', ['IBM']],
+  ])('suggests for "%s" %j', (typed, similar) => {
+    expect(similarFinder(['IBM', 'Accenture Poland', 'Goldman Sachs', "Sean O'Brien", 'Catherine Smith-Jones', '!!'])(typed)).toEqual(similar);
+  });
+
+  it('suggests the five nearest, each once, in the order given when they are as near', () => {
+    const find = similarFinder(['Marten', 'Marken', 'Martin', 'Marten', 'Merten', 'Marte', 'Marteen', 'Martex', 'Harten']);
+    expect(find('martem')).toEqual(['Marten', 'Marte', 'Martex']);
+    expect(find('marten')).toEqual(['Marten', 'Marken', 'Martin', 'Merten', 'Marte']);
+    expect(similarFinder(['Alexandra Berg', 'Alexandre Berg', 'Alexander Berg'])('alexandar berg')).toEqual(['Alexander Berg', 'Alexandra Berg', 'Alexandre Berg']);
+  });
+
+  it('suggests a name that is as many letters shorter as may differ, but looks no further than a server has time for', () => {
+    expect(similarFinder(['Goldman Sac'])('goldman sachs')).toEqual(['Goldman Sac']);
+    // Each has a part of the name, and one word it could start at.
+    const others = (count: number) => Array.from({ length: count }, (_, index) => `Goldman Bank ${index}`);
+    expect(similarFinder([...others(19_999), 'Goldman Sachs'])('goldmann sachs')).toEqual(['Goldman Sachs']);
+    expect(similarFinder([...others(20_000), 'Goldman Sachs'])('goldmann sachs')).toEqual([]);
+  });
+});
+
 describe('countCompanies', () => {
   const at = (company?: string): Connection => ({ firstName: 'A', lastName: 'B', name: 'A B', company });
 
@@ -554,6 +724,13 @@ describe('countCompanies', () => {
       { company: 'Beta', count: 1 },
       { company: 'Zeta', count: 1 },
     ]);
+    // With another legal form or none, spelled with other marks, or in letters only a symbol of which tells them apart.
+    expect(countCompanies([at('Acme Inc.'), at('Acme'), at('Acme'), at('Acme, LLC'), at('Acme Bricks')])).toEqual([
+      { company: 'Acme', count: 4 },
+      { company: 'Acme Bricks', count: 1 },
+    ]);
+    expect(countCompanies([at('JP Morgan'), at('J.P. Morgan'), at('JPMorgan')])).toEqual([{ company: 'JP Morgan', count: 3 }]);
+    expect(countCompanies([at('!!'), at('??'), at('Inc.')])).toEqual([{ company: '!!', count: 1 }, { company: '??', count: 1 }, { company: 'Inc.', count: 1 }]);
     // Equally common spellings: the first one seen.
     expect(countCompanies([at('Łódź Labs'), at('Lodz Labs')])).toEqual([{ company: 'Łódź Labs', count: 2 }]);
     expect(countCompanies([at('Marks & Spencer'), at('Marks and Spencer')])).toEqual([{ company: 'Marks & Spencer', count: 2 }]);

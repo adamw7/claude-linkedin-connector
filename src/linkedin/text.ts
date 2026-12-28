@@ -106,6 +106,29 @@ export function wordChanges(before: string, after: string): Array<{ removed: str
   return changes;
 }
 
+/**
+ * How many letters have to be added, removed or replaced to turn `from` into each start of `to`: at index n, into its first
+ * n letters. Infinity where that is more than `most`, which saves nearly all of the work.
+ */
+export function edits(from: string, to: string, most = Infinity): number[] {
+  let row = Array.from({ length: to.length + 1 }, (_, index) => index);
+  let next = [...row];
+  for (let i = 1; i <= from.length; i++) {
+    // Starts of `to` that are longer or shorter than this need more letters added or removed already.
+    const [first, last] = [Math.max(0, i - most), Math.min(to.length, i + most)];
+    let least = Infinity;
+    for (let j = first; j <= last; j++) {
+      const added = j > first ? next[j - 1]! + 1 : Infinity;
+      const replaced = j > 0 ? row[j - 1]! + (from[i - 1] === to[j - 1] ? 0 : 1) : Infinity;
+      const removed = j < i + most ? row[j]! + 1 : Infinity;
+      least = Math.min(least, (next[j] = Math.min(added, removed, replaced)));
+    }
+    if (least > most) return row.fill(Infinity);
+    [row, next] = [next, row];
+  }
+  return row.map((count, j) => (count > most || Math.abs(from.length - j) > most ? Infinity : count));
+}
+
 /** Markdown, and what to say about it. */
 const MARKDOWN: Array<[RegExp, string]> = [
   // As in Markdown, the asterisks must hug the text: "x ** 2 + y ** 2" is arithmetic, not bold.

@@ -10,6 +10,7 @@ import { PostHistory } from './auth/post-history.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
 import { ConfigError, LinkedInOAuthError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
+import { edits } from './linkedin/text.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
 import { signedInAs } from './mcp/sign-in.js';
@@ -54,23 +55,10 @@ function usageError(message: string, meant?: string): void {
   process.exitCode = 2;
 }
 
-/** Edits (insertions, deletions, substitutions) turning one word into the other. */
-function distance(from: string, to: string): number {
-  let previous = Array.from({ length: to.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= from.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= to.length; j++) {
-      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (from[i - 1] === to[j - 1] ? 0 : 1));
-    }
-    previous = current;
-  }
-  return previous[to.length]!;
-}
-
 /** The candidate `input` was most likely a typo of: the nearest within two edits, as "lgoin" is of "login". */
 function nearest(input: string, candidates: readonly string[]): string | undefined {
-  const edits = candidates.map((candidate) => ({ candidate, count: distance(input, candidate) })).filter(({ count }) => count <= 2);
-  return edits.sort((a, b) => a.count - b.count)[0]?.candidate;
+  const near = candidates.map((candidate) => ({ candidate, count: edits(input, candidate).at(-1)! })).filter(({ count }) => count <= 2);
+  return near.sort((a, b) => a.count - b.count)[0]?.candidate;
 }
 
 function localSetup(browser = true) {

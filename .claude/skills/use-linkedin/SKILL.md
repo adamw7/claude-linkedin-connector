@@ -93,7 +93,9 @@ disk: 3,000 connections are about 300,000 characters. Each connection returned i
 | Am I connected with this person? | `{"query": "linkedin.com/in/ada-lovelace"}` |
 
 - Put all companies or other names of a job in one call: a list finds any of them. Different filters narrow each other down.
-- Words match from their start, so a short one finds more ("engineer" finds Engineering Manager). Leave out Inc. and Ltd.
+- Words match from their start, so a short one finds more ("engineer" finds Engineering Manager). Spaces,
+  punctuation, Inc. and Ltd don't matter in a company, but an abbreviation is another name: pass `["bcg", "boston consulting"]`.
+- If the result has `didYouMean`, ask whether they meant one of those before saying that they know nobody.
 - For several separate counts, such as one a year, make the calls in parallel.
 - `query` takes one person. For a list of names, make a call each, in parallel, with a small `limit`.
 - For a table of everyone, or a grouping the tool lacks, such as by month, run a script over the export if you can run

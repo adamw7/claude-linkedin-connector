@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
 import {
+  companyFinder,
   type Connection,
   countCompanies,
   findConnectionsExports,
-  foldField,
   foldPosition,
   foldText,
   matchesWordStart,
@@ -12,8 +12,9 @@ import {
   MAX_EXPORT_BYTES,
   NoConnectionsCsvError,
   parseConnections,
-  positionWords,
   searchConnections,
+  similarFinder,
+  titleWords,
 } from '../../linkedin/connections.js';
 import { readSource } from '../../linkedin/media.js';
 import { DamagedZipError } from '../../linkedin/zip.js';
@@ -23,6 +24,9 @@ import type { Toolkit } from '../toolkit.js';
 
 /** The most connections one call returns: a client such as Claude Code warns above 10,000 tokens, about 200 of them. */
 const MAX_LISTED = 200;
+
+/** For how many companies nobody works at to look for similar names: more are a list to go through, not a name that was misspelled. */
+const MAX_CORRECTED = 10;
 
 /** Where members request their data export, which holds Connections.csv. */
 const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';
@@ -128,17 +132,17 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         query: filterText.optional().describe(
           'Text that must start a word in the name, company, position or email ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. ' +
             'If that finds nobody in the whole file, those with every word in any of these fields are found ("engineer at google"). ' +
-            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case and accents. " +
+            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case, accents and marks in names (\"obrien\" finds O'Brien, \"mueller\" Müller). " +
             'Names are found only in the script the member wrote them in: if nobody is, try the others ("Wang Wei", "王伟" and "王偉").',
         ),
         company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
-            '"ING" finds ING Bank but not Boeing. Leave out Inc., Ltd, GmbH and the like, as people often do on LinkedIn. Ignores case and accents, and "&" and "and" are the same.',
+            '"ING" finds ING Bank but not Boeing. Ignores case, accents, punctuation and spaces ("open ai" finds OpenAI), and Inc., Ltd, GmbH and the like, which people often leave out: "Acme Inc." finds Acme too.',
         ),
         position: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
           'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
             'Words such as "of" don\'t count, and VP and Vice President, Sr and Senior, and Jr and Junior are the same, as are cofounder and co-founder, or frontend and front-end. ' +
-            'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). Words match from their start, ignoring case and accents.',
+            'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). A plural finds the singular. Words match from their start, ignoring case and accents.',
         ),
         connectedAfter: isoDate.optional().describe('Only connections made on or after this date (YYYY-MM-DD).'),
         connectedBefore: isoDate.optional().describe('Only connections made on or before this date (YYYY-MM-DD).'),
@@ -167,6 +171,9 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         connections: z.array(connectionSchema),
         nextOffset: z.number().optional().describe('Pass as offset to get the next page, when there are more matches.'),
         companies: z.array(z.object({ company: z.string(), count: z.number() })).optional().describe('Matching connections per company, most first, when companyCounts is set.'),
+        didYouMean: z.array(z.object({ searched: z.string(), similar: z.array(z.string()) })).optional().describe(
+          'For a company or query that nobody in the whole file matches: people and companies in it with nearly the same name. Ask the user whether they meant one before saying that they know nobody.',
+        ),
         companiesTotal: z.number().optional().describe('Distinct companies among the matching connections.'),
         withoutCompany: z.number().optional().describe('Matching connections with no company listed.'),
       }),
@@ -187,19 +194,19 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         return readNewestExport(localFileDirs, read);
       };
       const { connections: all, ...found } = await readExport();
-      const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().map(foldText).filter(Boolean);
-      const companies = anyOf(args.company);
-      const positions = anyOf(args.position).map(positionWords);
+      const anyOf = (texts: string | string[] | undefined) => [texts ?? []].flat().filter((text) => foldText(text) !== '');
+      const findCompanies = companyFinder(all);
+      const companies = anyOf(args.company).map((searched) => ({ searched, found: findCompanies(searched) }));
+      const positions = anyOf(args.position).map((title) => titleWords(foldText(title)));
       const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
-      const inCompany = (company: string | undefined) => {
-        const folded = foldField(company ?? '');
-        return companies.some((text) => matchesWordStart(folded, text));
-      };
+      const inCompany = (company: string | undefined) => company !== undefined && companies.some(({ found }) => found.has(company));
       const inPosition = (position: string | undefined) => {
         const folded = foldPosition(position ?? '');
         return positions.some((words) => words.every((word) => matchesWordStart(folded, word)));
       };
-      const ofAnyDate = searchConnections(all, args.query ?? '').filter(
+      const query = args.query ?? '';
+      const ofQuery = searchConnections(all, query);
+      const ofAnyDate = ofQuery.filter(
         ({ company, position }) => (companies.length === 0 || inCompany(company)) && (positions.length === 0 || inPosition(position)),
       );
       const matches = ofAnyDate.filter(({ connectedOn }) => inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore));
@@ -211,6 +218,14 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const page = sorted.slice(args.offset, args.offset + args.limit);
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
+      // What nobody in the file matches may only be misspelled, and "you know nobody there" would then be wrong.
+      const unknown = companies.filter(({ found }) => found.size === 0).map(({ searched }) => searched);
+      const suggest = (texts: string[], people: string[]) => {
+        if (texts.length === 0) return [];
+        const similarTo = similarFinder([...people, ...countCompanies(all).map(({ company }) => company)]);
+        return texts.map((searched) => ({ searched, similar: similarTo(searched) })).filter(({ similar }) => similar.length > 0);
+      };
+      const didYouMean = [...suggest(ofQuery.length === 0 ? [query] : [], all.map(({ name }) => name)), ...suggest(unknown.slice(0, MAX_CORRECTED), [])];
       return {
         ...found,
         total: all.length,
@@ -221,6 +236,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         // The name has the first and last name, which would only make the answer longer.
         connections: page.map(({ firstName: _first, lastName: _last, ...connection }) => connection),
         nextOffset: page.length > 0 && next < matches.length ? next : undefined,
+        didYouMean: nonEmpty(didYouMean),
         companies: counts?.slice(0, args.companyCounts),
         companiesTotal: counts?.length,
         withoutCompany: counts && matches.filter((connection) => !connection.company).length,
