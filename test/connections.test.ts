@@ -598,6 +598,9 @@ describe('companyFinder', () => {
     // Nothing would be left of these, or only "the".
     ['The Limited', 'The Walt Disney Company'],
     ['The Company', 'Acme'],
+    // One word finds the start of another only as it is written, and several only of a single one.
+    ['acme!', 'Acmesoft'],
+    ['do it al', 'Doi Talent'],
     ['!!!', 'Acme Labs'],
   ])('does not find "%s" in "%s"', (typed, company) => expect(finds(typed, company)).toBe(false));
 
@@ -639,6 +642,7 @@ describe('searchConnections for names spelled otherwise', () => {
     ['Joergensen', 'Søren Jørgensen'],
     ['Åse', 'Aase Lund'],
     ['jaeger', 'Jäger Schmidt'],
+    ['joerg', 'Jörg Weber'],
   ])('finds "%s" in "%s"', (query, name) => expect(finds(query, name)).toBe(true));
 
   it.each([
@@ -682,11 +686,13 @@ describe('similarFinder', () => {
     ['acentur', []],
     ['xatharyne smith', []],
     ['katharine smith', ['Catherine Smith-Jones']],
+    ['mikrosovt', []],
+    ['mikrosooft', ['Microsoft']],
     // Too short to tell.
     ['Ibn', []],
     ['IBMM', ['IBM']],
   ])('suggests for "%s" %j', (typed, similar) => {
-    expect(similarFinder(['IBM', 'Accenture Poland', 'Goldman Sachs', "Sean O'Brien", 'Catherine Smith-Jones', '!!'])(typed)).toEqual(similar);
+    expect(similarFinder(['IBM', 'Accenture Poland', 'Goldman Sachs', "Sean O'Brien", 'Catherine Smith-Jones', 'Microsoft', '!!'])(typed)).toEqual(similar);
   });
 
   it('suggests the five nearest, each once, in the order given when they are as near', () => {
@@ -702,6 +708,9 @@ describe('similarFinder', () => {
     const others = (count: number) => Array.from({ length: count }, (_, index) => `Goldman Bank ${index}`);
     expect(similarFinder([...others(19_999), 'Goldman Sachs'])('goldmann sachs')).toEqual(['Goldman Sachs']);
     expect(similarFinder([...others(20_000), 'Goldman Sachs'])('goldmann sachs')).toEqual([]);
+    // Names without any part of it take no time worth counting.
+    const unlike = Array.from({ length: 20_000 }, (_, index) => `Initech Bank ${index}`);
+    expect(similarFinder([...unlike, 'Goldman Sachs'])('goldmann sachs')).toEqual(['Goldman Sachs']);
   });
 });
 
@@ -731,6 +740,12 @@ describe('countCompanies', () => {
     ]);
     expect(countCompanies([at('JP Morgan'), at('J.P. Morgan'), at('JPMorgan')])).toEqual([{ company: 'JP Morgan', count: 3 }]);
     expect(countCompanies([at('!!'), at('??'), at('Inc.')])).toEqual([{ company: '!!', count: 1 }, { company: '??', count: 1 }, { company: 'Inc.', count: 1 }]);
+    expect(countCompanies([at('Acme Co., Ltd.'), at('Acme Sp. zo.o.'), at('Acme')])).toEqual([{ company: 'Acme Co., Ltd.', count: 3 }]);
+    expect(countCompanies([at('Bank of the West'), at('Bank of West')])).toHaveLength(2);
+    // Text longer than a name is compared as it is.
+    const longest = 'x'.repeat(96);
+    expect(countCompanies([at(longest), at(`${longest} Inc`)])).toEqual([{ company: longest, count: 2 }]);
+    expect(countCompanies([at(longest), at(`${longest} GmbH`)])).toHaveLength(2);
     // Equally common spellings: the first one seen.
     expect(countCompanies([at('Łódź Labs'), at('Lodz Labs')])).toEqual([{ company: 'Łódź Labs', count: 2 }]);
     expect(countCompanies([at('Marks & Spencer'), at('Marks and Spencer')])).toEqual([{ company: 'Marks & Spencer', count: 2 }]);

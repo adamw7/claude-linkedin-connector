@@ -15,6 +15,7 @@ describe('edits', () => {
     expect(edits('cat', 'cart', 1)).toEqual([Infinity, Infinity, 1, 1, 1]);
     expect(edits('cat', 'cart', 0)).toEqual([Infinity, Infinity, Infinity, Infinity, Infinity]);
     expect(edits('cat', 'cats', 0)).toEqual([Infinity, Infinity, Infinity, 0, Infinity]);
+    expect(edits('ab', 'ba', 1)).toEqual([Infinity, 1, Infinity]);
     expect(edits('abcdef', 'ab', 2)).toEqual([Infinity, Infinity, Infinity]);
     expect(edits('ab', 'abcdef', 2)).toEqual([2, 1, 0, 1, 2, Infinity, Infinity]);
     expect(edits('goldmannsachs', 'goldmansachsgroup', 2).indexOf(1)).toBe('goldmansachs'.length);
