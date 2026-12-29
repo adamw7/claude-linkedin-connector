@@ -49,24 +49,10 @@ Behind a proxy, set NODE_USE_ENV_PROXY=1 so that Node sends its requests through
 
 let options;
 try {
-  ({ values: options } = parseArgs({
-    options: {
-      login: { type: 'boolean', default: false },
-      upload: { type: 'boolean', default: false },
-      statistics: { type: 'boolean', default: false },
-      'list-pages': { type: 'boolean', default: false },
-      'read-pages': { type: 'string' },
-      publish: { type: 'boolean', default: false },
-      comments: { type: 'boolean', default: false },
-      page: { type: 'string' },
-      video: { type: 'string' },
-      repost: { type: 'string' },
-      tag: { type: 'string' },
-      keep: { type: 'boolean', default: false },
-      remote: { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
-  }));
+  const typed = (type, names) => names.map((name) => [name, { type }]);
+  const flags = typed('boolean', ['login', 'upload', 'statistics', 'list-pages', 'publish', 'comments', 'keep', 'remote']);
+  const values = typed('string', ['read-pages', 'page', 'video', 'repost', 'tag']);
+  ({ values: options } = parseArgs({ options: { ...Object.fromEntries([...flags, ...values]), help: { type: 'boolean', short: 'h' } } }));
 } catch (error) {
   console.error(`${error.message}\n\n${HELP}`);
   process.exit(2);
@@ -115,11 +101,8 @@ const connectorEnv = {
   LINKEDIN_ASK_APPROVAL: 'false',
 };
 delete connectorEnv.LINKEDIN_ACCESS_TOKEN;
-if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
-if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';
-if (options.statistics) connectorEnv.LINKEDIN_STATISTICS = 'true';
-if (options['list-pages']) connectorEnv.LINKEDIN_LIST_PAGES = 'true';
-if (options['read-pages']) connectorEnv.LINKEDIN_READ_PAGES = 'true';
+const FEATURES = { comments: 'COMMENTS', page: 'PAGES', statistics: 'STATISTICS', 'list-pages': 'LIST_PAGES', 'read-pages': 'READ_PAGES' };
+for (const [option, name] of Object.entries(FEATURES)) if (options[option]) connectorEnv[`LINKEDIN_${name}`] = 'true';
 
 // ------------------------------------------------------------------ results
 
@@ -179,18 +162,22 @@ function versioned(path, version, token) {
 
 /** The built connector over stdio, as Claude runs it. */
 async function connect(env) {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [ENTRY], env, stderr: 'pipe' });
-  let stderr = '';
-  transport.stderr?.on('data', (chunk) => (stderr += chunk));
+  const transport = new StdioClientTransport({ command: process.execPath, args: [ENTRY], env, stderr: 'ignore' });
   const client = new Client({ name: 'live-test', version: '1.0.0' });
   await client.connect(transport);
+  const call = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: args }, { timeout: 120_000 });
+    const text = (result.content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+    return { ...result, text };
+  };
   return {
-    stderr: () => stderr,
     close: () => client.close(),
-    async call(name, args = {}) {
-      const result = await client.callTool({ name, arguments: args }, { timeout: 120_000 });
-      const text = (result.content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
-      return { ...result, text };
+    call,
+    /** Calls a tool that has to work, and returns its structured result; `failure` is what to report otherwise. */
+    async use(name, args, failure = `${name} failed`) {
+      const result = await call(name, args);
+      check(!result.isError, failure, result.text);
+      return result.structuredContent;
     },
   };
 }
@@ -334,9 +321,7 @@ async function main() {
     await step('The connector reads your profile', async () => {
       const status = await connector.call('linkedin_auth_status');
       check(status.structuredContent?.authenticated === true, 'linkedin_auth_status', status.text);
-      const profile = await connector.call('linkedin_get_profile');
-      check(!profile.isError, 'linkedin_get_profile failed', profile.text);
-      const { memberUrn: urn, name, email, locale } = profile.structuredContent;
+      const { memberUrn: urn, name, email, locale } = await connector.use('linkedin_get_profile');
       check(/^urn:li:person:[\w-]+$/.test(urn), 'unexpected member URN', urn);
       memberUrn = urn;
       note(`${name ?? '(no name: the token lacks the profile scope)'}, ${urn}; email ${email ? 'present' : 'absent'}; locale ${locale ?? 'absent'}`);
@@ -366,17 +351,13 @@ async function main() {
 
     if (options.statistics) {
       await step('LinkedIn counts how your posts did', async () => {
-        const all = await connector.call('linkedin_get_post_statistics');
-        check(!all.isError, 'linkedin_get_post_statistics failed', all.text);
-        const { statistics } = all.structuredContent;
+        const { statistics } = await connector.use('linkedin_get_post_statistics');
         check(Object.keys(statistics).length > 0, 'LinkedIn gave no numbers');
         note(`All posts: ${JSON.stringify(statistics)}`);
       });
       await step('LinkedIn counts them day by day, for more days than fit in the smallest of its answers', async () => {
         const [from, to] = [30, 1].map((ago) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
-        const daily = await connector.call('linkedin_get_post_statistics', { from, to, daily: true, metrics: ['impressions'] });
-        check(!daily.isError, 'linkedin_get_post_statistics failed', daily.text);
-        const { statistics, days } = daily.structuredContent;
+        const { statistics, days } = await connector.use('linkedin_get_post_statistics', { from, to, daily: true, metrics: ['impressions'] });
         note(`From ${from} to ${to}: ${statistics.impressions} impressions on ${days.length} days`);
         // LinkedIn doesn't document whether it leaves out days without any, or gives long lists in parts.
         const total = await connector.call('linkedin_get_post_statistics', { from, to, metrics: ['impressions'] });
@@ -385,35 +366,29 @@ async function main() {
     }
     if (options['list-pages']) {
       await step('LinkedIn lists the Pages you have a role on', async () => {
-        const list = await connector.call('linkedin_list_pages');
-        check(!list.isError, 'linkedin_list_pages failed', list.text);
-        for (const { organization, name, roles } of list.structuredContent.pages) note(`${name ?? '(no name)'}, ${organization}: ${roles.join(', ')}`);
-        const own = list.structuredContent.pages.find(({ roles }) => roles.includes('super admin'));
+        const { pages } = await connector.use('linkedin_list_pages');
+        for (const { organization, name, roles } of pages) note(`${name ?? '(no name)'}, ${organization}: ${roles.join(', ')}`);
+        const own = pages.find(({ roles }) => roles.includes('super admin'));
         if (!own) return note("You are no Page's super admin, so there are no statistics to read.");
         const to = new Date().toISOString().slice(0, 10);
         for (const args of [{}, { from: `${to.slice(0, 7)}-01`, to }, { from: to, to, daily: true }]) {
-          const result = await connector.call('linkedin_get_post_statistics', { organization: own.organization, ...args });
-          check(!result.isError, `linkedin_get_post_statistics failed with ${JSON.stringify(args)}`, result.text);
-          note(`${JSON.stringify(args)}: ${JSON.stringify(result.structuredContent.days ?? result.structuredContent.statistics)}`);
+          const { days, statistics } = await connector.use('linkedin_get_post_statistics', { organization: own.organization, ...args }, `linkedin_get_post_statistics failed with ${JSON.stringify(args)}`);
+          note(`${JSON.stringify(args)}: ${JSON.stringify(days ?? statistics)}`);
         }
       });
     }
 
     if (options['read-pages']) {
       await step(`LinkedIn gives the posts of the Page ${options['read-pages']}, and the comments on them`, async () => {
-        const list = await connector.call('linkedin_list_page_posts', { organization: options['read-pages'], limit: 5 });
-        check(!list.isError, 'linkedin_list_page_posts failed', list.text);
-        const { posts, nextOffset } = list.structuredContent;
+        const { posts, nextOffset } = await connector.use('linkedin_list_page_posts', { organization: options['read-pages'], limit: 5 });
         note(`${posts.length} posts${nextOffset === undefined ? '' : ', and more'}: ${posts.map(({ text, attachment = 'text' }) => `${attachment} ${JSON.stringify(text.slice(0, 40))}`).join(', ')}`);
         for (const { postUrn } of posts) {
-          const comments = await connector.call('linkedin_list_page_comments', { post: postUrn });
-          check(!comments.isError, `linkedin_list_page_comments failed for ${postUrn}`, comments.text);
-          note(`${postUrn}: ${comments.structuredContent.comments.length} comments`);
-          const answered = comments.structuredContent.comments.find(({ replies }) => replies);
+          const { comments } = await connector.use('linkedin_list_page_comments', { post: postUrn }, `linkedin_list_page_comments failed for ${postUrn}`);
+          note(`${postUrn}: ${comments.length} comments`);
+          const answered = comments.find(({ replies }) => replies);
           if (!answered) continue;
-          const replies = await connector.call('linkedin_list_page_comments', { post: postUrn, comment: answered.commentId });
-          check(!replies.isError, `linkedin_list_page_comments failed for the replies to ${answered.commentId}`, replies.text);
-          note(`${answered.commentId}: ${replies.structuredContent.comments.length} of ${answered.replies} replies`);
+          const replies = await connector.use('linkedin_list_page_comments', { post: postUrn, comment: answered.commentId }, `linkedin_list_page_comments failed for the replies to ${answered.commentId}`);
+          note(`${answered.commentId}: ${replies.comments.length} of ${answered.replies} replies`);
         }
       });
     }
@@ -460,16 +435,17 @@ async function main() {
     const markup = 'These should show as typed: \\ | { } @ [ ] ( ) < > * _ ~ and the hashtags as links: #ClaudeConnectorTest #LiveTest2026';
 
     const publish = async (args) => {
-      const preview = await connector.call('linkedin_preview_post', args);
-      check(!preview.isError, 'linkedin_preview_post failed', preview.text);
-      const result = await connector.call('linkedin_create_post', args);
-      check(!result.isError, 'linkedin_create_post failed', result.text);
-      const { postUrn, url } = result.structuredContent;
+      await connector.use('linkedin_preview_post', args);
+      const post = await connector.use('linkedin_create_post', args);
+      const { postUrn, url } = post;
       created.push({ postUrn, url });
       check(/^urn:li:(share|ugcPost):\d+$/.test(postUrn), 'unexpected post URN', postUrn);
       note(url);
-      return result.structuredContent;
+      return post;
     };
+
+    /** `${intro} ${text}` for your connections, with this attached. */
+    const share = (text, attached) => publish({ text: `${intro} ${text}`, visibility: 'CONNECTIONS', ...attached });
 
     let first;
     await step('A text post with the characters LinkedIn treats as markup, for your connections', async () => {
@@ -482,32 +458,24 @@ async function main() {
       check(result.structuredContent?.updated === true, 'linkedin_edit_post failed', result.text);
     });
 
-    await step('A post with an image and alt text', () =>
-      publish({ text: `${intro} One image.`, visibility: 'CONNECTIONS', images: [{ source: card, altText: 'A plain blue test card' }] }),
-    );
-    await step('A post with two images', () =>
-      publish({ text: `${intro} Two images.`, visibility: 'CONNECTIONS', images: [{ source: card }, { source: second }] }),
-    );
+    await step('A post with an image and alt text', () => share('One image.', { images: [{ source: card, altText: 'A plain blue test card' }] }));
+    await step('A post with two images', () => share('Two images.', { images: [{ source: card }, { source: second }] }));
     await step('A post with a PDF document (carousel), titled after the file', async () => {
-      const post = await publish({ text: `${intro} A document.`, visibility: 'CONNECTIONS', document: { source: deck } });
-      check(post.attachment === 'document', 'unexpected attachment', post.attachment);
+      const { attachment } = await share('A document.', { document: { source: deck } });
+      check(attachment === 'document', 'unexpected attachment', attachment);
     });
     await step('A link post with its own title, description and image', async () => {
-      const post = await publish({
-        text: `${intro} A link.`,
-        visibility: 'CONNECTIONS',
-        article: { url: 'https://github.com/adamw7/claude-linkedin-connector', title: 'claude-linkedin-connector', description: 'Live test link preview.', thumbnail: card },
-      });
-      check(post.linkPreview?.thumbnail === true, 'the card has no image', post.linkPreview);
+      const article = { url: 'https://github.com/adamw7/claude-linkedin-connector', title: 'claude-linkedin-connector', description: 'Live test link preview.', thumbnail: card };
+      const { linkPreview } = await share('A link.', { article });
+      check(linkPreview?.thumbnail === true, 'the card has no image', linkPreview);
     });
 
     await step('A poll', async () => {
-      const poll = { question: 'Does the live test work?', options: ['Yes', 'No'], days: 1 };
-      const post = await publish({ text: `${intro} A poll.`, visibility: 'CONNECTIONS', poll });
-      check(post.attachment === 'poll', 'unexpected attachment', post.attachment);
+      const { attachment } = await share('A poll.', { poll: { question: 'Does the live test work?', options: ['Yes', 'No'], days: 1 } });
+      check(attachment === 'poll', 'unexpected attachment', attachment);
     });
     await step('A post nobody can repost', async () => {
-      const { url } = await publish({ text: `${intro} No reposts.`, visibility: 'CONNECTIONS', allowReposts: false });
+      const { url } = await share('No reposts.', { allowReposts: false });
       note(options.keep ? `Check on ${url} that it can't be reposted.` : "Add --keep to check on LinkedIn that it can't be reposted.");
     });
     if (options.video) {
@@ -518,13 +486,13 @@ async function main() {
         const started = Date.now();
         const captions = join(work, 'captions.srt');
         writeFileSync(captions, '1\n00:00:00,000 --> 00:00:03,000\nCaptions of the live test\n');
-        const { url } = await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test', captions, thumbnail: card } });
+        const { url } = await share('A video.', { video: { source: clip, title: 'Live test', captions, thumbnail: card } });
         note(options.keep ? `Check on ${url} that it has a blue thumbnail and captions.` : 'Add --keep to check on LinkedIn that it has a blue thumbnail and captions.');
         note(`Published after ${Math.round((Date.now() - started) / 1000)} s; the connector waits up to 45 s for LinkedIn to process it`);
       });
     }
     if (options.repost) {
-      await step('A repost with a comment', () => publish({ text: `${intro} A repost.`, visibility: 'CONNECTIONS', repost: options.repost }));
+      await step('A repost with a comment', () => share('A repost.', { repost: options.repost }));
     }
     if (options.tag) {
       await step('Tagging a company', async () => {
@@ -548,9 +516,7 @@ async function main() {
       await step('Commenting on a test post, replying to and editing the comment, and reacting', async () => {
         check(first, 'there is no post to comment on');
         const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
-        const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT });
-        check(!comment.isError, 'linkedin_comment_on_post failed', comment.text);
-        commentId = comment.structuredContent.commentId;
+        ({ commentId } = await connector.use('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT }));
         note(`Comment ${commentId ?? '(LinkedIn returned no ID)'}`);
         // LinkedIn documents the escaping for posts, not for comments, and apps can't read a comment back.
         note(
@@ -559,26 +525,19 @@ async function main() {
             : 'Add --keep to check on LinkedIn that the comment shows no backslashes.',
         );
         check(commentId?.startsWith('urn:li:comment:('), 'LinkedIn did not return the URN of the comment, which replying to it needs', commentId);
-        const reply = await connector.call('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply (please ignore).' });
-        check(!reply.isError, 'replying with linkedin_comment_on_post failed', reply.text);
-        note(`Reply ${reply.structuredContent.commentId} to ${reply.structuredContent.repliedTo}`);
-        const edited = await connector.call('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
-        check(!edited.isError, 'linkedin_edit_comment failed', edited.text);
-        check(edited.structuredContent.previousText === COMMENT, 'the connector did not remember the comment', edited.structuredContent);
-        const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
-        check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
-        const onComment = await connector.call('linkedin_react_to_post', { post: first.postUrn, comment: commentId, reaction: 'celebrate' });
-        check(!onComment.isError, 'linkedin_react_to_post failed for a comment', onComment.text);
+        const reply = await connector.use('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply (please ignore).' }, 'replying with linkedin_comment_on_post failed');
+        note(`Reply ${reply.commentId} to ${reply.repliedTo}`);
+        const edited = await connector.use('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
+        check(edited.previousText === COMMENT, 'the connector did not remember the comment', edited);
+        await connector.use('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
+        await connector.use('linkedin_react_to_post', { post: first.postUrn, comment: commentId, reaction: 'celebrate' }, 'linkedin_react_to_post failed for a comment');
       });
       if (!options.keep) {
         await step('Taking back the reactions and the comment', async () => {
-          const removed = await connector.call('linkedin_remove_reaction', { post: first.postUrn });
-          check(!removed.isError, 'linkedin_remove_reaction failed', removed.text);
+          await connector.use('linkedin_remove_reaction', { post: first.postUrn });
           if (!commentId) return note('LinkedIn returned no comment ID, so the comment goes with the post.');
-          const taken = await connector.call('linkedin_remove_reaction', { post: first.postUrn, comment: commentId });
-          check(!taken.isError, 'linkedin_remove_reaction failed for a comment', taken.text);
-          const deleted = await connector.call('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
-          check(!deleted.isError, 'linkedin_delete_comment failed', deleted.text);
+          await connector.use('linkedin_remove_reaction', { post: first.postUrn, comment: commentId }, 'linkedin_remove_reaction failed for a comment');
+          await connector.use('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
         });
       }
     }
@@ -588,20 +547,17 @@ async function main() {
         const post = await publish({ text: `${intro} As a Page.`, organization: options.page });
         check(post.author === `urn:li:organization:${options.page.replace(/\D/g, '')}`, 'unexpected author', post.author);
         if (!options['list-pages']) return;
-        const statistics = await connector.call('linkedin_get_post_statistics', { organization: options.page, post: post.postUrn });
-        check(!statistics.isError, `linkedin_get_post_statistics failed for ${post.postUrn}`, statistics.text);
-        note(`Its statistics: ${JSON.stringify(statistics.structuredContent.statistics)}`);
+        const { statistics } = await connector.use('linkedin_get_post_statistics', { organization: options.page, post: post.postUrn }, `linkedin_get_post_statistics failed for ${post.postUrn}`);
+        note(`Its statistics: ${JSON.stringify(statistics)}`);
       });
       if (options.comments && options['read-pages']) {
         await step('Reading back a comment on that post, to see whether LinkedIn takes the escaping of posts there too', async () => {
           const post = created.at(-1);
           const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
-          const comment = await connector.call('linkedin_comment_on_post', { post: post.postUrn, text: COMMENT, organization: options.page });
-          check(!comment.isError, 'linkedin_comment_on_post failed as the Page', comment.text);
-          const list = await connector.call('linkedin_list_page_comments', { post: post.postUrn });
-          check(!list.isError, 'linkedin_list_page_comments failed', list.text);
-          const read = list.structuredContent.comments.find(({ commentId }) => commentId === comment.structuredContent.commentId);
-          check(read, 'the comment is not among those on the post', list.structuredContent);
+          const comment = await connector.use('linkedin_comment_on_post', { post: post.postUrn, text: COMMENT, organization: options.page }, 'linkedin_comment_on_post failed as the Page');
+          const list = await connector.use('linkedin_list_page_comments', { post: post.postUrn });
+          const read = list.comments.find(({ commentId }) => commentId === comment.commentId);
+          check(read, 'the comment is not among those on the post', list);
           check(read.text === COMMENT, 'LinkedIn gives the comment back differently: if it has backslashes, comments must not be escaped', read.text);
         });
       }
