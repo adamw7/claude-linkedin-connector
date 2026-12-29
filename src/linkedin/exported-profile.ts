@@ -1,28 +1,28 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { UserInputError } from '../errors.js';
-import { exportedText, findExports, isExportedCsv, parseCsv, SEPARATORS } from './data-export.js';
+import { exportedText, findExports, isExportedCsv, MissingDataError, parseCsv, SEPARATORS } from './data-export.js';
 import { isZip } from './zip.js';
 
 /**
- * The parts of a profile that LinkedIn's "Get a copy of your data" export has a file of each, with column names to tell the header
- * row by. LinkedIn documents the files, but not their columns: this goes by others who read its exports, and passes on all there are.
+ * The parts of a profile that LinkedIn's "Get a copy of your data" export has a file of each, named like it, with column names to tell
+ * the header row by. LinkedIn documents the files, but not their columns: this goes by others who read its exports, and passes on all there are.
  */
 const SECTIONS = {
-  profile: { file: 'profile', header: ['first name', 'headline'] },
-  positions: { file: 'positions', header: ['company name', 'title'] },
-  education: { file: 'education', header: ['school name'] },
-  skills: { file: 'skills', header: ['name'] },
-  certifications: { file: 'certifications', header: ['name', 'authority'] },
-  languages: { file: 'languages', header: ['name'] },
-  projects: { file: 'projects', header: ['title'] },
-  courses: { file: 'courses', header: ['name'] },
-  honors: { file: 'honors', header: ['title'] },
-  publications: { file: 'publications', header: ['name', 'title'] },
-  patents: { file: 'patents', header: ['title', 'number'] },
-  organizations: { file: 'organizations', header: ['name', 'position'] },
-  volunteering: { file: 'volunteering', header: ['role', 'company name', 'organization'] },
-} as const satisfies Record<string, { file: string; header: string[] }>;
+  profile: ['first name', 'headline'],
+  positions: ['company name', 'title'],
+  education: ['school name'],
+  skills: ['name'],
+  certifications: ['name', 'authority'],
+  languages: ['name'],
+  projects: ['title'],
+  courses: ['name'],
+  honors: ['title'],
+  publications: ['name', 'title'],
+  patents: ['title', 'number'],
+  organizations: ['name', 'position'],
+  volunteering: ['role', 'company name', 'organization'],
+};
 
 export type ProfileSection = keyof typeof SECTIONS;
 export const PROFILE_SECTIONS = Object.keys(SECTIONS) as ProfileSection[];
@@ -46,13 +46,8 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** LinkedIn puts a few lines of notes above the header row of some files. */
 const MAX_ROWS_ABOVE_HEADER = 10;
 
-/** An export without any of a profile's files, as LinkedIn sends when only other data, such as the connections, was requested. */
-export class NoProfileError extends UserInputError {}
-
-const isSection = (section: ProfileSection) => isExportedCsv(SECTIONS[section].file);
-
 /** The rows of a file under its header, which has one of the names in `header`; undefined when no row does. */
-function readEntries(text: string, header: readonly string[]): Entry[] | undefined {
+function readEntries(text: string, header: string[]): Entry[] | undefined {
   for (const separator of SEPARATORS) {
     const rows = parseCsv(text, separator);
     // Not with for...of, which would end the generator along with the loop.
@@ -75,13 +70,13 @@ async function openExport(file: string, read: (path: string) => Promise<Buffer>)
   if (/\.zip$/i.test(file)) {
     const data = await read(file);
     if (!isZip(data)) throw new UserInputError('This is not a zip archive.');
-    return async (section) => exportedText(data, isSection(section), MAX_FILE_BYTES);
+    return async (section) => exportedText(data, isExportedCsv(section), MAX_FILE_BYTES);
   }
   const folder = dirname(file);
   const names = await readdir(folder);
   return async (section) => {
-    const name = names.find(isSection(section));
-    return name === undefined ? undefined : exportedText(await read(join(folder, name)), isSection(section), MAX_FILE_BYTES);
+    const name = names.find(isExportedCsv(section));
+    return name === undefined ? undefined : exportedText(await read(join(folder, name)), isExportedCsv(section), MAX_FILE_BYTES);
   };
 }
 
@@ -95,14 +90,14 @@ export async function readExportedProfile(file: string, sections: ProfileSection
     if (text === undefined) continue;
     hasProfile = true;
     if (!sections.includes(section)) continue;
-    const entries = readEntries(text, SECTIONS[section].header);
+    const entries = readEntries(text, SECTIONS[section]);
     if (entries === undefined) profile.unreadable.push(section);
     else if (entries.length > 0) profile.sections[section] = section === 'profile' ? entries.map(withoutPrivate) : entries;
   }
-  if (!hasProfile) throw new NoProfileError('This export has none of the files of a profile.');
+  if (!hasProfile) throw new MissingDataError('This export has none of the files of a profile.');
   return profile;
 }
 
 /** Finds the exports in these folders that may have the profile, newest first. Not files on their own, whose names, such as Skills.csv, are anyone's. */
 export const findProfileExports = (dirs: string[]): Promise<string[]> =>
-  findExports(dirs, () => false, (name) => PROFILE_SECTIONS.some((section) => isSection(section)(name)));
+  findExports(dirs, () => false, (name) => PROFILE_SECTIONS.some((section) => isExportedCsv(section)(name)));

@@ -10,7 +10,6 @@ import {
   foldPosition,
   foldText,
   matchesWordStart,
-  NoConnectionsCsvError,
   parseConnectedOn,
   parseConnections,
   positionWords,
@@ -19,7 +18,7 @@ import {
   titleWords,
   type Connection,
 } from '../src/linkedin/connections.js';
-import { parseCsv } from '../src/linkedin/data-export.js';
+import { MissingDataError, parseCsv } from '../src/linkedin/data-export.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { tempDir } from './helpers/files.js';
 import { zipArchive } from './helpers/zip.js';
@@ -186,7 +185,7 @@ describe('parseConnections', () => {
       'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
     );
     for (const name of ['Profile.csv', 'Connections.csv.bak', 'MyConnections.csv']) {
-      expect(() => parseConnections(zipArchive({ [name]: CONNECTIONS_CSV })), name).toThrow(NoConnectionsCsvError);
+      expect(() => parseConnections(zipArchive({ [name]: CONNECTIONS_CSV })), name).toThrow(MissingDataError);
     }
   });
 

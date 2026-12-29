@@ -2,7 +2,8 @@ import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { findProfileExports, NoProfileError, PROFILE_SECTIONS, type ProfileSection, readExportedProfile } from '../src/linkedin/exported-profile.js';
+import { MissingDataError } from '../src/linkedin/data-export.js';
+import { findProfileExports, PROFILE_SECTIONS, type ProfileSection, readExportedProfile } from '../src/linkedin/exported-profile.js';
 import { DamagedZipError } from '../src/linkedin/zip.js';
 import { tempDir } from './helpers/files.js';
 import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
@@ -48,7 +49,7 @@ describe('readExportedProfile', () => {
   it('reads only the sections asked for, and tells an export without them from one without a profile', async () => {
     expect(await readFiles(PROFILE_FILES, ['skills', 'patents'])).toEqual({ sections: { skills: PROFILE.skills }, unreadable: [] });
     expect(await readFiles(PROFILE_FILES, ['patents'])).toEqual({ sections: {}, unreadable: [] });
-    await expect(readFiles({ 'Connections.csv': 'x', 'Shares.csv': 'x' })).rejects.toEqual(new NoProfileError('This export has none of the files of a profile.'));
+    await expect(readFiles({ 'Connections.csv': 'x', 'Shares.csv': 'x' })).rejects.toEqual(new MissingDataError('This export has none of the files of a profile.'));
   });
 
   it('names the sections it cannot make out, after ten lines of notes at most', async () => {

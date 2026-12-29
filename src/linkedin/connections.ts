@@ -1,6 +1,6 @@
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
-import { exportedText, findExports, findTable } from './data-export.js';
+import { exportedRows, findExports } from './data-export.js';
 import { edits, straightApostrophes, UNSPACED_LETTERS } from './text.js';
 
 /** One row of the Connections.csv file in LinkedIn's "Get a copy of your data" export. */
@@ -15,8 +15,6 @@ export interface Connection {
   /** YYYY-MM-DD, or the export's own text when it is not a recognizable date. */
   connectedOn?: string;
 }
-
-export const MAX_CONNECTIONS_BYTES = 20 * 1024 * 1024;
 
 /** More connections than any export lists, as LinkedIn allows 30,000: a small file can hold millions, which would fill the memory. */
 const MAX_CONNECTIONS = 100_000;
@@ -82,28 +80,18 @@ function isoDate(year: number, month: number, day: number): string | undefined {
   return date.toISOString().slice(0, 10);
 }
 
-/** An export archive without Connections.csv, as LinkedIn sends when only other data, such as messages, was requested. */
-export class NoConnectionsCsvError extends UserInputError {}
-
 /** Parses LinkedIn's Connections.csv, or the export archive it comes in; also one that a spreadsheet saved again. */
 export function parseConnections(data: Buffer | string): Connection[] {
-  const text = exportedText(data, isConnectionsCsv, MAX_CONNECTIONS_BYTES);
-  if (text === undefined) {
-    throw new NoConnectionsCsvError(
-      'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
-    );
-  }
-  const table = findTable(text, COLUMNS, ['firstName', 'lastName']);
-  if (!table) {
-    // Never echo the content: in local mode this may be any file on the user's disk.
-    throw new UserInputError(
-      'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
-    );
-  }
-  const { columns, rows } = table;
+  const rows = exportedRows(data, {
+    matches: isConnectionsCsv,
+    columns: COLUMNS,
+    required: ['firstName', 'lastName'],
+    missing: 'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
+    unlike: 'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
+  });
   const connections: Connection[] = [];
-  for (const row of rows) {
-    const get = (key: keyof typeof COLUMNS) => row[columns[key]]?.trim() || undefined;
+  for (const cell of rows) {
+    const get = (key: keyof typeof COLUMNS) => cell(key).trim() || undefined;
     const firstName = get('firstName') ?? '';
     const lastName = get('lastName') ?? '';
     const profileUrl = get('profileUrl');

@@ -45,6 +45,14 @@ export function limitedText(max: number, noun: string) {
 /** A day; the message says how to write one, as zod's own is just "Invalid ISO date". */
 export const isoDate = z.iso.date({ error: (issue) => `"${issue.input}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
 
+/** Strict arguments with an `organization`, unless `off` says why the tool can't take one, which is then the error for passing it. */
+export const strictWithOrganization = <T extends z.ZodRawShape, Field extends z.ZodType>(shape: T, organization: Field, off: string | undefined) =>
+  (off === undefined
+    ? z.strictObject({ ...shape, organization })
+    : z.strictObject(shape, {
+        error: (issue) => (issue.code === 'unrecognized_keys' && issue.keys.includes('organization') ? off : undefined),
+      })) as unknown as z.ZodObject<T & { organization: Field }>;
+
 /** A list for a result that leaves it out when there is nothing in it. */
 export const nonEmpty = <T>(items: T[]): T[] | undefined => (items.length > 0 ? items : undefined);
 

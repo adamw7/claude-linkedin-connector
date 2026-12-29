@@ -50,6 +50,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     ),
   };
 
+  /** Which comment it was, in the result. */
+  const ownCommentResult = { postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() };
+
   /**
    * The post to act on, who acts (the member, or the Page given as `organization`; `as` is their name), and `act`, which
    * runs the action (e.g. "comment on") for them. The sign-in has the action's scope, so a 403 is the post refusing it.
@@ -147,10 +150,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       }),
       outputSchema: z.object({
         updated: z.boolean(),
-        postUrn: z.string(),
-        url: z.string(),
-        commentId: z.string(),
-        actor: z.string(),
+        ...ownCommentResult,
         previousText: z.string().optional().describe('What it said before, as last published or edited from this computer: another edit can restore it.'),
         warnings: publishedWarnings('another edit can fix it.'),
       }),
@@ -198,10 +198,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       inputSchema: withOrganization(ownComment),
       outputSchema: z.object({
         deleted: z.boolean(),
-        postUrn: z.string(),
-        url: z.string(),
-        commentId: z.string(),
-        actor: z.string(),
+        ...ownCommentResult,
         text: z.string().optional().describe('What it said, if it was published or edited from this computer, in case the user wants it back.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },

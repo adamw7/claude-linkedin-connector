@@ -15,12 +15,14 @@ import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
 import { CancelledError, explained, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
 import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
-import { type LoadedMedia, loadMedia, type MediaKind, megabytes } from '../linkedin/media.js';
+import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
+import { type LoadedMedia, loadMedia, type MediaKind, megabytes, readSource } from '../linkedin/media.js';
 import { COMMENTS, type Feature, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
+import { strictWithOrganization } from './inputs.js';
 import type { MediaBudget, Reservation } from './media-budget.js';
 import { mapParallel } from './parallel.js';
 import { type Report, startProgress } from './progress.js';
@@ -339,6 +341,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
   const load = (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> => loadMedia(source, kind, { ...sources, signal });
+  /** The content of one of LinkedIn's data exports, or of a file from one. */
+  const loadExport = async (source: string, signal: AbortSignal, maxBytes = MAX_EXPORT_BYTES): Promise<Buffer> =>
+    (await readSource(source, maxBytes, 'file', { ...sources, signal })).data;
 
   /** Uploads an image or document, then waits a while (until `deadline` at the latest) for LinkedIn to process it. */
   const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
@@ -399,12 +404,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.
   const pagesOff = `Acting as a Page needs ${settingName(PAGES)} turned on for this connector (Community Management API). Leave out "organization" to act as yourself.`;
-  const withOrganization = <T extends z.ZodRawShape>(shape: T) =>
-    (organizations
-      ? z.strictObject({ ...shape, organization: organizationField })
-      : z.strictObject(shape, {
-          error: (issue) => (issue.code === 'unrecognized_keys' && issue.keys.includes('organization') ? pagesOff : undefined),
-        })) as unknown as z.ZodObject<T & { organization: typeof organizationField }>;
+  const withOrganization = <T extends z.ZodRawShape>(shape: T) => strictWithOrganization(shape, organizationField, organizations ? undefined : pagesOff);
 
   return {
     mode,
@@ -426,6 +426,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     actingAs,
     sources,
     load,
+    loadExport,
     upload,
     uploadVideo,
     withOrganization,

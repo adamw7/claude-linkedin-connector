@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
-import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
-import { findProfileExports, NoProfileError, PROFILE_SECTIONS, readExportedProfile } from '../../linkedin/exported-profile.js';
-import { readSource } from '../../linkedin/media.js';
+import { findProfileExports, PROFILE_SECTIONS, readExportedProfile } from '../../linkedin/exported-profile.js';
 import { personUrn } from '../../linkedin/urn.js';
 import { unsearchedFolders } from '../../paths.js';
 import { DATA_EXPORT_URL, searchExports, unreadableExports } from '../exports.js';
@@ -11,7 +9,7 @@ import type { Toolkit } from '../toolkit.js';
 
 /** The member's own profile. */
 export function registerProfileTools(toolkit: Toolkit): void {
-  const { auth, tool, localFileDirs, sources } = toolkit;
+  const { auth, tool, localFileDirs, loadExport } = toolkit;
 
   tool(
     'linkedin_get_profile',
@@ -76,9 +74,8 @@ export function registerProfileTools(toolkit: Toolkit): void {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ sections }, { signal }) => {
-      const load = async (path: string) => (await readSource(path, MAX_EXPORT_BYTES, 'file', { ...sources, signal })).data;
-      const read = (file: string) => readExportedProfile(file, sections, load);
-      const { found, ...passedOver } = await searchExports(await findProfileExports(localFileDirs), read, (error) => error instanceof NoProfileError);
+      const read = (file: string) => readExportedProfile(file, sections, (path) => loadExport(path, signal));
+      const { found, ...passedOver } = await searchExports(await findProfileExports(localFileDirs), read);
       const unreadable = unreadableExports(passedOver);
       if (!found) {
         throw new UserInputError(
