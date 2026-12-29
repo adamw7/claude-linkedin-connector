@@ -75,7 +75,7 @@ describe('findSharesExports', () => {
     const dir = await tempDir('shares');
     const names = ['Complete_LinkedInDataExport_10-01-2026.zip', 'Shares.csv', 'Shares (1).csv', join('Basic_LinkedInDataExport_01-02-2026', 'Shares_12.csv')];
     await mkdir(join(dir, 'Basic_LinkedInDataExport_01-02-2026'));
-    for (const [age, name] of [...names, 'My Shares.csv', 'Shares.xlsx', 'Connections.csv', join('Basic_LinkedInDataExport_01-02-2026', 'Connections.csv')].entries()) {
+    for (const [age, name] of [...names, 'My Shares.csv', 'Shares.csv.bak', 'Shares.xlsx', 'Connections.csv', join('Basic_LinkedInDataExport_01-02-2026', 'Connections.csv')].entries()) {
       await writeFile(join(dir, name), 'x');
       await utimes(join(dir, name), new Date(), new Date(Date.now() - age * 60_000));
     }

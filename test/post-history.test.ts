@@ -180,8 +180,8 @@ describe('PostHistory', () => {
   it('remembers what was done to posts it does not know, and to those deleted, which an export may still have', async () => {
     let clock = Date.parse('2026-10-01T09:00:00Z');
     const history = new PostHistory(path, () => clock);
-    await history.add(post(1));
     expect(await history.changes()).toEqual([]);
+    await history.add(post(1));
     await history.edited('urn:li:share:8', 'First');
     await history.edited('urn:li:share:9', 'Other');
     clock += 1000;
@@ -213,7 +213,10 @@ describe('PostHistory', () => {
     await history.add(post(1));
     await history.add(post(2));
     await history.edited('urn:li:share:2', 'Post 2, fixed');
-    for (let n = 3; n <= MAX_REMEMBERED_POSTS + 2; n++) await history.add(post(n));
+    await history.add(post(3));
+    // It is among the posts, so not a change to another.
+    expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('changes');
+    for (let n = 4; n <= MAX_REMEMBERED_POSTS + 2; n++) await history.add(post(n));
     expect(await history.changes()).toEqual([{ postUrn: 'urn:li:share:2', text: 'Post 2, fixed', changedAt: '2026-10-01T09:00:00.000Z' }]);
     for (let n = 1; n <= MAX_REMEMBERED_POSTS; n++) await history.edited(`urn:li:ugcPost:${n}`, 'x');
     const urns = (await history.changes()).map(({ postUrn }) => postUrn);

@@ -204,9 +204,10 @@ A post takes one kind of attachment:
 - **In local mode, Claude finds your earlier posts from any conversation.** The connector remembers the last 100 it
   published, with their text, so you can name one by its words or date. It also remembers for 30 days which posts LinkedIn
   never confirmed, as after a timeout. Those may be on LinkedIn or not, so look there before you have Claude post one again.
-- **Claude can't read your feed or other past posts on LinkedIn**, which only lets partner apps. In local mode, it finds them in
-  [your data export](#find-your-older-posts). Without one, or in remote mode, give Claude the URL you got from it when the post was published, or the code from the
-  post's **Embed this post** menu item. A link copied from linkedin.com often won't work.
+- **Claude can't read your feed or other past posts on LinkedIn**, which only lets partner apps. In local mode, it finds them
+  in [your data export](#find-your-older-posts). Without one, or in remote mode, give Claude the URL you got from it when the
+  post was published, or the code from the post's **Embed this post** menu item. A link copied from linkedin.com often won't
+  work.
 
 ### Find your older posts
 
@@ -228,8 +229,8 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 
 - **To reply to a comment**, give Claude its link: **Copy link to comment** in the comment's menu on linkedin.com. LinkedIn has one
   level of replies, so a reply to a reply goes under the comment that one answers.
-- **Claude can change and delete your own comments**, but not react to a comment, nor read any: LinkedIn only lets partner apps.
-  Asked to react to a comment, it says so instead of reacting to the post the comment is on.
+- **Claude can change and delete your own comments.** It can't read comments, which LinkedIn only lets partner apps, nor react to
+  one: asked to, it says so instead of reacting to the post the comment is on.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the address of its admin view, `linkedin.com/company/<ID>/admin/`: its public address usually has
   a name instead of the number LinkedIn needs. A Page's posts are always public.

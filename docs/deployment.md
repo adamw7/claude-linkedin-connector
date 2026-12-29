@@ -212,10 +212,9 @@ disconnects everyone, which is what you want if it leaked. To rotate it without 
 
 1. Set `SERVER_SECRET_PREVIOUS` to the current secret and `SERVER_SECRET` to a new one (`openssl rand -base64 32`)
    on every replica. New tokens and registrations use the new secret; those issued before keep working.
-2. After 60 days, the longest an access token lives, remove `SERVER_SECRET_PREVIOUS`. A connection that Claude renews gets tokens
-   with the new secret by then, if it was used at all. Clients that registered before
-   the rotation and not since are then unknown: in Claude, reconnecting such a connector shows "Unknown
-   application", and removing and adding the connector again fixes it.
+2. After 60 days, the longest an access token lives, remove `SERVER_SECRET_PREVIOUS`. Clients that registered before
+   the rotation and not since are then unknown, so Claude can't renew their connections any more, and reconnecting
+   such a connector shows "Unknown application". Removing the connector in Claude and adding it again fixes both.
 
 ## Updating and scaling
 
@@ -243,9 +242,10 @@ one post, and images and documents twice while they are being sent. `MEDIA_MEMOR
 together set aside for them. Others wait their turn for up to 20 seconds, and are then told that the connector is busy and that
 nothing was published.
 
-Node.js needs memory of its own on top, and frees what it has sent only a little later, so give the container about 500 MB more
-than `MEDIA_MEMORY`. [`deploy/`](../deploy) limits it to 768 MB, which `CONNECTOR_MEMORY` in `.env` changes. With the default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people
-often post large videos at the same time.
+Node.js needs memory of its own on top, and frees what it has sent only a little later, so give the container about 500 MB
+more than `MEDIA_MEMORY`. [`deploy/`](../deploy) limits it to 768 MB, which `CONNECTOR_MEMORY` in `.env` changes. With the
+default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people often post large videos at
+the same time.
 
 Files sent inline, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those under
 way have at most 30 MB together. Others wait for up to 20 seconds and then get `503`, and an account that has 30 MB under way or

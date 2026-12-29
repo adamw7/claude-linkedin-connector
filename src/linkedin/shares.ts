@@ -17,7 +17,7 @@ const MAX_SHARES_BYTES = 20 * 1024 * 1024;
 /** Shares.csv, or in some archives Shares_123.csv; and as browsers save it when the folder already has one, "Shares (1).csv". */
 const isSharesCsv = (path: string) => /(^|\/)shares[ _()\d-]*\.csv$/i.test(path);
 
-/** LinkedIn documents none of these; they are what its exports have. */
+/** LinkedIn documents neither these nor the rest of the format: this goes by what others who read its exports describe. */
 const COLUMNS = { publishedAt: ['date'], link: ['sharelink'], text: ['sharecommentary'] };
 
 /** An export archive without Shares.csv, as LinkedIn sends when only other data, such as the connections, was requested. */
