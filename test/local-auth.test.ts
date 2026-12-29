@@ -150,6 +150,10 @@ describe('TokenStore', () => {
     it('says why a token cannot be read now, and lets the user sign in again or out all the same', async () => {
       await store.write(token());
       await expect(another(false).read()).rejects.toThrow(new LockedTokenError('it is encrypted, and LINKEDIN_KEYCHAIN is false'));
+      // Signing out takes no keychain.
+      const contents = await file();
+      expect(await another(false).clear()).toBe(true);
+      await writeFile(store.path, JSON.stringify(contents));
       keychain.failure = new Error('the test keychain is locked');
       await expect(another().read()).rejects.toThrow(new LockedTokenError('the test keychain is locked'));
       // One that has the key already doesn't need the keychain.
@@ -175,7 +179,7 @@ describe('TokenStore', () => {
       changed[changed.length - 1]! ^= 1;
       expect(await read(sealed)).toMatchObject({ accessToken: 'li-token' });
       for (const damaged of [changed.toString('base64url'), bytes.subarray(0, 20).toString('base64url'), '']) expect(await read({ ...sealed, token: damaged })).toBeUndefined();
-      for (const other of [{ ...sealed, key: undefined }, { ...sealed, token: undefined }, { ...sealed, version: 3 }, { ...sealed, key: 'key-9' }]) expect(await read(other)).toBeUndefined();
+      for (const other of [{ ...sealed, key: undefined }, { ...sealed, key: 1 }, { ...sealed, token: undefined }, { ...sealed, version: 3 }, { ...sealed, key: 'key-9' }]) expect(await read(other)).toBeUndefined();
       keychain.keys.set('key-1', Buffer.alloc(16));
       expect(await read(sealed)).toBeUndefined();
       keychain.keys.set('key-1', Buffer.alloc(32));

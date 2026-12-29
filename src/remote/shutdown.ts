@@ -11,7 +11,6 @@ export async function drainServer(server: Server, abort: () => Promise<void>, ti
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
   // close() only drops connections idle at that moment; keep-alive connections whose request finishes later
   // (a proxy's, typically) would otherwise hold the server open until the timeout.
-  server.closeIdleConnections();
   const sweep = setInterval(() => server.closeIdleConnections(), 100);
   const timedOut = Promise.withResolvers<boolean>();
   const timer = setTimeout(() => timedOut.resolve(true), timeoutMs);

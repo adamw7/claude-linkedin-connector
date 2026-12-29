@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeHtmlEntities, errorText, escapeHtml, page } from '../src/html.js';
+import { decodeHtmlEntities, decodePercent, errorText, escapeHtml, page } from '../src/html.js';
 
 describe('escapeHtml', () => {
   it('escapes every HTML-significant character', () => {
@@ -71,6 +71,43 @@ describe('decodeHtmlEntities', () => {
     expect(decodeHtmlEntities('&sdot; &odot; &rArr; &Rarr; &Lt; &COPY; &FRAC12;')).toBe('&sdot; &odot; ⇒ &Rarr; &Lt; © ½');
     // Names that aren't entities, including inherited object keys, stay as written.
     expect(decodeHtmlEntities('&constructor; &toString; &xyz; &eunknown;')).toBe('&constructor; &toString; &xyz; &eunknown;');
+  });
+});
+
+describe('every named entity', () => {
+  /** What each stands for, as the HTML standard has it, but for spaces, which all become plain ones, and the soft hyphen, which is not shown. */
+  const ENTITIES = `
+    amp & lt < gt > quot " apos ' ndash – mdash — lsquo ‘ rsquo ’ sbquo ‚ ldquo “ rdquo ” bdquo „ hellip …
+    laquo « raquo » lsaquo ‹ rsaquo › bull • middot · iexcl ¡ iquest ¿ sect § para ¶
+    copy © reg ® trade ™ deg ° euro € pound £ yen ¥ cent ¢ times × divide ÷
+    larr ← uarr ↑ rarr → darr ↓ harr ↔ rArr ⇒
+    minus − plusmn ± permil ‰ micro µ infin ∞ asymp ≈ ne ≠ le ≤ ge ≥ dagger † Dagger ‡
+    frac12 ½ frac14 ¼ frac34 ¾ sup1 ¹ sup2 ² sup3 ³ ordf ª ordm º hearts ♥ check ✓ star ☆ starf ★
+    excl ! quest ? num # dollar $ percnt % commat @ comma , period . colon : semi ;
+    lpar ( rpar ) lsqb [ rsqb ] sol / lowbar _ plus + equals = ast * vert |
+    lstrok ł Lstrok Ł dstrok đ Dstrok Đ inodot ı imath ı
+    cdot ċ Cdot Ċ edot ė Edot Ė gdot ġ Gdot Ġ Idot İ zdot ż Zdot Ż
+    szlig ß aelig æ AElig Æ oelig œ OElig Œ oslash ø Oslash Ø eth ð ETH Ð thorn þ THORN Þ
+    eacute é agrave à ecirc ê Uuml Ü ntilde ñ aring å Ccedil Ç scaron š eogon ę gbreve ğ omacr ō udblac ű`;
+  const pairs = ENTITIES.trim().split(/\s+/).reduce<Array<[string, string]>>((all, part, index, parts) => (index % 2 ? [...all, [parts[index - 1]!, part]] : all), []);
+
+  it('becomes its character', () => {
+    expect(pairs).toHaveLength(121);
+    for (const [name, character] of pairs) expect(decodeHtmlEntities(`a&${name};b`), name).toBe(`a${character}b`);
+    for (const space of ['nbsp', 'ensp', 'emsp', 'thinsp']) expect(decodeHtmlEntities(`a&${space};b`), space).toBe('a b');
+    expect(decodeHtmlEntities('a&shy;b&zwnj;c&zwj;d')).toBe('ab\u200cc\u200dd');
+  });
+
+  it('is a letter with an accent only when it is nothing else besides', () => {
+    for (const text of ['&e1eacute;', '&eacute2;', '&acute;', '&eacutes;']) expect(decodeHtmlEntities(text), text).toBe(text);
+  });
+});
+
+describe('decodePercent', () => {
+  it('decodes percent-encoded UTF-8, and nothing else', () => {
+    expect(decodePercent('Q3%20%C5%81%C3%B3d%C5%BA')).toBe('Q3 Łódź');
+    expect(decodePercent('plain')).toBe('plain');
+    for (const text of ['100%', '%E9', '%zz']) expect(decodePercent(text), text).toBeUndefined();
   });
 });
 
