@@ -86,6 +86,7 @@ if (!existsSync(ENTRY)) {
 
 // The connector's own code, so that what runs here is what users run.
 const { openBrowser } = await import('../dist/auth/open-browser.js');
+const { systemKeychain } = await import('../dist/auth/keychain.js');
 const { TokenStore, defaultTokenFile } = await import('../dist/auth/token-store.js');
 const { LinkedInApiError, LinkedInOAuthError } = await import('../dist/errors.js');
 const { LINKEDIN_API_BASE, LinkedInClient } = await import('../dist/linkedin/client.js');
@@ -108,6 +109,8 @@ const connectorEnv = {
   ...process.env,
   LINKEDIN_TOKEN_FILE: join(work, 'token.json'),
   LINKEDIN_FILE_DIRS: work,
+  // The folder goes at the end, which would leave the key behind.
+  LINKEDIN_KEYCHAIN: 'false',
   // Whoever passes the options that publish has approved it.
   LINKEDIN_ASK_APPROVAL: 'false',
 };
@@ -309,7 +312,7 @@ async function main() {
     source = 'LINKEDIN_ACCESS_TOKEN';
   } else {
     const file = process.env.LINKEDIN_TOKEN_FILE || defaultTokenFile();
-    const stored = await new TokenStore(file).read();
+    const stored = await new TokenStore(file, systemKeychain()).read();
     if (stored?.expiresAt !== undefined && stored.expiresAt <= Date.now()) {
       console.log(`\nThe sign-in stored in ${file} has expired: sign in again, or set LINKEDIN_ACCESS_TOKEN.`);
     } else if (stored) {

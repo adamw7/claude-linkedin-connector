@@ -78,6 +78,11 @@ All notable changes to this project are documented here. The format follows
   told apps that the tool only reads, so they could let Claude open any link without asking, and with it send its owner something from
   your conversation, if a page had talked Claude into that. For the same reason, `linkedin_read_connections` no longer opens links on
   your own computer: save the file in one of the folders Claude may read.
+- On your own computer, the LinkedIn token is encrypted from your next sign-in on, with a key in the macOS Keychain, the keyring on Linux or
+  your Windows account's data protection. Before, anybody with a copy of the file, such as one from a backup, could post as you until the
+  token expired. To encrypt it now, ask Claude to sign you out and in again. If you use the connector in several apps, update it in all of
+  them first: an older version can't read the new file, and asks you to sign in again. Where there is no keychain, the file stays as it
+  was. [How it is stored](README.md#files-on-your-computer).
 - Windows: signing in, and `setup` for Claude Code, start only programs from Windows' own folder and your `PATH`. Before, a
   `rundll32.exe` in the folder that Claude Code runs in, such as a project you downloaded, could run instead of the one that opens your
   browser.

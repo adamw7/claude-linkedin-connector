@@ -151,7 +151,7 @@ async function main() {
   const bin = join(prefix, 'bin', pack.name);
   // Releases up to 0.6.0 had their dependencies installed with them.
   if (!spec) check(!existsSync(join(installed, 'node_modules')), 'the package installs dependencies, which it should have bundled');
-  const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), ...extra });
+  const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), LINKEDIN_KEYCHAIN: 'false', ...extra });
   const version = await run(bin, ['--version'], env());
   check(version.status === 0 && version.stdout.trim() === pack.version, `--version does not print ${pack.version}`, version);
   for (const map of readdirSync(join(installed, 'dist'), { recursive: true }).filter((path) => path.endsWith('.map'))) {

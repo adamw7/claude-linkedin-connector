@@ -55,7 +55,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   /** An environment for a new run of the script, which finds the stand-ins first. They log to an empty file. */
   function environment(env: Record<string, string>) {
     rmSync(log, { force: true });
-    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env };
+    // Nothing goes into the developer's keychain.
+    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_KEYCHAIN: 'false', ...env };
   }
 
   /** What the last run called, the registrations among it (`adds`) with their settings, and the first one in full. */

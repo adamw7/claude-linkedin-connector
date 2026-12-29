@@ -52,6 +52,11 @@ describe('configuration', () => {
     }
   });
 
+  it('encrypts the token with the help of the keychain unless told not to', () => {
+    expect(loadLocalConfig({}).keychain).toBe(true);
+    expect(loadLocalConfig({ LINKEDIN_KEYCHAIN: 'false' }).keychain).toBe(false);
+  });
+
   it('has the user approve what is published unless told not to', () => {
     expect(loadLocalConfig({}).askApproval).toBe(true);
     expect(loadLocalConfig({ LINKEDIN_ASK_APPROVAL: 'false' }).askApproval).toBe(false);

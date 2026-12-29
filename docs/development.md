@@ -48,6 +48,9 @@ installs it, then runs `setup` with a stand-in for Claude Code and, against a fa
 and the remote server. It fails on a file left out of the package, a dependency that doesn't work bundled or a broken `bin`. To
 test a release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
+**The keychain** is a stand-in in the tests, except on CI on Windows and macOS, where one test uses the real one. To run it on your
+computer: `TEST_KEYCHAIN=1 npx vitest run test/keychain.test.ts`. On Linux, that takes `secret-tool` and an unlocked keyring.
+
 ## Benchmarks
 
 `npm run bench` times the connector against the fake LinkedIn, so the numbers are what it adds to LinkedIn's own response times.

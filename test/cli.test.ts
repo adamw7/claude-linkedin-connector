@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -37,9 +37,9 @@ const NO_LINKEDIN = { LINKEDIN_OAUTH_BASE_URL: 'http://127.0.0.1:1', LINKEDIN_AP
 
 const APP = { LINKEDIN_CLIENT_ID: 'test-client', LINKEDIN_CLIENT_SECRET: 'test-secret' };
 
-/** A clean environment: nothing from the developer's own LinkedIn setup leaks in. */
+/** A clean environment: nothing from the developer's own LinkedIn setup leaks in, nor anything into their keychain. */
 function environment(env: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, ...NO_LINKEDIN, ...env };
+  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', ...NO_LINKEDIN, ...env };
 }
 
 const run = (command: string, args: string[], env: Record<string, string> = {}) =>
@@ -310,6 +310,31 @@ describe('login command', () => {
     );
     expect(login.output).not.toContain('already signed in with');
     expect(login.errors).toBe('');
+  });
+
+  // The program for the keyring is looked up on the PATH on Linux only.
+  it.runIf(process.platform === 'linux')('encrypts the token with a key in the keyring, which signing out deletes', async () => {
+    const keyring = join(home, 'keyring');
+    mkdirSync(keyring);
+    // The account is the last argument.
+    writeFileSync(
+      join(home, 'secret-tool'),
+      `#!/bin/sh\nfor account; do :; done\ncase "$1" in store) cat > "${keyring}/$account";; lookup) cat "${keyring}/$account" 2>/dev/null;; clear) rm "${keyring}/$account";; esac\n`,
+    );
+    chmodSync(join(home, 'secret-tool'), 0o755);
+    const env = { LINKEDIN_KEYCHAIN: 'true', PATH: `${home}${delimiter}${process.env.PATH ?? ''}` };
+    const login = await startLogin(['--no-browser'], env);
+    await login.redirect({ code: 'li-code' });
+    expect(await login.exited).toEqual([0, null]);
+    const place = `${tokenFile}, encrypted with a key only the system's keyring has`;
+    expect(login.output).toContain(`Signed in to LinkedIn as Ada Lovelace. Token saved to ${place}\n`);
+    expect(readFileSync(tokenFile, 'utf8')).not.toMatch(/li-token|Ada/);
+    expect(readdirSync(keyring)).toEqual([JSON.parse(readFileSync(tokenFile, 'utf8')).key]);
+    expect(cli(['status'], { ...APP, ...env }).stdout).toMatch(new RegExp(`^Signed in as Ada Lovelace until \\d{4}-\\d\\d-\\d\\d \\(token stored in ${place}\\)\\.`));
+    // Without it, the token is as good as none, and signing in stores one that can be read.
+    expect(cli(['status'], { ...APP, ...env, LINKEDIN_KEYCHAIN: 'false' }).stdout).toMatch(/^Your LinkedIn sign-in can't be read: it is encrypted, and LINKEDIN_KEYCHAIN is false\. /);
+    expect(cli(['logout'], env)).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
+    expect(readdirSync(keyring)).toEqual([]);
   });
 
   it('exits with the reason, storing nothing, when the user declines', async () => {

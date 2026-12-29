@@ -238,6 +238,7 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 |---|---|---|
 | `LINKEDIN_REDIRECT_URI` | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | `token.json` in the [connector's folder](#files-on-your-computer) | Where the token is stored; `posts.json` goes next to it |
+| `LINKEDIN_KEYCHAIN` | `true` | Whether to [encrypt the token](#files-on-your-computer) with a key in the system's keychain. `false` for a computer that shares the file with others, such as containers |
 | `LINKEDIN_ACCESS_TOKEN` | | Use this token instead of signing in |
 | `LINKEDIN_FILE_DIRS` | Your Downloads, Desktop and Pictures folders, whatever they are called on your system, and in Claude Code the project it runs in | Comma-separated folders local files may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
 
@@ -246,7 +247,11 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 In local mode, the connector keeps two files in `~/.config/claude-linkedin-connector/` (under `$XDG_CONFIG_HOME` instead of
 `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
 
-- `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it.
+- `token.json`: the LinkedIn token, which lasts 60 days, encrypted since your last sign-in with version 0.8 or later. Signing out
+  deletes it. The key is in the macOS Keychain, or in the keyring on Linux (with `secret-tool`, from the package `libsecret-tools`
+  or `libsecret`); on Windows, your account's data protection encrypts it. A copy of the file, such as one in a backup, is then of no
+  use, but programs you run yourself can still ask for the key. Without a keychain, as on many servers, the token isn't encrypted;
+  `status` says which it is.
 - `posts.json`: the last 100 posts and the last 100 comments you published, with their text, and what you last changed or
   deleted among your others. Delete it to make the connector forget them.
 

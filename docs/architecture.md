@@ -81,7 +81,7 @@ C4Component
     Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; has the user approve what they publish, change or delete; maps errors to tool results")
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
-    Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
+    Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory, encrypted with a key that the system's keychain has (src/auth/keychain.ts)")
     Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts and comments published from this computer, posts LinkedIn never confirmed, and changes to others, as LinkedIn doesn't let apps read them")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API version fallback, text escaping, URNs, media, link previews and LinkedIn's data export (Connections.csv, Shares.csv, Comments.csv, the profile's files)")
     Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses, also through a proxy, and unpacks compressed answers")
