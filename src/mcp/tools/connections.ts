@@ -8,15 +8,12 @@ import {
   foldPosition,
   foldText,
   matchesWordStart,
-  MAX_CONNECTIONS_BYTES,
-  NoConnectionsCsvError,
   parseConnections,
   searchConnections,
   similarFinder,
   titleWords,
 } from '../../linkedin/connections.js';
-import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
-import { readSource } from '../../linkedin/media.js';
+import { MAX_TABLE_BYTES } from '../../linkedin/data-export.js';
 import { unsearchedFolders } from '../../paths.js';
 import { DATA_EXPORT_URL, searchExports } from '../exports.js';
 import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
@@ -57,7 +54,7 @@ async function readNewestExport(dirs: string[], read: (path: string) => Promise<
         `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
     );
   }
-  const { found, damaged, skipped } = await searchExports(exports, read, (error) => error instanceof NoConnectionsCsvError);
+  const { found, damaged, skipped } = await searchExports(exports, read);
   if (found) return { connections: found.content, file: found.file, damagedFiles: nonEmpty(damaged), skippedFiles: nonEmpty(skipped) };
   if (skipped.length > 0) {
     const others = exports.length - skipped.length;
@@ -83,7 +80,7 @@ async function readNewestExport(dirs: string[], read: (path: string) => Promise<
 
 /** Searching the member's exported connections. */
 export function registerConnectionTools(toolkit: Toolkit): void {
-  const { mode, localFileDirs, mediaSources, tool, sources } = toolkit;
+  const { mode, localFileDirs, mediaSources, tool, loadExport } = toolkit;
 
   const connectionSchema = z.object({
     name: z.string(),
@@ -167,8 +164,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const [file, csv] = [args.file, args.csv].map(given);
       if (file !== undefined && csv !== undefined) throw new UserInputError('Pass either file or csv, not both.');
       // A remote server doesn't hold whole export archives in memory for anyone who asks.
-      const maxBytes = mode === 'local' ? MAX_EXPORT_BYTES : MAX_CONNECTIONS_BYTES;
-      const read = async (source: string) => parseConnections((await readSource(source, maxBytes, 'file', { ...sources, signal })).data);
+      const read = async (source: string) => parseConnections(await loadExport(source, signal, mode === 'local' ? undefined : MAX_TABLE_BYTES));
       const readExport = async (): Promise<ReadExport> => {
         if (file !== undefined) return { connections: await read(file) };
         if (csv !== undefined) return { connections: parseConnections(csv) };

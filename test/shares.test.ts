@@ -2,7 +2,8 @@ import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { findSharesExports, NoSharesCsvError, parseShares } from '../src/linkedin/shares.js';
+import { MissingDataError } from '../src/linkedin/data-export.js';
+import { findSharesExports, parseShares } from '../src/linkedin/shares.js';
 import { DamagedZipError } from '../src/linkedin/zip.js';
 import { tempDir } from './helpers/files.js';
 import { SHARES_CSV } from './helpers/shares.js';
@@ -64,7 +65,7 @@ describe('parseShares', () => {
   it('says why other files cannot be read, without quoting them', () => {
     const other = new UserInputError('This is not a LinkedIn Shares.csv: it has no header row with ShareLink and ShareCommentary.');
     for (const text of ['', 'Ticker,Shares\nACME,100', 'ShareLink,Date\nx,y']) expect(() => parseShares(Buffer.from(text)), text).toThrow(other);
-    expect(() => parseShares(zipArchive({ 'Connections.csv': 'x', 'My Shares.csv': SHARES_CSV }))).toThrow(new NoSharesCsvError('This zip archive has no Shares.csv.'));
+    expect(() => parseShares(zipArchive({ 'Connections.csv': 'x', 'My Shares.csv': SHARES_CSV }))).toThrow(new MissingDataError('This zip archive has no Shares.csv.'));
     expect(() => parseShares(zipArchive({ 'Shares.csv': SHARES_CSV }).subarray(0, 60))).toThrow(DamagedZipError);
     expect(() => parseShares(Buffer.alloc(20 * 1024 * 1024 + 1, ' '))).toThrow(new UserInputError('The file is larger than 20 MB.'));
   });
@@ -84,7 +85,7 @@ describe('findSharesExports', () => {
 
   it('does not take long over a name made to be slow', () => {
     const start = performance.now();
-    expect(() => parseShares(zipArchive({ [`Shares${'1'.repeat(60_000)}x`]: 'x' }))).toThrow(NoSharesCsvError);
+    expect(() => parseShares(zipArchive({ [`Shares${'1'.repeat(60_000)}x`]: 'x' }))).toThrow(MissingDataError);
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });

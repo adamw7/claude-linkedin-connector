@@ -1,4 +1,5 @@
 import { UserInputError } from '../errors.js';
+import { MissingDataError } from '../linkedin/data-export.js';
 import { DamagedZipError } from '../linkedin/zip.js';
 import { nonEmpty } from './inputs.js';
 
@@ -14,9 +15,9 @@ export interface ExportSearch<T> {
 
 /**
  * Reads the newest of `files` that has what `read` looks for. An export requested for other data lacks it, for which `read`
- * throws an error that `isMissing` knows; one that is damaged or can't be read is passed over too, but noted.
+ * throws a {@link MissingDataError}; one that is damaged or can't be read is passed over too, but noted.
  */
-export async function searchExports<T>(files: string[], read: (file: string) => Promise<T>, isMissing: (error: UserInputError) => boolean): Promise<ExportSearch<T>> {
+export async function searchExports<T>(files: string[], read: (file: string) => Promise<T>): Promise<ExportSearch<T>> {
   const damaged: string[] = [];
   const skipped: Array<{ file: string; reason: string }> = [];
   for (const file of files) {
@@ -25,7 +26,7 @@ export async function searchExports<T>(files: string[], read: (file: string) => 
     } catch (error) {
       if (error instanceof DamagedZipError) damaged.push(file);
       else if (!(error instanceof UserInputError)) throw error;
-      else if (!isMissing(error)) skipped.push({ file, reason: error.message });
+      else if (!(error instanceof MissingDataError)) skipped.push({ file, reason: error.message });
     }
   }
   return { damaged, skipped };

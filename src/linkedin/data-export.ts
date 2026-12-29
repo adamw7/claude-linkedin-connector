@@ -72,7 +72,7 @@ type Columns<Key extends string> = Record<Key, number>;
  * that follows none of these names can't be the one, so most files that are no export are turned down without reading them cell
  * by cell, which takes seconds for a large one.
  */
-export function findTable<Key extends string>(
+function findTable<Key extends string>(
   text: string,
   names: Record<Key, string[]>,
   required: NoInfer<Key>[],
@@ -123,6 +123,43 @@ export function exportedText(data: Buffer | string, matches: (path: string) => b
   if (file === undefined) return undefined;
   // The decoder leaves out the byte order mark, which text that was pasted can still have.
   return Buffer.isBuffer(file) ? new TextDecoder(markedEncoding(file)).decode(file) : file.replace(/^\ufeff/, '');
+}
+
+/** An export without the data looked for, as LinkedIn sends when only other data, such as messages, was requested. */
+export class MissingDataError extends UserInputError {}
+
+/** The largest file with a table, such as Connections.csv, taken out of an export or read by itself. */
+export const MAX_TABLE_BYTES = 20 * 1024 * 1024;
+
+/** A file of the export: how to know it by its path, its columns as for {@link findTable}, and the errors for an archive without it and for another file. */
+interface ExportedTable<Key extends string> {
+  matches: (path: string) => boolean;
+  columns: Record<Key, string[]>;
+  required: NoInfer<Key>[];
+  missing: string;
+  unlike: string;
+}
+
+/** The rows of that file, or of the one in the export archive `data` is, each as a function that gives the cell of a column. */
+export function* exportedRows<Key extends string>(
+  data: Buffer | string,
+  { matches, columns: names, required, missing, unlike }: ExportedTable<Key>,
+): Generator<(key: Key) => string> {
+  const text = exportedText(data, matches, MAX_TABLE_BYTES);
+  if (text === undefined) throw new MissingDataError(missing);
+  const table = findTable(text, names, required);
+  // Never echo the content: in local mode this may be any file on the user's disk.
+  if (!table) throw new UserInputError(unlike);
+  for (const row of table.rows) yield (key) => row[table.columns[key]] ?? '';
+}
+
+/** What `parse` finds in a link of the export; undefined when it finds nothing. */
+export function named(parse: (link: string) => string, link: string): string | undefined {
+  try {
+    return parse(link);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Recognizes `name`.csv of the export, or in some archives name_123.csv; and as browsers save it when the folder already has one, "name (1).csv". */

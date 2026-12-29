@@ -379,9 +379,6 @@ export function registerPostTools(toolkit: Toolkit): void {
     return {};
   };
 
-  /** What a post says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody could restore it. */
-  const rememberedText = (urn: string) => remember((history) => history.textOf(urn));
-
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
     error: unknown,
@@ -560,18 +557,21 @@ export function registerPostTools(toolkit: Toolkit): void {
   /**
    * Runs an operation on an authored post, explaining why LinkedIn may reject it: the common activity-URN mix-up, or,
    * for a 403 when the sign-in has the scope for the member's posts, that the post isn't theirs. The generic 403
-   * message suggests signing in again, which won't fix that. `question` asks the user whether to go ahead.
+   * message suggests signing in again, which won't fix that. `question` asks the user whether to go ahead, given what the post says as
+   * far as the connector knows. That is returned too: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody
+   * could restore it.
    */
   const onOwnPost = async (
     { connect, approve }: Call,
     post: string,
     verb: 'edit' | 'delete',
-    question: (urn: string) => string | Promise<string>,
+    question: (url: string, text: string | undefined) => string,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
     const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
-    await approve(await question(urn));
+    const text = await remember((history) => history.textOf(urn));
+    await approve(question(postUrl(urn), text));
     try {
       await operation(client, urn);
     } catch (error) {
@@ -593,7 +593,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       }
       throw error;
     }
-    return urn;
+    return { urn, text };
   };
 
   const ownPostField = z.string().describe("Post URN (urn:li:share:… or urn:li:ugcPost:…), post URL, or the post's embed code.");
@@ -624,15 +624,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
-      let previousText: string | undefined;
-      const question = async (urn: string) => {
-        previousText = await rememberedText(urn);
-        return withNotes(
-          `Replace the text of this LinkedIn post now?\n${postUrl(urn)}\n\n${describeChanges(previousText, args.text)}${args.text}`,
-          textWarnings(args.text, 'post'),
-        );
-      };
-      const urn = await onOwnPost(call, args.post, 'edit', question, (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
+      const question = (url: string, before: string | undefined) =>
+        withNotes(`Replace the text of this LinkedIn post now?\n${url}\n\n${describeChanges(before, args.text)}${args.text}`, textWarnings(args.text, 'post'));
+      const { urn, text: previousText } = await onOwnPost(call, args.post, 'edit', question, (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
       await remember((history) => history.edited(urn, args.text));
       return { updated: true, postUrn: urn, url: postUrl(urn), previousText, ...shownLiterally(args.text, 'post') };
     },
@@ -654,12 +648,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
-      let text: string | undefined;
-      const question = async (urn: string) => {
-        text = await rememberedText(urn);
-        return `Delete this LinkedIn post for good, with its comments and reactions?\n${postUrl(urn)}${text === undefined ? '' : `\n\n${text}`}`;
-      };
-      const urn = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));
+      const question = (url: string, text = '') => `Delete this LinkedIn post for good, with its comments and reactions?\n${url}${text && `\n\n${text}`}`;
+      const { urn, text } = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));
       await remember((history) => history.deleted(urn));
       return { deleted: true, postUrn: urn, text };
     },

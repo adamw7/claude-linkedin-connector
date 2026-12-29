@@ -1,9 +1,7 @@
 import { z } from 'zod';
 import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
-import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
-import { readSource } from '../../linkedin/media.js';
-import { type ExportedPost, findSharesExports, NoSharesCsvError, parseShares } from '../../linkedin/shares.js';
+import { type ExportedPost, findSharesExports, parseShares } from '../../linkedin/shares.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, localDay, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -24,7 +22,7 @@ async function exportedSince(history: PostHistory, exported: ExportedPost[]): Pr
 }
 
 /** Finding the member's own posts, in local mode: those the connector remembers, and those in LinkedIn's data export. */
-export function registerPostListTool({ history, localFileDirs = [], tool, sources }: Toolkit): void {
+export function registerPostListTool({ history, localFileDirs = [], tool, loadExport }: Toolkit): void {
   if (!history) return;
 
   tool(
@@ -80,8 +78,7 @@ export function registerPostListTool({ history, localFileDirs = [], tool, source
       const query = foldText(args.query ?? '');
       const wanted = (post: { text: string }, time: string | undefined) =>
         matchesWords(foldField(post.text), query) && inPeriod(time && localDay(time), args.publishedAfter, args.publishedBefore);
-      const read = async (file: string) => parseShares((await readSource(file, MAX_EXPORT_BYTES, 'file', { ...sources, signal })).data);
-      const { found, ...passedOver } = await searchExports(await findSharesExports(localFileDirs), read, (error) => error instanceof NoSharesCsvError);
+      const { found, ...passedOver } = await searchExports(await findSharesExports(localFileDirs), async (file) => parseShares(await loadExport(file, signal)));
       const exported = found ? await exportedSince(history, found.content) : [];
       const posts = [...(await history.list()), ...exported.map((post) => ({ ...post, fromExport: true }))];
       // Newest first; the times are all in one format, so they sort as text. The sort is stable, and posts without one go last.

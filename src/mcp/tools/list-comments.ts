@@ -1,20 +1,14 @@
 import { z } from 'zod';
 import { MAX_REMEMBERED_POSTS, type RememberedComment } from '../../auth/post-history.js';
-import { type ExportedComment, findCommentsExports, NoCommentsCsvError, parseComments } from '../../linkedin/comments.js';
+import { type ExportedComment, findCommentsExports, parseComments } from '../../linkedin/comments.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
-import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
-import { readSource } from '../../linkedin/media.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, localDay } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
-interface ListedComment {
+interface ListedComment extends Omit<ExportedComment, 'id'> {
   commentId?: string;
-  postUrn?: string;
-  url: string;
   actor?: string;
-  text: string;
-  commentedAt?: string;
   editedAt?: string;
   fromExport?: boolean;
 }
@@ -40,7 +34,7 @@ function merged(remembered: RememberedComment[], exported: ExportedComment[]): L
 }
 
 /** Finding the user's own comments, in local mode: those the connector remembers, and those in LinkedIn's data export. */
-export function registerCommentListTool({ history, localFileDirs = [], tool, sources }: Toolkit): void {
+export function registerCommentListTool({ history, localFileDirs = [], tool, loadExport }: Toolkit): void {
   if (!history) return;
 
   tool(
@@ -83,8 +77,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, sou
     async (args, { signal }) => {
       checkPeriod(args, 'commentedAfter', 'commentedBefore');
       const query = foldText(args.query ?? '');
-      const read = async (file: string) => parseComments((await readSource(file, MAX_EXPORT_BYTES, 'file', { ...sources, signal })).data);
-      const { found, ...passedOver } = await searchExports(await findCommentsExports(localFileDirs), read, (error) => error instanceof NoCommentsCsvError);
+      const { found, ...passedOver } = await searchExports(await findCommentsExports(localFileDirs), async (file) => parseComments(await loadExport(file, signal)));
       const exported = found?.content ?? [];
       // Newest first; the sort is stable, and comments without a time go last.
       const matches = merged(await history.comments(), exported)

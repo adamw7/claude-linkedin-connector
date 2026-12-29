@@ -5,7 +5,7 @@ import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
 import { LIST_PAGES, STATISTICS } from '../../linkedin/scopes.js';
 import { organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { describeError } from '../errors.js';
-import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty } from '../inputs.js';
+import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -223,14 +223,8 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
     metrics: z.array(z.enum(names)).min(1).optional().describe(`What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}.`),
   };
   // Strict: with a mistyped argument dropped, the numbers would be of all posts, or of another period.
-  const inputSchema = (listsPages
-    ? z.strictObject({ ...shape, organization })
-    : z.strictObject(shape, {
-        error: (issue) =>
-          issue.code === 'unrecognized_keys' && issue.keys.includes('organization')
-            ? `Statistics of a Page's posts need ${settingName(LIST_PAGES)} turned on for this connector (Community Management API).`
-            : undefined,
-      })) as unknown as z.ZodObject<typeof shape & { organization: typeof organization }>;
+  const pagesOff = `Statistics of a Page's posts need ${settingName(LIST_PAGES)} turned on for this connector (Community Management API).`;
+  const inputSchema = strictWithOrganization(shape, organization, listsPages ? undefined : pagesOff);
 
   tool(
     'linkedin_get_post_statistics',
