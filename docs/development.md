@@ -157,7 +157,6 @@ tools wait for the tools' own releases.
 
 The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities that the tools
 don't allow yet: `qs` and `minimatch` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each once `npm audit` no longer reports
-it without the override. `npm audit` also reports ArchUnitTS's own `minimatch`, until Renovate has moved ArchUnitTS to 2.7.1 or later. An
-override doesn't work there, and as it matches only this repository's own patterns, the advisories don't matter.
+it without the override.
 
 Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).

@@ -14,13 +14,8 @@ import { describe, expect, it } from 'vitest';
 //   index                        — starts the CLI, or explains why this Node.js version can't
 //
 // Type-only imports count as dependencies too.
-
-// ArchUnitTS registers this matcher on Vitest's global expect (hence `globals: true`) but ships no types for it.
-declare module 'vitest' {
-  interface Matchers<R, T> {
-    toPassAsync(): Promise<void>;
-  }
-}
+//
+// ArchUnitTS registers `toPassAsync` on Vitest's global expect, hence `globals: true` in vitest.config.ts.
 
 const notImporting = (pattern: RegExp) => (file: FileInfo) => !pattern.test(file.content);
 
