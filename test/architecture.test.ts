@@ -32,38 +32,20 @@ describe('architecture', () => {
     await expect(projectFiles().inPath(`src/${leaf}`).shouldNot().dependOnFiles().inPath(srcExcept(leaf))).toPassAsync();
   });
 
-  it.each(['src/linkedin/**', 'src/auth/**', 'src/mcp/**', 'src/remote/**', 'src/config.ts'])(
-    'keeps src/net independent of %s',
-    async (target) => {
-      await expect(projectFiles().inFolder('src/net/**').shouldNot().dependOnFiles().inPath(target)).toPassAsync();
-    },
-  );
-
-  it.each(['src/auth/**', 'src/mcp/**', 'src/remote/**', 'src/config.ts'])(
-    'keeps src/linkedin independent of %s',
-    async (target) => {
-      await expect(projectFiles().inFolder('src/linkedin/**').shouldNot().dependOnFiles().inPath(target)).toPassAsync();
-    },
-  );
-
-  it.each(['src/mcp/**', 'src/remote/**'])('keeps src/auth independent of %s', async (target) => {
-    await expect(projectFiles().inFolder('src/auth/**').shouldNot().dependOnFiles().inPath(target)).toPassAsync();
+  it.each(
+    Object.entries({
+      'src/net/**': ['src/linkedin/**', 'src/auth/**', 'src/mcp/**', 'src/remote/**', 'src/config.ts'],
+      'src/linkedin/**': ['src/auth/**', 'src/mcp/**', 'src/remote/**', 'src/config.ts'],
+      'src/auth/**': ['src/mcp/**', 'src/remote/**'],
+      'src/config.ts': ['src/mcp/**', 'src/remote/**'],
+      // The MCP server is transport agnostic.
+      'src/mcp/**': ['src/remote/**', 'src/config.ts'],
+      // Remote mode keeps off local sign-in and storage.
+      'src/remote/**': ['local-auth.ts', 'token-store.ts', 'loopback-login.ts', 'post-history.ts', 'json-file.ts'].map((file) => `src/auth/${file}`),
+    }).flatMap(([layer, others]) => others.map((other) => [layer, other] as const)),
+  )('keeps %s independent of %s', async (layer, other) => {
+    await expect(projectFiles().inPath(layer).shouldNot().dependOnFiles().inPath(other)).toPassAsync();
   });
-
-  it.each(['src/mcp/**', 'src/remote/**'])('keeps src/config.ts independent of %s', async (target) => {
-    await expect(projectFiles().inPath('src/config.ts').shouldNot().dependOnFiles().inPath(target)).toPassAsync();
-  });
-
-  it.each(['src/remote/**', 'src/config.ts'])('keeps the MCP server transport agnostic of %s', async (target) => {
-    await expect(projectFiles().inFolder('src/mcp/**').shouldNot().dependOnFiles().inPath(target)).toPassAsync();
-  });
-
-  it.each(['local-auth.ts', 'token-store.ts', 'loopback-login.ts', 'post-history.ts', 'json-file.ts'])(
-    'keeps remote mode off local sign-in and storage (src/auth/%s)',
-    async (target) => {
-      await expect(projectFiles().inFolder('src/remote/**').shouldNot().dependOnFiles().inPath(`src/auth/${target}`)).toPassAsync();
-    },
-  );
 
   it('imports the composition root from nowhere', async () => {
     await expect(projectFiles().inPath(srcExcept('index.ts')).shouldNot().dependOnFiles().inPath('src/index.ts')).toPassAsync();

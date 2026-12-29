@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer, request } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { request } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import {
   Client,
@@ -14,10 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, loadRemoteConfig, type RemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
-import { createRemoteApp } from '../src/remote/app.js';
+import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
-import { callbackUrl, dataUri, PNG, serve } from './helpers/http.js';
+import { callbackUrl, dataUri, PNG, serve, startServer } from './helpers/http.js';
 
 interface Remote {
   base: string;
@@ -26,20 +25,14 @@ interface Remote {
   logs: Array<Record<string, unknown>>;
   /** Replaces the app behind the same URL with one using changed settings, like a redeploy. */
   restart: (changes: Partial<RemoteConfig>) => Promise<void>;
-  close: () => Promise<void>;
 }
 
-const running: Remote[] = [];
-afterEach(async () => {
-  await Promise.all(running.splice(0).map((remote) => remote.close()));
-});
-
+/** Starts the remote server for the test that calls it: it is closed when that ends. */
 async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMetadata?: (url: string) => Promise<string>): Promise<Remote> {
   const linkedin = new FakeLinkedIn();
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  const publicUrl = new URL(`http://127.0.0.1:${port}`);
+  let remote: RemoteApp;
+  const { url, close } = await startServer((req, res) => remote.app(req, res));
+  const publicUrl = new URL(url);
   const config: RemoteConfig = {
     clientId: 'test-client',
     clientSecret: 'test-secret',
@@ -49,7 +42,7 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
     oauthBaseUrl: OAUTH_BASE,
     publicUrl,
     host: '127.0.0.1',
-    port,
+    port: Number(publicUrl.port),
     secret: 'test-secret-that-is-at-least-32-characters-long',
     previousSecret: undefined,
     allowedRedirectUris: [...CLAUDE_REDIRECT_URIS, 'loopback'],
@@ -75,9 +68,12 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
       logger: (level, event, fields) => logs.push({ level, event, ...fields }),
       ...(fetchClientMetadata ? { fetchClientMetadata } : {}),
     });
-  let remote = create(config);
-  server.on('request', (req, res) => remote.app(req, res));
-  const instance: Remote = {
+  remote = create(config);
+  onTestFinished(async () => {
+    await remote.close();
+    await close();
+  });
+  return {
     base: publicUrl.origin,
     mcpUrl: remote.mcpUrl,
     linkedin,
@@ -86,14 +82,7 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
       await remote.close();
       remote = create({ ...config, ...changes });
     },
-    close: async () => {
-      await remote.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
   };
-  running.push(instance);
-  return instance;
 }
 
 /** Plays the user's browser: keeps cookies and never follows redirects automatically. */
@@ -192,6 +181,12 @@ const postJson = (url: string | URL, body: unknown, headers: Record<string, stri
 /** What an MCP client says it takes back. */
 const MCP_ACCEPT = 'application/json, text/event-stream';
 
+/** The JSON a server answered with, and the status. */
+const jsonOf = async (response: Response) => ({ status: response.status, body: (await response.json()) as Record<string, any> });
+
+/** What /mcp says about a request it turns down. */
+const rpcError = (message: string, code = -32600) => ({ jsonrpc: '2.0', error: { code, message }, id: null });
+
 const basic = (credentials: string) => `Basic ${Buffer.from(credentials).toString('base64')}`;
 
 function pkce() {
@@ -199,10 +194,7 @@ function pkce() {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
-async function register(remote: Remote, metadata: Record<string, unknown>): Promise<{ status: number; body: Record<string, any> }> {
-  const response = await postJson(`${remote.base}/register`, metadata);
-  return { status: response.status, body: (await response.json()) as Record<string, any> };
-}
+const register = async (remote: Remote, metadata: Record<string, unknown>) => jsonOf(await postJson(`${remote.base}/register`, metadata));
 
 const REDIRECT = 'http://localhost:7777/callback';
 
@@ -220,12 +212,7 @@ function authorizeUrl(remote: Remote, params: Record<string, string | undefined>
 }
 
 async function token(remote: Remote, form: Record<string, string>, headers: Record<string, string> = {}) {
-  const response = await fetch(`${remote.base}/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers },
-    body: new URLSearchParams(form).toString(),
-  });
-  return { status: response.status, body: (await response.json()) as Record<string, any> };
+  return jsonOf(await fetch(`${remote.base}/token`, { method: 'POST', headers, body: new URLSearchParams(form) }));
 }
 
 /** Registers a public client and runs the browser part of the flow; returns the code, and the form that exchanges it for a token. */
@@ -247,10 +234,13 @@ async function openConsent(remote: Remote, browser: Browser, params: Record<stri
   return { clientId, page, html, form: { consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: 'approve' } };
 }
 
-/** Runs the whole flow and returns an access token for /mcp. */
-async function accessToken(remote: Remote): Promise<string> {
-  return (await token(remote, (await obtainCode(remote)).form)).body.access_token;
+/** Runs the whole flow and returns the client's ID, its access token for /mcp and, if LinkedIn gives them, its refresh token. */
+async function connect(remote: Remote) {
+  const { clientId, form } = await obtainCode(remote);
+  const { access_token: bearer, refresh_token: refresh } = (await token(remote, form)).body as Record<string, string>;
+  return { clientId, bearer: bearer!, refresh: refresh! };
 }
+const accessToken = async (remote: Remote): Promise<string> => (await connect(remote)).bearer;
 
 const signedInTransport = async (remote: Remote) =>
   new StreamableHTTPClientTransport(remote.mcpUrl, { requestInit: { headers: { Authorization: `Bearer ${await accessToken(remote)}` } } });
@@ -272,6 +262,7 @@ function mcp(remote: Remote, bearer: string, method: string, params?: Record<str
   return postJson(remote.mcpUrl, { jsonrpc: '2.0', id: 1, method, params }, { Authorization: `Bearer ${bearer}`, Accept: MCP_ACCEPT }, signal);
 }
 const ping = (remote: Remote, bearer: string) => mcp(remote, bearer, 'ping');
+const profile = (remote: Remote, bearer: string) => mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
 
 class TestOAuthProvider implements OAuthClientProvider {
   clientInfo: StoredOAuthClientInformation | undefined;
@@ -575,27 +566,21 @@ describe('remote connector discovery', () => {
       headers: { Authorization: `Bearer ${await accessToken(remote)}`, 'Content-Type': 'application/json' },
       body: huge,
     });
-    expect(tooLarge.status).toBe(413);
-    expect(await tooLarge.json()).toEqual({
-      jsonrpc: '2.0',
-      error: { code: -32600, message: 'The request is larger than 30 MB. Pass large images, documents or videos as an http(s) URL instead of a data: URI.' },
-      id: null,
+    expect(await jsonOf(tooLarge)).toEqual({
+      status: 413,
+      body: rpcError('The request is larger than 30 MB. Pass large images, documents or videos as an http(s) URL instead of a data: URI.'),
     });
 
     const tooLargeRegistration = await post('/register', JSON.stringify({ redirect_uris: [REDIRECT], padding: 'x'.repeat(100 * 1024) }));
-    expect(tooLargeRegistration.status).toBe(413);
-    expect(await tooLargeRegistration.json()).toEqual({ error: 'invalid_request', error_description: 'The request body is too large.' });
-
+    expect(await jsonOf(tooLargeRegistration)).toEqual({ status: 413, body: { error: 'invalid_request', error_description: 'The request body is too large.' } });
     const malformed = await post('/register', '{bad');
-    expect(malformed.status).toBe(400);
-    expect(await malformed.json()).toEqual({ error: 'invalid_request', error_description: 'The request body is not valid JSON.' });
+    expect(await jsonOf(malformed)).toEqual({ status: 400, body: { error: 'invalid_request', error_description: 'The request body is not valid JSON.' } });
   });
 
   it('answers other unreadable bodies with a generic JSON error', async () => {
     const remote = await startRemote();
     const response = await fetch(`${remote.base}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=latin1' }, body: '{}' });
-    expect(response.status).toBe(415);
-    expect(await response.json()).toEqual({ error: 'invalid_request', error_description: 'The request could not be processed.' });
+    expect(await jsonOf(response)).toEqual({ status: 415, body: { error: 'invalid_request', error_description: 'The request could not be processed.' } });
     expect(remote.logs.filter((entry) => entry.level === 'error')).toEqual([]);
   });
 
@@ -611,8 +596,7 @@ describe('remote connector discovery', () => {
       throw boom;
     });
     const response = await fetch(authorizeUrl(remote, { client_id: 'https://client.example/doc.json', state: 'private-state' }));
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'server_error', error_description: 'Internal server error.' });
+    expect(await jsonOf(response)).toEqual({ status: 500, body: { error: 'server_error', error_description: 'Internal server error.' } });
     const requestId = response.headers.get('x-request-id');
     expect(remote.logs).toContainEqual({ level: 'error', event: 'unhandled_error', method: 'GET', path: '/authorize', requestId, error: boom });
     await expect.poll(() => remote.logs).toContainEqual(expect.objectContaining({ level: 'error', event: 'http_request', path: '/authorize', status: 500 }));
@@ -636,17 +620,12 @@ describe('remote connector discovery', () => {
         } as RequestInit);
       };
       expect((await post(200 * 1024)).status).toBe(200);
-      const refused = await post(256 * 1024);
-      expect(refused.status).toBe(413);
-      expect(await refused.json()).toEqual({
-        jsonrpc: '2.0',
-        error: {
-          code: -32600,
-          message:
-            'Requests larger than 256 KB must say how large they are: send them uncompressed and with a Content-Length header. ' +
+      expect(await jsonOf(await post(256 * 1024))).toEqual({
+        status: 413,
+        body: rpcError(
+          'Requests larger than 256 KB must say how large they are: send them uncompressed and with a Content-Length header. ' +
             'Or pass large images, documents or videos as an http(s) URL instead of a data: URI.',
-        },
-        id: null,
+        ),
       });
     }
   });
@@ -672,15 +651,9 @@ describe('remote connector discovery', () => {
     const remote = await startRemote();
     const bearer = await accessToken(remote);
     const { first, post, answer } = await largeUnderWay(remote, bearer);
-    const second = await post(bearer);
-    expect(second.status).toBe(429);
-    expect(await second.json()).toEqual({
-      jsonrpc: '2.0',
-      error: {
-        code: -32600,
-        message: 'You have too many large requests under way. Try again once they are done, or pass large images, documents or videos as an http(s) URL instead of a data: URI.',
-      },
-      id: null,
+    expect(await jsonOf(await post(bearer))).toEqual({
+      status: 429,
+      body: rpcError('You have too many large requests under way. Try again once they are done, or pass large images, documents or videos as an http(s) URL instead of a data: URI.'),
     });
     // Others are served as ever.
     expect((await ping(remote, bearer)).status).toBe(200);
@@ -703,12 +676,9 @@ describe('remote connector discovery', () => {
       await vi.waitFor(() => expect(wait()).toBeDefined());
       // The time is up.
       wait()![0]();
-      const response = await second;
-      expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({
-        jsonrpc: '2.0',
-        error: { code: -32603, message: 'The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.' },
-        id: null,
+      expect(await jsonOf(await second)).toEqual({
+        status: 503,
+        body: rpcError('The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.', -32603),
       });
     } finally {
       timers.mockRestore();
@@ -736,18 +706,10 @@ describe('remote connector discovery', () => {
     const remote = await startRemote();
     const post = (path: string, type: string, body: string) =>
       fetch(`${remote.base}${path}`, { method: 'POST', headers: { 'Content-Type': type, 'Content-Encoding': 'gzip' }, body: gzipSync(body) });
-    const refused = {
-      error: 'invalid_request',
-      error_description: 'This Content-Encoding is not supported here. Send the request body uncompressed.',
-    };
-
-    const registration = await post('/register', 'application/json', JSON.stringify({ redirect_uris: [REDIRECT] }));
-    expect(registration.status).toBe(415);
-    expect(await registration.json()).toEqual(refused);
+    const refused = { status: 415, body: { error: 'invalid_request', error_description: 'This Content-Encoding is not supported here. Send the request body uncompressed.' } };
+    expect(await jsonOf(await post('/register', 'application/json', JSON.stringify({ redirect_uris: [REDIRECT] })))).toEqual(refused);
     for (const path of ['/token', '/authorize']) {
-      const form = await post(path, 'application/x-www-form-urlencoded', 'grant_type=authorization_code');
-      expect(form.status).toBe(415);
-      expect(await form.json()).toEqual(refused);
+      expect(await jsonOf(await post(path, 'application/x-www-form-urlencoded', 'grant_type=authorization_code'))).toEqual(refused);
     }
   });
 });
@@ -1453,11 +1415,6 @@ describe('a connection that LinkedIn renews', () => {
     remote.linkedin.givesRefreshTokens = true;
     return remote;
   };
-  const connect = async (remote: Remote) => {
-    const { clientId, form } = await obtainCode(remote);
-    const { access_token: bearer, refresh_token: refresh } = (await token(remote, form)).body as Record<string, string>;
-    return { clientId, bearer: bearer!, refresh: refresh! };
-  };
   const renew = (remote: Remote, clientId: string, refresh: string, extra: Record<string, string> = {}) =>
     token(remote, { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId, ...extra });
   const refusal = (error_description: string, error = 'invalid_grant') => ({ status: 400, body: { error, error_description } });
@@ -1486,8 +1443,7 @@ describe('a connection that LinkedIn renews', () => {
     expect(body).toEqual({ access_token: expect.any(String), token_type: 'Bearer', expires_in: 60 * DAY - 60, refresh_token: expect.any(String) });
     expect(renewals(remote)).toEqual([{ grant_type: 'refresh_token', refresh_token: 'li-refresh', client_id: 'test-client', client_secret: 'test-secret' }]);
 
-    const answer = await mcp(remote, body.access_token, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
-    expect(await answer.text()).toContain('Ada Lovelace');
+    expect(await (await profile(remote, body.access_token)).text()).toContain('Ada Lovelace');
     expect(remote.linkedin.find('GET', '/v2/userinfo').at(-1)!.headers.get('authorization')).toBe('Bearer li-token-refreshed');
     expect(logged(remote, 'member_renewed')).toEqual([{ level: 'info', event: 'member_renewed', member: 'abc123', clientId, requestId: expect.any(String) }]);
 
@@ -1500,12 +1456,11 @@ describe('a connection that LinkedIn renews', () => {
   it('has the client renew it in its last minute, rather than the user reconnect', async () => {
     const remote = await start();
     const { bearer } = await connect(remote);
-    const profile = () => mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
     pass(60 * DAY - 62);
-    expect(await (await profile()).text()).toContain('Ada Lovelace');
+    expect(await (await profile(remote, bearer)).text()).toContain('Ada Lovelace');
     // LinkedIn's token no longer counts as good from a minute before its end.
     pass(3);
-    expect((await profile()).status).toBe(401);
+    expect((await profile(remote, bearer)).status).toBe(401);
   });
 
   it('keeps the refresh token, and its end, when LinkedIn sends no new one', async () => {
@@ -1637,7 +1592,7 @@ describe('a connection that LinkedIn renews', () => {
     const remote = await start();
     const { clientId, bearer, refresh } = await connect(remote);
     remote.linkedin.validTokens.delete('li-token');
-    await (await mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} })).text();
+    await (await profile(remote, bearer)).text();
     expect((await ping(remote, bearer)).status).toBe(401);
     const { body } = await renew(remote, clientId, refresh);
     expect((await ping(remote, body.access_token)).status).toBe(200);
@@ -1659,15 +1614,9 @@ describe('a connection that LinkedIn renews', () => {
 });
 
 describe('a connection that ends early', () => {
-  const profile = (remote: Remote, bearer: string) => mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
   const revoke = async (remote: Remote, form: Record<string, string>, headers: Record<string, string> = {}) => {
     const response = await fetch(`${remote.base}/revoke`, { method: 'POST', headers, body: new URLSearchParams(form) });
     return { status: response.status, body: await response.text(), cache: response.headers.get('cache-control') };
-  };
-  /** A connection, with the client it belongs to. */
-  const connected = async (remote: Remote) => {
-    const { clientId, form } = await obtainCode(remote);
-    return { clientId, bearer: (await token(remote, form)).body.access_token as string };
   };
 
   it('has Claude ask to reconnect once LinkedIn refuses its token', async () => {
@@ -1700,8 +1649,8 @@ describe('a connection that ends early', () => {
 
   it('is ended by the client that revokes its token, and only by that one', async () => {
     const remote = await startRemote();
-    const [first, second] = [await connected(remote), await connected(remote)];
-    const other = (await register(remote, { client_name: 'Other', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' })).body.client_id as string;
+    const [first, second] = [await connect(remote), await connect(remote)];
+    const other = await registerClient(remote, { client_name: 'Other' });
     expect(await revoke(remote, { token: first.bearer, client_id: other })).toEqual({
       status: 400,
       cache: 'no-store',
@@ -1718,7 +1667,7 @@ describe('a connection that ends early', () => {
 
   it('needs a token and a known client to be revoked, and no token that still works', async () => {
     const remote = await startRemote();
-    const { clientId, bearer } = await connected(remote);
+    const { clientId, bearer } = await connect(remote);
     expect((await revoke(remote, { token: 'forged', client_id: clientId })).status).toBe(200);
     expect(logged(remote, 'member_disconnected')).toEqual([]);
     const missing = JSON.stringify({ error: 'invalid_request', error_description: 'token is missing.' });

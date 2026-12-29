@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LinkedInApiError, UserInputError } from '../src/errors.js';
-import { LinkedInClient } from '../src/linkedin/client.js';
+import { LinkedInClient, type LinkedInClientOptions } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER } from './helpers/fake-linkedin.js';
 import { PNG, SRT } from './helpers/http.js';
@@ -8,12 +8,13 @@ import { PNG, SRT } from './helpers/http.js';
 describe('LinkedInClient', () => {
   let linkedin: FakeLinkedIn;
   let client: LinkedInClient;
+  /** Without the waits before a request is sent again, which the tests of those check with a `sleep` of their own. */
+  const clientWith = (options: Partial<LinkedInClientOptions> = {}) =>
+    new LinkedInClient({ accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch, sleep: async () => {}, ...options });
 
   beforeEach(() => {
     linkedin = new FakeLinkedIn();
-    // Without the waits before a request is sent again, which the tests of those check on clients of their own.
-    const sleep = async () => {};
-    client = new LinkedInClient({ accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch, sleep });
+    client = clientWith();
   });
 
   it('reads userinfo without a version header', async () => {
@@ -210,10 +211,7 @@ describe('LinkedInClient', () => {
       const timeouts = vi.spyOn(AbortSignal, 'timeout');
       const controller = new AbortController();
       const value = { uploadUrl: 'https://upload.example/', image: 'urn:li:image:1', video: 'urn:li:video:1', uploadInstructions: [{}] };
-      const recording = new LinkedInClient({
-        accessToken: 'li-token',
-        version: new ApiVersion('202609'),
-        apiBaseUrl: API_BASE,
+      const recording = clientWith({
         signal: controller.signal,
         fetch: async (_input, init) => {
           signals.push(init!.signal!);
@@ -302,10 +300,7 @@ describe('LinkedInClient', () => {
       const waits: number[] = [];
       const bodies: unknown[] = [];
       const controller = new AbortController();
-      const flakyClient = new LinkedInClient({
-        accessToken: 'li-token',
-        version: new ApiVersion('202609'),
-        apiBaseUrl: API_BASE,
+      const flakyClient = clientWith({
         signal: controller.signal,
         sleep: async (ms) => void waits.push(ms),
         fetch: async (_input, init) => {
@@ -461,8 +456,7 @@ describe('LinkedInClient', () => {
       linkedin.validTokens.clear();
       linkedin.validTokens.add('new-token');
       const renew = vi.fn(renewToken);
-      const options = { accessToken: 'li-token', version: new ApiVersion('202609'), apiBaseUrl: API_BASE, fetch: linkedin.fetch, sleep: async () => {} };
-      return { renew, client: new LinkedInClient(renewToken ? { ...options, renewToken: renew } : options) };
+      return { renew, client: clientWith(renewToken && { renewToken: renew }) };
     }
     const sent = () => linkedin.requests.map(({ method, url, headers }) => `${method} ${url.pathname} ${headers.get('authorization')}`);
     const revoked = { name: 'LinkedInApiError', status: 401 };

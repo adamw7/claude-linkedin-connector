@@ -238,6 +238,12 @@ describe('LocalAuth', () => {
     waits = [];
     return new LocalAuth({ config: { ...config, ...overrides }, version: new ApiVersion('202609'), fetch: linkedin.fetch, sleep: async (ms) => void waits.push(ms), openBrowser, now });
   };
+  /** One with this token in its file. */
+  const signedIn = async (stored = token(), overrides?: Partial<LocalConfig>) => {
+    const local = auth(overrides);
+    await local.store.write(stored);
+    return local;
+  };
   const freeRedirect = async () => `http://127.0.0.1:${await freePort()}/callback`;
   /** Ends a sign-in as LinkedIn does: by sending the browser back. */
   const redirect = (authorizationUrl: string, params: Record<string, string>) => fetch(callbackUrl(authorizationUrl, params));
@@ -285,8 +291,7 @@ describe('LocalAuth', () => {
   });
 
   it('uses the stored token and remembers the member in it', async () => {
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.UTC(2099, 11, 31, 12) }));
+    const local = await signedIn(token({ expiresAt: Date.UTC(2099, 11, 31, 12) }));
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token' });
     await local.rememberMember({ id: 'abc123', name: 'Ada Lovelace' }, await local.getSession());
     expect(await local.status()).toEqual({
@@ -304,8 +309,7 @@ describe('LocalAuth', () => {
   });
 
   it('does not name the member of the previous account in the token of the one signed in to meanwhile', async () => {
-    const local = auth();
-    await local.store.write(token({ accessToken: 'ada-token' }));
+    const local = await signedIn(token({ accessToken: 'ada-token' }));
     const session = await local.getSession();
     const grace = token({ accessToken: 'grace-token', member: { id: 'grace' } });
     await local.store.write(grace);
@@ -317,22 +321,19 @@ describe('LocalAuth', () => {
   });
 
   it('reports configured scopes the stored token predates', async () => {
-    const local = auth({ scopes: ['openid', 'w_member_social', 'w_member_social_feed', 'w_organization_social'] });
-    await local.store.write(token());
+    const local = await signedIn(token(), { scopes: ['openid', 'w_member_social', 'w_member_social_feed', 'w_organization_social'] });
     expect(await local.status()).toMatchObject({ authenticated: true, missingScopes: ['w_member_social_feed', 'w_organization_social'] });
     expect((await local.status()).message).toContain('predates the w_member_social_feed, w_organization_social permissions now configured: sign in again to grant them.');
     expect(await auth({ scopes: ['openid'] }).status()).not.toHaveProperty('missingScopes');
   });
 
   it('rejects expired tokens without a refresh token', async () => {
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY }));
     await expect(local.getSession()).rejects.toThrow(/expired/);
   });
 
   it('refreshes expired tokens when LinkedIn issued a refresh token', async () => {
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY, member: { id: 'abc123' } }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY, member: { id: 'abc123' } }));
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed', memberId: 'abc123' });
     const saved = JSON.parse(await readFile(config.tokenFile, 'utf8')) as StoredToken;
     expect(saved).toMatchObject({ accessToken: 'li-token-refreshed', refreshToken: 'li-refresh-2' });
@@ -341,8 +342,7 @@ describe('LocalAuth', () => {
   describe('when something happens during a refresh', () => {
     /** An expired sign-in whose refresh does `meanwhile` before LinkedIn answers. */
     async function refreshing(meanwhile: (store: TokenStore) => Promise<unknown>, answer?: () => Response) {
-      const local = auth();
-      await local.store.write(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+      const local = await signedIn(token({ accessToken: 'old', expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
       linkedin.on('/oauth/v2/accessToken', async () => {
         await meanwhile(local.store);
         return answer?.();
@@ -435,15 +435,12 @@ describe('LocalAuth', () => {
 
   it('treats an expired sign-in as over when its refresh fails or cannot be tried', async () => {
     const expired = token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY });
-    const revoked = auth();
-    await revoked.store.write({ ...expired, refreshToken: 'revoked-refresh' });
+    const revoked = await signedIn({ ...expired, refreshToken: 'revoked-refresh' });
     await expect(revoked.getSession()).rejects.toThrow(/^Your LinkedIn sign-in has expired\. /);
-    const uncredentialed = auth({ clientSecret: undefined });
-    await uncredentialed.store.write(expired);
+    const uncredentialed = await signedIn(expired, { clientSecret: undefined });
     await expect(uncredentialed.getSession()).rejects.toThrow(/^Your LinkedIn sign-in has expired\. /);
     expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
-    const lapsed = auth();
-    await lapsed.store.write({ ...expired, refreshTokenExpiresAt: Date.now() - DAY });
+    const lapsed = await signedIn({ ...expired, refreshTokenExpiresAt: Date.now() - DAY });
     await expect(lapsed.getSession()).rejects.toThrow(/expired/);
     expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
   });
@@ -456,8 +453,7 @@ describe('LocalAuth', () => {
   ])('keeps an expired sign-in, and reports the failure, when %s while refreshing it', async (_, answer, failure) => {
     let failing = true;
     linkedin.on('/oauth/v2/accessToken', () => (failing ? answer() : undefined));
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + 300 * DAY }));
     await expect(local.getSession()).rejects.toStrictEqual(failure);
     await expect(local.status()).rejects.toStrictEqual(failure);
     failing = false;
@@ -470,8 +466,7 @@ describe('LocalAuth', () => {
   ])('refreshes an expired sign-in despite %s', async (_, answer) => {
     let failures = 2;
     linkedin.on('/oauth/v2/accessToken', () => (failures-- > 0 ? answer() : undefined));
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
     expect(await local.getSession()).toMatchObject({ accessToken: 'li-token-refreshed' });
     expect(waits).toEqual([500, 2000]);
     expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(3);
@@ -506,16 +501,14 @@ describe('LocalAuth', () => {
   it('keeps the scopes of the sign-in when refreshing it names none, so ones configured since are still missing', async () => {
     linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token-refreshed', expires_in: 3600 }));
     config = { ...config, scopes: ['openid', 'w_member_social', 'w_member_social_feed'] };
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh' }));
     expect(await local.status()).toMatchObject({ scopes: ['openid', 'w_member_social'], missingScopes: ['w_member_social_feed'] });
     expect(await local.store.read()).toMatchObject({ accessToken: 'li-token-refreshed', scopes: ['openid', 'w_member_social'] });
   });
 
   it('does not give a new refresh token the expiry of the one it replaces', async () => {
     linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token-refreshed', expires_in: 3600, refresh_token: 'li-refresh-2' }));
-    const local = auth();
-    await local.store.write(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + DAY }));
+    const local = await signedIn(token({ expiresAt: Date.now() - DAY, refreshToken: 'li-refresh', refreshTokenExpiresAt: Date.now() + DAY }));
     await local.getSession();
     const saved = await local.store.read();
     expect(saved).toMatchObject({ refreshToken: 'li-refresh-2' });
@@ -523,8 +516,7 @@ describe('LocalAuth', () => {
   });
 
   it('describes a sign-in without an expiry, and a single permission it predates', async () => {
-    const local = auth({ scopes: ['openid', 'w_member_social', 'w_member_social_feed'] });
-    await local.store.write(token({ expiresAt: undefined }));
+    const local = await signedIn(token({ expiresAt: undefined }), { scopes: ['openid', 'w_member_social', 'w_member_social_feed'] });
     const status = await local.status();
     expect(status).toMatchObject({ authenticated: true, expiresAt: undefined, missingScopes: ['w_member_social_feed'] });
     expect(status.message).toBe(
@@ -539,8 +531,7 @@ describe('LocalAuth', () => {
   });
 
   it('signs out, forgetting the stored token and who LINKEDIN_ACCESS_TOKEN belongs to', async () => {
-    const local = auth();
-    await local.store.write(token());
+    const local = await signedIn();
     expect(await local.logout()).toBe(true);
     expect(await local.store.read()).toBeUndefined();
     await expect(local.getSession()).rejects.toThrow(NotAuthenticatedError);
@@ -669,8 +660,7 @@ describe('LocalAuth', () => {
   });
 
   it('forgets a stored token LinkedIn rejected, but not a newer one or LINKEDIN_ACCESS_TOKEN', async () => {
-    const local = auth();
-    await local.store.write(token());
+    const local = await signedIn();
     const session = await local.getSession();
     await local.store.write(token({ accessToken: 'newer-token' }));
     expect(await local.rejected(session)).toBe(false);
@@ -679,8 +669,7 @@ describe('LocalAuth', () => {
     expect(await local.store.read()).toBeUndefined();
     expect(await local.status()).toMatchObject({ authenticated: false });
 
-    const environment = auth({ accessToken: 'env-token' });
-    await environment.store.write(token({ accessToken: 'env-token' }));
+    const environment = await signedIn(token({ accessToken: 'env-token' }), { accessToken: 'env-token' });
     expect(await environment.rejected(await environment.getSession())).toBe(false);
     expect(await environment.store.read()).toMatchObject({ accessToken: 'env-token' });
   });

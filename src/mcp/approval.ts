@@ -94,7 +94,7 @@ export function confirmationCode(key: string, ...call: [tool: string, args: unkn
 }
 
 /** Has Claude's app ask the user, whose answer comes with the same call made again. */
-function throughApp({ mcpReq }: ServerContext, tool: string, args: unknown): Approve {
+export function throughApp({ mcpReq }: ServerContext, tool: string, args: unknown): Approve {
   return async (question, content) => {
     const answer = inputResponse(mcpReq.inputResponses, QUESTION);
     // Whatever changed since they were asked, a no stays one.
@@ -110,14 +110,8 @@ function throughApp({ mcpReq }: ServerContext, tool: string, args: unknown): App
   };
 }
 
-/** What it takes to have Claude ask: the `key` its codes are made with, and the `confirmation` it passed, if any. */
-interface ClaudesWord {
-  key: string;
-  confirmation: string | undefined;
-}
-
-/** Has Claude show the user the question, and call again with the code that comes with it. */
-function throughClaude(tool: string, args: unknown, { key, confirmation }: ClaudesWord): Approve {
+/** Has Claude show the user the question, and call again with the code that comes with it: `key` is what codes are made with, `confirmation` the one it passed, if any. */
+export function throughClaude(tool: string, args: unknown, key: string, confirmation: string | undefined): Approve {
   return async (question, content) => {
     const code = confirmationCode(key, tool, args, content?.());
     if (confirmation?.trim() === code) return;
@@ -137,9 +131,4 @@ function throughClaude(tool: string, args: unknown, { key, confirmation }: Claud
     ].join('\n\n');
     throw new ApprovalNeeded({ isError: true, content: [{ type: 'text', text }] });
   };
-}
-
-/** The `approve` for one call of `tool` with `args`, whose user is asked by `by`. */
-export function approver(by: Approval, ctx: ServerContext, tool: string, args: unknown, word: ClaudesWord): Approve {
-  return by === 'app' ? throughApp(ctx, tool, args) : throughClaude(tool, args, word);
 }

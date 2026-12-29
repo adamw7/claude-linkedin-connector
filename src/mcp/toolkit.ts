@@ -25,11 +25,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const { mode, auth, history, askApproval = true, now = Date.now } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
-  const memberEngagement = scopes.has(COMMENTS.scope);
-  const statistics = scopes.has(STATISTICS.scope);
   const listsPages = scopes.has(LIST_PAGES.scope);
-  const readsPages = scopes.has(READ_PAGES.scope);
-  const readsPageComments = scopes.has(READ_PAGE_COMMENTS.scope);
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
   const mediaSources =
@@ -78,11 +74,11 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     history,
     askApproval,
     organizations,
-    memberEngagement,
-    statistics,
+    memberEngagement: scopes.has(COMMENTS.scope),
+    statistics: scopes.has(STATISTICS.scope),
     listsPages,
-    readsPages,
-    readsPageComments,
+    readsPages: scopes.has(READ_PAGES.scope),
+    readsPageComments: scopes.has(READ_PAGE_COMMENTS.scope),
     now,
     localFileDirs,
     mediaSources,

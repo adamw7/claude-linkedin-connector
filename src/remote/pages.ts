@@ -15,8 +15,9 @@ export function sendPage(res: Response, status: number, title: string, body: str
   res.status(status).set(SECURITY_HEADERS).type('html').send(page(title, body, outcome));
 }
 
-export function sendErrorPage(res: Response, status: number, title: string, detail: string): void {
-  sendPage(res, status, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`, 'problem');
+/** Turns down a request made in a browser. */
+export function sendErrorPage(res: Response, title: string, detail: string): void {
+  sendPage(res, 400, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`, 'problem');
 }
 
 export interface ConsentPageInput {

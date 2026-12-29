@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PollDuration } from '../linkedin/client.js';
-import { maxVideoMegabytes } from '../linkedin/media.js';
+import { maxMediaBytes, megabytes } from '../linkedin/media.js';
 import { COMPANY_TAG_FORMAT } from '../linkedin/text.js';
 import { limitedText, MAX_POST_CHARACTERS } from './inputs.js';
 import type { Toolkit } from './toolkit.js';
@@ -43,7 +43,7 @@ export const postInput = ({ mediaSources, sources, withOrganization }: Pick<Tool
       title: z.string().max(300).optional().describe('Title shown on the document. Defaults to the file name without its extension.'),
     }).optional().describe('Attach a document, shown as a swipeable carousel.'),
     video: z.strictObject({
-      source: z.string().describe(`An MP4 (max ${maxVideoMegabytes(sources)} MB) as ${mediaSources}.`),
+      source: z.string().describe(`An MP4 (max ${megabytes(maxMediaBytes('video', sources))} MB) as ${mediaSources}.`),
       title: z.string().max(300).optional().describe('Title of the video.'),
       captions: z.string().optional().describe(`Captions in English, the only language LinkedIn takes them in: an SRT file as ${mediaSources}.`),
       thumbnail: z.string().optional().describe(`The picture shown before the video plays: a JPEG or PNG as ${mediaSources}. Defaults to a frame LinkedIn picks.`),

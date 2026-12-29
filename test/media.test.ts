@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, open, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, realpath, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { formatName, imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffCaptions, sniffDocument, sniffImage, utf8Captions } from '../src/linkedin/media.js';
-import { tempDir } from './helpers/files.js';
+import { formatName, imagePixels, loadMedia, maxMediaBytes, readSource, sniffCaptions, sniffDocument, sniffImage, utf8Captions } from '../src/linkedin/media.js';
+import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri as asDataUri, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
 
 const DENIED_HINT =
@@ -211,8 +211,8 @@ describe('loadMedia', () => {
     await file.truncate(200 * 1024 * 1024 + 1);
     await file.close();
     await expect(loadMedia(long, 'video', { localFileDirs: [dir] })).rejects.toThrow(new UserInputError(`${long} is larger than 200 MB.`));
-    expect(maxVideoMegabytes({ localFileDirs: [] })).toBe(200);
-    expect(maxVideoMegabytes({})).toBe(100);
+    expect(maxMediaBytes('video', { localFileDirs: [] })).toBe(200 * 1024 * 1024);
+    expect(maxMediaBytes('video', {})).toBe(100 * 1024 * 1024);
     await expect(loadMedia(`${server.url}/film.mp4`, 'video', { allowPrivateNetwork: true })).rejects.toThrow(`${server.url}/film.mp4 is larger than 100 MB.`);
   });
 
@@ -452,16 +452,10 @@ describe('loadMedia', () => {
     const [downloads, desktop] = [await mkdtemp(join(root, 'downloads-')), await mkdtemp(join(root, 'desktop-'))];
     const options = { localFileDirs: [downloads, desktop], cwd: '/', home: root };
     const folders = `the folders this connector may read files from (${downloads}, ${desktop})`;
-    /** Writes a file last changed `age` minutes ago. */
-    const save = async (path: string, age: number) => {
-      await writeFile(path, PDF);
-      await utimes(path, new Date(Date.now() - age * 60_000), new Date(Date.now() - age * 60_000));
-      return path;
-    };
-    const older = await save(join(downloads, 'Q3_Résults (1).pdf'), 9);
-    const newer = await save(join(desktop, 'final-q3-results.pptx'), 3);
-    await save(join(downloads, 'Q3 budget.pdf'), 1);
-    await save(join(downloads, '---.pdf'), 1);
+    const older = await writeAged(join(downloads, 'Q3_Résults (1).pdf'), 9, PDF);
+    const newer = await writeAged(join(desktop, 'final-q3-results.pptx'), 3, PDF);
+    await writeAged(join(downloads, 'Q3 budget.pdf'), 1, PDF);
+    await writeAged(join(downloads, '---.pdf'), 1, PDF);
     await mkdir(join(downloads, 'q3 results'));
     const similar = (...paths: string[]) => ` Files with similar names: ${paths.join(', ')}. Check with the user before using one of them.`;
 
@@ -476,14 +470,14 @@ describe('loadMedia', () => {
       new UserInputError(`Cannot read ${wrong}: the file does not exist.${similar(newer)}`),
     );
     await mkdir(join(downloads, 'talks'));
-    const talk = await save(join(downloads, 'talks', 'keynote v2.pdf'), 1);
+    const talk = await writeAged(join(downloads, 'talks', 'keynote v2.pdf'), 1, PDF);
     const misnamed = join(downloads, 'talks', 'keynote.pdf');
     await expect(loadMedia(misnamed, 'document', options)).rejects.toThrow(
       new UserInputError(`Cannot read ${misnamed}: the file does not exist.${similar(talk)}`),
     );
     // The vowel signs of Hindi are part of its words.
-    const hindi = await save(join(downloads, 'रिपोर्ट-2026.pdf'), 1);
-    await save(join(downloads, 'रपट-2026.pdf'), 1);
+    const hindi = await writeAged(join(downloads, 'रिपोर्ट-2026.pdf'), 1, PDF);
+    await writeAged(join(downloads, 'रपट-2026.pdf'), 1, PDF);
     await expect(loadMedia('रिपोर्ट.pdf', 'document', options)).rejects.toThrow(similar(hindi));
     // Nothing similar, or a name without a word to go by.
     for (const name of ['roadmap.pdf', '???.pdf']) {
@@ -496,7 +490,7 @@ describe('loadMedia', () => {
     await expect(loadMedia('q3 -- results.pdf', 'document', { ...options, localFileDirs: [join(root, 'none'), desktop] })).rejects.toThrow(similar(newer));
 
     const many = [];
-    for (let n = 1; n <= 6; n++) many.push(await save(join(desktop, `slide ${n}.pdf`), n));
+    for (let n = 1; n <= 6; n++) many.push(await writeAged(join(desktop, `slide ${n}.pdf`), n, PDF));
     await expect(loadMedia('slide.pdf', 'document', options)).rejects.toThrow(similar(...many.slice(0, 5)));
   });
 

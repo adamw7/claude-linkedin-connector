@@ -124,7 +124,7 @@ export class LocalAuth implements LinkedInAuth {
       if (error instanceof LockedTokenError) throw this.notSignedIn(`Your LinkedIn sign-in can't be read: ${sentence(error.message)}`);
       throw error;
     });
-    if (!token) throw this.signedOut();
+    if (!token) throw this.notSignedIn();
     if (isExpired(token.expiresAt, this.now())) {
       this.refreshing ??= this.store.renewing(() => this.tryRefresh()).finally(() => {
         this.refreshing = undefined;
@@ -140,11 +140,7 @@ export class LocalAuth implements LinkedInAuth {
     return Boolean(this.config.clientId && this.config.clientSecret);
   }
 
-  private signedOut(): NotAuthenticatedError {
-    return this.notSignedIn('You are not signed in to LinkedIn.');
-  }
-
-  private notSignedIn(reason: string): NotAuthenticatedError {
+  private notSignedIn(reason = 'You are not signed in to LinkedIn.'): NotAuthenticatedError {
     // Why the last browser sign-in failed, which only the browser showed: otherwise Claude just hands out another link.
     const failure = this.loopback?.lastError;
     return new NotAuthenticatedError(reason, {
@@ -162,7 +158,7 @@ export class LocalAuth implements LinkedInAuth {
     // Read again: another connector may have refreshed it while this one waited for its turn, and a slow read that began
     // before the last refresh ended gets here after it, with the token it replaced.
     const token = await this.store.read();
-    if (!token) throw this.signedOut();
+    if (!token) throw this.notSignedIn();
     if (!isExpired(token.expiresAt, this.now())) return token;
     if (!token.refreshToken || isExpired(token.refreshTokenExpiresAt, this.now()) || !this.canSignIn) return undefined;
     let refreshed: LinkedInTokens;
@@ -191,7 +187,7 @@ export class LocalAuth implements LinkedInAuth {
    */
   private async storedSince(): Promise<StoredToken | undefined> {
     const current = await this.store.read();
-    if (!current) throw this.signedOut();
+    if (!current) throw this.notSignedIn();
     return isExpired(current.expiresAt, this.now()) ? undefined : current;
   }
 

@@ -15,7 +15,7 @@ import {
 } from '../../linkedin/connections.js';
 import { MAX_TABLE_BYTES } from '../../linkedin/data-export.js';
 import { unsearchedFolders } from '../../paths.js';
-import { DATA_EXPORT_URL, searchExports } from '../exports.js';
+import { DATA_EXPORT_URL, latest, searchExports } from '../exports.js';
 import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
 import { OPENS_LINKS, type Toolkit } from '../toolkit.js';
 
@@ -192,7 +192,6 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const undated = byDate ? ofAnyDate.filter(({ connectedOn }) => dated(connectedOn) === undefined).length : 0;
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
       const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
-      const latest = all.map(({ connectedOn }) => dated(connectedOn) ?? '').reduce((newest, date) => (date > newest ? date : newest), '');
       const page = sorted.slice(args.offset, args.offset + args.limit);
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
@@ -207,7 +206,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       return {
         ...found,
         total: all.length,
-        latestConnectedOn: latest || undefined,
+        latestConnectedOn: latest(all.map(({ connectedOn }) => dated(connectedOn))),
         matched: matches.length,
         undated: undated > 0 ? undated : undefined,
         offset: args.offset,
