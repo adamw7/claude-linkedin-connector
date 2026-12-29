@@ -25,9 +25,13 @@ long lists of connections. The tools describe their own arguments; this is how t
 | publish with a link, attachment or company tag | `linkedin_preview_post`, then `linkedin_create_post` with the same arguments |
 | change or delete a post from this conversation | `linkedin_edit_post` or `linkedin_delete_post` with its `postUrn` |
 | change or delete an earlier one | `linkedin_list_posts` with a word or two from it as `query` and `limit` 3, then the same |
-| undo an edit, or get a deleted post back | `linkedin_edit_post` with the `previousText`, or `linkedin_create_post` with the `text`, that the call returned |
+| undo an edit, or get a deleted post back | `linkedin_edit_post` with the `previousText`, or `linkedin_create_post` with the `text`, that the call returned; the same goes for comments |
 | comment, reply, react, or change or take that back | that one tool |
+| find, change or delete an earlier comment of theirs | `linkedin_list_comments` with a word or two from it as `query`, then the tool with its `postUrn` and `commentId` |
 | know how a post did, or all of them | `linkedin_get_post_statistics`, with the `postUrn` from this conversation or `linkedin_list_posts` |
+| see a trend in that | the same call with `from` and `daily`, not a call for each day |
+| know how a Page's posts did | the same with `organization`, which `linkedin_list_pages` has |
+| improve their profile or CV, or write about their work | `linkedin_read_exported_profile`, with only the `sections` it takes |
 | do something as a Page they name | `linkedin_list_pages`, unless you have its ID already, then the tool with its `organization` |
 | know something about their connections | one `linkedin_read_connections`, see below |
 
@@ -38,17 +42,20 @@ An edit replaces the whole text, so change the text you have, company tags inclu
 LinkedIn doesn't let the connector do these, so don't look for a way:
 
 - Scheduling a post or saving a draft. Offer the final text for LinkedIn's own editor, whose clock icon schedules it.
-- Reading the feed, comments, messages, a Page's or others' statistics, or other people's profiles. The user's own posts are only in
-  `linkedin_list_posts`: those published with the connector and, if they saved LinkedIn's data export, all others in it.
-- Changing anything but a post's text. Another picture or audience takes deleting and publishing again, which loses the
-  comments and reactions.
+- Reading the feed, others' comments, messages, statistics of others' posts, or other people's profiles. The user's own posts and
+  comments are only in `linkedin_list_posts` and `linkedin_list_comments`: those published with the connector and, if they saved
+  LinkedIn's data export, all others in it.
+- Changing anything but a post's text. Another picture or audience, or whether others can repost it, takes deleting and publishing
+  again, which loses the comments and reactions.
+- Changing the user's profile. Give them the text to paste.
 - Tagging people, or reacting to a comment.
 
 A tool missing from the list is turned off. Commenting and reacting as the user need **Comments and reactions**
-(`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name **List my
-LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), and statistics **Post statistics** (`LINKEDIN_STATISTICS`), all with LinkedIn's
-Community Management API.
-`linkedin_list_posts` doesn't exist on a remote server: there, the user has to give the post's URL.
+(`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name and
+their statistics **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), and statistics of the user's own posts **Post statistics**
+(`LINKEDIN_STATISTICS`), all with LinkedIn's Community Management API.
+`linkedin_list_posts`, `linkedin_list_comments` and `linkedin_read_exported_profile` don't exist on a remote server: there, the user
+has to give the post's or comment's URL, or paste their profile.
 
 ## Have it approved once
 

@@ -56,13 +56,15 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 | Tool | What it does | Needs |
 |---|---|---|
 | `linkedin_get_profile` | Your name, email, photo, locale and member URN | default scopes |
+| `linkedin_read_exported_profile` | Reads your headline, summary, positions, education, skills and more from your [data export](docs/usage.md#work-on-your-profile) | no sign-in; local mode only |
 | `linkedin_read_connections` | Searches your connections in LinkedIn's data export (the zip archive or its `Connections.csv`) by name, company, position, date or profile address | no sign-in |
 | `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows its link preview card, warns about Markdown and `@mentions` | no sign-in |
 | `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
-| `linkedin_get_post_statistics` | Says how one of your posts did, or all of them: impressions, members reached, reactions, comments, reposts and more | `LINKEDIN_STATISTICS` |
+| `linkedin_list_comments` | Lists the comments you made from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), your others, with their text | no sign-in; local mode only |
+| `linkedin_get_post_statistics` | Says how one of your posts did, or all of them, in all, in a period or day by day: impressions, members reached, reactions, comments, reposts and more. Also for the posts of a LinkedIn Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES` |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment` | Changes the text of a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
@@ -89,8 +91,8 @@ them turned on fails. Tools for features you haven't turned on aren't offered to
 
 You can post, comment and react as a Page you're a super admin or content admin of. Name the Page if you turned on **List my
 LinkedIn Pages**; otherwise give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it.
-For listing them, LinkedIn only has a permission that also covers changing your Pages. The connector only reads their names
-with it, but leave it off if you'd rather not grant that.
+The same setting lets Claude say how the posts of Pages you're super admin of did. For both, LinkedIn only has a permission that
+also covers changing your Pages. The connector only reads with it, but leave it off if you'd rather not grant that.
 
 ## Other ways to install locally
 
@@ -202,7 +204,8 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
   Claude's text into LinkedIn's own post editor and use its clock icon.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
   video, a poll or a repost. A poll can't be changed once published.
-- Claude can't read comments or react to one. To reply to one, give Claude its link.
+- Claude can't react to a comment, or read others'. To reply to one, give Claude its link. In local mode, it finds your own: those it
+  made, and the others in your [data export](docs/usage.md#comments-and-pages).
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
 - Images, documents, videos and polls have [size and format limits](docs/usage.md#attachments). In remote mode, media sent as
@@ -240,7 +243,7 @@ the common ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_CLIENT_SECRET` | | LinkedIn app Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
 | `LINKEDIN_COMMENTS` | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
-| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name (adds `rw_organization_admin`; needs the Community Management API) |
+| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name and see how their posts did (adds `rw_organization_admin`; needs the Community Management API) |
 | `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`; needs the Community Management API) |
 | `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The four settings above add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#approving-a-post) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |

@@ -9,6 +9,7 @@ Code, but the requests work the same in Claude Desktop and Claude on the web.
   tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use),
   [changing a post later](#changing-a-post-later), [finding older posts](#find-your-older-posts), [comments and
   Pages](#comments-and-pages), [how your posts did](#how-your-posts-did)
+- [Your profile](#work-on-your-profile)
 - [Your connections](#your-connections): [getting the export](#get-your-data-export), [searching it](#search-your-connections)
 
 ## 1. Install it
@@ -74,6 +75,7 @@ More things to try:
 | Ask | Tool used |
 |---|---|
 | "What's my LinkedIn profile?" | `linkedin_get_profile` |
+| "Suggest a better headline and summary for my LinkedIn profile." (local mode, with your [data export](#work-on-your-profile)) | `linkedin_read_exported_profile` |
 | "How many of my connections work at each company? Top 10." | `linkedin_read_connections` |
 | "Who did I connect with this year?" | `linkedin_read_connections` |
 | "Draft a LinkedIn post announcing our 2.0 release, then publish it once I approve." | `linkedin_create_post` |
@@ -83,6 +85,7 @@ More things to try:
 | "Post demo.mp4 with a line about the new release." / "… with demo.srt as captions and cover.png as the thumbnail." | `linkedin_create_post` (video) |
 | "Ask my network in a poll whether they prefer tabs or spaces, open for three days." | `linkedin_create_post` (poll) |
 | "Repost <post URL> and say why it matters to us." | `linkedin_create_post` (repost) |
+| "Post this, but don't let anyone repost it." | `linkedin_create_post` |
 | "Fix the typo in the post you just published." / "Undo that edit." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
 | "Which marketing directors do I know?" | `linkedin_read_connections` |
@@ -91,7 +94,9 @@ More things to try:
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
 | "Reply 'Thanks, see you there!' to <comment link>" / "Fix the typo in that comment." | `linkedin_comment_on_post` / `linkedin_edit_comment` (need extra LinkedIn access) |
 | "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
-| "How did my last post do?" / "How many people saw my posts in November?" | `linkedin_get_post_statistics` (needs extra LinkedIn access) |
+| "What did I comment about hiring this year?" (local mode) | `linkedin_list_comments` |
+| "How did my last post do?" / "How many people saw my posts in November?" / "How did reactions to my posts develop last month, day by day?" | `linkedin_get_post_statistics` (needs extra LinkedIn access) |
+| "How did Acme's posts do last week?" | `linkedin_list_pages`, then `linkedin_get_post_statistics` (need extra LinkedIn access) |
 | "Post this as Acme." | `linkedin_list_pages`, then `linkedin_create_post` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
@@ -142,6 +147,7 @@ and only their text can be changed afterwards.
 
 - **Posts are public unless you say otherwise.** Ask for one "only for my connections" to limit who sees it. The audience
   can't be changed later.
+- **Others can repost your posts unless you say otherwise.** That can't be changed later either.
 - **Posts go out as soon as you approve them**: LinkedIn's API can't schedule them or save drafts. To publish later, ask
   Claude for the final text, paste it into LinkedIn's own post editor and use the clock icon there.
 - **Write plain text.** LinkedIn doesn't render Markdown. Line breaks, emoji and `#hashtags` work, and the connector
@@ -219,6 +225,8 @@ In local mode, Claude also finds posts you didn't publish with the connector, on
 2. Save the zip archive in your Downloads folder. There is no need to unpack it, and it has [your connections](#your-connections) too.
 3. Ask, for example "Which posts did I write about hiring last year?" or "Find my post about the 2.0 release and fix the typo in it."
 
+Claude finds a post by the start of its words, ignoring case and accents: "hir" finds hiring, and "AI" doesn't find "said".
+
 The export is a snapshot: posts published elsewhere after you requested it are missing, and those you edited or deleted on
 linkedin.com since are in it as they were. As an edit replaces the whole text, check on LinkedIn what a post says now before you
 have Claude change it. What you change or delete with Claude, the connector remembers.
@@ -229,8 +237,12 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 
 - **To reply to a comment**, give Claude its link: **Copy link to comment** in the comment's menu on linkedin.com. LinkedIn has one
   level of replies, so a reply to a reply goes under the comment that one answers.
-- **Claude can change and delete your own comments.** It can't read comments, which LinkedIn only lets partner apps, nor react to
-  one: asked to, it says so instead of reacting to the post the comment is on.
+- **Claude can change and delete your own comments.** In local mode, it remembers the last 100 it made or changed, with their text: the
+  question whether to edit one lists the words that change, and you can say "undo that edit" or post a deleted one again.
+- **It can't read others' comments**, which LinkedIn only lets partner apps, nor react to one: asked to, it says so instead of
+  reacting to the post the comment is on. In local mode, it finds your own, from any conversation, and with the larger
+  [data export](#find-your-older-posts) in your Downloads folder also those you didn't make with it. If the export only says which
+  post a comment is on, Claude needs the comment's link to change it.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the address of its admin view, `linkedin.com/company/<ID>/admin/`: its public address usually has
   a name instead of the number LinkedIn needs. A Page's posts are always public.
@@ -238,13 +250,27 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 ### How your posts did
 
 With **Post statistics** [turned on](../README.md#tools), Claude can tell you how often one of your posts, or all of them, were
-shown, to how many members, and how many reactions, comments, reposts, saves, link clicks and new followers they got, in all or
-within a period.
+shown, to how many members, and how many reactions, comments, reposts, saves, link clicks and new followers they got, in all,
+within a period or, for up to 92 days at once, day by day. If LinkedIn refuses one of these numbers, you get the others.
 
-- **LinkedIn has these only for your own posts**, not for a Page's or anyone else's.
+- **Not everything is counted by day**: LinkedIn leaves out members reached, link clicks, new followers and profile views, and for a
+  single post its impressions too.
+- **For a Page's posts**, turn on **List my LinkedIn Pages** instead, or both. You have to be the Page's super admin. LinkedIn counts the
+  past 12 months only, clicks of any kind instead of link clicks, a single post only in all, and members reached not for a period, but by day.
+  Nobody else's posts have statistics.
 - **They lag behind** and can differ a little from what linkedin.com shows, as LinkedIn doesn't count them live for apps.
-- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them, and every number takes one. Comparing many
-  posts can use them up; they start anew at midnight UTC.
+- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them, and every number of your own posts takes one, for a
+  Page all of them together. Comparing many posts can use them up; they start anew at midnight UTC.
+
+## Work on your profile
+
+LinkedIn's API gives apps only your name, email address and photo. In local mode, Claude reads the rest from your data export: headline,
+summary, positions, education, skills, certifications, languages, projects, courses, honors, publications, patents, organizations and
+volunteering. Get the larger archive as for [your older posts](#find-your-older-posts), save it in your Downloads folder and ask, for
+example "Suggest a better headline for my LinkedIn profile" or "Which of my skills are missing for this job ad?"
+
+Claude can't change your profile: it gives you the text to paste. The export also has your address and date of birth, which the
+connector leaves out. It is a snapshot, so what you changed since you requested it is missing.
 
 ## Your connections
 

@@ -78,6 +78,41 @@ describe('PostHistory', () => {
     ]);
   });
 
+  it('remembers comments, the last made, changed or deleted first, and forgets the oldest', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => clock);
+    const comment = (n: number) => ({ id: `${n}`, postUrn: 'urn:li:share:1', url: `https://www.linkedin.com/${n}`, actor: 'urn:li:person:abc123' });
+    expect(await history.comments()).toEqual([]);
+    await history.commented({ ...comment(1), text: 'One' });
+    await history.commented({ ...comment(2), text: 'Two' });
+    clock = Date.parse('2026-10-02T09:00:00Z');
+    // What is known of a comment stays, however it is named now.
+    await history.commentEdited({ ...comment(1), url: 'https://www.linkedin.com/other', text: 'One, fixed' });
+    await history.commentEdited({ ...comment(3), text: 'Elsewhere' });
+    await history.commentDeleted(comment(2));
+    const [first, second] = ['2026-10-01T09:00:00.000Z', '2026-10-02T09:00:00.000Z'];
+    const remembered = [comment(2), { ...comment(3), text: 'Elsewhere', editedAt: second }, { ...comment(1), text: 'One, fixed', commentedAt: first, editedAt: second }];
+    expect(await history.comments()).toEqual(remembered);
+    // Posts leave them alone, and they leave posts alone.
+    await history.add(post(1));
+    expect(await history.comments()).toEqual(remembered);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list(), comments: remembered });
+    for (let n = 4; n <= MAX_REMEMBERED_POSTS + 4; n++) await history.commented({ ...comment(n), text: `${n}` });
+    expect((await history.comments()).map(({ id }) => id)).toEqual(Array.from({ length: MAX_REMEMBERED_POSTS }, (_, index) => `${MAX_REMEMBERED_POSTS + 4 - index}`));
+    expect(await history.list()).toHaveLength(1);
+  });
+
+  it('leaves out comments it cannot make sense of', async () => {
+    const history = new PostHistory(path);
+    await history.add(post(1));
+    const good = { id: '1', postUrn: 'urn:li:share:1', url: 'https://www.linkedin.com/1', actor: 'urn:li:person:abc123' };
+    const without = (key: keyof typeof good) => ({ ...good, [key]: undefined });
+    await writeFile(path, JSON.stringify({ version: 1, posts: [], comments: [null, 1, without('id'), without('postUrn'), without('url'), without('actor'), { ...good, text: 1 }, good, { ...good, text: 'Hi' }] }));
+    expect(await history.comments()).toEqual([good, { ...good, text: 'Hi' }]);
+    await writeFile(path, JSON.stringify({ version: 1, posts: [], comments: 'none' }));
+    expect(await history.comments()).toEqual([]);
+  });
+
   it('keeps a post LinkedIn never confirmed apart, until it is published or refused after all', async () => {
     let clock = Date.parse('2026-10-01T09:00:00Z');
     const history = new PostHistory(path, () => clock);

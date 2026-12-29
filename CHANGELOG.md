@@ -9,17 +9,25 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Claude can say how your posts did: impressions, members reached, reactions, comments, reposts and more, for one post or all of them,
-  in all or within a period. Turn on **Post statistics** (`--statistics` for `setup`, or `LINKEDIN_STATISTICS=true`) and sign in again.
-  It needs LinkedIn's Community Management API.
+  in all, within a period or day by day. Turn on **Post statistics** (`--statistics` for `setup`, or `LINKEDIN_STATISTICS=true`) and
+  sign in again. It needs LinkedIn's Community Management API.
+- Claude can also say how the posts of a LinkedIn Page did in the past 12 months, if you are its super admin. Turn on **List my LinkedIn
+  Pages**, as below.
 - You can name the LinkedIn Page to post as, instead of looking up its ID. Turn on **List my LinkedIn Pages** (`--list-pages`, or
   `LINKEDIN_LIST_PAGES=true`) and sign in again. It is a setting of its own because LinkedIn's permission for it also covers changing
   your Pages, which the connector never does. It needs the Community Management API too.
 - Claude finds the posts you didn't publish with it, back to your first one: save LinkedIn's data export in your Downloads folder and ask
   for a post by its words or date, to read, edit or delete it. [How to get the export](docs/usage.md#find-your-older-posts). Local
   mode only.
+- Claude can help with your LinkedIn profile: it reads your headline, summary, positions, education, skills and more from the same
+  export, but not your address or date of birth. [How it works](docs/usage.md#work-on-your-profile). Local mode only.
+- Claude finds the comments you made with it from any conversation, and your others in the same export, by their words or date
+  (`linkedin_list_comments`). Local mode only.
+- You can keep others from reposting a post: say so when you ask for it. The question whether to publish then says that nobody can.
 - A video can have captions, as an SRT file in English, and a thumbnail of your own. The question whether to publish names both.
 - Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
-  (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API.
+  (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API. In local mode, the question whether to
+  edit one lists the words that change, and you can undo the edit, or get a deleted comment back.
 - Remote server: if LinkedIn gives your app refresh tokens, as it does for approved partners, Claude stays connected for up to a year.
   Before, everyone had to reconnect after 60 days. The [log](docs/deployment.md#monitoring) says when a connection was renewed
   (`member_renewed`) and when LinkedIn didn't renew one (`linkedin_refresh_failed`).
@@ -36,6 +44,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Asking for your posts about "AI" finds only those: words now match from their start. Before, it also found those with "said" or
+  "email".
 - Asking which VPs you know finds them: "VPs" now means the same as VP and "vice presidents". Before, it found nobody.
 - A document behind a download link keeps its whole name when the site leaves out the quotes around one with spaces. Before,
   "Q3 board results.pdf" was published with the title "Q3" if you gave no other.

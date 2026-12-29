@@ -104,12 +104,13 @@ months old. LinkedIn retires one after about a year; when the workflow says that
 `LINKEDIN_API_VERSION` set to a newer version, then make that the default in `src/linkedin/versions.ts`. Until then the
 connector goes on working: it switches to the closest version LinkedIn still has.
 
-- `--statistics` and `--list-pages` read the statistics of your posts and list the Pages you have a role on. Both need the
-  Community Management API, and a token with their scopes: sign in with `--login`.
+- `--statistics` reads the statistics of your posts, in all and day by day, and `--list-pages` lists the Pages you have a role on and
+  reads the statistics of those you are super admin of; with `--publish` and `--page`, also those of the Page's test post. Both need
+  the Community Management API, and a token with their scopes: sign in with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to
   process them.
 - `--publish` publishes test posts visible to your connections (text with every character LinkedIn treats as markup,
-  one image, two images, a PDF, a link and a poll), edits one and deletes them all. `--video <file>`, `--repost <post>`
+  one image, two images, a PDF, a link, a poll and one nobody can repost), edits one and deletes them all. `--video <file>`, `--repost <post>`
   and `--tag "@[Page name](<ID>)"` also post that MP4 (with captions and a thumbnail), repost that public post and tag that
   company.
   `--comments` and `--page <id>` add a comment, a reply to it and a reaction, and a post as a Page; both need the Community
@@ -144,7 +145,8 @@ choosing the version, checking what was published and recovering from a failed r
    starts the workflow: a release made on GitHub's web page as `4.0`, say, publishes nothing and has no `.mcpb`.
 
 The `Release` workflow checks the tag against the version, audits the dependencies that ship (as `Audit` does), runs
-the tests, builds the `.mcpb` and publishes a GitHub release with it attached and the changelog entry as notes. Then,
+the tests, builds the `.mcpb` and publishes a GitHub release with it attached and the changelog entry as notes, marked as a
+pre-release if it is one, such as `1.2.0-rc.1`, so that the README's download link keeps leading to the latest release. Then,
 in parallel, it:
 
 - smoke tests the Docker image (`scripts/smoke-test-image.sh`, as CI does) and pushes it for amd64 and arm64 to

@@ -1,15 +1,15 @@
 import { z } from 'zod';
-import type { PostHistory } from '../../auth/post-history.js';
 import type { LinkedInSession } from '../../auth/types.js';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import type { LinkedInClient, PollDuration, PostContent } from '../../linkedin/client.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
 import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes, utf8Captions } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChanges } from '../../linkedin/text.js';
+import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
+import { describeChanges } from '../changes.js';
 import { characters, EMBED_HINT, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
@@ -126,28 +126,6 @@ function describeAttachment({ images, document, video, poll, repostOf, article }
   return '';
 }
 
-/** With more changes, or longer ones, the text is as good as new, and a list of them no help in checking it. */
-const MAX_LISTED_CHANGES = 5;
-const MAX_CHANGES_CHARACTERS = 400;
-
-const RIGHT_TO_LEFT = /[\p{sc=Hebrew}\p{sc=Arabic}\p{sc=Syriac}\p{sc=Thaana}\p{sc=Nko}\p{sc=Adlam}]/u;
-
-/** Words in quotes. Those written from right to left are isolated: "old" → "new" would else read as one phrase of theirs, with the new words first. */
-const quoted = (words: string) => (RIGHT_TO_LEFT.test(words) ? `"\u2068${words}\u2069"` : `"${words}"`);
-
-/**
- * What an edit changes, for the question whether to make it: in a long text, nobody finds the one word that is different.
- * `before` is only what the connector knows the post to say, as it may have been edited on LinkedIn since. Empty when that
- * is nothing, or too much changes.
- */
-function describeChanges(before: string | undefined, after: string): string {
-  if (before === undefined) return '';
-  const changes = wordChanges(before, after);
-  const listed = changes.map(({ removed, added }) => (!removed ? `added ${quoted(added)}` : !added ? `removed ${quoted(removed)}` : `${quoted(removed)} → ${quoted(added)}`)).join(', ');
-  if (changes.length > MAX_LISTED_CHANGES || listed.length > MAX_CHANGES_CHARACTERS) return '';
-  return `Changes to the text last published here: ${listed || (before === after ? 'none' : 'only spaces or line breaks')}.\n\n`;
-}
-
 /** What a message about one of a post's images calls it. */
 const imageName = (index: number, count: number) => (count === 1 ? 'The image' : `Image ${index + 1}`);
 
@@ -171,7 +149,7 @@ function attachedContent({ images, document, video, article }: PreparedPost): un
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
+  const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization, remember } = toolkit;
 
   const tagging =
     `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
@@ -184,6 +162,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     visibility: z.enum(['PUBLIC', 'CONNECTIONS']).default('PUBLIC').describe(
       "PUBLIC: anyone on or off LinkedIn. CONNECTIONS: 1st-degree connections only (not for a Page's posts, which are public).",
     ),
+    allowReposts: z.boolean().default(true).describe("Whether others can repost it, which can't be changed later."),
     article: z.strictObject({
       url: z.url({
         protocol: /^https?$/,
@@ -400,10 +379,6 @@ export function registerPostTools(toolkit: Toolkit): void {
     return {};
   };
 
-  /** Keeps the post history up to date. A post that was published must never be reported as failed because it couldn't be remembered. */
-  const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> =>
-    history && (await update(history).catch(() => undefined));
-
   /** What a post says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody could restore it. */
   const rememberedText = (urn: string) => remember((history) => history.textOf(urn));
 
@@ -451,6 +426,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
         visibility: z.string(),
+        allowReposts: z.boolean().optional().describe('Only when others will not be able to repost it.'),
         attachment: z.enum(ATTACHMENTS),
         images: z.number().optional().describe('Number of images, all checked.'),
         document: z.object({ title: z.string() }).optional(),
@@ -482,6 +458,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       return {
         characters: characters(args.text),
         visibility: args.visibility,
+        allowReposts: args.allowReposts ? undefined : false,
         attachment,
         images: images?.length,
         document: document && { title: document.title },
@@ -540,7 +517,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
       const { attachment } = post;
-      const audience = args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.';
+      const audience = `${args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.'}${args.allowReposts ? '' : ' Nobody can repost it.'}`;
       const extra = describeAttachment(post);
       const question = `Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
       const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
@@ -560,6 +537,7 @@ export function registerPostTools(toolkit: Toolkit): void {
               visibility: args.visibility,
               content,
               reshareContext: post.repostOf ? { parent: post.repostOf } : undefined,
+              isReshareDisabledByAuthor: !args.allowReposts,
             }),
           (reason) => `${reason} The post may have been published anyway: look for it among ${where} on LinkedIn before trying again, so it is not published twice.`,
         ).catch(async (error: unknown) => {

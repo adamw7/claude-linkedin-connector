@@ -1,5 +1,6 @@
 import { UserInputError } from '../errors.js';
 import { DamagedZipError } from '../linkedin/zip.js';
+import { nonEmpty } from './inputs.js';
 
 /** What reading LinkedIn's data exports, newest first, came to. */
 export interface ExportSearch<T> {
@@ -29,6 +30,14 @@ export async function searchExports<T>(files: string[], read: (file: string) => 
   }
   return { damaged, skipped };
 }
+
+/** The newer exports, or files named like one, that {@link searchExports} passed over, with why, for the user; undefined when there are none. */
+export const unreadableExports = ({ damaged, skipped }: Pick<ExportSearch<unknown>, 'damaged' | 'skipped'>) =>
+  nonEmpty([...damaged.map((file) => ({ file, reason: 'The archive is damaged or incomplete: it has to be downloaded from LinkedIn again.' })), ...skipped]);
+
+/** The latest of these ISO 8601 times, which are all in one format, so they sort as text; undefined when there is none. */
+export const latest = (times: Array<string | undefined>): string | undefined =>
+  times.reduce<string | undefined>((newest, time) => ((time ?? '') > (newest ?? '') ? time : newest), undefined);
 
 /** Where members request their data export. */
 export const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';

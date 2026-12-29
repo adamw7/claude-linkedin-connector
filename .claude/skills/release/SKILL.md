@@ -33,8 +33,8 @@ starts no workflow, so it publishes nothing and has no `.mcpb`. Tell the user if
   section, with today's date.
 - **Otherwise**, from the notes under `## [Unreleased]`: a patch (0.4.1) if they are only fixes, a minor (0.5.0) for
   anything added or changed. 1.0.0 is the user's decision.
-- **Release candidate:** `0.5.0-rc.1`. npm gives it the `next` tag, and the image gets neither `latest` nor `0.5`. The
-  workflow doesn't mark the GitHub release as a pre-release, though, so the README's download link may lead to it.
+- **Release candidate:** `0.5.0-rc.1`. npm gives it the `next` tag, the image gets neither `latest` nor `0.5`, and
+  GitHub shows it as a pre-release, so the README's download link still leads to the latest release.
 
 Compare `git log --oneline <last tag>..origin/main` with the notes. A change users would notice needs one; refactoring,
 tests and development tools don't.
@@ -106,8 +106,9 @@ all have passed, run the last two commands of step 1 again, and
 `curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.adamw7/claude-linkedin-connector&version=latest"`:
 
 - npm's `latest` is the new version (`next` for a release candidate).
-- GitHub's latest release is `v<version>` with `claude-linkedin-connector.mcpb`. The README's download link gets
-  that file from the latest release, so if it is another one, tell the user: they can set the right one as latest on GitHub.
+- GitHub's latest release is `v<version>` with `claude-linkedin-connector.mcpb` (still the one before for a release candidate, which
+  is marked as a pre-release). The README's download link gets that file from the latest release, so if it is another one, tell
+  the user: they can set the right one as latest on GitHub.
 - The MCP Registry lists the new version (still the one before for a release candidate).
 
 Then tell the user what is out, with the link to the release.

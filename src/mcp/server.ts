@@ -1,10 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { COMMENTS, PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
 import { type ConnectorOptions, createToolkit, localFolders } from './toolkit.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerEngagementTools } from './tools/engagement.js';
+import { registerCommentListTool } from './tools/list-comments.js';
 import { registerPageTools } from './tools/pages.js';
 import { registerPostListTool } from './tools/list-posts.js';
 import { registerPostTools } from './tools/posts.js';
@@ -14,11 +15,11 @@ import { registerStatisticsTools } from './tools/statistics.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 
-function instructions(mode: Mode, engagement: boolean, statistics: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
+function instructions(mode: Mode, engagement: boolean, statistics: string, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.') +
-      (statistics ? ' They also say how the user\'s own posts did.' : ''),
+      statistics,
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
         "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."
@@ -44,19 +45,27 @@ function instructions(mode: Mode, engagement: boolean, statistics: boolean, hist
   ].join('\n');
 }
 
+/** Says whose posts there are statistics of, if any. */
+function statisticsOf(scopes: string[]): string {
+  const [own, pages] = [scopes.includes(STATISTICS.scope), scopes.includes(LIST_PAGES.scope)];
+  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of' : ''}.`;
+  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did.' : '';
+}
+
 /** Builds the MCP server exposing the LinkedIn tools. */
 export function createConnectorServer(options: ConnectorOptions): McpServer {
   const { mode, history } = options;
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, options.scopes.includes(STATISTICS.scope), history !== undefined, localFolders(options), options.askApproval !== false) },
+    { instructions: instructions(mode, engagement, statisticsOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);
   registerConnectionTools(toolkit);
   registerPostTools(toolkit);
   registerPostListTool(toolkit);
+  registerCommentListTool(toolkit);
   registerStatisticsTools(toolkit);
   registerEngagementTools(toolkit);
   registerPageTools(toolkit);

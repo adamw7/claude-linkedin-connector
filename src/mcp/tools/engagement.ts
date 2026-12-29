@@ -5,6 +5,7 @@ import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
 import { commentUrl, isOrganizationUrn, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
+import { describeChanges } from '../changes.js';
 import { given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -22,13 +23,7 @@ const REACTIONS = {
 /** The most characters LinkedIn allows in a comment. */
 const MAX_COMMENT_CHARACTERS = 1250;
 
-/** The two ways to say which of the user's own comments is meant, with what is done to it. */
-const ownComment = {
-  post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment, which names the post too.'),
-  comment: z.string().describe('The commentId linkedin_comment_on_post returned, or a link to the comment.'),
-};
-
-/** The number of one of the user's own comments, and the post it is on, for {@link ownComment}. */
+/** The number of one of the user's own comments, and the post it is on, from the two ways to say which one is meant. */
 function whichComment(args: { post?: string; comment: string }): { commentId: string; post: string } {
   const commentId = parseCommentId(args.comment);
   const post = given(args.post) ?? args.comment;
@@ -38,11 +33,22 @@ function whichComment(args: { post?: string; comment: string }): { commentId: st
   return { commentId, post };
 }
 
+/** The address of a comment that was named with `comment`, which may be a link to it; else that of the post it is on. */
+const ownUrl = (comment: string, postUrn: string): string => (/^https?:/i.test(comment.trim()) ? comment.trim() : postUrl(postUrn));
+
 /** Comments and reactions, which need the Community Management API. */
 export function registerEngagementTools(toolkit: Toolkit): void {
-  const { organizations, memberEngagement, settingName, tool, actorUrn, actorName, actingAs, withOrganization } = toolkit;
+  const { organizations, memberEngagement, history, settingName, tool, actorUrn, actorName, actingAs, withOrganization, remember } = toolkit;
 
   if (!memberEngagement && !organizations) return;
+
+  /** The two ways to say which of the user's own comments is meant. */
+  const ownComment = {
+    post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment, which names the post too.'),
+    comment: z.string().describe(
+      `The commentId linkedin_comment_on_post returned${history ? ', or linkedin_list_comments, which finds those from earlier conversations' : ''}, or a link to the comment.`,
+    ),
+  };
 
   /**
    * The post to act on, who acts (the member, or the Page given as `organization`; `as` is their name), and `act`, which
@@ -68,6 +74,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       );
     return { client, target, actor, as: actorName(actor, session), act };
   };
+
+  /** What a comment says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or deleted nobody could restore it. */
+  const rememberedText = async (id: string) => (await remember((history) => history.comments()))?.find((comment) => comment.id === id)?.text;
 
   tool(
     'linkedin_comment_on_post',
@@ -117,6 +126,12 @@ export function registerEngagementTools(toolkit: Toolkit): void {
           (reason) => `${reason} The ${parent ? 'reply' : 'comment'} may have been posted anyway: look for it on ${where} before trying again, so it is not posted twice.`,
         ),
       );
+      if (commentId !== undefined) {
+        await remember((history) => {
+          const url = commentId.startsWith('urn:') ? commentUrl(parseCommentThread(commentId)) : postUrl(target);
+          return history.commented({ id: parseCommentId(commentId), postUrn: target, url, actor, text: args.text });
+        });
+      }
       return { postUrn: target, url: postUrl(target), actor, commentId, repliedTo: parent?.urn, ...shownLiterally(args.text, 'comment') };
     },
   );
@@ -136,6 +151,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         url: z.string(),
         commentId: z.string(),
         actor: z.string(),
+        previousText: z.string().optional().describe('What it said before, as last published or edited from this computer: another edit can restore it.'),
         warnings: publishedWarnings('another edit can fix it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
@@ -144,11 +160,12 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     async (args, call) => {
       const { commentId, post } = whichComment(args);
       const { client, target, actor, as, act } = await engage(call, { ...args, post }, 'edit a comment on');
-      await call.approve(
-        withNotes(`Replace the text of comment ${commentId} by ${as} on this LinkedIn post now?\n${postUrl(target)}\n\n${args.text}`, textWarnings(args.text, 'comment')),
-      );
+      const previousText = await rememberedText(commentId);
+      const question = `Replace the text of comment ${commentId} by ${as} on this LinkedIn post now?\n${postUrl(target)}\n\n${describeChanges(previousText, args.text)}${args.text}`;
+      await call.approve(withNotes(question, textWarnings(args.text, 'comment')));
       await act(() => client.updateCommentText(target, commentId, escapeLittleText(args.text), isOrganizationUrn(actor) ? actor : undefined));
-      return { updated: true, postUrn: target, url: postUrl(target), commentId, actor, ...shownLiterally(args.text, 'comment') };
+      await remember((history) => history.commentEdited({ id: commentId, postUrn: target, url: ownUrl(args.comment, target), actor, text: args.text }));
+      return { updated: true, postUrn: target, url: postUrl(target), commentId, actor, previousText, ...shownLiterally(args.text, 'comment') };
     },
   );
 
@@ -179,16 +196,25 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       title: 'Delete a LinkedIn comment',
       description: 'Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post.',
       inputSchema: withOrganization(ownComment),
-      outputSchema: z.object({ deleted: z.boolean(), postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() }),
+      outputSchema: z.object({
+        deleted: z.boolean(),
+        postUrn: z.string(),
+        url: z.string(),
+        commentId: z.string(),
+        actor: z.string(),
+        text: z.string().optional().describe('What it said, if it was published or edited from this computer, in case the user wants it back.'),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
       const { commentId, post } = whichComment(args);
       const { client, target, actor, as, act } = await engage(call, { ...args, post }, 'delete a comment on');
-      await call.approve(`Delete comment ${commentId} by ${as} on this LinkedIn post for good?\n${postUrl(target)}`);
+      const text = await rememberedText(commentId);
+      await call.approve(`Delete comment ${commentId} by ${as} on this LinkedIn post for good?\n${postUrl(target)}${text === undefined ? '' : `\n\n${text}`}`);
       await act(() => client.deleteComment(target, commentId, isOrganizationUrn(actor) ? actor : undefined));
-      return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor };
+      await remember((history) => history.commentDeleted({ id: commentId, postUrn: target, url: ownUrl(args.comment, target), actor }));
+      return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor, text };
     },
   );
 

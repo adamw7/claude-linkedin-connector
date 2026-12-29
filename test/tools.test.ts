@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, rm, truncate, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client, type ClientCapabilities } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -11,10 +11,12 @@ import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo 
 import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
+import { commentLink, COMMENTS_CSV } from './helpers/comments.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
 import { tempDir } from './helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
+import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
 import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
 
@@ -262,6 +264,7 @@ describe('tool list', () => {
     const tools = await offeredTools(await harness());
     expect(Object.keys(tools)).toEqual([
       'linkedin_get_profile',
+      'linkedin_read_exported_profile',
       'linkedin_read_connections',
       'linkedin_preview_post',
       'linkedin_create_post',
@@ -273,7 +276,7 @@ describe('tool list', () => {
     ]);
     expect(tools.linkedin_preview_post!.annotations).toMatchObject({ readOnlyHint: true });
     const create = tools.linkedin_create_post!;
-    expect(Object.keys(create.inputSchema.properties ?? {})).toEqual(['text', 'visibility', 'article', 'images', 'document', 'video', 'poll', 'repost']);
+    expect(Object.keys(create.inputSchema.properties ?? {})).toEqual(['text', 'visibility', 'allowReposts', 'article', 'images', 'document', 'video', 'poll', 'repost']);
     expect(create.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
     expect(tools.linkedin_delete_post!.annotations).toMatchObject({ destructiveHint: true });
   });
@@ -295,6 +298,7 @@ describe('tool list', () => {
     const changes = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
     expect(contract).toEqual({
       linkedin_get_profile: ['Get LinkedIn profile', reads],
+      linkedin_read_exported_profile: ['Read your exported LinkedIn profile', reads],
       // It downloads the export when given a link to it.
       linkedin_read_connections: ['Read exported LinkedIn connections', { readOnlyHint: true, openWorldHint: true }],
       linkedin_preview_post: ['Preview a LinkedIn post', { readOnlyHint: true, openWorldHint: true }],
@@ -302,6 +306,7 @@ describe('tool list', () => {
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
       linkedin_list_posts: ['List your LinkedIn posts', reads],
+      linkedin_list_comments: ['List your LinkedIn comments', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
@@ -314,10 +319,11 @@ describe('tool list', () => {
       linkedin_logout: ['Sign out of LinkedIn', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
     });
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
-    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
+    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
     expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
+    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'missing']);
   });
 
   it('has Claude ask before anything others see, reactions included', async () => {
@@ -428,7 +434,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(17);
+    expect(tools).toHaveLength(19);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
   });
@@ -487,6 +493,73 @@ describe('linkedin_get_profile', () => {
     expect((await profile({ language: 'de' })).locale).toBe('de');
     expect(await profile(undefined)).toEqual({ memberUrn: 'urn:li:person:abc123' });
     expect(await profile({})).toEqual({ memberUrn: 'urn:li:person:abc123' });
+  });
+});
+
+describe('linkedin_read_exported_profile', () => {
+  const ARCHIVE = 'Complete_LinkedInDataExport_10-01-2026.zip';
+  /** A connector whose folder has these files, the first the newest. */
+  const withExports = async (exports: Record<string, string | Buffer>) => {
+    const folder = await tempDir('exports');
+    for (const [age, [name, content]] of Object.entries(exports).entries()) {
+      await writeFile(join(folder, name), content);
+      await utimes(join(folder, name), new Date(), new Date(Date.now() - age * 60_000));
+    }
+    const h = await harness({ localFileDirs: [folder] });
+    return { h, folder, read: (args = {}) => call(h, 'linkedin_read_exported_profile', args) };
+  };
+
+  it('reads the profile from the newest export that has it, without signing in', async () => {
+    const { h, folder, read } = await withExports({
+      'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }),
+      'Complete_LinkedInDataExport_11-01-2026.zip': zipArchive(PROFILE_FILES).subarray(0, 500),
+      'Old_LinkedInDataExport.zip': 'Not an archive',
+      [ARCHIVE]: zipArchive({ ...PROFILE_FILES, 'Projects.csv': 'Projekt' }),
+    });
+    expect((await read()).data).toEqual({
+      file: join(folder, ARCHIVE),
+      sections: PROFILE,
+      unreadableSections: ['projects'],
+      unreadableExports: [
+        { file: join(folder, 'Complete_LinkedInDataExport_11-01-2026.zip'), reason: 'The archive is damaged or incomplete: it has to be downloaded from LinkedIn again.' },
+        { file: join(folder, 'Old_LinkedInDataExport.zip'), reason: 'This is not a zip archive.' },
+      ],
+    });
+    expect((await read({ sections: ['skills', 'patents'] })).data).toMatchObject({ sections: { skills: PROFILE.skills } });
+    expect((await read({ section: 'skills' })).text).toContain('Unrecognized key: "section"');
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('reads an export that was extracted', async () => {
+    const { folder, read } = await withExports({});
+    const extracted = join(folder, 'Complete_LinkedInDataExport_10-01-2026');
+    await mkdir(extracted);
+    for (const [name, content] of Object.entries(PROFILE_FILES)) await writeFile(join(extracted, name), content);
+    const { data } = await read();
+    expect(data!.sections).toEqual(PROFILE);
+    expect(data!.file.startsWith(join(extracted, ''))).toBe(true);
+  });
+
+  it('says how to get an export when there is none it can read', async () => {
+    const how = 'To get one, choose the larger archive at https://www.linkedin.com/mypreferences/d/download-my-data, and save the zip archive LinkedIn emails you in one of those folders.';
+    const none = await withExports({ 'Skills.csv': 'Name\nMathematics' });
+    expect(await none.read()).toEqual({ isError: true, data: undefined, text: `No LinkedIn data export with the user's profile was found in ${none.folder}. ${how}` });
+    const damaged = await withExports({ [ARCHIVE]: zipArchive(PROFILE_FILES).subarray(0, 500) });
+    expect((await damaged.read()).text).toBe(
+      `No LinkedIn data export with the user's profile was found in ${damaged.folder}. ${join(damaged.folder, ARCHIVE)}: The archive is damaged or incomplete: it has to be downloaded from LinkedIn again. ${how}`,
+    );
+    expect((await call(await harness({ localFileDirs: [] }), 'linkedin_read_exported_profile')).text).toBe(
+      `No LinkedIn data export with the user's profile was found in any folder: local files are disabled. ${how}`,
+    );
+    expect((await offeredTools(none.h)).linkedin_read_exported_profile!.description).toContain(`(the larger archive) and save the zip archive in ${none.folder}.`);
+  });
+
+  it('is offered only on the computer that has the export', async () => {
+    const [local, remote] = [await offeredTools(await harness()), await offeredTools(await harness({ mode: 'remote' }))];
+    expect(remote).not.toHaveProperty('linkedin_read_exported_profile');
+    const basic = "Returns the signed-in LinkedIn member's basic profile: name, email, profile photo URL, locale and member URN.";
+    expect(remote.linkedin_get_profile!.description).toBe(basic);
+    expect(local.linkedin_get_profile!.description).toBe(`${basic} linkedin_read_exported_profile has the rest, such as their positions and skills.`);
   });
 });
 
@@ -1728,6 +1801,17 @@ describe('reposts', () => {
   });
 });
 
+describe('posts nobody can repost', () => {
+  it('are published when asked for, and checked before', async () => {
+    const h = await harness();
+    expect((await call(h, 'linkedin_preview_post', { text: 'Hi', allowReposts: false })).data).toMatchObject({ visibility: 'PUBLIC', allowReposts: false });
+    expect((await call(h, 'linkedin_preview_post', { text: 'Hi' })).data!.allowReposts).toBeUndefined();
+    await call(h, 'linkedin_create_post', { text: 'Hi', allowReposts: false });
+    await call(h, 'linkedin_create_post', { text: 'Hi' });
+    expect(h.linkedin.posts.map(({ isReshareDisabledByAuthor }) => isReshareDisabledByAuthor)).toEqual([true, false]);
+  });
+});
+
 describe('links to comments', () => {
   const post = 'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678';
   const comment = `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7123456789012345678%2C42%29`;
@@ -2169,6 +2253,16 @@ describe('post history', () => {
     expect(await texts('2.0 party')).toEqual([]);
   });
 
+  it('finds words from their start only, except in scripts without spaces between them', async () => {
+    const h = await withHistory();
+    at('2026-10-01T09:00:00Z');
+    for (const text of ['We said it again: email me about training', '#AI is changing hiring', '我们发布了新产品']) await call(h, 'linkedin_create_post', { text });
+    const texts = async (query: string) => (await call(h, 'linkedin_list_posts', { query })).data!.posts.map((post: { text: string }) => post.text);
+    expect(await texts('AI')).toEqual(['#AI is changing hiring']);
+    expect(await texts('hir chang')).toEqual(['#AI is changing hiring']);
+    expect(await texts('产品')).toEqual(['我们发布了新产品']);
+  });
+
   it("finds posts by the day they were published in the user's time zone", async () => {
     const h = await withHistory();
     // Half past midnight on 1 November in Warsaw, the tests' time zone (vitest.config.ts).
@@ -2442,6 +2536,159 @@ describe('linkedin_list_posts with an export', () => {
     const { description } = (await offeredTools(h)).linkedin_list_posts!;
     expect(description).toContain(`if they saved LinkedIn's data export in ${folder}, all others in it.`);
     expect(description).toContain('https://www.linkedin.com/mypreferences/d/download-my-data');
+  });
+});
+
+describe('comments in the history', () => {
+  const HI = 'https://www.linkedin.com/feed/update/urn:li:activity:1/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A1%2C1%29';
+  const actor = 'urn:li:person:abc123';
+  const postUrn = 'urn:li:share:9';
+  let clock: number;
+  const at = (iso: string) => {
+    clock = Date.parse(iso);
+  };
+  /** A connector that remembers comments, whose folder has these files. */
+  const remembering = async (exports: Record<string, string | Buffer> = {}) => {
+    const folder = await tempDir('exports');
+    for (const [name, content] of Object.entries(exports)) await writeFile(join(folder, name), content);
+    const h = await harness({ scopes: ALL_SCOPES, history: new PostHistory(join(await tempDir('history'), 'posts.json'), () => clock), localFileDirs: [folder] });
+    const list = async (args = {}) => (await call(h, 'linkedin_list_comments', args)).data!;
+    return { h, folder, list, texts: async (args = {}) => (await list(args)).comments.map((comment: { text: string }) => comment.text) as string[] };
+  };
+
+  beforeEach(() => at('2026-10-01T09:00:00Z'));
+
+  it('are listed, and give back what they said before when they are edited or deleted', async () => {
+    const { h, list } = await remembering();
+    const { commentId } = (await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Hi (all)' })).data!;
+    const listed = { commentId: '1', postUrn, url: HI, actor, text: 'Hi (all)', commentedAt: '2026-10-01T09:00:00.000Z' };
+    expect(await list()).toEqual({ matched: 1, comments: [listed] });
+    at('2026-10-02T09:00:00Z');
+    expect((await call(h, 'linkedin_edit_comment', { post: postUrn, comment: commentId, text: 'Hello (all)' })).data!.previousText).toBe('Hi (all)');
+    expect(await list()).toEqual({ matched: 1, comments: [{ ...listed, text: 'Hello (all)', editedAt: '2026-10-02T09:00:00.000Z' }] });
+    expect((await call(h, 'linkedin_edit_comment', { comment: HI, text: 'Hey' })).data!.previousText).toBe('Hello (all)');
+    expect((await call(h, 'linkedin_delete_comment', { post: postUrn, comment: '1' })).data).toEqual({
+      deleted: true,
+      postUrn,
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:9/',
+      commentId: '1',
+      actor,
+      text: 'Hey',
+    });
+    expect(await list()).toEqual({ matched: 0, comments: [] });
+    expect((await call(h, 'linkedin_delete_comment', { post: postUrn, comment: '1' })).data!.text).toBeUndefined();
+  });
+
+  it('include those made elsewhere once they were edited here, so that this can be undone', async () => {
+    const { h, list } = await remembering();
+    const link = commentLink('activity:7123', '42');
+    expect((await call(h, 'linkedin_edit_comment', { comment: ` ${link} `, text: 'First' })).data!.previousText).toBeUndefined();
+    expect((await call(h, 'linkedin_edit_comment', { post: postUrn, comment: '43', text: 'Other', organization: '7' })).data!.previousText).toBeUndefined();
+    expect((await list()).comments).toEqual([
+      { commentId: '43', postUrn, url: 'https://www.linkedin.com/feed/update/urn:li:share:9/', actor: 'urn:li:organization:7', text: 'Other', editedAt: '2026-10-01T09:00:00.000Z' },
+      { commentId: '42', postUrn: 'urn:li:activity:7123', url: link, actor, text: 'First', editedAt: '2026-10-01T09:00:00.000Z' },
+    ]);
+    expect((await call(h, 'linkedin_edit_comment', { comment: link, text: 'Second' })).data!.previousText).toBe('First');
+  });
+
+  it('are found by their words and the day they were made', async () => {
+    const { h, list, texts } = await remembering();
+    for (const [time, text] of [['2026-10-31T12:00:00Z', 'We said so'], ['2026-10-31T23:30:00Z', 'AI in Łódź']] as const) {
+      at(time);
+      await call(h, 'linkedin_comment_on_post', { post: postUrn, text });
+    }
+    expect(await texts()).toEqual(['AI in Łódź', 'We said so']);
+    expect(await texts({ query: 'LODZ ai' })).toEqual(['AI in Łódź']);
+    expect(await texts({ commentedAfter: '2026-11-01' })).toEqual(['AI in Łódź']);
+    expect(await texts({ commentedBefore: '2026-10-31' })).toEqual(['We said so']);
+    expect(await list({ limit: 1 })).toMatchObject({ matched: 2, comments: [{ text: 'AI in Łódź' }] });
+    expect((await call(h, 'linkedin_list_comments', { commentedAfter: '2026-11-02', commentedBefore: '2026-11-01' })).text).toBe(
+      'commentedAfter (2026-11-02) is later than commentedBefore (2026-11-01), so nothing can match. Swap the dates.',
+    );
+    expect((await call(h, 'linkedin_list_comments', { since: '2026-10-01' })).text).toContain('Unrecognized key: "since"');
+  });
+
+  it('are listed with those of an export, as they are now', async () => {
+    const ARCHIVE = 'Complete_LinkedInDataExport_10-01-2026.zip';
+    const { h, folder, list, texts } = await remembering({ [ARCHIVE]: zipArchive({ 'Comments.csv': COMMENTS_CSV }), 'Comments.csv': 'Ticker,Comments' });
+    await utimes(join(folder, ARCHIVE), new Date(), new Date(Date.now() - 60_000));
+    const link = commentLink('activity:7123', '42');
+    const congrats = { commentId: '42', postUrn: 'urn:li:activity:7123', url: link, text: 'Congrats, Łukasz!\nWell "deserved"', commentedAt: '2026-03-02T08:30:15.000Z', fromExport: true };
+    await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'From Claude' });
+    expect(await list()).toEqual({
+      matched: 4,
+      comments: [
+        expect.objectContaining({ commentId: '1', text: 'From Claude' }),
+        congrats,
+        {
+          postUrn: 'urn:li:ugcPost:7300000000000000002',
+          url: 'https://www.linkedin.com/feed/update/urn%3Ali%3AugcPost%3A7300000000000000002',
+          text: 'See you there',
+          commentedAt: '2025-10-20T14:00:00.000Z',
+          fromExport: true,
+        },
+        { url: 'https://www.linkedin.com/pulse/on-engines-ada-lovelace', text: 'Good read', commentedAt: '2024-01-05T10:00:00.000Z', fromExport: true },
+      ],
+      export: { file: join(folder, ARCHIVE), latestCommentAt: '2026-03-02T08:30:15.000Z' },
+      unreadableExports: [{ file: join(folder, 'Comments.csv'), reason: 'This is not a LinkedIn Comments.csv: it has no header row with Link and Message.' }],
+    });
+    // An edit made here is newer than the export, and a comment deleted here is gone.
+    await call(h, 'linkedin_edit_comment', { comment: link, text: 'Well done' });
+    expect((await list({ limit: 2 })).comments[1]).toEqual({ ...congrats, text: 'Well done', editedAt: '2026-10-01T09:00:00.000Z' });
+    expect((await list()).matched).toBe(4);
+    await call(h, 'linkedin_delete_comment', { comment: link });
+    expect(await texts()).toEqual(['From Claude', 'See you there', 'Good read']);
+  });
+
+  it('are listed newest first wherever they come from, and those without a date last', async () => {
+    const rows = [',https://www.linkedin.com/x,Undated', '2026-01-02 10:00:00,https://www.linkedin.com/y,Newer', ',https://www.linkedin.com/z,Undated too'];
+    const { h, folder, list, texts } = await remembering({
+      'Comments.csv': ['Date,Link,Message', ...rows].join('\n'),
+      'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }),
+    });
+    // Newer than the file with the comments, but without any, which is nothing to tell the user about.
+    await utimes(join(folder, 'Comments.csv'), new Date(), new Date(Date.now() - 60_000));
+    at('2025-10-01T09:00:00Z');
+    await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Older' });
+    expect(await texts()).toEqual(['Newer', 'Older', 'Undated', 'Undated too']);
+    const { export: found, unreadableExports } = await list();
+    expect(found).toEqual({ file: join(folder, 'Comments.csv'), latestCommentAt: '2026-01-02T10:00:00.000Z' });
+    expect(unreadableExports).toBeUndefined();
+  });
+
+  it('are listed once when the export has one made here', async () => {
+    const { h, texts } = await remembering({ 'Comments.csv': `Date,Link,Message\n,${commentLink('activity:1', '1')},Old\n,https://www.linkedin.com/x,Undated` });
+    await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'New' });
+    expect(await texts()).toEqual(['New', 'Undated']);
+  });
+
+  it('never fail to be posted because they cannot be remembered', async () => {
+    const h = await harness({ scopes: ALL_SCOPES, history: new PostHistory(join(files, 'photo.png', 'posts.json')) });
+    expect(await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Hi' })).toMatchObject({ isError: false, data: { commentId: 'urn:li:comment:(urn:li:activity:1,1)' } });
+    const odd = await remembering();
+    for (const headers of [{ 'x-restli-id': 'odd' }, undefined]) {
+      odd.h.linkedin.on('POST /rest/socialActions/', () => new Response(null, { status: 201, headers }));
+      expect((await call(odd.h, 'linkedin_comment_on_post', { post: postUrn, text: 'Hi' })).isError).toBe(false);
+      odd.h.linkedin.reset();
+    }
+    expect(await odd.texts()).toEqual([]);
+    // Just the number, which doesn't tell the comment's address.
+    odd.h.linkedin.on('POST /rest/socialActions/', () => new Response(null, { status: 201, headers: { 'x-restli-id': '77' } }));
+    await call(odd.h, 'linkedin_comment_on_post', { post: postUrn, text: 'Hi' });
+    expect((await odd.list()).comments).toMatchObject([{ commentId: '77', url: 'https://www.linkedin.com/feed/update/urn:li:share:9/' }]);
+  });
+
+  it('are named where one is asked for, only when there is a history', async () => {
+    const described = async (h: Harness) => {
+      const tools = await offeredTools(h);
+      return ['linkedin_edit_comment', 'linkedin_delete_comment'].map((name) => (tools[name]!.inputSchema.properties as Record<string, { description: string }>).comment!.description);
+    };
+    const { h, folder } = await remembering();
+    expect(await described(h)).toEqual(Array(2).fill('The commentId linkedin_comment_on_post returned, or linkedin_list_comments, which finds those from earlier conversations, or a link to the comment.'));
+    expect((await offeredTools(h)).linkedin_list_comments!.description).toContain(`if they saved LinkedIn's data export in ${folder}, all others in it.`);
+    const without = await harness({ scopes: ALL_SCOPES });
+    expect(await described(without)).toEqual(Array(2).fill('The commentId linkedin_comment_on_post returned, or a link to the comment.'));
+    expect(await offeredTools(without)).not.toHaveProperty('linkedin_list_comments');
   });
 });
 
@@ -2855,6 +3102,144 @@ describe('linkedin_get_post_statistics', () => {
     });
   });
 
+  const linksOf = (h: Harness) => h.linkedin.requests.map(({ url }) => decodeURIComponent(url.search));
+
+  it('gives the numbers of each day, with their sums, and says which LinkedIn does not count that way', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const args = { from: '2026-10-31', to: '2026-11-01', daily: true };
+    const days = (counts: object) => ['2026-10-31', '2026-11-01'].map((date) => ({ date, ...counts }));
+    expect((await call(h, 'linkedin_get_post_statistics', args)).data).toEqual({
+      from: '2026-10-31',
+      to: '2026-11-01',
+      statistics: { impressions: 20, reactions: 16, comments: 14, reposts: 14 },
+      days: days({ impressions: 10, reactions: 8, comments: 7, reposts: 7 }),
+      missing: [{ metrics: ['membersReached'], reason: "LinkedIn doesn't count this by day. Leave out daily to get it for the whole period." }],
+    });
+    // Nor does it count the impressions of a single post by day.
+    h.linkedin.requests.length = 0;
+    const metrics = ['impressions', 'reactions', 'linkClicks', 'followersGained', 'profileViews', 'saves'];
+    expect((await call(h, 'linkedin_get_post_statistics', { ...args, post: 'urn:li:share:42', metrics })).data).toEqual({
+      postUrn: 'urn:li:share:42',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:42/',
+      from: '2026-10-31',
+      to: '2026-11-01',
+      statistics: { reactions: 16, saves: 18 },
+      days: days({ reactions: 8, saves: 9 }),
+      missing: [
+        {
+          metrics: ['impressions', 'linkClicks', 'followersGained', 'profileViews'],
+          reason: "LinkedIn doesn't count this by day for a single post. Leave out daily to get it for the whole period.",
+        },
+      ],
+    });
+    expect(asked(h).map((request) => request.split(' ')[1])).toEqual(['REACTION', 'POST_SAVE']);
+    expect((await call(h, 'linkedin_get_post_statistics', { ...args, metrics: ['membersReached', 'linkClicks'] })).text).toBe(
+      "membersReached, linkClicks: LinkedIn doesn't count this by day. Leave out daily to get it for the whole period.",
+    );
+  });
+
+  it('puts the days in order, whichever metric names them first', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const element = (day: number, count: number) => ({ count, dateRange: { start: { day, month: 1, year: 2026 } } });
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) =>
+      Response.json({ elements: url.searchParams.get('queryType') === 'REACTION' ? [element(3, 1), element(1, 2)] : [element(2, 4), element(3, 5)] }),
+    );
+    expect((await call(h, 'linkedin_get_post_statistics', { from: '2026-01-01', to: '2026-01-04', daily: true, metrics: ['reactions', 'comments', 'impressions'] })).data).toMatchObject({
+      statistics: { reactions: 3, comments: 9, impressions: 9 },
+      days: [
+        { date: '2026-01-01', reactions: 2 },
+        { date: '2026-01-02', comments: 4, impressions: 4 },
+        { date: '2026-01-03', reactions: 1, comments: 5, impressions: 5 },
+      ],
+    });
+  });
+
+  it('gives 92 days at most, from a day it is told', async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-31T23:59:59Z');
+    const h = await harness({ scopes: STATISTICS_SCOPES, clock });
+    const refusal = async (args: object) => (await call(h, 'linkedin_get_post_statistics', { daily: true, metrics: ['reactions'], ...args })).text;
+    expect(await refusal({ to: '2026-10-01' })).toBe('Numbers by day need the day to start from: pass from too.');
+    const tooMany = 'That is 93 days; one call gives the numbers of 92 at most. Make several, or leave out daily for the sums.';
+    expect(await refusal({ from: '2026-01-01', to: '2026-04-03' })).toBe(tooMany);
+    expect(await refusal({ from: '2026-09-30' })).toBe(tooMany);
+    expect(h.linkedin.requests).toEqual([]);
+    expect((await call(h, 'linkedin_get_post_statistics', { daily: true, metrics: ['reactions'], from: '2026-01-01', to: '2026-04-02' })).data!.days).toHaveLength(92);
+    // Without a last day, LinkedIn counts until now.
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json({ elements: [] }));
+    expect((await call(h, 'linkedin_get_post_statistics', { daily: true, metrics: ['reactions'], from: '2026-10-01' })).data).toEqual({ from: '2026-10-01', statistics: {}, days: [] });
+    expect(linksOf(h).at(-1)).toBe('?q=me&queryType=REACTION&aggregation=DAILY&dateRange=(start:(day:1,month:10,year:2026))');
+  });
+
+  it('keeps the numbers it got when LinkedIn refuses another, and asks no more once its limit is reached', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const refused = new Map([['COMMENT', 400]]);
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => {
+      const status = refused.get(url.searchParams.get('queryType')!);
+      return status === undefined ? undefined : Response.json({ message: 'Not now' }, { status });
+    });
+    const metrics = ['impressions', 'comments', 'reactions', 'reposts', 'saves', 'sends', 'linkClicks', 'profileViews'];
+    expect(await call(h, 'linkedin_get_post_statistics', { metrics: metrics.slice(0, 4) })).toMatchObject({
+      isError: false,
+      data: { statistics: { impressions: 10, reactions: 8, reposts: 7 }, missing: [{ metrics: ['comments'], reason: 'LinkedIn rejected the request (HTTP 400): Not now.' }] },
+    });
+    // Four at a time: the first four are under way when the limit is reached, and the others are never sent.
+    refused.set('IMPRESSION', 429);
+    h.linkedin.requests.length = 0;
+    const { data } = await call(h, 'linkedin_get_post_statistics', { metrics });
+    expect(asked(h)).toHaveLength(4);
+    expect(data).toEqual({
+      statistics: { reactions: 8, reposts: 7 },
+      missing: [
+        {
+          metrics: ['impressions', 'saves', 'sends', 'linkClicks', 'profileViews'],
+          reason: "LinkedIn's rate limit was reached. Try again in a few minutes. If that doesn't help, today's requests are used up: LinkedIn counts them anew from midnight UTC.",
+        },
+        { metrics: ['comments'], reason: 'LinkedIn rejected the request (HTTP 400): Not now.' },
+      ],
+    });
+  });
+
+  it('names what is missing in the order it was asked for, and leaves out what LinkedIn says nothing about', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', async ({ url }) => {
+      const metric = url.searchParams.get('queryType');
+      if (metric === 'REACTION') return Response.json({ elements: [] });
+      if (metric === 'IMPRESSION') return undefined;
+      // The first asked for is the last to fail.
+      if (metric === 'COMMENT') await new Promise((resolve) => setTimeout(resolve, 50));
+      return Response.json({ message: `No ${metric}` }, { status: 400 });
+    });
+    expect((await call(h, 'linkedin_get_post_statistics', { metrics: ['comments', 'reposts', 'reactions', 'impressions'] })).data).toEqual({
+      statistics: { impressions: 10 },
+      missing: [
+        { metrics: ['comments'], reason: 'LinkedIn rejected the request (HTTP 400): No COMMENT.' },
+        { metrics: ['reposts'], reason: 'LinkedIn rejected the request (HTTP 400): No RESHARE.' },
+      ],
+    });
+  });
+
+  it('says why a number is missing when LinkedIn cannot be reached for it, but fails when the sign-in is over', async () => {
+    const lost = await harness({ scopes: STATISTICS_SCOPES });
+    lost.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => {
+      if (url.searchParams.get('queryType') === 'REACTION') throw fetchFailed('ENOTFOUND');
+      if (url.searchParams.get('queryType') === 'COMMENT') throw new DOMException('Too slow', 'TimeoutError');
+      return undefined;
+    });
+    expect((await call(lost, 'linkedin_get_post_statistics', { metrics: ['impressions', 'comments', 'reactions'] })).data).toEqual({
+      statistics: { impressions: 10 },
+      missing: [
+        { metrics: ['comments'], reason: 'LinkedIn did not respond in time. Try again.' },
+        { metrics: ['reactions'], reason: 'Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.' },
+      ],
+    });
+    for (const [answer, text] of [[() => Response.json({ message: 'Revoked' }, { status: 401 }), /^LinkedIn rejected the access token/], [() => { throw new Error('A bug'); }, /^Unexpected error: A bug$/]] as const) {
+      const h = await harness({ scopes: STATISTICS_SCOPES, mode: 'remote' });
+      h.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => (url.searchParams.get('queryType') === 'REACTION' ? answer() : undefined));
+      expect(await call(h, 'linkedin_get_post_statistics')).toMatchObject({ isError: true, text: expect.stringMatching(text) });
+    }
+  });
+
   it('refuses what LinkedIn has no statistics of before asking it', async () => {
     const h = await harness({ scopes: STATISTICS_SCOPES });
     const refusal = async (args: Record<string, unknown>) => (await call(h, 'linkedin_get_post_statistics', args)).text;
@@ -2896,6 +3281,154 @@ describe('linkedin_get_post_statistics', () => {
     const described = async (h: Harness) => JSON.stringify((await offeredTools(h)).linkedin_get_post_statistics!.inputSchema);
     expect(await described(await harness({ scopes: STATISTICS_SCOPES, history: await newHistory() }))).toContain('which linkedin_list_posts has');
     expect(await described(await harness({ scopes: STATISTICS_SCOPES, mode: 'remote' }))).toContain('as linkedin_create_post returned it');
+  });
+});
+
+describe("statistics of a Page's posts", () => {
+  const PAGE_STATISTICS_SCOPES = [...STATISTICS_SCOPES, 'rw_organization_admin'];
+  const organization = 'urn:li:organization:5';
+  const admin = async (scopes = PAGE_STATISTICS_SCOPES) => {
+    const h = await harness({ scopes });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR'], ['6', 'CONTENT_ADMINISTRATOR']];
+    return h;
+  };
+  const statistics = async (h: Harness, args: object) => call(h, 'linkedin_get_post_statistics', { organization: 'https://www.linkedin.com/company/5/admin/', ...args });
+  const LAST_YEAR = { impressions: 80, membersReached: 60, reactions: 5, comments: 2, reposts: 1, clicks: 9 };
+
+  it('says how they all did, or one of them, in a single request', async () => {
+    const h = await admin();
+    expect((await statistics(h, {})).data).toEqual({ organization, statistics: LAST_YEAR });
+    const { membersReached: _reached, ...ofPost } = LAST_YEAR;
+    expect((await statistics(h, { post: 'urn:li:share:42' })).data).toEqual({
+      postUrn: 'urn:li:share:42',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:42/',
+      organization,
+      statistics: ofPost,
+    });
+    expect((await statistics(h, { metrics: ['clicks', 'reactions', 'clicks'] })).data).toEqual({ organization, statistics: { reactions: 5, clicks: 9 } });
+    expect(h.linkedin.requests).toHaveLength(3);
+    // LinkedIn leaves out a post that nobody has seen.
+    h.linkedin.unseenPosts.add('urn:li:share:43');
+    expect((await statistics(h, { post: 'urn:li:share:43' })).data!.statistics).toEqual({ impressions: 0, membersReached: 0, reactions: 0, comments: 0, reposts: 0, clicks: 0 });
+    h.linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({ elements: [] }));
+    expect((await statistics(h, {})).data).toEqual({ organization, statistics: {} });
+  });
+
+  it('adds up the days of a period, except for the members reached, who would count more than once', async () => {
+    const h = await admin();
+    const period = { from: '2026-10-31', to: '2026-11-01' };
+    const sums = { impressions: 160, reactions: 10, comments: 4, reposts: 2, clicks: 18 };
+    expect((await statistics(h, period)).data).toEqual({
+      organization,
+      ...period,
+      statistics: sums,
+      missing: [
+        {
+          metrics: ['membersReached'],
+          reason:
+            "LinkedIn counts the members reached in a period only by day, and adding the days up would count people more than once. daily has each day's, and without from and to it is counted for the past 12 months.",
+        },
+      ],
+    });
+    expect((await statistics(h, { ...period, daily: true })).data).toEqual({
+      organization,
+      ...period,
+      statistics: sums,
+      days: [{ date: '2026-10-31', ...LAST_YEAR }, { date: '2026-11-01', ...LAST_YEAR }],
+    });
+    const [start, end] = [Date.UTC(2026, 9, 31), Date.UTC(2026, 10, 2)];
+    expect(h.linkedin.requests.map(({ url }) => url.searchParams.get('timeIntervals'))).toEqual(Array(2).fill(`(timeRange:(start:${start},end:${end}),timeGranularityType:DAY)`));
+    h.linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({ elements: [] }));
+    expect((await statistics(h, { to: '2026-11-01', metrics: ['clicks'] })).data).toEqual({ organization, to: '2026-11-01', statistics: {} });
+    expect(h.linkedin.requests.at(-1)!.url.searchParams.get('timeIntervals')).toBe(`(timeRange:(end:${end}),timeGranularityType:DAY)`);
+  });
+
+  it("refuses what LinkedIn doesn't count for them, or for the user's own, before asking it", async () => {
+    const h = await admin();
+    const oneOnly = "LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out post for all of the Page's posts.";
+    for (const args of [{ from: '2026-10-01' }, { to: '2026-10-01' }, { from: '2026-10-01', to: '2026-10-01', daily: true }]) {
+      expect((await statistics(h, { post: 'urn:li:share:42', ...args })).text).toBe(oneOnly);
+    }
+    expect((await statistics(h, { organization: 'acme' })).text).toMatch(/^"acme" is not a LinkedIn organization ID\./);
+    expect((await statistics(h, { metrics: ['saves', 'linkClicks'] })).text).toBe("saves, linkClicks: LinkedIn doesn't count this for a Page's posts.");
+    expect((await statistics(h, { organization: ' ', metrics: ['clicks'] })).text).toBe("clicks: LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.");
+    expect(h.linkedin.requests).toEqual([]);
+    expect((await statistics(h, { metrics: ['saves', 'clicks'] })).data).toEqual({
+      organization,
+      statistics: { clicks: 9 },
+      missing: [{ metrics: ['saves'], reason: "LinkedIn doesn't count this for a Page's posts." }],
+    });
+  });
+
+  it('says who gets them when LinkedIn refuses', async () => {
+    const h = await admin();
+    const role = "Only a Page's super admins get them: check your role on the Page urn:li:organization:6, and that it is the right one";
+    expect((await statistics(h, { organization: '6' })).text).toBe(
+      `LinkedIn didn't give the statistics of the Page urn:li:organization:6: Not an administrator. ${role}. Signing in again won't help with that.`,
+    );
+    expect((await statistics(h, { organization: '6', post: 'urn:li:share:42' })).text).toBe(
+      `LinkedIn didn't give the statistics of urn:li:share:42: Not an administrator. ${role}, which published this post. Signing in again won't help with that.`,
+    );
+    h.linkedin.refuse('/rest/organizationalEntityShareStatistics', 400, 'Bad parameter');
+    expect((await statistics(h, { post: 'urn:li:ugcPost:42' })).text).toBe(
+      "LinkedIn didn't give the statistics of urn:li:ugcPost:42: Bad parameter. It may have none of a Page's single posts whose URN is a ugcPost. Leave out post to get those of all the Page's posts.",
+    );
+    expect((await statistics(h, { post: 'urn:li:share:42' })).text).toBe('LinkedIn rejected the request (HTTP 400): Bad parameter.');
+    expect((await statistics(h, {})).text).toBe('LinkedIn rejected the request (HTTP 400): Bad parameter.');
+    h.linkedin.reset();
+    h.linkedin.refuse('/rest/organizationalEntityShareStatistics', 422, 'Bad URN');
+    expect((await statistics(h, { post: 'urn:li:ugcPost:42' })).text).toBe('LinkedIn rejected the request (HTTP 422): Bad URN.');
+    h.linkedin.refuse('/rest/memberCreatorPostAnalytics', 403, 'Not the author');
+    expect((await statistics(h, { organization: undefined, post: 'urn:li:share:42' })).text).toBe(
+      "LinkedIn didn't give the statistics of urn:li:share:42: Not the author. It has them only for the signed-in member's own posts, " +
+        "or with the Page as organization for a Page's: check whose post it is. Signing in again won't help with that.",
+    );
+  });
+
+  it('is offered with the setting that lists Pages, whether or not the own posts have statistics', async () => {
+    const tool = async (h: Harness) => {
+      const { description, inputSchema } = (await offeredTools(h)).linkedin_get_post_statistics!;
+      const { metrics, organization } = inputSchema.properties as Record<string, any>;
+      return { description, organization: organization?.description as string | undefined, metrics: metrics.items.enum as string[], defaults: metrics.description as string };
+    };
+    const PAGE_DETAILS = " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all.";
+    const both = await admin();
+    expect(await tool(both)).toEqual({
+      description: expect.stringMatching(new RegExp(`those of Pages they are super admin of\\. .*the metrics that matter\\.${PAGE_DETAILS}$`)),
+      organization:
+        "The posts of this LinkedIn Page instead of the user's own: its organization ID, urn:li:organization:<ID> or the address of its admin view, which linkedin_list_pages finds. The user must be its super admin.",
+      metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews', 'clicks'],
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page.',
+    });
+    expect(both.client.getInstructions()).toContain("They also say how the user's own posts did, and those of LinkedIn Pages they are super admin of.\n");
+
+    const pages = await admin([...DEFAULT_SCOPES, 'rw_organization_admin']);
+    expect(await tool(pages)).toMatchObject({
+      description: `Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.${PAGE_DETAILS}`,
+      organization: expect.stringMatching(/^The LinkedIn Page: its organization ID, /),
+      metrics: Object.keys(LAST_YEAR),
+    });
+    expect(pages.client.getInstructions()).toContain('and edit or delete them. They also say how the posts of LinkedIn Pages the user is super admin of did.\n');
+    expect((await statistics(pages, {})).data!.statistics).toEqual(LAST_YEAR);
+    expect((await call(pages, 'linkedin_get_post_statistics')).text).toBe(
+      'Statistics of your own posts need "Post statistics" (LINKEDIN_STATISTICS) turned on for this connector (Community Management API). Pass "organization" for those of a Page.',
+    );
+
+    const own = await admin(STATISTICS_SCOPES);
+    expect(await tool(own)).toMatchObject({
+      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\.$/),
+      organization: undefined,
+      metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews'],
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts.',
+    });
+    expect((await statistics(own, {})).text).toContain("Statistics of a Page's posts need \"List my LinkedIn Pages\" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API).");
+    expect(own.linkedin.requests).toEqual([]);
+  });
+
+  it('signs in again when the sign-in predates turning it on', async () => {
+    const h = await admin();
+    h.auth.scopes = STATISTICS_SCOPES;
+    expect((await statistics(h, {})).text).toMatch(/^Your LinkedIn sign-in predates turning on "List my LinkedIn Pages" \(LINKEDIN_LIST_PAGES\), so LinkedIn doesn't allow this yet\./);
   });
 });
 
@@ -3613,6 +4146,29 @@ describe('approval in the app', () => {
     expect(questions).toEqual([
       'Publish this on LinkedIn now, as Ada Lovelace? Only your connections can see it.\n\nLaunch day',
       `Delete this LinkedIn post for good, with its comments and reactions?\n${url}\n\nLaunch day`,
+    ]);
+  });
+
+  it('shows what a comment it remembers says, and what an edit changes in it', async () => {
+    const { h, questions } = await asking();
+    const post = 'urn:li:share:42';
+    const { commentId } = (await call(h, 'linkedin_comment_on_post', { post, text: 'See you on Tuesday' })).data!;
+    await call(h, 'linkedin_edit_comment', { post, comment: commentId, text: 'See you on Wednesday' });
+    await call(h, 'linkedin_delete_comment', { post, comment: commentId });
+    const url = 'https://www.linkedin.com/feed/update/urn:li:share:42/';
+    expect(questions.slice(1)).toEqual([
+      `Replace the text of comment 1 by Ada Lovelace on this LinkedIn post now?\n${url}\n\nChanges to the text last published here: "Tuesday" → "Wednesday".\n\nSee you on Wednesday`,
+      `Delete comment 1 by Ada Lovelace on this LinkedIn post for good?\n${url}\n\nSee you on Wednesday`,
+    ]);
+  });
+
+  it('says when nobody will be able to repost a post', async () => {
+    const { h, questions } = await asking();
+    await call(h, 'linkedin_create_post', { text: 'Hi', allowReposts: false });
+    await call(h, 'linkedin_create_post', { text: 'Hi', allowReposts: false, visibility: 'CONNECTIONS' });
+    expect(questions).toEqual([
+      'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it. Nobody can repost it.\n\nHi',
+      'Publish this on LinkedIn now, as Ada Lovelace? Only your connections can see it. Nobody can repost it.\n\nHi',
     ]);
   });
 

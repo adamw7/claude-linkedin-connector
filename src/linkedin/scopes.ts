@@ -11,8 +11,8 @@ export const COMMENTS: Feature = { scope: 'w_member_social_feed', setting: 'Comm
 export const PAGES: Feature = { scope: 'w_organization_social', setting: 'Post as LinkedIn Pages', variable: 'LINKEDIN_PAGES' };
 export const STATISTICS: Feature = { scope: 'r_member_postAnalytics', setting: 'Post statistics', variable: 'LINKEDIN_STATISTICS' };
 /**
- * Apart from {@link PAGES}, as LinkedIn has no narrower scope for it in this product: this one would also let an app change the
- * Pages, which the connector never does.
+ * For finding Pages by name, and for the statistics of their posts. Apart from {@link PAGES}, as LinkedIn has no narrower scope for
+ * it in this product: this one would also let an app change the Pages, which the connector never does.
  */
 export const LIST_PAGES: Feature = { scope: 'rw_organization_admin', setting: 'List my LinkedIn Pages', variable: 'LINKEDIN_LIST_PAGES' };
 export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES];

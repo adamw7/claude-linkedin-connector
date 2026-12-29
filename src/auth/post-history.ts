@@ -36,7 +36,26 @@ export interface PostChange {
   changedAt: string;
 }
 
-/** Older posts are forgotten beyond this many, and so are changes to others. */
+/** A comment or reply by the user, or their Page, that was made, changed or deleted from here. */
+export interface RememberedComment {
+  /** Its number, the one thing that every way to name a comment has. */
+  id: string;
+  /** The post it is on, as it was named then. */
+  postUrn: string;
+  /** Its own address or, when that isn't known, the post's. */
+  url: string;
+  actor: string;
+  /** What it says, as the user wrote it, before escaping; none once it was deleted. */
+  text?: string;
+  /** ISO 8601; none when it was made elsewhere. */
+  commentedAt?: string;
+  /** ISO 8601, when its text was last changed from here. */
+  editedAt?: string;
+}
+
+type NamedComment = Pick<RememberedComment, 'id' | 'postUrn' | 'url' | 'actor'>;
+
+/** Older posts are forgotten beyond this many, and so are changes to others, and comments. */
 export const MAX_REMEMBERED_POSTS = 100;
 /** Unconfirmed posts are forgotten beyond this many, or after this long: by then the user has looked, or never will. */
 const MAX_UNCONFIRMED_POSTS = 20;
@@ -46,6 +65,7 @@ interface Remembered {
   posts: PublishedPost[];
   unconfirmed: UnconfirmedPost[];
   changes: PostChange[];
+  comments: RememberedComment[];
 }
 
 /** The posts there is room for. What the edited ones among the others say is kept as a change. */
@@ -64,11 +84,13 @@ const isPublishedPost = having<PublishedPost>('postUrn', 'text', 'publishedAt');
 const isUnconfirmedPost = having<UnconfirmedPost>('id', 'text', 'attemptedAt');
 const isPostChange = (value: unknown): value is PostChange =>
   having<PostChange>('postUrn', 'changedAt')(value) && (value.text === undefined || typeof value.text === 'string');
+const isRememberedComment = (value: unknown): value is RememberedComment =>
+  having<RememberedComment>('id', 'postUrn', 'url', 'actor')(value) && (value.text === undefined || typeof value.text === 'string');
 
 /**
- * The posts published from this computer, newest first, kept in a JSON file readable only by the user.
- * LinkedIn doesn't let ordinary apps read a member's posts, so without it a post from an earlier
- * conversation could only be edited or deleted with a link the user kept.
+ * The posts and comments published from this computer, newest first, kept in a JSON file readable only by the user.
+ * LinkedIn doesn't let ordinary apps read a member's posts and comments, so without it one from an earlier
+ * conversation could only be edited or deleted with a link the user kept, and no edit could be undone.
  */
 export class PostHistory {
   /** The update in progress; updates run one at a time so posts published at once are all remembered. */
@@ -97,15 +119,21 @@ export class PostHistory {
     return (known?.posts.find((post) => post.postUrn === postUrn) ?? known?.changes.find((change) => change.postUrn === postUrn))?.text;
   }
 
+  /** The user's comments that were made, changed or, without a text, deleted from here, the last of these first. */
+  async comments(): Promise<RememberedComment[]> {
+    return (await this.read())?.comments ?? [];
+  }
+
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<Remembered | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown } | undefined;
+    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown } | undefined;
     if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
     const readable = <T>(items: unknown, isItem: (item: unknown) => item is T): T[] => (Array.isArray(items) ? items.filter(isItem) : []);
     return {
       posts: data.posts.filter(isPublishedPost),
       unconfirmed: readable(data.unconfirmed, isUnconfirmedPost),
       changes: readable(data.changes, isPostChange),
+      comments: readable(data.comments, isRememberedComment),
     };
   }
 
@@ -169,6 +197,26 @@ export class PostHistory {
     }));
   }
 
+  commented(comment: NamedComment & { text: string }): Promise<void> {
+    return this.withComment(comment.id, () => ({ ...comment, commentedAt: this.timestamp() }));
+  }
+
+  /** Also remembers a comment that was made elsewhere, so that the edit can be undone. */
+  commentEdited(comment: NamedComment & { text: string }): Promise<void> {
+    return this.withComment(comment.id, (known) => ({ ...comment, ...known, text: comment.text, editedAt: this.timestamp() }));
+  }
+
+  /** Remembers that it is gone, as an export may still have it. */
+  commentDeleted(comment: NamedComment): Promise<void> {
+    return this.withComment(comment.id, () => comment);
+  }
+
+  private withComment(id: string, change: (known: RememberedComment | undefined) => RememberedComment): Promise<void> {
+    return this.update(({ comments }) => ({
+      comments: [change(comments.find((comment) => comment.id === id)), ...comments.filter((comment) => comment.id !== id)].slice(0, MAX_REMEMBERED_POSTS),
+    }));
+  }
+
   private timestamp(): string {
     return new Date(this.now()).toISOString();
   }
@@ -183,11 +231,17 @@ export class PostHistory {
   private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const before = known ?? { posts: [], unconfirmed: [], changes: [] };
+      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [] };
       // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
       if (!known) await this.setAside();
-      const { posts, unconfirmed, changes } = { ...before, ...change(before) };
-      await writePrivateJsonFile(this.path, { version: 1, posts, ...(unconfirmed.length > 0 && { unconfirmed }), ...(changes.length > 0 && { changes }) });
+      const { posts, unconfirmed, changes, comments } = { ...before, ...change(before) };
+      await writePrivateJsonFile(this.path, {
+        version: 1,
+        posts,
+        ...(unconfirmed.length > 0 && { unconfirmed }),
+        ...(changes.length > 0 && { changes }),
+        ...(comments.length > 0 && { comments }),
+      });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));
     this.updating = result.catch(() => {});

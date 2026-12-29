@@ -1,5 +1,5 @@
 import { UserInputError } from '../errors.js';
-import { exportedText, findExports, findTable } from './data-export.js';
+import { exportedTime, exportedText, findExports, findTable, isExportedCsv, unquoteLines } from './data-export.js';
 import { parsePostReference, postUrl } from './urn.js';
 
 /** One of the member's posts, from the Shares.csv file in LinkedIn's "Get a copy of your data" export. */
@@ -14,33 +14,13 @@ export interface ExportedPost {
 
 const MAX_SHARES_BYTES = 20 * 1024 * 1024;
 
-/** Shares.csv, or in some archives Shares_123.csv; and as browsers save it when the folder already has one, "Shares (1).csv". */
-const isSharesCsv = (path: string) => /(^|\/)shares[ _()\d-]*\.csv$/i.test(path);
+const isSharesCsv = isExportedCsv('shares');
 
 /** LinkedIn documents neither these nor the rest of the format: this goes by what others who read its exports describe. */
 const COLUMNS = { publishedAt: ['date'], link: ['sharelink'], text: ['sharecommentary'] };
 
 /** An export archive without Shares.csv, as LinkedIn sends when only other data, such as the connections, was requested. */
 export class NoSharesCsvError extends UserInputError {}
-
-/** The export's times, such as "2026-10-15 08:30:00", which are in UTC, as ISO 8601. */
-function isoTime(value: string): string | undefined {
-  const [, day, time] = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/.exec(value.trim()) ?? [];
-  const date = new Date(`${day}T${time}Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-/**
- * The text of a post, which LinkedIn puts in quotes line by line before it writes the cell: read as CSV, every line but the
- * first still starts with a quote, and every one but the last ends with one.
- */
-function unquoteLines(text: string): string {
-  const lines = text.split(/\r?\n/);
-  const last = lines.length - 1;
-  const quoted = last > 0 && lines.every((line, index) => (index === 0 || line.startsWith('"')) && (index === last || line.endsWith('"')));
-  if (!quoted) return text;
-  return lines.map((line, index) => (index === 0 ? line : line.slice(1))).map((line, index) => (index === last ? line : line.replace(/"$/, ''))).join('\n');
-}
 
 /** The post a link leads to; undefined for one that names none. */
 function linkedPost(link: string): string | undefined {
@@ -66,7 +46,7 @@ export function parseShares(data: Buffer): ExportedPost[] {
       postUrn,
       url: postUrl(postUrn),
       text: unquoteLines(row[columns.text] ?? ''),
-      publishedAt: isoTime(row[columns.publishedAt] ?? ''),
+      publishedAt: exportedTime(row[columns.publishedAt] ?? ''),
     });
   }
   return [...posts.values()];

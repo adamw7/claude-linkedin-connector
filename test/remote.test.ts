@@ -876,7 +876,7 @@ describe('authorization endpoint', () => {
       'Comment on and react to posts on your behalf, and take that back',
       'Post, comment and react as LinkedIn Pages you administer',
       'See how your posts did',
-      'See which LinkedIn Pages you have a role on',
+      'See which LinkedIn Pages you have a role on, and how the posts of those you administer did',
     ]);
   });
 
