@@ -1,6 +1,6 @@
 # claude-linkedin-connector
 
-[![LinkedIn Connector MCP on mcprush](https://mcprush.com/badge/linkedin-connector-mcp/score.svg)](https://mcprush.com/to/linkedin-connector-mcp?ref=badge)
+[![LinkedIn Connector MCP server](https://mcprush.com/badge/linkedin-connector-mcp/card.svg)](https://mcprush.com/to/linkedin-connector-mcp?ref=badge)
 
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
