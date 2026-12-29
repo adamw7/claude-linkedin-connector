@@ -135,13 +135,14 @@ export function imagePixels(data: Buffer): number | undefined {
 /**
  * The file name a Content-Disposition header gives (RFC 6266), preferring `filename*` (RFC 8187). Download links of
  * cloud drives end in a path such as /download (Google Drive) or /file (Dropbox) instead, so only this names the file.
+ * Some sites leave out the quotes a name with spaces needs, so without them it goes on up to the next parameter.
  */
 function dispositionFilename(header = ''): string | undefined {
-  const extended = /\bfilename\*\s*=\s*utf-8'[^']*'([^\s;]+)/i.exec(header)?.[1];
-  const plain = /\bfilename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]+))/i.exec(header);
+  const extended = /\bfilename\*\s*=\s*utf-8'[^']*'([^\s;][^;]*)/i.exec(header)?.[1];
+  const plain = /\bfilename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;][^;]*))/i.exec(header);
   // When the extended one isn't valid UTF-8 after all, the plain filename may do.
   const name = (extended && decodePercent(extended)) || (plain?.[1]?.replace(/\\(.)/g, '$1') ?? plain?.[2]);
-  return name ? nameOnly(name) : undefined;
+  return name ? nameOnly(name.trim()) : undefined;
 }
 
 /** The file's name in what a site calls it, which can be a path, as on Windows; undefined if that leaves nothing. */

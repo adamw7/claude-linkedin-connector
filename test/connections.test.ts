@@ -659,6 +659,7 @@ describe('searchConnections for names spelled otherwise', () => {
     expect(found('OpenAI')).toEqual(['Ada L']);
     expect(found('recruiters at acme')).toEqual(['Bob J']);
     expect(found('acmes engineer')).toEqual([]);
+    expect(searchConnections([person('Cy L', { company: 'Acme', position: 'Vice President, Sales' })], 'VPs at Acme')).toHaveLength(1);
   });
 });
 
@@ -668,6 +669,7 @@ describe('titleWords', () => {
     expect(titleWords('ctos, sales of apis')).toEqual(['cto', 'sale', 'api']);
     expect(titleWords('aws business boss')).toEqual(['aws', 'business', 'boss']);
     expect(titleWords('vice presidents')).toEqual(['vp']);
+    expect(titleWords('vps of sales')).toEqual(['vp', 'sale']);
   });
 });
 
