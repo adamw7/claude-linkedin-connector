@@ -164,7 +164,7 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, link previews, API versions, the data export (`Connections.csv`, `Shares.csv`, `Comments.csv`, the profile's files); the only code allowed to call the global `fetch` |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
-| MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
+| MCP | `mcp/` | Tools (`server.ts` puts those in `tools/` together, on what `toolkit.ts` gives them: running a call, the signed-in member's client, acting as them or a Page, and uploads, each in a file of its own), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
 | Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |
 | Entry | `index.ts` | What `dist/index.js` starts: loads the CLI, or says which Node.js version it needs when an older one can't; imports nothing statically that could fail there |

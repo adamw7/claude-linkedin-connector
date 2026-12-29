@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { COMMENTS, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
-import { type ConnectorOptions, createToolkit, localFolders } from './toolkit.js';
+import { type ConnectorOptions, localFolders } from './options.js';
+import { createToolkit } from './toolkit.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerEngagementTools } from './tools/engagement.js';
 import { registerCommentListTool } from './tools/list-comments.js';
@@ -13,7 +14,7 @@ import { registerProfileTools } from './tools/profile.js';
 import { registerSignInTools } from './tools/sign-in.js';
 import { registerStatisticsTools } from './tools/statistics.js';
 
-export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
+export type { ConnectorOptions, ToolCallEvent } from './options.js';
 
 function instructions(mode: Mode, engagement: boolean, statistics: string, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [

@@ -45,7 +45,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 Register it with `tool(name, { title, description, inputSchema, outputSchema, annotations }, async (args, { connect, approve, reserve, signal, report }) => …)`
 in the file for its area. A new area gets a `register…Tools(toolkit)` called from `src/mcp/server.ts`. Shared code is in
-`toolkit.ts` and `inputs.ts`; the handler returns the structured result and throws on failure.
+`inputs.ts` and `toolkit.ts`, which puts together `run-tool.ts`, `sessions.ts`, `actors.ts` and `uploads.ts`; the handler returns the structured result and throws on failure.
 
 **Input**
 - Use `z.strictObject` for anything that publishes, edits or filters, and for its nested objects, or `withOrganization`
