@@ -125,11 +125,12 @@ const renewalFrom = ({ refreshToken, refreshTokenExpiresAt }: LinkedInTokens): R
   refreshToken === undefined ? undefined : { t: refreshToken, exp: refreshTokenExpiresAt };
 
 /**
- * Whether LinkedIn says that a refresh token is no good any more, with a 400 and an OAuth error (without one, the code is the
- * status). Anything else may pass: a failure for now, or the app's own credentials refused, which its operator can correct.
+ * Whether LinkedIn says that a refresh token is no good any more, with an OAuth error (without one, the code is just the status).
+ * It documents a 400 for that, but answers a code it doesn't know with a 401. Anything else may pass: a failure for now, or the
+ * app's own credentials refused, which its operator can correct.
  */
 const refusesRenewal = (error: unknown): boolean =>
-  error instanceof LinkedInOAuthError && error.status === 400 && error.error !== 'http_400' && !refusesCredentials(error.error);
+  error instanceof LinkedInOAuthError && (error.status === 400 || error.status === 401) && !error.error.startsWith('http_') && !refusesCredentials(error.error);
 
 /** The form a request sends, empty when it sends none. */
 const formOf = (req: Request): Record<string, unknown> => req.body ?? {};

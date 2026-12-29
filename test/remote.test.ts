@@ -1573,11 +1573,12 @@ describe('a connection that LinkedIn renews', () => {
     expect((await ping(remote, (await connect(remote)).bearer)).status).toBe(200);
   });
 
-  it('ends when LinkedIn no longer renews it', async () => {
+  // LinkedIn documents a 400, but answers an unknown authorization code with a 401.
+  it.each([400, 401])('ends when LinkedIn no longer renews it (HTTP %i)', async (status) => {
     const remote = await start();
     const { clientId, refresh } = await connect(remote);
     remote.linkedin.on('/oauth/v2/accessToken', () =>
-      Response.json({ error: 'invalid_request', error_description: 'The provided authorization grant or refresh token is invalid, expired or revoked' }, { status: 400, headers: { 'x-li-uuid': 'li-42' } }),
+      Response.json({ error: 'invalid_request', error_description: 'The provided authorization grant or refresh token is invalid, expired or revoked' }, { status, headers: { 'x-li-uuid': 'li-42' } }),
     );
     expect(await renew(remote, clientId, refresh)).toEqual(refusal('LinkedIn no longer renews this connection: connect again.'));
     expect(logged(remote, 'linkedin_refresh_failed')).toEqual([
@@ -1591,6 +1592,7 @@ describe('a connection that LinkedIn renews', () => {
     const failures: Array<() => Response> = [
       () => Response.json({ error: 'slow_down' }, { status: 429 }),
       () => new Response('Blocked by a proxy', { status: 400 }),
+      () => new Response('Sign in to the proxy', { status: 401 }),
       () => new Response('<title>Wi-Fi sign-in</title>', { status: 200 }),
       () => Response.json({ error: 'invalid_client' }, { status: 401 }),
       () => Response.json({ error: 'invalid_client_id' }, { status: 400 }),
