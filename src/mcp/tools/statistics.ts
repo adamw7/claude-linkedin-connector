@@ -147,7 +147,8 @@ async function ownStatistics(client: LinkedInClient, { names, postUrn, period, d
 async function pageStatistics(client: LinkedInClient, organization: string, { names, postUrn, period, daily }: Question): Promise<Findings> {
   const findings = new Findings();
   const asked = countable(names, isOfPages, "LinkedIn doesn't count this for a Page's posts.", findings);
-  const inPeriod = daily || period.from !== undefined || period.until !== undefined;
+  // Numbers by day are always of a period.
+  const inPeriod = period.from !== undefined || period.until !== undefined;
   const answers = await client.getPageStatistics(organization, { postUrn, ...(inPeriod && { period }) });
   if (inPeriod && !daily) {
     findings.lacks(
@@ -159,7 +160,7 @@ async function pageStatistics(client: LinkedInClient, organization: string, { na
     for (const name of asked) {
       const count = counts[PAGE_METRICS[name]];
       if (count === undefined) continue;
-      if (daily && day !== undefined) findings.addDay(day, name, count);
+      if (day !== undefined) findings.addDay(day, name, count);
       if (!inPeriod || name !== 'membersReached') findings.add(name, count);
     }
   }
@@ -198,7 +199,8 @@ function explainRefusal(error: unknown, postUrn: string | undefined, organizatio
 export function registerStatisticsTools({ mode, statistics, listsPages, history, now, settingName, tool }: Toolkit): void {
   if (!statistics && !listsPages) return;
 
-  const names: Metric[] = [...(statistics ? OWN_METRICS : []), ...(listsPages ? METRICS_OF_PAGES.filter((name) => !statistics || !isOwn(name)) : [])];
+  // Those that both have come once in the schemas made of them.
+  const names: Metric[] = [...(statistics ? OWN_METRICS : []), ...(listsPages ? METRICS_OF_PAGES : [])];
   const counts = (describe: boolean) =>
     Object.fromEntries(
       names.map((name) => {

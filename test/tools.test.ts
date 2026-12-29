@@ -2640,6 +2640,22 @@ describe('comments in the history', () => {
     expect(await texts()).toEqual(['From Claude', 'See you there', 'Good read']);
   });
 
+  it('are listed newest first wherever they come from, and those without a date last', async () => {
+    const rows = [',https://www.linkedin.com/x,Undated', '2026-01-02 10:00:00,https://www.linkedin.com/y,Newer', ',https://www.linkedin.com/z,Undated too'];
+    const { h, folder, list, texts } = await remembering({
+      'Comments.csv': ['Date,Link,Message', ...rows].join('\n'),
+      'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }),
+    });
+    // Newer than the file with the comments, but without any, which is nothing to tell the user about.
+    await utimes(join(folder, 'Comments.csv'), new Date(), new Date(Date.now() - 60_000));
+    at('2025-10-01T09:00:00Z');
+    await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Older' });
+    expect(await texts()).toEqual(['Newer', 'Older', 'Undated', 'Undated too']);
+    const { export: found, unreadableExports } = await list();
+    expect(found).toEqual({ file: join(folder, 'Comments.csv'), latestCommentAt: '2026-01-02T10:00:00.000Z' });
+    expect(unreadableExports).toBeUndefined();
+  });
+
   it('are listed once when the export has one made here', async () => {
     const { h, texts } = await remembering({ 'Comments.csv': `Date,Link,Message\n,${commentLink('activity:1', '1')},Old\n,https://www.linkedin.com/x,Undated` });
     await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'New' });
@@ -3184,6 +3200,25 @@ describe('linkedin_get_post_statistics', () => {
     });
   });
 
+  it('names what is missing in the order it was asked for, and leaves out what LinkedIn says nothing about', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', async ({ url }) => {
+      const metric = url.searchParams.get('queryType');
+      if (metric === 'REACTION') return Response.json({ elements: [] });
+      if (metric === 'IMPRESSION') return undefined;
+      // The first asked for is the last to fail.
+      if (metric === 'COMMENT') await new Promise((resolve) => setTimeout(resolve, 50));
+      return Response.json({ message: `No ${metric}` }, { status: 400 });
+    });
+    expect((await call(h, 'linkedin_get_post_statistics', { metrics: ['comments', 'reposts', 'reactions', 'impressions'] })).data).toEqual({
+      statistics: { impressions: 10 },
+      missing: [
+        { metrics: ['comments'], reason: 'LinkedIn rejected the request (HTTP 400): No COMMENT.' },
+        { metrics: ['reposts'], reason: 'LinkedIn rejected the request (HTTP 400): No RESHARE.' },
+      ],
+    });
+  });
+
   it('says why a number is missing when LinkedIn cannot be reached for it, but fails when the sign-in is over', async () => {
     const lost = await harness({ scopes: STATISTICS_SCOPES });
     lost.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => {
@@ -3340,6 +3375,9 @@ describe("statistics of a Page's posts", () => {
     );
     expect((await statistics(h, { post: 'urn:li:share:42' })).text).toBe('LinkedIn rejected the request (HTTP 400): Bad parameter.');
     expect((await statistics(h, {})).text).toBe('LinkedIn rejected the request (HTTP 400): Bad parameter.');
+    h.linkedin.reset();
+    h.linkedin.refuse('/rest/organizationalEntityShareStatistics', 422, 'Bad URN');
+    expect((await statistics(h, { post: 'urn:li:ugcPost:42' })).text).toBe('LinkedIn rejected the request (HTTP 422): Bad URN.');
     h.linkedin.refuse('/rest/memberCreatorPostAnalytics', 403, 'Not the author');
     expect((await statistics(h, { organization: undefined, post: 'urn:li:share:42' })).text).toBe(
       "LinkedIn didn't give the statistics of urn:li:share:42: Not the author. It has them only for the signed-in member's own posts, " +
@@ -3378,9 +3416,9 @@ describe("statistics of a Page's posts", () => {
 
     const own = await admin(STATISTICS_SCOPES);
     expect(await tool(own)).toMatchObject({
-      description: expect.stringContaining("LinkedIn has these only for the member's own posts, not a Page's or anyone else's. Each metric"),
+      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\.$/),
       organization: undefined,
-      metrics: expect.not.arrayContaining(['clicks']),
+      metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews'],
       defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts.',
     });
     expect((await statistics(own, {})).text).toContain("Statistics of a Page's posts need \"List my LinkedIn Pages\" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API).");

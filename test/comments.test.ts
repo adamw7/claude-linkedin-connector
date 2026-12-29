@@ -22,7 +22,7 @@ describe('parseComments', () => {
   });
 
   it('goes by the names of the columns, and leaves out rows without a link', () => {
-    const rows = ['message;Other;LINK', 'Hi;x; https://www.linkedin.com/x ', 'Lost;x; ', 'Lost', '', ';;https://www.linkedin.com/y'];
+    const rows = ['Other;LINK;message', 'x; https://www.linkedin.com/x ;Hi', 'x; ;Lost', 'Lost', '', ';https://www.linkedin.com/y'];
     expect(parseComments(Buffer.from(rows.join('\n')))).toEqual([
       { url: 'https://www.linkedin.com/x', text: 'Hi' },
       { url: 'https://www.linkedin.com/y', text: '' },
