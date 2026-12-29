@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { LinkedInClient } from '../../linkedin/client.js';
 import { LIST_PAGES } from '../../linkedin/scopes.js';
+import { organizationUrn, pageUrl } from '../../linkedin/urn.js';
 import { mapParallel } from '../parallel.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -22,7 +23,7 @@ const PARALLEL_LOOKUPS = 4;
  * The names of these Pages, by their numbers, as far as LinkedIn tells them. It gives a Page's own super admins its name one by
  * one. For the others there is only a request for several at once, which apps that are still in development may not make.
  */
-async function pageNames(client: LinkedInClient, pages: Array<{ id: string; roles: string[] }>): Promise<Record<string, string | undefined>> {
+async function lookUpNames(client: LinkedInClient, pages: Array<{ id: string; roles: string[] }>): Promise<Record<string, string | undefined>> {
   const administered = pages.filter(({ roles }) => roles.includes('super admin')).slice(0, MAX_SINGLE_LOOKUPS);
   const names = Object.fromEntries(
     await mapParallel(administered, PARALLEL_LOOKUPS, async ({ id }) => [id, await client.getPageName(id).catch(() => undefined)] as const),
@@ -32,7 +33,7 @@ async function pageNames(client: LinkedInClient, pages: Array<{ id: string; role
 }
 
 /** Finding the Pages the member may act as, which needs the Community Management API. */
-export function registerPageTools({ listsPages, organizations, tool }: Toolkit): void {
+export function registerPageTools({ listsPages, organizations, pageNames, tool }: Toolkit): void {
   if (!listsPages) return;
 
   tool(
@@ -65,15 +66,14 @@ export function registerPageTools({ listsPages, organizations, tool }: Toolkit):
         if (id !== undefined) roles.set(id, [...new Set([...(roles.get(id) ?? []), roleName(role)])]);
       }
       const pages = [...roles].map(([id, roles]) => ({ id, roles }));
-      const names = await pageNames(client, pages);
+      const names = await lookUpNames(client, pages);
       return {
-        pages: pages.map(({ id, roles }) => ({
-          organization: `urn:li:organization:${id}`,
-          name: names[id],
-          url: `https://www.linkedin.com/company/${id}/`,
-          roles,
-          canPost: roles.some((role) => POSTING_ROLES.includes(role)),
-        })),
+        pages: pages.map(({ id, roles }) => {
+          const [organization, name] = [organizationUrn(id), names[id]];
+          // For the question whether to post as it, which is likely to come next.
+          if (name !== undefined) pageNames.set(organization, name);
+          return { organization, name, url: pageUrl(organization), roles, canPost: roles.some((role) => POSTING_ROLES.includes(role)) };
+        }),
       };
     },
   );

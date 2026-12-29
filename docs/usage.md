@@ -120,9 +120,11 @@ and only their text can be changed afterwards.
 ### Approving a post
 
 - **You approve every post, once.** Say what you want published, edited, commented, reacted to or deleted, and the
-  connector asks for your OK with the exact text, the attached files, the description on a link's preview card and how
-  Claude describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to
-  do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
+  connector asks for your OK with the exact text, the attached files by their own names, the description on a link's preview
+  card and how Claude describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told
+  it to do. If you don't accept, tell Claude what to change. To go over the text before that, ask for a draft.
+- **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to it, so that you can check it is the
+  right one. With **List my LinkedIn Pages** [turned on](../README.md#tools), it has the Page's name too, if LinkedIn tells it.
 - **The question can be too long for the app**, which shows 4,000 characters: a post can have 3,000, and each image a description
   of up to 4,000. It then starts with how many are missing at its end. To check those first, decline and ask Claude for them,
   then have it try again.

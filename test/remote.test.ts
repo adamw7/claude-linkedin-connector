@@ -1772,6 +1772,25 @@ describe('approval', () => {
     await client.close();
   });
 
+  it('is asked for once as a Page, by its name, though no request knows what the one before looked up', async () => {
+    const scopes = [...DEFAULT_SCOPES, 'w_organization_social', 'rw_organization_admin'];
+    const remote = await startRemote({ askApproval: true });
+    Object.assign(remote.linkedin, { grantedScope: scopes.join(','), pageRoles: [['5', 'ADMINISTRATOR']], pageNames: { 5: 'Acme' } });
+    const questions: string[] = [];
+    const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    client.setRequestHandler('elicitation/create', ({ params }) => {
+      questions.push(params.message);
+      return { action: 'accept', content: {} };
+    });
+    const transport = await signedInTransport(remote);
+    await remote.restart({ scopes });
+    await client.connect(transport);
+    expect((await client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Launch day', organization: '5' } })).isError).not.toBe(true);
+    expect(questions).toEqual(['Publish this on LinkedIn now, as the Page "Acme" (https://www.linkedin.com/company/5/)? Anyone can see it.\n\nLaunch day']);
+    expect(remote.linkedin.posts).toMatchObject([{ author: 'urn:li:organization:5' }]);
+    await client.close();
+  });
+
   it('goes through Claude for a client of the 2025 protocol, whose abilities a stateless server never learns', async () => {
     const remote = await startRemote({ askApproval: true });
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });

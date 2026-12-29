@@ -6,9 +6,9 @@ import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.
 import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes, utf8Captions } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
-import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
-import { digest, withNotes } from '../approval.js';
+import { digest, oneLine, withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
 import { characters, EMBED_HINT, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
@@ -91,37 +91,48 @@ function pixelWarning({ data }: LoadedMedia, name: string): string[] {
   return [`${name} has ${Math.round(pixels / 1e6)} megapixels. LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.`];
 }
 
-/** The most characters of a file's name in a question to the user, and in one that lists up to 20: apps show 4,000 in all, of which the post's text can take 3,000. */
+/** The most characters of a file's name in a question to the user, and of those of several images together: apps show 4,000 in all, of which the post's text can take 3,000. */
 const NAME_CHARACTERS = 60;
-const LISTED_NAME_CHARACTERS = 16;
+const LISTED_NAMES_CHARACTERS = 320;
 
-/** Tells a file from another for the user: "photo.png" (PNG, 340 KB). `title` is what the post calls it, which is shown in full. */
-function describeFile(media: LoadedMedia, title?: string, longest = NAME_CHARACTERS): string {
-  // Whoever serves the file names it, so its name must not pass for more of the question.
-  const name = [...(title ?? media.filename ?? '').replace(/[\s\p{C}]+/gu, ' ').trim()];
-  const shown = title === undefined && name.length > longest ? `${name.slice(0, longest - 1).join('')}…` : name.join('');
+/** `name` with at most `longest` characters: without its middle, and with more of its end than of its start, as the names of photos and screenshots differ there. */
+function shortened(name: string, longest: number): string {
+  const characters = [...name];
+  if (characters.length <= longest) return name;
+  const start = Math.floor((longest - 1) / 3);
+  return `${characters.slice(0, start).join('')}…${characters.slice(start + 1 - longest).join('')}`;
+}
+
+/** Tells a file from another for the user: "photo.png" (PNG, 340 KB). */
+function describeFile(media: LoadedMedia, longest = NAME_CHARACTERS): string {
+  // Whoever serves the file names it.
+  const shown = shortened(oneLine(media.filename ?? ''), longest);
   const kilobytes = Math.max(1, Math.round(media.data.length / 1024));
   const size = kilobytes < 1024 ? `${kilobytes} KB` : `${(media.data.length / 1024 / 1024).toFixed(1)} MB`;
   return `${shown && `"${shown}" `}(${formatName(media)}, ${size})`;
 }
 
+/** What the post calls a file or a link, which is published too, and may say something else than the file's own name. */
+const titled = (title: string | undefined) => (title === undefined ? '' : `, titled "${oneLine(title)}"`);
+
 /** What a post has besides its text, for the question whether to publish it. */
 function describeAttachment({ images, document, video, poll, repostOf, article }: PreparedPost): string {
   if (images?.length === 1) return `With the image ${describeFile(images[0]!.media)}.`;
   if (images) {
-    return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, undefined, LISTED_NAME_CHARACTERS)).join(', ')}.`;
+    const longest = Math.min(NAME_CHARACTERS, Math.floor(LISTED_NAMES_CHARACTERS / images.length));
+    return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, longest)).join(', ')}.`;
   }
-  if (document) return `With the document ${describeFile(document.media, document.title)}.`;
+  if (document) return `With the document ${describeFile(document.media)}${titled(document.title)}.`;
   if (video) {
     const { captions, thumbnail } = video;
     const extras = [captions && `the captions ${describeFile(captions)}`, thumbnail && `the thumbnail ${describeFile(thumbnail)}`].filter(Boolean);
-    return `With the video ${describeFile(video.media, video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
+    return `With the video ${describeFile(video.media)}${titled(video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
   }
   if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
   if (repostOf) return `Reposting ${postUrl(repostOf)}`;
   if (article) {
     const image = article.thumbnail ? `the preview image ${describeFile(article.thumbnail)}` : 'no preview image';
-    return `With a link to ${article.url}, titled "${article.title}", and ${image}.`;
+    return `With a link to ${article.url}${titled(article.title)}, and ${image}.`;
   }
   return '';
 }
@@ -149,7 +160,7 @@ function attachedContent({ images, document, video, article }: PreparedPost): un
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization, remember } = toolkit;
+  const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, pageUrn, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization, remember } = toolkit;
 
   const tagging =
     `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
@@ -261,7 +272,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
     }
     if (args.organization) {
-      organizationUrn(args.organization);
+      pageUrn(args.organization);
       if (args.visibility === 'CONNECTIONS') {
         throw new UserInputError('A Page has followers, not connections, so its posts are public. Leave out visibility, or set it to PUBLIC.');
       }
@@ -516,7 +527,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment } = post;
       const audience = `${args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.'}${args.allowReposts ? '' : ' Nobody can repost it.'}`;
       const extra = describeAttachment(post);
-      const question = `Publish this on LinkedIn now, as ${actorName(author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
+      const question = `Publish this on LinkedIn now, as ${await actorName(client, author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
       const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
       await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };

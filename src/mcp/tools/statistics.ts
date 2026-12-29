@@ -3,7 +3,7 @@ import { explained, LinkedInApiError, sentence, UserInputError } from '../../err
 import type { LinkedInClient, PageStatistics, Period, PostMetric } from '../../linkedin/client.js';
 import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
 import { LIST_PAGES, STATISTICS } from '../../linkedin/scopes.js';
-import { organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { describeError } from '../errors.js';
 import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
@@ -169,15 +169,15 @@ async function pageStatistics(client: LinkedInClient, organization: string, { na
   return findings;
 }
 
-/** Explains LinkedIn's refusal where its own message or the generic advice, which is to sign in again, wouldn't help. */
-function explainRefusal(error: unknown, postUrn: string | undefined, organization: string | undefined, listsPages: boolean): unknown {
+/** Explains LinkedIn's refusal where its own message or the generic advice, which is to sign in again, wouldn't help. `page` says which one the posts are of, if any. */
+function explainRefusal(error: unknown, postUrn: string | undefined, page: string | undefined, listsPages: boolean): unknown {
   if (!(error instanceof LinkedInApiError)) return error;
   const refused = (what: string) => `LinkedIn didn't give the statistics of ${what}: ${sentence(error.message)}`;
-  if (organization !== undefined) {
+  if (page !== undefined) {
     if (error.status === 403) {
       return explained(
         error,
-        `${refused(postUrn ?? `the Page ${organization}`)} Only a Page's super admins get them: check your role on the Page ${organization}, and that it is the right one` +
+        `${refused(postUrn ?? page)} Only a Page's super admins get them: check your role on ${page}, and that it is the right one` +
           `${postUrn === undefined ? '' : ', which published this post'}. Signing in again won't help with that.`,
       );
     }
@@ -196,7 +196,7 @@ function explainRefusal(error: unknown, postUrn: string | undefined, organizatio
 }
 
 /** How the member's own posts did, and those of Pages, which need the Community Management API. */
-export function registerStatisticsTools({ mode, statistics, listsPages, history, now, settingName, tool }: Toolkit): void {
+export function registerStatisticsTools({ mode, statistics, listsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
   if (!statistics && !listsPages) return;
 
   // Those that both have come once in the schemas made of them.
@@ -265,7 +265,7 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
         if (days > MAX_DAYS) throw new UserInputError(`That is ${days} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
       }
       const [post, page] = [args.post, args.organization].map(given);
-      const organization = page === undefined ? undefined : organizationUrn(page);
+      const organization = page === undefined ? undefined : pageUrn(page);
       const postUrn = post === undefined ? undefined : parseWholePost(post, 'LinkedIn has no statistics of comments.');
       if (postUrn?.startsWith('urn:li:activity:')) {
         throw new UserInputError(
@@ -281,7 +281,7 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
       const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? DEFAULT_METRICS : METRICS_OF_PAGES))];
       const question: Question = { names, postUrn, period: { from, until: to && dayAfter(to) }, daily };
       const { client } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
-      const explain = (error: unknown) => explainRefusal(error, postUrn, organization, listsPages);
+      const explain = (error: unknown) => explainRefusal(error, postUrn, organization && describePage(organization), listsPages);
       const findings = await (
         organization === undefined
           ? ownStatistics(client, question, (error) => describeError(explain(error), mode))
