@@ -48,7 +48,7 @@ LinkedIn doesn't let the connector do these, so don't look for a way:
 - Changing anything but a post's text. Another picture or audience, or whether others can repost it, takes deleting and publishing
   again, which loses the comments and reactions.
 - Changing the user's profile. Give them the text to paste.
-- Tagging people, or reacting to a comment.
+- Tagging people.
 
 A tool missing from the list is turned off. Commenting and reacting as the user need **Comments and reactions**
 (`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name and

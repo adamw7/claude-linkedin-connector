@@ -334,10 +334,10 @@ describe('tool list', () => {
     expect(h.client.getInstructions()).toContain(
       'get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
     );
-    expect(h.client.getInstructions()).toContain(', and comment on or react to posts, reply to comments, or change or take that back.');
+    expect(h.client.getInstructions()).toContain(', and comment on posts, react to posts and comments, reply to comments, or change or take that back.');
     expect((await offeredTools(h)).linkedin_react_to_post!.description).toBe(
-      'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately. ' +
-        'Only call this after the user has asked for or approved this reaction to this post.',
+      'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, or to a comment on it, publicly and immediately. ' +
+        'Only call this after the user has asked for or approved this reaction to this post or comment.',
     );
   });
 
@@ -361,7 +361,7 @@ describe('tool list', () => {
       ['linkedin_delete_post', ' Confirm with the user first.'],
       ['linkedin_comment_on_post', ' Only call this after the user has approved the exact comment text.'],
       ['linkedin_edit_comment', ' Only call this after the user has approved the new text.'],
-      ['linkedin_react_to_post', ' Only call this after the user has asked for or approved this reaction to this post.'],
+      ['linkedin_react_to_post', ' Only call this after the user has asked for or approved this reaction to this post or comment.'],
       ['linkedin_delete_comment', ' Confirm with the user first.'],
       ['linkedin_remove_reaction', ' Only call this when the user asks for it.'],
     ] as const;
@@ -1844,8 +1844,8 @@ describe('links to comments', () => {
     ['linkedin_delete_post', {}, "The connector can't delete comments this way; linkedin_delete_comment deletes the user's own."],
     ['linkedin_edit_post', { text: 'New' }, "The connector can't edit comments this way; linkedin_edit_comment edits the user's own."],
     ['linkedin_comment_on_post', { text: 'Me too' }, 'To reply to that comment, pass its link as replyTo too.'],
-    ['linkedin_react_to_post', { reaction: 'like' }, "The connector can't react to comments."],
-    ['linkedin_remove_reaction', {}, "The connector can't take back reactions to comments."],
+    ['linkedin_react_to_post', { reaction: 'like' }, 'To react to that comment, pass its link as comment too.'],
+    ['linkedin_remove_reaction', {}, 'To take back the reaction to that comment, pass its link as comment too.'],
   ])('are refused by %s, which would act on the whole post', async (name, args, comments) => {
     const h = await harness({ scopes: COMMENT_SCOPES });
     expect(await call(h, name, { post: comment, ...args })).toEqual({ isError: true, data: undefined, text: refusal(comments) });
@@ -2936,7 +2936,7 @@ describe('engagement tools', () => {
     const h = await harness({ scopes });
     const reply = (post: string, replyTo: string) => call(h, 'linkedin_comment_on_post', { post, replyTo, text: 'Thanks' });
     expect((await reply('urn:li:share:9', '42')).text).toBe(
-      'Could not tell which comment "42" is. To reply to a comment, pass the whole commentId linkedin_comment_on_post returned (urn:li:comment:(…)), ' +
+      'Could not tell which comment "42" is. To reply to a comment, pass its whole commentId, urn:li:comment:(…), ' +
         'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
     );
     expect((await reply('urn:li:activity:8', 'urn:li:comment:(urn:li:activity:7,42)')).text).toBe(
@@ -3022,6 +3022,47 @@ describe('engagement tools', () => {
     ]);
   });
 
+  it('reacts to a comment or a reply, and takes that back', async () => {
+    const h = await harness({ scopes });
+    const post = 'https://www.linkedin.com/feed/update/urn:li:activity:9/';
+    const link = `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C42%29`;
+    const reply = `${link}&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C43%29`;
+    const actor = 'urn:li:person:abc123';
+    // The link will do as the post too, which it names.
+    expect((await call(h, 'linkedin_react_to_post', { post: link, comment: link, reaction: 'love' })).data).toEqual({
+      postUrn: 'urn:li:activity:9', url: link, commentId: 'urn:li:comment:(urn:li:activity:9,42)', reaction: 'love', actor,
+    });
+    // The post's own number is another than its activity's, which the comment has.
+    expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:8', comment: reply, organization: '77' })).data).toEqual({
+      postUrn: 'urn:li:share:8', url: reply, commentId: 'urn:li:comment:(urn:li:activity:9,43)', reaction: 'like', actor: 'urn:li:organization:77',
+    });
+    expect((await call(h, 'linkedin_remove_reaction', { post: link, comment: 'urn:li:comment:(urn:li:activity:9,42)' })).data).toEqual({
+      removed: true, postUrn: 'urn:li:activity:9', url: link, commentId: 'urn:li:comment:(urn:li:activity:9,42)', actor,
+    });
+    expect(h.linkedin.find('POST', '/rest/reactions').map(({ url, json }) => [url.searchParams.get('actor'), json])).toEqual([
+      [actor, { root: 'urn:li:comment:(urn:li:activity:9,42)', reactionType: 'EMPATHY' }],
+      ['urn:li:organization:77', { root: 'urn:li:comment:(urn:li:activity:9,43)', reactionType: 'LIKE' }],
+    ]);
+    expect(h.linkedin.find('DELETE', '/rest/').map(({ url }) => url.pathname)).toEqual([
+      '/rest/reactions/(actor:urn%3Ali%3Aperson%3Aabc123,entity:urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A9%2C42%29)',
+    ]);
+    // Blank, as Claude may leave it out: a reaction to the post.
+    expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:8', comment: ' ' })).data).toMatchObject({ url: 'https://www.linkedin.com/feed/update/urn:li:share:8/' });
+  });
+
+  it('reacts to nothing when the comment is on another post, or not one', async () => {
+    const h = await harness({ scopes });
+    const comment = 'urn:li:comment:(urn:li:activity:9,42)';
+    const other = (purpose: string) =>
+      `The comment to ${purpose} is on another post than https://www.linkedin.com/feed/update/urn:li:activity:8/: ` +
+      'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C42%29. Check with the user which one they mean.';
+    expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:activity:8', comment })).text).toBe(other('react to'));
+    expect((await call(h, 'linkedin_remove_reaction', { post: 'urn:li:activity:8', comment })).text).toBe(other('take back a reaction to'));
+    expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:activity:9', comment: '42' })).text).toMatch(/^Could not tell which comment "42" is\. To react to a comment, /);
+    expect((await call(h, 'linkedin_remove_reaction', { post: 'urn:li:activity:9', comment: '42' })).text).toMatch(/^Could not tell which comment "42" is\. To take back a reaction to a comment, /);
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
   it('requires a Page when only organization access is available', async () => {
     const h = await harness({ scopes: PAGE_SCOPES });
     expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:9' })).text).toBe(
@@ -3082,6 +3123,8 @@ describe('engagement tools', () => {
       ['linkedin_comment_on_post', { post: 'urn:li:share:9', replyTo: 'urn:li:comment:(urn:li:activity:7,42)', text: 'Thanks' }, 'reply to a comment on'],
       ['linkedin_edit_comment', { post: 'urn:li:share:9', comment: '5', text: 'Thanks' }, 'edit a comment on'],
       ['linkedin_react_to_post', { post: 'urn:li:share:9' }, 'react to'],
+      ['linkedin_react_to_post', { post: 'urn:li:share:9', comment: 'urn:li:comment:(urn:li:activity:7,42)' }, 'react to a comment on'],
+      ['linkedin_remove_reaction', { post: 'urn:li:share:9', comment: 'urn:li:comment:(urn:li:activity:7,42)' }, 'remove a reaction from a comment on'],
       ['linkedin_delete_comment', { post: 'urn:li:share:9', comment: '5' }, 'delete a comment on'],
       ['linkedin_remove_reaction', { post: 'urn:li:share:9' }, 'remove a reaction from'],
     ] as const) {
@@ -4176,6 +4219,8 @@ describe('approval in the app', () => {
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', replyTo: 'urn:li:comment:(urn:li:activity:7,9)', text: 'Thanks' }, 'Reply to this comment on LinkedIn now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29\n\nThanks', 'POST /rest/socialActions/urn:li:comment:(urn:li:activity:7,9)/comments'],
     ['linkedin_edit_comment', { post: 'urn:li:share:42', comment: '9', text: 'Well done, all' }, 'Replace the text of comment 9 by Ada Lovelace on this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done, all', 'POST /rest/socialActions/urn:li:share:42/comments/9'],
     ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate', organization: '7' }, 'React to this LinkedIn post with "celebrate" now, as the Page https://www.linkedin.com/company/7/?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/reactions'],
+    ['linkedin_react_to_post', { post: 'urn:li:share:42', comment: 'urn:li:comment:(urn:li:activity:7,9)' }, 'React to this comment on LinkedIn with "like" now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29', 'POST /rest/reactions'],
+    ['linkedin_remove_reaction', { post: 'urn:li:share:42', comment: 'urn:li:comment:(urn:li:activity:7,9)' }, 'Take back the reaction by Ada Lovelace to this comment on LinkedIn?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29', 'DELETE /rest/reactions/'],
     ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/socialActions/urn:li:share:42/comments/9'],
     ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by Ada Lovelace to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/reactions/'],
   ])('is asked for by %s', async (name, args, question, request) => {

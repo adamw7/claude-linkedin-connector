@@ -88,8 +88,8 @@ one is retired. The options add:
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them.
 - `--publish` publishes test posts of each kind, visible to your connections, edits one and deletes them all; `--keep` leaves them
   up to check how they look. `--video <file>`, `--repost <post>` and `--tag "@[Page name](<ID>)"` also post that MP4 (with captions
-  and a thumbnail), repost that public post and tag that company. `--comments` and `--page <id>` add a comment, a reply to it and a
-  reaction, and a post as a Page; both need the Community Management API.
+  and a thumbnail), repost that public post and tag that company. `--comments` and `--page <id>` add a comment, a reply to it and
+  reactions to the post and the comment, and a post as a Page; both need the Community Management API.
 - `--remote` connects to the remote server the way Claude does, through its consent screen and LinkedIn's in your
   browser. Add `http://localhost:3000/oauth/callback` to your app's redirect URLs first.
 

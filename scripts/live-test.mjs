@@ -541,12 +541,16 @@ async function main() {
         check(edited.structuredContent.previousText === COMMENT, 'the connector did not remember the comment', edited.structuredContent);
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
+        const onComment = await connector.call('linkedin_react_to_post', { post: first.postUrn, comment: commentId, reaction: 'celebrate' });
+        check(!onComment.isError, 'linkedin_react_to_post failed for a comment', onComment.text);
       });
       if (!options.keep) {
-        await step('Taking back the reaction and the comment', async () => {
+        await step('Taking back the reactions and the comment', async () => {
           const removed = await connector.call('linkedin_remove_reaction', { post: first.postUrn });
           check(!removed.isError, 'linkedin_remove_reaction failed', removed.text);
           if (!commentId) return note('LinkedIn returned no comment ID, so the comment goes with the post.');
+          const taken = await connector.call('linkedin_remove_reaction', { post: first.postUrn, comment: commentId });
+          check(!taken.isError, 'linkedin_remove_reaction failed for a comment', taken.text);
           const deleted = await connector.call('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
           check(!deleted.isError, 'linkedin_delete_comment failed', deleted.text);
         });

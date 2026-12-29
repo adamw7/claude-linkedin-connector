@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { commentUrl, encodeKey, isOrganizationUrn, organizationUrn, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, personUrn, postUrl } from '../src/linkedin/urn.js';
+import { commentUrl, encodeKey, isOrganizationUrn, organizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, personUrn, postUrl } from '../src/linkedin/urn.js';
 
 describe('parsePostReference', () => {
   it.each([
@@ -150,7 +150,40 @@ describe('URN helpers', () => {
     for (const comment of ['', '7123', 'my comment', 'urn:li:share:9', 'urn:li:comment:(urn:li:activity:9)', 'urn:li:comment:(urn:li:person:9,7123)', `${post}/`]) {
       expect(() => parseCommentThread(comment), comment).toThrow(
         new UserInputError(
-          `Could not tell which comment "${comment}" is. To reply to a comment, pass the whole commentId linkedin_comment_on_post returned (urn:li:comment:(…)), ` +
+          `Could not tell which comment "${comment}" is. To reply to a comment, pass its whole commentId, urn:li:comment:(…), ` +
+            'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
+        ),
+      );
+    }
+  });
+
+  it('finds the comment to react to, which for a link to a reply is that reply', () => {
+    const post = 'https://www.linkedin.com/feed/update/urn:li:activity:9';
+    const comment = { urn: 'urn:li:comment:(urn:li:activity:9,7123)', id: '7123', thread: 'urn:li:activity:9' };
+    for (const link of [
+      ' urn:li:comment:(urn:li:activity:9,7123) ',
+      'urn:li:fsd_comment:(7123,urn:li:activity:9)',
+      `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+      `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29`,
+      // Without the comment it answers, a reply's link still says which reply it is.
+      `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+    ]) {
+      expect(parseComment(link, 'react to'), link).toEqual(comment);
+    }
+    const reply = { urn: 'urn:li:comment:(urn:li:activity:9,5)', id: '5', thread: 'urn:li:activity:9', parentId: '7123' };
+    for (const link of [
+      `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29`,
+      `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29&commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+      `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29&dashReplyUrn=urn%3Ali%3Afsd_comment%3A%285%2Curn%3Ali%3Aactivity%3A9%29`,
+    ]) {
+      expect(parseComment(link, 'react to'), link).toEqual(reply);
+    }
+    // Never the comment it answers instead.
+    const unreadable = `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&replyUrn=x`;
+    for (const other of ['7123', 'my comment', `${post}/`, unreadable]) {
+      expect(() => parseComment(other, 'react to'), other).toThrow(
+        new UserInputError(
+          `Could not tell which comment "${other}" is. To react to a comment, pass its whole commentId, urn:li:comment:(…), ` +
             'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
         ),
       );
@@ -161,6 +194,8 @@ describe('URN helpers', () => {
     const link = 'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29';
     const comment = parseCommentThread(link);
     expect(commentUrl(comment)).toBe(link);
+    const reply = `${link}&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29`;
+    expect(commentUrl(parseComment(reply, 'react to'))).toBe(reply);
     expect(encodeKey(comment.urn)).toBe('urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A9%2C7123%29');
   });
 

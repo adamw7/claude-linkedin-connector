@@ -78,7 +78,7 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Find a post or comment ¹ | "What have I posted on LinkedIn this month?", "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'" or "What did I comment about hiring this year?" |
 | Search your connections | "Which marketing directors do I know?", "Who did I connect with this year?" or "How many of my connections work at each company? Top 10." |
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
-| Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>" or "Take back my like on \<post URL>" |
+| Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
 | See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" or "How did Acme's posts do last week?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
@@ -209,7 +209,7 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 - **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 100 it made or
   changed, which it can also undo or post again, and your others in the larger [data export](#find-your-older-posts). If the export
   only says which post a comment is on, Claude needs the comment's link to change it.
-- **It can't read others' comments**, which LinkedIn only lets partner apps, nor react to one.
+- **It can't read others' comments**, which LinkedIn only lets partner apps.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the number in the address of its admin view, `linkedin.com/company/<ID>/admin/`, or that address:
   the public one usually has a name instead. A Page's posts are always public.

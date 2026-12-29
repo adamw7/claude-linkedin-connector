@@ -193,6 +193,14 @@ describe('LinkedInClient', () => {
     const reaction = linkedin.find('POST', '/rest/reactions')[0]!;
     expect(reaction.url.searchParams.get('actor')).toBe('urn:li:person:abc123');
     expect(reaction.json).toEqual({ root: 'urn:li:share:1', reactionType: 'PRAISE' });
+    // As it is in the body, and in the path with its parentheses encoded too, which would end the key there.
+    const comment = 'urn:li:comment:(urn:li:activity:1,2)';
+    await client.createReaction(comment, 'urn:li:person:abc123', 'LIKE');
+    expect(linkedin.find('POST', '/rest/reactions')[1]!.json).toEqual({ root: comment, reactionType: 'LIKE' });
+    await client.deleteReaction(comment, 'urn:li:person:abc123');
+    expect(linkedin.find('DELETE', '/rest/reactions/')[0]!.url.pathname).toBe(
+      '/rest/reactions/(actor:urn%3Ali%3Aperson%3Aabc123,entity:urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A1%2C2%29)',
+    );
   });
 
   describe('how long a request may take, and whether it stops when the caller gives up', () => {

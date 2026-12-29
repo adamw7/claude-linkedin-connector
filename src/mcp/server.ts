@@ -19,7 +19,7 @@ export type { ConnectorOptions, ToolCallEvent } from './options.js';
 function instructions(mode: Mode, engagement: boolean, statistics: string, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.') +
+      (engagement ? ', and comment on posts, react to posts and comments, reply to comments, or change or take that back.' : '.') +
       statistics,
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +

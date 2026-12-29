@@ -61,7 +61,7 @@ as it takes a while to arrive.
 | `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts and more, for one or all of your posts, in all, in a period or day by day. Also for the posts of a LinkedIn Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES` |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment`, `linkedin_delete_comment` | Changes or deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny; or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment (by its link); or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_list_pages` | Lists the Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode only |
@@ -188,7 +188,7 @@ Kubernetes, how sign-in works, logs, rate limits and rotating the secret.
 - **Attachments:** a post has one kind, with [size and format limits](docs/usage.md#attachments). Claude can't pass on files
   attached in the chat: give a file on your computer (local mode) or a link. In remote mode, media sent as `data:` URIs is
   limited to about 20 MB per request.
-- **Comments:** Claude can reply to a comment whose link you give it, but can't react to one.
+- **Comments:** Claude can reply or react to a comment whose link you give it, but can't find others' comments by itself.
 - **Text:** posts are plain text, without Markdown. They can tag companies whose
   [Page name and ID](docs/usage.md#text-links-and-tags) you give, but not people; comments can't tag anyone.
 - **Rate limits:** LinkedIn has daily ones per member and per app, which reset at midnight UTC.

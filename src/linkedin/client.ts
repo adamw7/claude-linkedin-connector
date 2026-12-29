@@ -356,6 +356,7 @@ export class LinkedInClient {
     });
   }
 
+  /** Reacts to a post or, by its URN (`urn:li:comment:(…)`), a comment. */
   async createReaction(target: string, actor: string, reactionType: ReactionType): Promise<void> {
     await this.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
@@ -366,7 +367,7 @@ export class LinkedInClient {
   }
 
   async deleteReaction(target: string, actor: string): Promise<void> {
-    await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+    await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeKey(target)})`);
   }
 
   /** How often `metric` was counted for one of the member's posts, or for all of them without `postUrn`; undefined when LinkedIn doesn't say. */
