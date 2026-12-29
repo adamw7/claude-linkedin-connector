@@ -1,8 +1,7 @@
 # Architecture
 
-C4 diagrams of the connector, from the outside in, in [Mermaid's C4 syntax](https://mermaid.js.org/syntax/c4.html)
-(GitHub renders them inline), then the module layering, which
-[`test/architecture.test.ts`](../test/architecture.test.ts) enforces.
+[C4 diagrams](https://mermaid.js.org/syntax/c4.html) of the connector, from the outside in, then the
+[module layering](#module-layering), which [`test/architecture.test.ts`](../test/architecture.test.ts) enforces.
 
 ## Level 1: System context
 
@@ -28,8 +27,8 @@ C4Context
 
 ## Level 2: Containers
 
-The same code base ships as two deployables. Local mode is a process Claude starts on the member's computer;
-remote mode is a stateless HTTP server that Claude reaches as a custom connector.
+Local mode is a process Claude starts on the member's computer; remote mode is a stateless HTTP server that Claude reaches as a
+custom connector.
 
 ```mermaid
 C4Container
@@ -62,9 +61,8 @@ C4Container
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="2")
 ```
 
-In remote mode the LinkedIn token never touches disk: it is sealed with `SERVER_SECRET` (AES-256-GCM) inside
-the access token the server issues to Claude, so any instance holding the same secret can serve any request.
-[`deployment.md`](deployment.md) covers running it in production.
+In remote mode the LinkedIn token never touches disk: it is sealed inside the access token the server issues to Claude; see
+[how sign-in works](deployment.md#how-sign-in-works).
 
 ## Level 3: Components of the local MCP server
 
