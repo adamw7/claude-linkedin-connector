@@ -233,23 +233,15 @@ function openPage(url) {
     .unref();
 }
 
+/** The options that "no-" before them turns off again. */
+const SWITCHES = [...Object.keys(FEATURES), 'ask-approval', 'skill'];
+const typed = (type, options) => Object.fromEntries(options.map((option) => [option, { type }]));
 const OPTIONS = {
-  'client-id': { type: 'string' },
-  'client-secret': { type: 'string' },
-  scopes: { type: 'string' },
-  'redirect-uri': { type: 'string' },
-  'file-dirs': { type: 'string' },
-  ...Object.fromEntries(Object.keys(FEATURES).flatMap((feature) => [feature, `no-${feature}`]).map((option) => [option, { type: 'boolean', default: false }])),
-  skill: { type: 'boolean', default: false },
-  'no-skill': { type: 'boolean', default: false },
-  'ask-approval': { type: 'boolean', default: false },
-  'no-ask-approval': { type: 'boolean', default: false },
-  scope: { type: 'string' },
+  ...typed('string', ['client-id', 'client-secret', 'scopes', 'redirect-uri', 'file-dirs', 'scope']),
+  ...typed('boolean', [...SWITCHES, ...SWITCHES.map((option) => `no-${option}`), 'skip-build', 'no-login']),
   name: { type: 'string', default: 'linkedin' },
-  yes: { type: 'boolean', short: 'y', default: false },
-  'skip-build': { type: 'boolean', default: false },
-  'no-login': { type: 'boolean', default: false },
-  help: { type: 'boolean', short: 'h', default: false },
+  yes: { type: 'boolean', short: 'y' },
+  help: { type: 'boolean', short: 'h' },
 };
 
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
@@ -594,7 +586,7 @@ async function main() {
     const hint = options.scope === 'project' ? '' : ' LinkedIn permissions go in --scopes.';
     throw new SetupError(`--scope must be "user" or "local", not "${options.scope}".${hint}`);
   }
-  for (const option of [...Object.keys(FEATURES), 'ask-approval', 'skill']) {
+  for (const option of SWITCHES) {
     if (options[option] && options[`no-${option}`]) throw new SetupError(`Pass either --${option} or --no-${option}, not both.`);
   }
   const major = Number(process.versions.node.split('.')[0]);
@@ -652,9 +644,7 @@ async function main() {
   const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', { kept: currentSecret, clientId });
   const skill = await wantsSkill(options, interactive);
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
-  const kept = { ...current };
-  delete kept.LINKEDIN_REDIRECT_URI;
-  delete kept.LINKEDIN_FILE_DIRS;
+  const { LINKEDIN_REDIRECT_URI: _redirectUri, LINKEDIN_FILE_DIRS: _fileDirs, ...kept } = current;
   if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
   let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
   for (const [feature, { scopes: needed, variable }] of Object.entries(FEATURES)) {

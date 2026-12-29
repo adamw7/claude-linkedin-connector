@@ -20,19 +20,9 @@ export const READ_PAGES: Feature = { scope: 'r_organization_social', setting: 'R
 export const READ_PAGE_COMMENTS: Feature = { ...READ_PAGES, scope: 'r_organization_social_feed' };
 export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
 
-/** The product a LinkedIn app needs for each scope the connector asks for. */
-const PRODUCTS: Record<string, string> = {
-  openid: 'Sign In with LinkedIn using OpenID Connect',
-  profile: 'Sign In with LinkedIn using OpenID Connect',
-  email: 'Sign In with LinkedIn using OpenID Connect',
-  w_member_social: 'Share on LinkedIn',
-  w_member_social_feed: 'Community Management API',
-  w_organization_social: 'Community Management API',
-  r_member_postAnalytics: 'Community Management API',
-  rw_organization_admin: 'Community Management API',
-  r_organization_social: 'Community Management API',
-  r_organization_social_feed: 'Community Management API',
-};
+const SIGN_IN = 'Sign In with LinkedIn using OpenID Connect';
+/** The product a LinkedIn app needs for each scope the connector asks for by default; for those of a feature, it is the Community Management API. */
+const PRODUCTS: Record<string, string> = { openid: SIGN_IN, profile: SIGN_IN, email: SIGN_IN, w_member_social: 'Share on LinkedIn' };
 
 export interface RefusedScope {
   scope: string;
@@ -53,5 +43,6 @@ export function refusedScope(error: string, description: string, requested: stri
   const words = new Set(description.split(/[^\w.:-]+/));
   const scope = requested.find((name) => words.has(name));
   if (scope === undefined) return undefined;
-  return { scope, product: PRODUCTS[scope], feature: FEATURES.find((feature) => feature.scope === scope) };
+  const feature = FEATURES.find((known) => known.scope === scope);
+  return { scope, product: feature ? 'Community Management API' : PRODUCTS[scope], feature };
 }

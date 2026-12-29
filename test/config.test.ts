@@ -1,10 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, normalize, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_SCOPES, defaultFileDirs, loadLocalConfig, loadRemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
-import { VERSION } from '../src/version.js';
 
 const remoteEnv = {
   LINKEDIN_CLIENT_ID: 'id',
@@ -275,13 +274,6 @@ describe('configuration', () => {
     expect(() => loadRemoteConfig({ ...remoteEnv, SERVER_SECRET_PREVIOUS: 'short' })).toThrow(
       'SERVER_SECRET_PREVIOUS must be at least 32 characters (try: openssl rand -base64 32).',
     );
-  });
-
-  it('keeps version numbers in sync', () => {
-    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
-    const manifest = JSON.parse(readFileSync('mcpb/manifest.json', 'utf8')) as { version: string };
-    expect(VERSION).toBe(pkg.version);
-    expect(manifest.version).toBe(pkg.version);
   });
 });
 

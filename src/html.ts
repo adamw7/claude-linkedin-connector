@@ -84,12 +84,9 @@ const OUTCOME_PATHS: Record<PageOutcome, string> = {
   problem: 'M12 6.5v7M12 17v.01',
 };
 
-function outcomeIcon(outcome: PageOutcome): string {
-  return `<svg class="outcome ${outcome}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="${OUTCOME_PATHS[outcome]}"/></svg>`;
-}
-
 /** A minimal standalone page for OAuth screens; `body` must already be escaped. */
 export function page(title: string, body: string, outcome?: PageOutcome): string {
+  const icon = outcome ? `<svg class="outcome ${outcome}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="${OUTCOME_PATHS[outcome]}"/></svg>` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -129,6 +126,6 @@ export function page(title: string, body: string, outcome?: PageOutcome): string
   @media (max-width: 26rem) { button { flex: 1 1 100%; } }
 </style>
 </head>
-<body><main>${outcome ? outcomeIcon(outcome) : ''}${body}</main></body>
+<body><main>${icon}${body}</main></body>
 </html>`;
 }

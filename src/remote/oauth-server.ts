@@ -275,19 +275,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const redirectUri = str(query.redirect_uri);
     if (!clientId || !redirectUri) {
       refused(req, 'invalid_request', 'client_id or redirect_uri is missing.');
-      return sendErrorPage(res, 400, 'Invalid request', 'The authorization request is missing client_id or redirect_uri.');
+      return sendErrorPage(res, 'Invalid request', 'The authorization request is missing client_id or redirect_uri.');
     }
     const client = await clients.resolve(clientId);
     if (!clientAccepts(client, redirectUri)) {
       if (client) refused(req, 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
       else refused(req, 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
       // Never redirect to an unverified URI: show the error here instead.
-      return sendErrorPage(
-        res,
-        400,
-        'Unknown application',
-        'This application or its redirect address is not registered with this connector. Remove the connector in Claude and add it again.',
-      );
+      return sendErrorPage(res, 'Unknown application', 'This application or its redirect address is not registered with this connector. Remove the connector in Claude and add it again.');
     }
     const state = str(query.state);
     const fail = (error: string, description: string) => {
@@ -329,12 +324,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const expired = !payload || payload.exp < nowSeconds();
     if (expired || !csrf || !cookieCsrf || !safeEqual(csrf, cookieCsrf) || !safeEqual(csrf, payload.csrf) || foreignOrigin) {
       refused(req, 'invalid_request', 'The consent page expired or was not opened in this browser.');
-      return sendErrorPage(res, 400, 'This page has expired', 'Go back to Claude and start connecting LinkedIn again.');
+      return sendErrorPage(res, 'This page has expired', 'Go back to Claude and start connecting LinkedIn again.');
     }
     const request = payload.req;
     if (!clientAccepts(await clients.resolve(request.cid), request.ru)) {
       refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
-      return sendErrorPage(res, 400, 'Unknown application', 'This application is no longer allowed to connect.');
+      return sendErrorPage(res, 'Unknown application', 'This application is no longer allowed to connect.');
     }
     if (body.decision !== 'approve') return sendBack(res, request, { error: 'access_denied', error_description: 'You declined access.' });
     const linkedInState = randomToken();
@@ -350,7 +345,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     clearCookie(res, 'auth');
     if (!pending || pending.exp < nowSeconds() || !state || !safeEqual(state, pending.ls)) {
       refused(req, 'invalid_request', 'The sign-in expired or was not started in this browser.');
-      return sendErrorPage(res, 400, 'Sign-in session expired', 'Go back to Claude and start connecting LinkedIn again.');
+      return sendErrorPage(res, 'Sign-in session expired', 'Go back to Claude and start connecting LinkedIn again.');
     }
     const request = pending.req;
     const requestId = req.get('x-request-id');

@@ -1,11 +1,10 @@
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { findCommentsExports, parseComments } from '../src/linkedin/comments.js';
 import { MissingDataError } from '../src/linkedin/data-export.js';
 import { commentLink, COMMENTS_CSV } from './helpers/comments.js';
-import { tempDir } from './helpers/files.js';
+import { tempDir, writeAged } from './helpers/files.js';
 import { zipArchive } from './helpers/zip.js';
 
 describe('parseComments', () => {
@@ -42,12 +41,8 @@ describe('findCommentsExports', () => {
   it('finds archives, the file itself and extracted folders, newest first', async () => {
     const dir = await tempDir('comments');
     const folder = 'Complete_LinkedInDataExport_01-02-2026';
-    await mkdir(join(dir, folder));
     const names = ['Complete_LinkedInDataExport_10-01-2026.zip', 'Comments (1).csv', join(folder, 'Comments.csv')];
-    for (const [age, name] of [...names, 'My Comments.csv', join(folder, 'Shares.csv')].entries()) {
-      await writeFile(join(dir, name), 'x');
-      await utimes(join(dir, name), new Date(), new Date(Date.now() - age * 60_000));
-    }
+    for (const [age, name] of [...names, 'My Comments.csv', join(folder, 'Shares.csv')].entries()) await writeAged(join(dir, name), age);
     expect(await findCommentsExports([dir])).toEqual(names.map((name) => join(dir, name)));
   });
 });

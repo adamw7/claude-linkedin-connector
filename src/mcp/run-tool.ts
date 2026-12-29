@@ -11,7 +11,7 @@ import {
 import type { z } from 'zod';
 import { ACCESS_TOKEN_HINT } from '../auth/local-auth.js';
 import { CancelledError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
-import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
+import { type Approval, type Approve, ApprovalNeeded, askedBy, confirmationCode, confirmationField, throughApp, throughClaude } from './approval.js';
 import type { Call } from './call.js';
 import { errorResult } from './errors.js';
 import type { Reservation } from './media-budget.js';
@@ -60,7 +60,7 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const by = askedBy(capabilities);
       const approve: Approve = async (question, content) => {
         if (!confirms) return;
-        await approver(by, ctx, name, args, { key: confirmationKey, confirmation })(question, content);
+        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(question, content);
         approved = by;
       };
       const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>

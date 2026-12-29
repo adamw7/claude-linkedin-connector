@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Request, RequestHandler } from 'express';
+import { REQUEST_ID } from '../linkedin/request-id.js';
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
@@ -34,9 +35,6 @@ export function jsonLogger(write: (line: string) => void = (line) => process.std
 export function pathOf(req: Request): string {
   return req.originalUrl.split('?', 1)[0]!;
 }
-
-/** What a proxy's request ID may look like to be kept: UUIDs, hex and the like, nothing that could mislead a log reader. */
-const REQUEST_ID = /^[\w.:+=@/-]{1,128}$/;
 
 /**
  * Tags each request with an ID: the one a proxy in front sent as `X-Request-Id`, or a new UUID. It is

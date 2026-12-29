@@ -1,8 +1,8 @@
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readJsonFile, withFileLock, writePrivateJsonFile } from '../src/auth/json-file.js';
-import { tempDir } from './helpers/files.js';
+import { tempDir, writeAged } from './helpers/files.js';
 
 /** The real file system, with what the tests make fail, or look at, observable: what a crash would leave is decided before `rename`. */
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -123,6 +123,8 @@ describe('withFileLock', () => {
   beforeEach(async () => {
     path = join(await tempDir('lock'), 'nested', 'value.json');
   });
+  /** Has another process take the lock, or date the one it has, so many seconds ago. */
+  const lockedSince = (secondsAgo: number) => writeAged(`${path}.lock`, secondsAgo / 60, '');
 
   it('runs one operation at a time and leaves no lock behind', async () => {
     let running = 0;
@@ -144,14 +146,12 @@ describe('withFileLock', () => {
   });
 
   it('takes over the lock of a process that died, but waits for one still in use', async () => {
-    await mkdir(join(path, '..'));
-    await writeFile(`${path}.lock`, '');
+    await lockedSince(0);
     let done = false;
     const waiting = withFileLock(path, async () => (done = true));
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(done).toBe(false);
-    const old = new Date(Date.now() - 6_000);
-    await utimes(`${path}.lock`, old, old);
+    await lockedSince(6);
     const start = performance.now();
     expect(await waiting).toBe(true);
     // At once, rather than after waiting out the time a process may hold a lock.
@@ -159,14 +159,8 @@ describe('withFileLock', () => {
   });
 
   it('waits as long for each lock when others keep getting theirs first, rather than taking one still in use', async () => {
-    await mkdir(join(path, '..'));
     // Dated ahead, so that only how long it has been waited for tells that it was left behind.
-    const lockedUntil = async (ahead: number) => {
-      await writeFile(`${path}.lock`, '');
-      const date = new Date(Date.now() + ahead);
-      await utimes(`${path}.lock`, date, date);
-    };
-    await lockedUntil(3_600_000);
+    await lockedSince(-3600);
     let passed = 0;
     const real = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed);
@@ -176,7 +170,7 @@ describe('withFileLock', () => {
     const waiting = withFileLock(path, async () => (done = true));
     await pause();
     passed = 4_000;
-    await lockedUntil(7_200_000);
+    await lockedSince(-7200);
     await pause();
     passed = 8_000;
     await pause();
@@ -186,12 +180,9 @@ describe('withFileLock', () => {
   });
 
   it('lets only one of those waiting take over a lock left behind', async () => {
-    await mkdir(join(path, '..'));
-    const old = new Date(Date.now() - 6_000);
     // Without a lock on the lock, about every second round had two at once.
     for (let round = 0; round < 20; round++) {
-      await writeFile(`${path}.lock`, '');
-      await utimes(`${path}.lock`, old, old);
+      await lockedSince(6);
       let running = 0;
       let most = 0;
       const operation = async () => {
@@ -209,9 +200,7 @@ describe('withFileLock', () => {
     await withFileLock(path, async () => {
       // As when the computer slept meanwhile, and another process took the lock for left behind.
       await rm(`${path}.lock`);
-      await writeFile(`${path}.lock`, '');
-      const later = new Date(Date.now() + 1_000);
-      await utimes(`${path}.lock`, later, later);
+      await lockedSince(-1);
     });
     expect(await readdir(join(path, '..'))).toEqual(['value.json.lock']);
   });
@@ -230,10 +219,7 @@ describe('withFileLock', () => {
   });
 
   it('takes over a lock that seems to be from the future, after waiting as long', async () => {
-    await mkdir(join(path, '..'));
-    await writeFile(`${path}.lock`, '');
-    const future = new Date(Date.now() + 3_600_000);
-    await utimes(`${path}.lock`, future, future);
+    await lockedSince(-3600);
     let passed = 0;
     const real = Date.now;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed);

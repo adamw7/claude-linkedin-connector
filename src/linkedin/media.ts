@@ -33,11 +33,6 @@ export function maxMediaBytes(kind: MediaKind, { localFileDirs }: Pick<MediaSour
   return kind === 'video' && localFileDirs === undefined ? MAX_REMOTE_VIDEO_BYTES : KINDS[kind].maxBytes;
 }
 
-/** The largest video taken, in MB. */
-export function maxVideoMegabytes({ localFileDirs }: Pick<MediaSourceOptions, 'localFileDirs'>): number {
-  return maxMediaBytes('video', { localFileDirs }) / MB;
-}
-
 export interface LoadedMedia {
   data: Buffer;
   mimeType: string;
@@ -111,7 +106,7 @@ const NO_VIDEO_BRAND = /^(M4[ABP] |crx )$/;
  * Identifies MP4, the video format LinkedIn accepts, from its magic bytes. Cameras name formats of their own (Sony's XAVC)
  * and list MP4 among those the file can be read as; so do some files that are no such video, which their own format tells.
  */
-export function sniffVideo(data: Uint8Array): string | undefined {
+function sniffVideo(data: Uint8Array): string | undefined {
   const [brand, ...compatible] = isoBrands(data);
   if (brand === undefined || NO_VIDEO_BRAND.test(brand) || otherIsoFormat(brand)) return undefined;
   return [brand, ...compatible].some((name) => MP4_BRAND.test(name)) ? 'video/mp4' : undefined;

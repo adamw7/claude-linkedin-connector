@@ -1,11 +1,11 @@
-import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { MissingDataError } from '../src/linkedin/data-export.js';
 import { findProfileExports, PROFILE_SECTIONS, type ProfileSection, readExportedProfile } from '../src/linkedin/exported-profile.js';
 import { DamagedZipError } from '../src/linkedin/zip.js';
-import { tempDir } from './helpers/files.js';
+import { tempDir, writeAged } from './helpers/files.js';
 import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
 import { zipArchive } from './helpers/zip.js';
 
@@ -88,12 +88,8 @@ describe('findProfileExports', () => {
   it('finds archives and extracted folders, newest first, but no files on their own', async () => {
     const dir = await tempDir('profiles');
     const folder = 'Complete_LinkedInDataExport_01-02-2026';
-    await mkdir(join(dir, folder));
     const names = ['Basic_LinkedInDataExport_10-01-2026.zip', join(folder, 'Skills.csv'), join(folder, 'Profile.csv')];
-    for (const [age, name] of [...names, 'Skills.csv', 'Profile.csv', join(folder, 'Connections.csv'), 'other.zip'].entries()) {
-      await writeFile(join(dir, name), 'x');
-      await utimes(join(dir, name), new Date(), new Date(Date.now() - age * 60_000));
-    }
+    for (const [age, name] of [...names, 'Skills.csv', 'Profile.csv', join(folder, 'Connections.csv'), 'other.zip'].entries()) await writeAged(join(dir, name), age);
     expect(await findProfileExports([dir, join(dir, 'missing')])).toEqual(names.map((name) => join(dir, name)));
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   companyFinder,
@@ -20,7 +20,7 @@ import {
 } from '../src/linkedin/connections.js';
 import { MissingDataError, parseCsv } from '../src/linkedin/data-export.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
-import { tempDir } from './helpers/files.js';
+import { tempDir, writeAged } from './helpers/files.js';
 import { zipArchive } from './helpers/zip.js';
 
 describe('parseCsv', () => {
@@ -225,40 +225,33 @@ describe('parseConnections', () => {
 });
 
 describe('findConnectionsExports', () => {
-  const at = async (path: string, minutesAgo: number, content = 'x') => {
-    await writeFile(path, content);
-    const time = new Date(Date.now() - minutesAgo * 60_000);
-    await utimes(path, time, time);
-  };
-
   it('finds export archives, Connections.csv files and extracted export folders, newest first', async () => {
     const downloads = await tempDir('downloads');
     const desktop = await tempDir('desktop');
     expect(await findConnectionsExports([downloads, desktop, join(downloads, 'missing')])).toEqual([]);
 
-    await at(join(downloads, 'report.zip'), 0);
+    await writeAged(join(downloads, 'report.zip'), 0);
     // A download under way, and a folder that has nothing to do with LinkedIn.
-    await at(join(downloads, 'Basic_LinkedInDataExport_05-06-2026.zip.crdownload'), 0);
-    await mkdir(join(downloads, 'CRM'));
-    await at(join(downloads, 'CRM', 'Connections.csv'), 0);
-    await at(join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip'), 30);
+    await writeAged(join(downloads, 'Basic_LinkedInDataExport_05-06-2026.zip.crdownload'), 0);
+    await writeAged(join(downloads, 'CRM', 'Connections.csv'), 0);
+    await writeAged(join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip'), 30);
     expect(await findConnectionsExports([downloads, desktop])).toEqual([join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip')]);
 
-    await at(join(desktop, 'connections.csv'), 20);
+    await writeAged(join(desktop, 'connections.csv'), 20);
     expect(await findConnectionsExports([downloads, desktop])).toEqual([join(desktop, 'connections.csv'), join(downloads, 'Basic_LinkedInDataExport_01-02-2026.zip')]);
 
     // Browsers number a file saved next to one of the same name.
     const saved = await tempDir('saved');
     const copies = ['Connections (1).csv', 'Connections(2).csv', 'Connections-3.csv', 'connections 4.csv', 'Connections.csv'];
-    for (const [index, name] of copies.entries()) await at(join(saved, name), index);
-    await at(join(saved, 'Connections list.csv'), 0);
-    await at(join(saved, 'My Connections (1).csv'), 0);
+    for (const [index, name] of copies.entries()) await writeAged(join(saved, name), index);
+    await writeAged(join(saved, 'Connections list.csv'), 0);
+    await writeAged(join(saved, 'My Connections (1).csv'), 0);
     expect(await findConnectionsExports([saved])).toEqual(copies.map((name) => join(saved, name)));
 
     const extracted = join(downloads, 'Complete_LinkedInDataExport_03-04-2026');
     await mkdir(extracted);
     expect(await findConnectionsExports([downloads, desktop])).toHaveLength(2);
-    await at(join(extracted, 'Connections.csv'), 10);
+    await writeAged(join(extracted, 'Connections.csv'), 10);
     expect(await findConnectionsExports([downloads, desktop])).toEqual([
       join(extracted, 'Connections.csv'),
       join(desktop, 'connections.csv'),

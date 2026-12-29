@@ -221,19 +221,17 @@ export class PostHistory {
     return new Date(this.now()).toISOString();
   }
 
-  private async setAside(): Promise<void> {
-    await rename(this.path, `${this.path}.unreadable-${this.now()}`).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-  }
-
   /** Applies `change` to what is stored; it returns what is new. */
   private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
       const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [] };
       // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
-      if (!known) await this.setAside();
+      if (!known) {
+        await rename(this.path, `${this.path}.unreadable-${this.now()}`).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+      }
       const { posts, unconfirmed, changes, comments } = { ...before, ...change(before) };
       await writePrivateJsonFile(this.path, {
         version: 1,

@@ -1,6 +1,6 @@
 import type { InputRequiredResult, ServerContext } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
-import { ApprovalNeeded, approver, askedBy, confirmationCode, withNotes } from '../src/mcp/approval.js';
+import { ApprovalNeeded, askedBy, confirmationCode, throughApp, withNotes } from '../src/mcp/approval.js';
 
 describe('who asks the user', () => {
   it.each([
@@ -41,7 +41,7 @@ describe('approval in the app', () => {
   /** What a call that comes with `state`, but no answer, is told. */
   async function asked(state: string | undefined, question = 'Delete it?'): Promise<InputRequiredResult> {
     const ctx = { mcpReq: { inputResponses: undefined, requestState: () => state } } as unknown as ServerContext;
-    const approve = approver('app', ctx, 'linkedin_delete_post', { post: 'urn:li:share:1' }, { key: 'key', confirmation: undefined });
+    const approve = throughApp(ctx, 'linkedin_delete_post', { post: 'urn:li:share:1' });
     const error = await approve(question).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApprovalNeeded);
     return (error as ApprovalNeeded).result as InputRequiredResult;

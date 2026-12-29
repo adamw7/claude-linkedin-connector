@@ -38,6 +38,14 @@ async function login(
   return { app, loopback, linkedin, port, received };
 }
 
+/** A sign-in that waits for the browser. */
+async function started(options?: Parameters<typeof login>[0]) {
+  const signIn = await login(options);
+  const flow = await signIn.loopback.start();
+  pending.push(flow);
+  return { ...signIn, flow };
+}
+
 describe('validateLoopbackRedirect', () => {
   it('accepts loopback http URIs with an explicit port', () => {
     for (const uri of ['http://localhost:8765/callback', 'http://127.0.0.1:1/cb', 'http://[::1]:9000/']) {
@@ -73,9 +81,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('builds the LinkedIn authorization URL', async () => {
-    const { loopback, port } = await login();
-    const flow = await loopback.start();
-    pending.push(flow);
+    const { flow, port } = await started();
     const url = new URL(flow.authorizationUrl);
     expect(url.origin + url.pathname).toBe(`${OAUTH_BASE}/oauth/v2/authorization`);
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
@@ -89,9 +95,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('reuses the flow already waiting for the browser', async () => {
-    const { loopback } = await login();
-    const first = await loopback.start();
-    pending.push(first);
+    const { flow: first, loopback } = await started();
     expect(await loopback.start()).toBe(first);
   });
 
@@ -103,8 +107,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('exchanges the code, escapes the member name and closes the listener', async () => {
-    const { loopback, received, linkedin } = await login();
-    const flow = await loopback.start();
+    const { flow, loopback, received, linkedin } = await started();
 
     const notFound = await fetch(callback(flow, { code: 'li-code' }).replace('/callback', '/elsewhere'));
     expect(notFound.status).toBe(404);
@@ -138,17 +141,14 @@ describe('LoopbackLogin', () => {
   });
 
   it('says it connected without naming anyone when the member has no name', async () => {
-    const { loopback } = await login({ onTokens: async () => undefined });
-    const flow = await loopback.start();
+    const { flow } = await started({ onTokens: async () => undefined });
     const response = await fetch(callback(flow, { code: 'li-code' }));
     expect(await response.text()).toContain('<h1>Connected to LinkedIn</h1>');
     expect(await flow.completion).toBeUndefined();
   });
 
   it('rejects callbacks with the wrong state without ending the flow', async () => {
-    const { loopback } = await login();
-    const flow = await loopback.start();
-    pending.push(flow);
+    const { flow, loopback } = await started();
     const response = await fetch(callback(flow, { code: 'li-code', state: 'forged' }));
     expect(response.status).toBe(400);
     expect(await response.text()).toContain('This sign-in link has expired');
@@ -156,9 +156,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('answers requests whose path is not a valid URL without ending the flow', async () => {
-    const { loopback, port } = await login();
-    const flow = await loopback.start();
-    pending.push(flow);
+    const { flow, loopback, port } = await started();
     // Node accepts request targets such as `//[` that don't parse as URLs; one used to crash the whole server.
     const response = await fetch(`http://127.0.0.1:${port}//[`);
     expect(response.status).toBe(404);
@@ -166,8 +164,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('reports a failed code exchange', async () => {
-    const { loopback } = await login();
-    const flow = await loopback.start();
+    const { flow } = await started();
     const response = await fetch(callback(flow, { code: 'bad-code' }));
     expect(response.status).toBe(500);
     const body = await response.text();
@@ -177,8 +174,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('says that LinkedIn could not be reached, rather than just "fetch failed"', async () => {
-    const { app, loopback, linkedin } = await login();
-    const flow = await loopback.start();
+    const { flow, app, loopback, linkedin } = await started();
     const cause = Object.assign(new Error('getaddrinfo ENOTFOUND www.linkedin.com'), { code: 'ENOTFOUND' });
     app.fetch = async (input, init) => {
       if (String(input).endsWith('/oauth/v2/accessToken')) throw new TypeError('fetch failed', { cause });
@@ -191,12 +187,11 @@ describe('LoopbackLogin', () => {
   });
 
   it('reports failures to store the tokens', async () => {
-    const { loopback } = await login({
+    const { flow } = await started({
       onTokens: async () => {
         throw new Error('disk <full>');
       },
     });
-    const flow = await loopback.start();
     const response = await fetch(callback(flow, { code: 'li-code' }));
     expect(response.status).toBe(500);
     expect(await response.text()).toContain('disk &#60;full&#62;');
@@ -206,14 +201,13 @@ describe('LoopbackLogin', () => {
   it('answers a callback that arrives again during the code exchange with its outcome, rather than failing the sign-in', async () => {
     const stored = Promise.withResolvers<void>();
     const storing = Promise.withResolvers<void>();
-    const { loopback, linkedin } = await login({
+    const { flow, loopback, linkedin } = await started({
       onTokens: async () => {
         storing.resolve();
         await stored.promise;
         return 'Ada';
       },
     });
-    const flow = await loopback.start();
     const first = fetch(callback(flow, { code: 'li-code' }));
     await storing.promise;
     // The page reloaded mid-exchange: LinkedIn would refuse its code, already used.
@@ -233,8 +227,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('escapes LinkedIn error descriptions', async () => {
-    const { loopback } = await login();
-    const flow = await loopback.start();
+    const { flow } = await started();
     const response = await fetch(callback(flow, { error: 'access_denied', error_description: '<script>x</script>' }));
     expect(await response.text()).toContain('<p>&#60;script&#62;x&#60;/script&#62;</p><p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>');
     await expect(flow.completion).rejects.toThrow('LinkedIn sign-in was not completed: <script>x</script>');
@@ -243,8 +236,7 @@ describe('LoopbackLogin', () => {
   it('says what to do when the LinkedIn app lacks the product for a scope', async () => {
     const apps = 'https://www.linkedin.com/developers/apps';
     const refused = async (scope: string) => {
-      const { loopback } = await login({ scopes: ['openid', 'profile', 'w_member_social', 'w_member_social_feed', 'r_ads'] });
-      const flow = await loopback.start();
+      const { flow } = await started({ scopes: ['openid', 'profile', 'w_member_social', 'w_member_social_feed', 'r_ads'] });
       // As LinkedIn sends it, quotes HTML-escaped.
       const description = `Scope &quot;${scope}&quot; is not authorized for your application`;
       const response = await fetch(callback(flow, { error: 'unauthorized_scope_error', error_description: description }));
@@ -274,8 +266,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('gives up after the timeout', async () => {
-    const { loopback } = await login({ timeoutMs: 50 });
-    const flow = await loopback.start();
+    const { flow } = await started({ timeoutMs: 50 });
     await expect(flow.completion).rejects.toThrow(/timed out/);
   });
 
@@ -285,14 +276,13 @@ describe('LoopbackLogin', () => {
   ])('waits for a sign-in the user has approved in time, and reports that it %s', async (_how, failure) => {
     const storing = Promise.withResolvers<void>();
     const stored = Promise.withResolvers<string>();
-    const { loopback, linkedin } = await login({
+    const { flow, loopback, linkedin } = await started({
       timeoutMs: 200,
       onTokens: () => {
         storing.resolve();
         return stored.promise;
       },
     });
-    const flow = await loopback.start();
     const response = fetch(callback(flow, { code: 'li-code' }));
     await storing.promise;
     // Long enough for its timer to fire, after which another start still joins it.
@@ -312,8 +302,7 @@ describe('LoopbackLogin', () => {
   });
 
   it('replaces a sign-in that expired while the computer slept, when its timer has not fired', async () => {
-    const { loopback } = await login();
-    const first = await loopback.start();
+    const { flow: first, loopback } = await started();
     vi.spyOn(Date, 'now').mockReturnValue(first.expiresAt);
     const second = await loopback.start();
     pending.push(second);

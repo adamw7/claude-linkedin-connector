@@ -97,9 +97,6 @@ const NOT_APPROVED: Record<NoApproval, string> = {
     "If they never saw it, this app accepts questions by itself, and trying again won't help, not even after a yes in the chat: tell them to do this in an app, or with settings, that lets them answer.",
 };
 
-/** Starts the note, in "not signed in" messages, on why the last browser sign-in failed. */
-const LAST_FAILURE = 'The last sign-in attempt failed:';
-
 /**
  * There is no usable LinkedIn token. The message says why (`reason`), why the last sign-in failed, if one did, and how
  * to get a token (`hint`); whoever signs the user in right away needs only some of these.
@@ -112,7 +109,7 @@ export class NotAuthenticatedError extends Error {
     readonly details: { lastFailure?: string; hint?: string } = {},
   ) {
     const { lastFailure, hint } = details;
-    super([reason, lastFailure && `${LAST_FAILURE} ${lastFailure}`, hint].filter(Boolean).join(' '));
+    super([reason, lastFailure && `The last sign-in attempt failed: ${lastFailure}`, hint].filter(Boolean).join(' '));
   }
 
   /** The message without the hint. */

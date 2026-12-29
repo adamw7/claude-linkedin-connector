@@ -3,7 +3,7 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
-import { type CommentThread, commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
 import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
@@ -86,13 +86,17 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         "Pass a link as post too, unless you have the post's own.",
     ),
   };
-  /** The comment the reaction is to, if it is to one; `purpose` is what is done about it. */
-  const reactedComment = (args: { post: string; comment?: string }, purpose: string): CommentThread | undefined => {
+  /**
+   * Like {@link engage}, for a reaction, with what it is to: the comment, if one is given, or else the post. `purpose` is what is done
+   * ("react to"), for messages; `action` and `toThat` are the same for {@link engage} and before "that comment", if they differ.
+   */
+  const reacting = async (call: Call, args: { post: string; comment?: string; organization?: string }, purpose: string, action = purpose, toThat = purpose) => {
     const named = given(args.comment);
-    if (named === undefined) return undefined;
-    const comment = parseComment(named, purpose);
-    checkSamePost(args.post, comment, purpose);
-    return comment;
+    const comment = named === undefined ? undefined : parseComment(named, purpose);
+    if (comment) checkSamePost(args.post, comment, purpose);
+    const { client, target, actor, as, act } = await engage(call, args, comment ? `${action} a comment on` : action, comment ? undefined : `To ${toThat} that comment, pass its link as comment too.`);
+    const result = { postUrn: target, url: comment ? commentUrl(comment) : postUrl(target), commentId: comment?.urn, actor };
+    return { client, as, act, result, urn: comment?.urn ?? target, what: comment ? 'comment on LinkedIn' : 'LinkedIn post' };
   };
   /** Which post or comment it was, in the result. */
   const reactionResult = { postUrn: z.string(), url: z.string(), commentId: z.string().optional(), actor: z.string() };
@@ -197,17 +201,10 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has asked for or approved this reaction to this post or comment.',
     },
     async (args, call) => {
-      const comment = reactedComment(args, 'react to');
-      const { client, target, actor, as, act } = await engage(
-        call,
-        args,
-        comment ? 'react to a comment on' : 'react to',
-        comment ? undefined : 'To react to that comment, pass its link as comment too.',
-      );
-      const url = comment ? commentUrl(comment) : postUrl(target);
-      await call.approve(`React to this ${comment ? 'comment on LinkedIn' : 'LinkedIn post'} with "${args.reaction}" now, as ${as}?\n${url}`);
-      await act(() => client.createReaction(comment?.urn ?? target, actor, REACTIONS[args.reaction]));
-      return { postUrn: target, url, commentId: comment?.urn, reaction: args.reaction, actor };
+      const { client, as, act, result, urn, what } = await reacting(call, args, 'react to');
+      await call.approve(`React to this ${what} with "${args.reaction}" now, as ${as}?\n${result.url}`);
+      await act(() => client.createReaction(urn, result.actor, REACTIONS[args.reaction]));
+      return { ...result, reaction: args.reaction };
     },
   );
 
@@ -247,17 +244,10 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Only call this when the user asks for it.',
     },
     async (args, call) => {
-      const comment = reactedComment(args, 'take back a reaction to');
-      const { client, target, actor, as, act } = await engage(
-        call,
-        args,
-        comment ? 'remove a reaction from a comment on' : 'remove a reaction from',
-        comment ? undefined : 'To take back the reaction to that comment, pass its link as comment too.',
-      );
-      const url = comment ? commentUrl(comment) : postUrl(target);
-      await call.approve(`Take back the reaction by ${as} to this ${comment ? 'comment on LinkedIn' : 'LinkedIn post'}?\n${url}`);
-      await act(() => client.deleteReaction(comment?.urn ?? target, actor));
-      return { removed: true, postUrn: target, url, commentId: comment?.urn, actor };
+      const { client, as, act, result, urn, what } = await reacting(call, args, 'take back a reaction to', 'remove a reaction from', 'take back the reaction to');
+      await call.approve(`Take back the reaction by ${as} to this ${what}?\n${result.url}`);
+      await act(() => client.deleteReaction(urn, result.actor));
+      return { removed: true, ...result };
     },
   );
 }

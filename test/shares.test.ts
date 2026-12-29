@@ -1,11 +1,10 @@
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { MissingDataError } from '../src/linkedin/data-export.js';
 import { findSharesExports, parseShares } from '../src/linkedin/shares.js';
 import { DamagedZipError } from '../src/linkedin/zip.js';
-import { tempDir } from './helpers/files.js';
+import { tempDir, writeAged } from './helpers/files.js';
 import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
 
@@ -75,10 +74,8 @@ describe('findSharesExports', () => {
   it('finds archives, the file itself and extracted folders, newest first', async () => {
     const dir = await tempDir('shares');
     const names = ['Complete_LinkedInDataExport_10-01-2026.zip', 'Shares.csv', 'Shares (1).csv', join('Basic_LinkedInDataExport_01-02-2026', 'Shares_12.csv')];
-    await mkdir(join(dir, 'Basic_LinkedInDataExport_01-02-2026'));
     for (const [age, name] of [...names, 'My Shares.csv', 'Shares.csv.bak', 'Shares.xlsx', 'Connections.csv', join('Basic_LinkedInDataExport_01-02-2026', 'Connections.csv')].entries()) {
-      await writeFile(join(dir, name), 'x');
-      await utimes(join(dir, name), new Date(), new Date(Date.now() - age * 60_000));
+      await writeAged(join(dir, name), age);
     }
     expect(await findSharesExports([dir, join(dir, 'missing')])).toEqual(names.map((name) => join(dir, name)));
   });
