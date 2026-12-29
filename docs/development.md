@@ -200,9 +200,6 @@ and `npm audit` doesn't tell the npm package's users about them.
 
 The `overrides` in `package.json` move development tools' own dependencies to versions without known vulnerabilities
 that the tools don't allow yet: `qs` and `minimatch` (Stryker), and `zod` and `@inquirer/prompts` (`mcpb`). Drop each
-once `npm audit` no longer reports it without the override. ArchUnitTS has a `minimatch` of its own, which `npm audit`
-reports until Renovate has moved it to 2.7.1 or later, which doesn't use `minimatch` any more. An override wouldn't help: it
-doesn't work with version 11, the only one with the fixes. It matches only this repository's own patterns, so the advisories
-don't matter there.
+once `npm audit` no longer reports it without the override.
 
 Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).
