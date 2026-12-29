@@ -6,13 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 
 - Claude can say how your posts did: impressions, members reached, reactions, comments, reposts and more, for one post or all of them,
   in all, within a period or day by day. Turn on **Post statistics** (`--statistics` for `setup`, or `LINKEDIN_STATISTICS=true`) and
-  sign in again. It needs LinkedIn's Community Management API.
-- Claude can also say how the posts of a LinkedIn Page did in the past 12 months, if you are its super admin. Turn on **List my LinkedIn
-  Pages**, as below.
+  sign in again. It needs LinkedIn's Community Management API. For the posts of a LinkedIn Page you are super admin of, in the past 12
+  months, turn on **List my LinkedIn Pages** instead, as below.
 - Claude can read the posts of LinkedIn Pages you administer, whoever published them, and what people comment on them, so you can have it
   find a post, sum up the comments or answer them. Turn on **Read my LinkedIn Pages** (`--read-pages`, or `LINKEDIN_READ_PAGES=true`) and
   sign in again. It needs the Community Management API too. [What it can read](docs/usage.md#comments-and-pages).
@@ -67,7 +68,7 @@ All notable changes to this project are documented here. The format follows
 - The preview card of a link has the page's own title, description and image also when a script on the page holds a template for others.
   Before, the card could be published with a title such as "{{title}}".
 - Remote server: in the last minute before a connection's 60 days are over, Claude renews it, or asks you to reconnect, as it does after
-  that. Before, its calls failed with the advice to disconnect the connector and connect it again, even if it could be renewed.
+  that. Before, its calls failed with the advice to disconnect the connector and connect it again.
 
 ### Security
 
@@ -771,7 +772,8 @@ First release.
   IP, `RATE_LIMIT_MCP` per connected account, `TRUST_PROXY` to see client IPs behind a proxy); and a
   graceful shutdown that lets in-flight requests finish for up to `SHUTDOWN_TIMEOUT` seconds.
 
-[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.3.0...v0.5.0
