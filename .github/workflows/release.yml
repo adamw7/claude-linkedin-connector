@@ -49,13 +49,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # GitHub never makes a pre-release (1.2.0-rc.1) the latest release, where the README's download link leads.
+          flags=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
           # A release drafted in the GitHub UI pushes the tag itself, so it already exists: fill it in instead.
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" claude-linkedin-connector.mcpb --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
           else
             gh release create "$GITHUB_REF_NAME" claude-linkedin-connector.mcpb \
-              --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
+              --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag "${flags[@]}"
           fi
 
   # After the release job, so a package is only published for a version whose tests passed.
