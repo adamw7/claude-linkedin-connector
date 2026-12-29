@@ -71,6 +71,22 @@ describe('parseLinkPreview', () => {
     expect(title('<scripts><!-- <title>Old</title> --><title>New</title></scripts></script>')).toBe('New');
   });
 
+  it('ignores what looks like tags in scripts and style sheets, as in templates', () => {
+    const template = `<title>{{name}}</title><meta property="og:title" content="{{title}}"><meta name="description" content="{{text}}">`;
+    const page = '<title>Launch</title><meta property="og:title" content="We launched"><meta name="description" content="At last">';
+    const launched = { title: 'We launched', description: 'At last' };
+    for (const start of [`<script>card = '${template}'</script>`, `<SCRIPT type="text/template">${template}</SCRIPT >`, `<style>/* ${template} */</style>`]) {
+      expect(parseLinkPreview(start + page, 'https://example.com/')).toEqual(launched);
+      expect(parseLinkPreview(page + start, 'https://example.com/')).toEqual(launched);
+      expect(parseLinkPreview(start, 'https://example.com/')).toEqual({});
+    }
+    // A title is plain text, which may name them.
+    expect(parseLinkPreview(`<title>Use <style> or <!-- --></title><style>a {}</style><meta name="description" content="Notes">`, 'https://example.com/')).toEqual({
+      title: 'Use <style> or <!-- -->',
+      description: 'Notes',
+    });
+  });
+
   it('reads unquoted attribute values, as HTML allows', () => {
     expect(parseLinkPreview('<meta property=og:title content=Launch><meta name=description content=Notes>', 'https://example.com/')).toEqual({
       title: 'Launch',

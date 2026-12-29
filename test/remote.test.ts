@@ -1482,7 +1482,7 @@ describe('a connection that LinkedIn renews', () => {
     expect((await ping(remote, bearer)).status).toBe(401);
     const { status, body } = await renew(remote, clientId, refresh, { resource: remote.mcpUrl.href });
     expect(status).toBe(200);
-    expect(body).toEqual({ access_token: expect.any(String), token_type: 'Bearer', expires_in: 60 * DAY, refresh_token: expect.any(String) });
+    expect(body).toEqual({ access_token: expect.any(String), token_type: 'Bearer', expires_in: 60 * DAY - 60, refresh_token: expect.any(String) });
     expect(renewals(remote)).toEqual([{ grant_type: 'refresh_token', refresh_token: 'li-refresh', client_id: 'test-client', client_secret: 'test-secret' }]);
 
     const answer = await mcp(remote, body.access_token, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
@@ -1494,6 +1494,17 @@ describe('a connection that LinkedIn renews', () => {
     expect((await renew(remote, clientId, body.refresh_token)).status).toBe(200);
     expect(renewals(remote).map(({ refresh_token }) => refresh_token)).toEqual(['li-refresh', 'li-refresh-2']);
     for (const secret of [refresh, body.refresh_token, 'li-refresh']) expect(JSON.stringify(remote.logs)).not.toContain(secret);
+  });
+
+  it('has the client renew it in its last minute, rather than the user reconnect', async () => {
+    const remote = await start();
+    const { bearer } = await connect(remote);
+    const profile = () => mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
+    pass(60 * DAY - 62);
+    expect(await (await profile()).text()).toContain('Ada Lovelace');
+    // LinkedIn's token no longer counts as good from a minute before its end.
+    pass(3);
+    expect((await profile()).status).toBe(401);
   });
 
   it('keeps the refresh token, and its end, when LinkedIn sends no new one', async () => {

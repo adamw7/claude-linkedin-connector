@@ -41,11 +41,12 @@ function clean(value: string | undefined, maxLength: number): string | undefined
 }
 
 /**
- * The page without its HTML comments, which may hold tags no longer in use; one that is never closed is kept. In a script
- * or style sheet, `<!--` starts none: taking it for one would drop everything up to the end of the page's next comment.
+ * The page without its HTML comments, which may hold tags no longer in use, and without its scripts and style sheets, which
+ * may hold templates of tags; one that is never closed is kept. In a script, style sheet or title, `<!--` starts no comment:
+ * taking it for one would drop everything up to the end of the page's next comment. Nor does `<script>` in a title start one.
  */
-function withoutComments(html: string): string {
-  const opening = /<!--|<(script|style)(?=[\s/>])/gi;
+function shownMarkup(html: string): string {
+  const opening = /<!--|<(script|style|title)(?=[\s/>])/gi;
   let text = '';
   let at = 0;
   for (let start = opening.exec(html); start; start = opening.exec(html)) {
@@ -54,7 +55,7 @@ function withoutComments(html: string): string {
     closing.lastIndex = start.index + 2;
     // Going on after one that never ends would have a crafted page searched to its end again and again, for minutes.
     if (!closing.test(html)) break;
-    if (start[1] === undefined) {
+    if (start[1]?.toLowerCase() !== 'title') {
       text += html.slice(at, start.index);
       at = closing.lastIndex;
     }
@@ -65,7 +66,7 @@ function withoutComments(html: string): string {
 
 /** Extracts Open Graph / Twitter card metadata, as LinkedIn's Posts API does not generate link previews itself. */
 export function parseLinkPreview(page: string, pageUrl: string): LinkPreview {
-  const html = withoutComments(page);
+  const html = shownMarkup(page);
   const meta = new Map<string, string>();
   // A quoted value may hold < and >, as in content="Profit > loss". The page is untrusted: matching a tag never fails
   // once begun, and the lookbehind stops retries within a name, so these scans stay linear and a crafted page
