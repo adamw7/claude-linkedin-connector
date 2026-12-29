@@ -1,0 +1,106 @@
+import {
+  type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
+  type ClientCapabilities,
+  type InputRequiredResult,
+  type McpServer,
+  type ServerContext,
+  type ToolAnnotations,
+  type ToolCallback,
+} from '@modelcontextprotocol/server';
+import type { z } from 'zod';
+import { ACCESS_TOKEN_HINT } from '../auth/local-auth.js';
+import { CancelledError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
+import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
+import type { Call } from './call.js';
+import { errorResult } from './errors.js';
+import type { Reservation } from './media-budget.js';
+import type { ConnectorOptions } from './options.js';
+import { startProgress } from './progress.js';
+import type { Sessions } from './sessions.js';
+
+/** Ends the description of a tool that has the user approve what it does: Claude asking them too would only have them say yes twice. */
+const CONNECTOR_ASKS =
+  "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
+
+/** What registers the tools on `server`, and runs their calls. */
+export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting }: Sessions) {
+  const { mode, auth, askApproval = true, confirmationKey } = options;
+
+  /**
+   * Registers a tool whose handler returns its structured result. Failures become error results; every call is reported to `onToolCall`.
+   * `approval` is for a tool that has the user approve what it does: it also takes the code Claude may need for that. It says what Claude
+   * has to do first when the connector leaves asking to it, and ends the description then.
+   */
+  return <In extends z.ZodObject, Out extends z.ZodType>(
+    name: string,
+    { approval, ...config }: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations; approval?: string },
+    handler: (args: z.output<In>, call: Call) => Promise<z.input<Out>>,
+  ): void => {
+    const confirms = approval !== undefined && askApproval;
+    const run = async (input: z.output<In> & { confirmation?: string }, ctx: ServerContext): Promise<CallToolResult | InputRequiredResult> => {
+      const start = performance.now();
+      let approved: Approval | undefined;
+      const finished = (error?: unknown) =>
+        options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error, approval: approved });
+      const { confirmation, ...given } = input;
+      const args = given as z.output<In>;
+      // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
+      const cancellation = new AbortController();
+      const cancel = () => cancellation.abort(new CancelledError());
+      if (ctx.mcpReq.signal.aborted) cancel();
+      else ctx.mcpReq.signal.addEventListener('abort', cancel, { once: true });
+      const { signal } = cancellation;
+      const progress = startProgress(ctx);
+      const askedAlready = approval !== undefined && (!askApproval || confirmation !== undefined);
+      const connect = connecting({ name, signal, report: progress.report, askedAlready });
+      // What the client can do comes with each request, or in older protocol versions once, when it connects.
+      const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
+      const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
+      const by = askedBy(capabilities);
+      const approve: Approve = async (question, content) => {
+        if (!confirms) return;
+        await approver(by, ctx, name, args, { key: confirmationKey, confirmation })(question, content);
+        approved = by;
+      };
+      const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
+        askApproval && by === 'claude' ? confirmationCode(confirmationKey, called, calledWith, content()) : undefined;
+      const reservations: Reservation[] = [];
+      const reserve: Call['reserve'] = async (bytes) => {
+        const reservation = await options.mediaBudget?.reserve(bytes, signal);
+        if (reservation) reservations.push(reservation);
+        return (media, copies) => reservation?.hold(media, copies);
+      };
+      try {
+        const structured = (await handler(args, { connect, signal, report: progress.report, approve, confirmation: confirmationFor, reserve })) as Record<string, unknown>;
+        finished();
+        // Not indented: Claude pays for every space, a quarter of a long list of connections.
+        return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured };
+      } catch (error) {
+        if (error instanceof ApprovalNeeded) return error.result;
+        finished(error);
+        // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
+        if (error instanceof LinkedInApiError && error.status === 401 && (await auth.status().catch(() => undefined))?.source === 'environment') {
+          return errorResult(
+            new NotAuthenticatedError('LinkedIn rejected the access token in LINKEDIN_ACCESS_TOKEN (it has expired or been revoked).', { hint: ACCESS_TOKEN_HINT }),
+            mode,
+          );
+        }
+        return errorResult(error, mode);
+      } finally {
+        progress.stop();
+        // Whatever is still under way, such as other parts of a video of which one failed, has no use any more, nor its media.
+        cancel();
+        for (const { release } of reservations) release();
+      }
+    };
+    const callback = (args: Parameters<typeof run>[0], ctx: ServerContext) => {
+      const call = run(args, ctx);
+      options.track?.(call);
+      return call;
+    };
+    const inputSchema = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
+    const description = approval === undefined ? config.description : `${config.description} ${askApproval ? CONNECTOR_ASKS : approval}`;
+    server.registerTool(name, { ...config, description, inputSchema }, callback as ToolCallback<typeof inputSchema>);
+  };
+}

@@ -17,7 +17,7 @@ import { MAX_TABLE_BYTES } from '../../linkedin/data-export.js';
 import { unsearchedFolders } from '../../paths.js';
 import { DATA_EXPORT_URL, searchExports } from '../exports.js';
 import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
-import type { Toolkit } from '../toolkit.js';
+import { OPENS_LINKS, type Toolkit } from '../toolkit.js';
 
 /** The most connections one call returns: a client such as Claude Code warns above 10,000 tokens, about 200 of them. */
 const MAX_LISTED = 200;
@@ -80,7 +80,7 @@ async function readNewestExport(dirs: string[], read: (path: string) => Promise<
 
 /** Searching the member's exported connections. */
 export function registerConnectionTools(toolkit: Toolkit): void {
-  const { mode, localFileDirs, mediaSources, tool, loadExport } = toolkit;
+  const { mode, localFileDirs, exportSources, tool, loadExport } = toolkit;
 
   const connectionSchema = z.object({
     name: z.string(),
@@ -106,7 +106,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
           'Set companyCounts to also see how many matching connections work at each company, e.g. to find where the network is concentrated.',
       // Strict: with a mistyped filter dropped, connections that don't match would be returned as if they did.
       inputSchema: z.strictObject({
-        file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${mediaSources}.`),
+        file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${exportSources}.`),
         csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
         query: filterText.optional().describe(
           'Text that must start a word in the name, company, position or email ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. ' +
@@ -156,8 +156,8 @@ export function registerConnectionTools(toolkit: Toolkit): void {
         companiesTotal: z.number().optional().describe('Distinct companies among the matching connections.'),
         withoutCompany: z.number().optional().describe('Matching connections with no company listed.'),
       }),
-      // Open world: `file` may be a link, which it downloads.
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      // Only on a remote server may `file` be a link.
+      annotations: localFileDirs === undefined ? OPENS_LINKS : { readOnlyHint: true, openWorldHint: false },
     },
     async (args, { signal }) => {
       checkPeriod(args, 'connectedAfter', 'connectedBefore');

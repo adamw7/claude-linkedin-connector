@@ -15,7 +15,10 @@ export const STATISTICS: Feature = { scope: 'r_member_postAnalytics', setting: '
  * it in this product: this one would also let an app change the Pages, which the connector never does.
  */
 export const LIST_PAGES: Feature = { scope: 'rw_organization_admin', setting: 'List my LinkedIn Pages', variable: 'LINKEDIN_LIST_PAGES' };
-export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES];
+/** For reading the posts of Pages. One setting turns on this and {@link READ_PAGE_COMMENTS}, for which LinkedIn has a scope of its own. */
+export const READ_PAGES: Feature = { scope: 'r_organization_social', setting: 'Read my LinkedIn Pages', variable: 'LINKEDIN_READ_PAGES' };
+export const READ_PAGE_COMMENTS: Feature = { ...READ_PAGES, scope: 'r_organization_social_feed' };
+export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
 
 /** The product a LinkedIn app needs for each scope the connector asks for. */
 const PRODUCTS: Record<string, string> = {
@@ -27,6 +30,8 @@ const PRODUCTS: Record<string, string> = {
   w_organization_social: 'Community Management API',
   r_member_postAnalytics: 'Community Management API',
   rw_organization_admin: 'Community Management API',
+  r_organization_social: 'Community Management API',
+  r_organization_social_feed: 'Community Management API',
 };
 
 export interface RefusedScope {

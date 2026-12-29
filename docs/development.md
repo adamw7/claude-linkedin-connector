@@ -48,6 +48,9 @@ installs it, then runs `setup` with a stand-in for Claude Code and, against a fa
 and the remote server. It fails on a file left out of the package, a dependency that doesn't work bundled or a broken `bin`. To
 test a release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
+**The keychain** is a stand-in in the tests, except on CI on Windows and macOS, where one test uses the real one. To run it on your
+computer: `TEST_KEYCHAIN=1 npx vitest run test/keychain.test.ts`. On Linux, that takes `secret-tool` and an unlocked keyring.
+
 ## Benchmarks
 
 `npm run bench` times the connector against the fake LinkedIn, so the numbers are what it adds to LinkedIn's own response times.
@@ -83,13 +86,15 @@ profile and checks that LinkedIn accepts the API version the connector sends, an
 one is retired. The options add:
 
 - `--statistics` reads the statistics of your posts, and `--list-pages` lists the Pages you have a role on and reads the statistics
-  of those you are super admin of (with `--publish` and `--page`, also those of the Page's test post). Both need the Community
-  Management API and a token with their scopes: sign in with `--login`.
+  of those you are super admin of (with `--publish` and `--page`, also those of the Page's test post). `--read-pages <id>` reads the
+  posts of the Page with that ID and the comments on them (with `--page` and `--comments`, also a comment of its own, to see whether
+  LinkedIn takes the escaping of posts in comments too). All need the Community Management API and a token with their scopes: sign in
+  with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them.
 - `--publish` publishes test posts of each kind, visible to your connections, edits one and deletes them all; `--keep` leaves them
   up to check how they look. `--video <file>`, `--repost <post>` and `--tag "@[Page name](<ID>)"` also post that MP4 (with captions
-  and a thumbnail), repost that public post and tag that company. `--comments` and `--page <id>` add a comment, a reply to it and a
-  reaction, and a post as a Page; both need the Community Management API.
+  and a thumbnail), repost that public post and tag that company. `--comments` and `--page <id>` add a comment, a reply to it and
+  reactions to the post and the comment, and a post as a Page; both need the Community Management API.
 - `--remote` connects to the remote server the way Claude does, through its consent screen and LinkedIn's in your
   browser. Add `http://localhost:3000/oauth/callback` to your app's redirect URLs first.
 

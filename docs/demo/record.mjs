@@ -121,7 +121,7 @@ try {
   let question;
   client.setRequestHandler('elicitation/create', ({ params }) => {
     question = params.message;
-    return { action: 'accept', content: {} };
+    return { action: 'accept', content: { approve: true } };
   });
   await client.connect(transport);
   /** A tool call as the video shows it: the arguments, what the connector asked the user first, and its answer. */

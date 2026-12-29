@@ -30,6 +30,8 @@ Options:
   --statistics  also read the statistics of your posts (needs the Community Management API)
   --list-pages  also list the Pages you have a role on, and read the statistics of those you are super admin of
                (needs the Community Management API)
+  --read-pages <id>  also read the posts of the Page with this organization ID, and the comments on them (needs the
+               Community Management API, and that you are the Page's super admin)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
@@ -53,6 +55,7 @@ try {
       upload: { type: 'boolean', default: false },
       statistics: { type: 'boolean', default: false },
       'list-pages': { type: 'boolean', default: false },
+      'read-pages': { type: 'string' },
       publish: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: false },
       page: { type: 'string' },
@@ -83,6 +86,7 @@ if (!existsSync(ENTRY)) {
 
 // The connector's own code, so that what runs here is what users run.
 const { openBrowser } = await import('../dist/auth/open-browser.js');
+const { systemKeychain } = await import('../dist/auth/keychain.js');
 const { TokenStore, defaultTokenFile } = await import('../dist/auth/token-store.js');
 const { LinkedInApiError, LinkedInOAuthError } = await import('../dist/errors.js');
 const { LINKEDIN_API_BASE, LinkedInClient } = await import('../dist/linkedin/client.js');
@@ -105,6 +109,8 @@ const connectorEnv = {
   ...process.env,
   LINKEDIN_TOKEN_FILE: join(work, 'token.json'),
   LINKEDIN_FILE_DIRS: work,
+  // The folder goes at the end, which would leave the key behind.
+  LINKEDIN_KEYCHAIN: 'false',
   // Whoever passes the options that publish has approved it.
   LINKEDIN_ASK_APPROVAL: 'false',
 };
@@ -113,6 +119,7 @@ if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
 if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';
 if (options.statistics) connectorEnv.LINKEDIN_STATISTICS = 'true';
 if (options['list-pages']) connectorEnv.LINKEDIN_LIST_PAGES = 'true';
+if (options['read-pages']) connectorEnv.LINKEDIN_READ_PAGES = 'true';
 
 // ------------------------------------------------------------------ results
 
@@ -305,7 +312,7 @@ async function main() {
     source = 'LINKEDIN_ACCESS_TOKEN';
   } else {
     const file = process.env.LINKEDIN_TOKEN_FILE || defaultTokenFile();
-    const stored = await new TokenStore(file).read();
+    const stored = await new TokenStore(file, systemKeychain()).read();
     if (stored?.expiresAt !== undefined && stored.expiresAt <= Date.now()) {
       console.log(`\nThe sign-in stored in ${file} has expired: sign in again, or set LINKEDIN_ACCESS_TOKEN.`);
     } else if (stored) {
@@ -388,6 +395,25 @@ async function main() {
           const result = await connector.call('linkedin_get_post_statistics', { organization: own.organization, ...args });
           check(!result.isError, `linkedin_get_post_statistics failed with ${JSON.stringify(args)}`, result.text);
           note(`${JSON.stringify(args)}: ${JSON.stringify(result.structuredContent.days ?? result.structuredContent.statistics)}`);
+        }
+      });
+    }
+
+    if (options['read-pages']) {
+      await step(`LinkedIn gives the posts of the Page ${options['read-pages']}, and the comments on them`, async () => {
+        const list = await connector.call('linkedin_list_page_posts', { organization: options['read-pages'], limit: 5 });
+        check(!list.isError, 'linkedin_list_page_posts failed', list.text);
+        const { posts, nextOffset } = list.structuredContent;
+        note(`${posts.length} posts${nextOffset === undefined ? '' : ', and more'}: ${posts.map(({ text, attachment = 'text' }) => `${attachment} ${JSON.stringify(text.slice(0, 40))}`).join(', ')}`);
+        for (const { postUrn } of posts) {
+          const comments = await connector.call('linkedin_list_page_comments', { post: postUrn });
+          check(!comments.isError, `linkedin_list_page_comments failed for ${postUrn}`, comments.text);
+          note(`${postUrn}: ${comments.structuredContent.comments.length} comments`);
+          const answered = comments.structuredContent.comments.find(({ replies }) => replies);
+          if (!answered) continue;
+          const replies = await connector.call('linkedin_list_page_comments', { post: postUrn, comment: answered.commentId });
+          check(!replies.isError, `linkedin_list_page_comments failed for the replies to ${answered.commentId}`, replies.text);
+          note(`${answered.commentId}: ${replies.structuredContent.comments.length} of ${answered.replies} replies`);
         }
       });
     }
@@ -541,12 +567,16 @@ async function main() {
         check(edited.structuredContent.previousText === COMMENT, 'the connector did not remember the comment', edited.structuredContent);
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
+        const onComment = await connector.call('linkedin_react_to_post', { post: first.postUrn, comment: commentId, reaction: 'celebrate' });
+        check(!onComment.isError, 'linkedin_react_to_post failed for a comment', onComment.text);
       });
       if (!options.keep) {
-        await step('Taking back the reaction and the comment', async () => {
+        await step('Taking back the reactions and the comment', async () => {
           const removed = await connector.call('linkedin_remove_reaction', { post: first.postUrn });
           check(!removed.isError, 'linkedin_remove_reaction failed', removed.text);
           if (!commentId) return note('LinkedIn returned no comment ID, so the comment goes with the post.');
+          const taken = await connector.call('linkedin_remove_reaction', { post: first.postUrn, comment: commentId });
+          check(!taken.isError, 'linkedin_remove_reaction failed for a comment', taken.text);
           const deleted = await connector.call('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
           check(!deleted.isError, 'linkedin_delete_comment failed', deleted.text);
         });
@@ -562,6 +592,19 @@ async function main() {
         check(!statistics.isError, `linkedin_get_post_statistics failed for ${post.postUrn}`, statistics.text);
         note(`Its statistics: ${JSON.stringify(statistics.structuredContent.statistics)}`);
       });
+      if (options.comments && options['read-pages']) {
+        await step('Reading back a comment on that post, to see whether LinkedIn takes the escaping of posts there too', async () => {
+          const post = created.at(-1);
+          const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
+          const comment = await connector.call('linkedin_comment_on_post', { post: post.postUrn, text: COMMENT, organization: options.page });
+          check(!comment.isError, 'linkedin_comment_on_post failed as the Page', comment.text);
+          const list = await connector.call('linkedin_list_page_comments', { post: post.postUrn });
+          check(!list.isError, 'linkedin_list_page_comments failed', list.text);
+          const read = list.structuredContent.comments.find(({ commentId }) => commentId === comment.structuredContent.commentId);
+          check(read, 'the comment is not among those on the post', list.structuredContent);
+          check(read.text === COMMENT, 'LinkedIn gives the comment back differently: if it has backslashes, comments must not be escaped', read.text);
+        });
+      }
     }
   } finally {
     if (created.length > 0 && !options.keep) {

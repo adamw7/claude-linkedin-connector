@@ -81,7 +81,7 @@ C4Component
     Component(mcp, "Connector MCP server", "src/mcp/", "Registers linkedin_* tools for the configured scopes; has the user approve what they publish, change or delete; maps errors to tool results")
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
-    Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory")
+    Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory, encrypted with a key that the system's keychain has (src/auth/keychain.ts)")
     Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts and comments published from this computer, posts LinkedIn never confirmed, and changes to others, as LinkedIn doesn't let apps read them")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API version fallback, text escaping, URNs, media, link previews and LinkedIn's data export (Connections.csv, Shares.csv, Comments.csv, the profile's files)")
     Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses, also through a proxy, and unpacks compressed answers")
@@ -164,7 +164,7 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, link previews, API versions, the data export (`Connections.csv`, `Shares.csv`, `Comments.csv`, the profile's files); the only code allowed to call the global `fetch` |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
-| MCP | `mcp/` | Tools (`server.ts`), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
+| MCP | `mcp/` | Tools (`server.ts` puts those in `tools/` together, on what `toolkit.ts` gives them: running a call, the signed-in member's client, acting as them or a Page, and uploads, each in a file of its own), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
 | Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |
 | Entry | `index.ts` | What `dist/index.js` starts: loads the CLI, or says which Node.js version it needs when an older one can't; imports nothing statically that could fail there |

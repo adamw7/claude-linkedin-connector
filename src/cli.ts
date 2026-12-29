@@ -6,8 +6,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { systemKeychain } from './auth/keychain.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
+import { TokenStore } from './auth/token-store.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
 import { ConfigError, LinkedInOAuthError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
@@ -65,7 +67,8 @@ function nearest(input: string, candidates: readonly string[]): string | undefin
 function localSetup(browser = true) {
   const config = loadLocalConfig();
   const version = new ApiVersion(config.apiVersion, undefined, log);
-  return { config, version, auth: new LocalAuth({ config, version, ...(browser ? { openBrowser } : {}) }) };
+  const store = new TokenStore(config.tokenFile, config.keychain ? systemKeychain() : undefined);
+  return { config, version, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
 }
 
 /** How long a post on its way may keep the process from quitting: a little over the 30 seconds LinkedIn gets to answer. */
@@ -177,7 +180,7 @@ async function runLogin(browser: boolean): Promise<void> {
     },
     () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
   );
-  console.log(`${signedInAs(name)} Token saved to ${auth.store.path}`);
+  console.log(`${signedInAs(name)} Token saved to ${auth.store.location}`);
   if (before !== undefined && (await auth.status()).memberUrn === before) {
     console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);
   }

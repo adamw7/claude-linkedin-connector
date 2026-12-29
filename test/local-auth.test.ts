@@ -1,9 +1,10 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
-import { defaultTokenFile, TokenStore, type StoredToken } from '../src/auth/token-store.js';
+import type { Keychain } from '../src/auth/keychain.js';
+import { defaultTokenFile, LockedTokenError, TokenStore, type StoredToken } from '../src/auth/token-store.js';
 import { loadLocalConfig, type LocalConfig } from '../src/config.js';
 import { ConfigError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
@@ -57,6 +58,139 @@ describe('TokenStore', () => {
     expect(await store.read()).toBeUndefined();
   });
 
+  describe('with a keychain', () => {
+    /** One that numbers the keys it has. */
+    class FakeKeychain implements Keychain {
+      readonly name = 'the test keychain';
+      readonly keys = new Map<string, Buffer>();
+      stored = 0;
+      loads = 0;
+      failure: Error | undefined;
+      async store(key: Buffer) {
+        if (this.failure) throw this.failure;
+        this.keys.set(`key-${++this.stored}`, key);
+        return `key-${this.stored}`;
+      }
+      async load(reference: string) {
+        this.loads += 1;
+        if (this.failure) throw this.failure;
+        return this.keys.get(reference);
+      }
+      async remove(reference: string) {
+        if (this.failure) throw this.failure;
+        this.keys.delete(reference);
+      }
+    }
+    let keychain: FakeKeychain;
+    beforeEach(() => {
+      keychain = new FakeKeychain();
+      store = new TokenStore(store.path, keychain);
+    });
+    /** Another connector on this computer. */
+    const another = (withKeychain = true) => new TokenStore(store.path, withKeychain ? keychain : undefined);
+    const file = async () => JSON.parse(await readFile(store.path, 'utf8'));
+    const LOCATION = () => `${store.path}, encrypted with a key only the test keychain has`;
+
+    it('encrypts the token of a sign-in, for every connector that has the keychain', async () => {
+      const signIn = token({ member: { id: 'abc', name: 'Łukasz' } });
+      expect(store.location).toBe(store.path);
+      await store.write(signIn);
+      expect(await file()).toEqual({ version: 2, key: 'key-1', token: expect.stringMatching(/^[\w-]+$/) });
+      expect(await readFile(store.path, 'utf8')).not.toContain('li-token');
+      expect(Buffer.from((await file()).token, 'base64url').toString('latin1')).not.toContain('li-token');
+      expect(store.location).toBe(LOCATION());
+      expect(await store.read()).toEqual(signIn);
+      // The key it has just made is not asked for again, nor one asked for once.
+      expect(keychain.loads).toBe(0);
+      const other = another();
+      expect(await other.read()).toEqual(signIn);
+      expect(await other.read()).toEqual(signIn);
+      expect(other.location).toBe(LOCATION());
+      expect(keychain.loads).toBe(1);
+    });
+
+    it('keeps the key for the tokens that follow, each encrypted differently, until the user signs out', async () => {
+      await store.write(token());
+      const first = (await file()).token;
+      const other = another();
+      expect(await other.replace('li-token', token({ accessToken: 'two' }))).toBe(true);
+      expect(await other.replace('li-token', undefined)).toBe(false);
+      await store.write(token({ accessToken: 'three' }));
+      await store.write(token());
+      expect(await file()).toMatchObject({ version: 2, key: 'key-1' });
+      expect((await file()).token).not.toBe(first);
+      expect([...keychain.keys.keys()]).toEqual(['key-1']);
+      expect(await store.clear()).toBe(true);
+      expect(keychain.keys.size).toBe(0);
+      expect(await store.clear()).toBe(false);
+      await store.write(token());
+      expect((await file()).key).toBe('key-2');
+      expect(await store.replace('li-token', undefined)).toBe(true);
+      expect(keychain.keys.size).toBe(0);
+      expect(await readdir(dir)).toEqual([]);
+    });
+
+    it('stores the token as before where the keychain does not work, as on many servers', async () => {
+      keychain.failure = new Error("secret-tool can't be run (ENOENT)");
+      await store.write(token());
+      expect(await file()).toMatchObject({ version: 1, accessToken: 'li-token' });
+      expect(store.location).toBe(store.path);
+      expect(await store.clear()).toBe(true);
+    });
+
+    it('leaves a token that is there as it is until the next sign-in, as an older connector may be using it', async () => {
+      await another(false).write(token());
+      expect(await store.read()).toMatchObject({ accessToken: 'li-token' });
+      expect(await store.replace('li-token', token({ accessToken: 'two' }))).toBe(true);
+      expect(await file()).toMatchObject({ version: 1, accessToken: 'two' });
+      expect(store.location).toBe(store.path);
+      expect(keychain.stored).toBe(0);
+    });
+
+    it('says why a token cannot be read now, and lets the user sign in again or out all the same', async () => {
+      await store.write(token());
+      await expect(another(false).read()).rejects.toThrow(new LockedTokenError('it is encrypted, and LINKEDIN_KEYCHAIN is false'));
+      // Signing out takes no keychain.
+      const contents = await file();
+      expect(await another(false).clear()).toBe(true);
+      await writeFile(store.path, JSON.stringify(contents));
+      keychain.failure = new Error('the test keychain is locked');
+      await expect(another().read()).rejects.toThrow(new LockedTokenError('the test keychain is locked'));
+      // One that has the key already doesn't need the keychain.
+      expect(await store.read()).toMatchObject({ accessToken: 'li-token' });
+      await another().write(token({ accessToken: 'plain' }));
+      expect(await file()).toMatchObject({ version: 1, accessToken: 'plain' });
+      keychain.failure = undefined;
+      await store.write(token());
+      keychain.failure = new Error('the test keychain is locked');
+      expect(await another().clear()).toBe(true);
+      expect(await readdir(dir)).toEqual([]);
+    });
+
+    it('takes a token as none when its key is gone, or it is damaged', async () => {
+      await store.write(token());
+      const sealed = await file();
+      const read = async (contents: object) => {
+        await writeFile(store.path, JSON.stringify(contents));
+        return another().read();
+      };
+      const bytes = Buffer.from(sealed.token, 'base64url');
+      const changed = Buffer.from(bytes);
+      changed[changed.length - 1]! ^= 1;
+      expect(await read(sealed)).toMatchObject({ accessToken: 'li-token' });
+      for (const damaged of [changed.toString('base64url'), bytes.subarray(0, 20).toString('base64url'), '']) expect(await read({ ...sealed, token: damaged })).toBeUndefined();
+      for (const other of [{ ...sealed, key: undefined }, { ...sealed, key: 1 }, { ...sealed, token: undefined }, { ...sealed, version: 3 }, { ...sealed, key: 'key-9' }]) expect(await read(other)).toBeUndefined();
+      keychain.keys.set('key-1', Buffer.alloc(16));
+      expect(await read(sealed)).toBeUndefined();
+      keychain.keys.set('key-1', Buffer.alloc(32));
+      expect(await read(sealed)).toBeUndefined();
+      // The next sign-in gets a new key.
+      keychain.keys.clear();
+      await another().write(token());
+      expect((await file()).key).toBe('key-2');
+    });
+  });
+
   it('leaves no folder behind when there is no token to remove', async () => {
     expect(await new TokenStore(join(dir, 'never', 'token.json')).clear()).toBe(false);
     expect(await readdir(dir)).toEqual([]);
@@ -107,6 +241,29 @@ describe('LocalAuth', () => {
   const freeRedirect = async () => `http://127.0.0.1:${await freePort()}/callback`;
   /** Ends a sign-in as LinkedIn does: by sending the browser back. */
   const redirect = (authorizationUrl: string, params: Record<string, string>) => fetch(callbackUrl(authorizationUrl, params));
+
+  it('has the user sign in again when the keychain does not give the key to their token, and stores that without it', async () => {
+    const key = Buffer.alloc(32, 7);
+    const keychain: Keychain = { name: 'the test keychain', store: async () => 'key-1', load: async () => key, remove: async () => {} };
+    await new TokenStore(config.tokenFile, keychain).write(token());
+    const locked = async () => Promise.reject(new Error('the test keychain is locked'));
+    const local = new LocalAuth({
+      config: { ...config, redirectUri: await freeRedirect() }, version: new ApiVersion('202609'), fetch: linkedin.fetch,
+      store: new TokenStore(config.tokenFile, { ...keychain, store: locked, load: locked }),
+    });
+    await expect(local.getSession()).rejects.toThrow(new NotAuthenticatedError("Your LinkedIn sign-in can't be read: the test keychain is locked.", { hint: SIGN_IN_HINT }));
+    expect(await local.status()).toMatchObject({ authenticated: false, message: `Your LinkedIn sign-in can't be read: the test keychain is locked. ${SIGN_IN_HINT}` });
+    const { authorizationUrl, completion } = await local.login();
+    await redirect(authorizationUrl, { code: 'li-code' });
+    expect(await completion).toBe('Ada Lovelace');
+    expect(await local.getSession()).toMatchObject({ accessToken: 'li-token' });
+    expect((await local.status()).message).toContain(`(token stored in ${config.tokenFile})`);
+
+    // Any other failure to read it is reported as it is.
+    await rm(config.tokenFile);
+    await mkdir(config.tokenFile);
+    await expect(auth().getSession()).rejects.toThrow(/EISDIR/);
+  });
 
   it('explains how to sign in when there is no token', async () => {
     await expect(auth().getSession()).rejects.toThrow(NotAuthenticatedError);

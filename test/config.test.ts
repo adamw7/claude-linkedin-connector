@@ -52,6 +52,11 @@ describe('configuration', () => {
     }
   });
 
+  it('encrypts the token with the help of the keychain unless told not to', () => {
+    expect(loadLocalConfig({}).keychain).toBe(true);
+    expect(loadLocalConfig({ LINKEDIN_KEYCHAIN: 'false' }).keychain).toBe(false);
+  });
+
   it('has the user approve what is published unless told not to', () => {
     expect(loadLocalConfig({}).askApproval).toBe(true);
     expect(loadLocalConfig({ LINKEDIN_ASK_APPROVAL: 'false' }).askApproval).toBe(false);
@@ -72,6 +77,7 @@ describe('configuration', () => {
       'openid',
       'w_member_social_feed',
     ]);
+    expect(loadLocalConfig({ LINKEDIN_READ_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_organization_social', 'r_organization_social_feed']);
     expect(loadLocalConfig({ LINKEDIN_STATISTICS: 'true', LINKEDIN_LIST_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin']);
     for (const off of ['false', 'FALSE', '0', 'no', 'off', ' ']) expect(loadLocalConfig({ LINKEDIN_PAGES: off }).scopes, off).toEqual(DEFAULT_SCOPES);
     expect(() => loadLocalConfig({ LINKEDIN_PAGES: 'maybe' })).toThrow(new ConfigError('LINKEDIN_PAGES must be true or false, got "maybe".'));

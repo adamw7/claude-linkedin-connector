@@ -32,6 +32,7 @@ long lists of connections. The tools describe their own arguments; this is how t
 | see a trend in that | the same call with `from` and `daily`, not a call for each day |
 | know how a Page's posts did | the same with `organization`, which `linkedin_list_pages` has |
 | improve their profile or CV, or write about their work | `linkedin_read_exported_profile`, with only the `sections` it takes |
+| read or answer the comments on a Page's post | `linkedin_list_page_posts` with `limit` 3, `linkedin_list_page_comments` with its `postUrn`, then `linkedin_comment_on_post` with a `commentId` as `replyTo` and the Page as `organization` |
 | do something as a Page they name | `linkedin_list_pages`, unless you have its ID already, then the tool with its `organization` |
 | know something about their connections | one `linkedin_read_connections`, see below |
 
@@ -42,17 +43,18 @@ An edit replaces the whole text, so change the text you have, company tags inclu
 LinkedIn doesn't let the connector do these, so don't look for a way:
 
 - Scheduling a post or saving a draft. Offer the final text for LinkedIn's own editor, whose clock icon schedules it.
-- Reading the feed, others' comments, messages, statistics of others' posts, or other people's profiles. The user's own posts and
+- Reading the feed, others' comments except on the posts of their Pages, messages, statistics of others' posts, or other people's profiles. The user's own posts and
   comments are only in `linkedin_list_posts` and `linkedin_list_comments`: those published with the connector and, if they saved
   LinkedIn's data export, all others in it.
 - Changing anything but a post's text. Another picture or audience, or whether others can repost it, takes deleting and publishing
   again, which loses the comments and reactions.
 - Changing the user's profile. Give them the text to paste.
-- Tagging people, or reacting to a comment.
+- Tagging people.
 
 A tool missing from the list is turned off. Commenting and reacting as the user need **Comments and reactions**
 (`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name and
-their statistics **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), and statistics of the user's own posts **Post statistics**
+their statistics **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), reading their posts and the comments on them **Read my
+LinkedIn Pages** (`LINKEDIN_READ_PAGES`), and statistics of the user's own posts **Post statistics**
 (`LINKEDIN_STATISTICS`), all with LinkedIn's Community Management API.
 `linkedin_list_posts`, `linkedin_list_comments` and `linkedin_read_exported_profile` don't exist on a remote server: there, the user
 has to give the post's or comment's URL, or paste their profile.

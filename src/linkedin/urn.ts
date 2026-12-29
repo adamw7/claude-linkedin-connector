@@ -104,32 +104,59 @@ export interface CommentThread {
   id: string;
   /** `urn:li:activity:1`, say. */
   thread: string;
+  /** The number of the comment it answers, when it is a reply and that is known. */
+  parentId?: string;
 }
 
-/**
- * The comment a reply goes under, from what commenting returned or a link to the comment. LinkedIn has one level of replies, so
- * for a link to a reply it is the comment that one answers, which `commentUrn` holds. The number alone won't do: replying takes
- * the thread's URN too, which can't be told from the post's.
- */
-export function parseCommentThread(input: string): CommentThread {
-  const text = decodePercent(input.trim()) ?? input.trim();
-  const plain = /urn:li:comment:\((?:urn:li:)?(activity|share|ugcPost):(\d+),(\d+)\)/.exec(/\bcommentUrn=([^&]*)/.exec(text)?.[1] ?? text);
-  const dash = /\bdashCommentUrn=urn:li:fsd_comment:\((\d+),(?:urn:li:)?(activity|share|ugcPost):(\d+)\)/.exec(text);
+/** The value of the first of these parameters that `text`, a link, has. */
+const parameter = (text: string, ...names: string[]): string | undefined =>
+  names.map((name) => new RegExp(`\\b${name}=([^&]*)`).exec(text)?.[1]).find((value) => value !== undefined);
+
+/** The comment that `text` has the URN of, in either of LinkedIn's two forms. */
+function commentIn(text: string): CommentThread | undefined {
+  const plain = /urn:li:comment:\((?:urn:li:)?(activity|share|ugcPost):(\d+),(\d+)\)/.exec(text);
+  const dash = /urn:li:fsd_comment:\((\d+),(?:urn:li:)?(activity|share|ugcPost):(\d+)\)/.exec(text);
   const [kind, threadId, id] = plain ? plain.slice(1) : dash ? [dash[2], dash[3], dash[1]] : [];
-  if (id === undefined) {
-    throw new UserInputError(
-      `Could not tell which comment "${input}" is. To reply to a comment, pass the whole commentId linkedin_comment_on_post returned (urn:li:comment:(…)), ` +
-        'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
-    );
-  }
+  if (id === undefined) return undefined;
   const thread = `urn:li:${kind}:${threadId}`;
   return { urn: `urn:li:comment:(${thread},${id})`, id, thread };
 }
 
+/** The error for `input`, which should name a comment; `purpose` is what for. */
+const unknownComment = (input: string, purpose: string) =>
+  new UserInputError(
+    `Could not tell which comment "${input}" is. To ${purpose} a comment, pass its whole commentId, urn:li:comment:(…), ` +
+      'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
+  );
+
+/**
+ * The comment a reply goes under, from what commenting returned or a link to the comment. LinkedIn has one level of replies, so
+ * for a link to a reply it is the comment that one answers, which `commentUrn` holds. The number alone won't do: replying takes
+ * the thread's URN too, which can't be told from the post's. `purpose` is what the comment is needed for.
+ */
+export function parseCommentThread(input: string, purpose: string): CommentThread {
+  const text = decodePercent(input.trim()) ?? input.trim();
+  const comment = commentIn(parameter(text, 'commentUrn', 'dashCommentUrn') ?? text);
+  if (!comment) throw unknownComment(input, purpose);
+  return comment;
+}
+
+/** Like {@link parseCommentThread}, for an action on the comment itself: for a link to a reply it is that reply, not the comment it answers. */
+export function parseComment(input: string, purpose: string): CommentThread {
+  const text = decodePercent(input.trim()) ?? input.trim();
+  const answered = parameter(text, 'commentUrn', 'dashCommentUrn');
+  const reply = parameter(text, 'replyUrn', 'dashReplyUrn');
+  // Never the comment it answers instead, should the reply's own not be readable.
+  const comment = commentIn(reply ?? answered ?? text);
+  if (!comment) throw unknownComment(input, purpose);
+  const parentId = reply && answered && commentIn(answered)?.id;
+  return parentId ? { ...comment, parentId } : comment;
+}
+
 /** The address of a comment, as LinkedIn's own "Copy link to comment" writes it. */
-export function commentUrl({ thread, id }: CommentThread): string {
-  const urn = `urn:li:comment:(${thread.replace('urn:li:', '')},${id})`;
-  return `${postUrl(thread)}?commentUrn=${encodeKey(urn)}`;
+export function commentUrl({ thread, id, parentId }: CommentThread): string {
+  const key = (comment: string) => encodeKey(`urn:li:comment:(${thread.replace('urn:li:', '')},${comment})`);
+  return `${postUrl(thread)}?commentUrn=${parentId ? `${key(parentId)}&replyUrn=${key(id)}` : key(id)}`;
 }
 
 /** A URN as a key in a path or query of LinkedIn's API, where the parentheses of a comment's would have a meaning of their own. */

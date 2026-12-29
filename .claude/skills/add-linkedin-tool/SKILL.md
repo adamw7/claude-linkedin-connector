@@ -21,6 +21,7 @@ Then copy the closest existing tool:
 | Acts on someone's post, can be repeated safely | `linkedin_react_to_post` | `engagement.ts` |
 | Changes or deletes the user's own post | `linkedin_edit_post`, `linkedin_delete_post` | `posts.ts` |
 | Reads from LinkedIn | `linkedin_get_profile`, `linkedin_get_post_statistics` | `profile.ts`, `statistics.ts` |
+| Reads what others wrote | `linkedin_list_page_comments` | `page-posts.ts` |
 | Reads local data, with filters | `linkedin_list_posts`, `linkedin_read_connections` | `list-posts.ts`, `connections.ts` |
 
 To see everything a tool touches, search for its neighbour:
@@ -45,7 +46,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 Register it with `tool(name, { title, description, inputSchema, outputSchema, annotations }, async (args, { connect, approve, reserve, signal, report }) => …)`
 in the file for its area. A new area gets a `register…Tools(toolkit)` called from `src/mcp/server.ts`. Shared code is in
-`toolkit.ts` and `inputs.ts`; the handler returns the structured result and throws on failure.
+`inputs.ts` and `toolkit.ts`, which puts together `run-tool.ts`, `sessions.ts`, `actors.ts` and `uploads.ts`; the handler returns the structured result and throws on failure.
 
 **Input**
 - Use `z.strictObject` for anything that publishes, edits or filters, and for its nested objects, or `withOrganization`
@@ -101,7 +102,11 @@ to do about it.
   | Publishes | false | false | false | true |
   | Edits, deletes, takes back | false | true | true | true |
   | Reads only the user's own data | true | – | – | false |
-  | Reads and may fetch a URL | true | – | – | true |
+  | Reads what others wrote | true | – | – | true |
+  | Opens links Claude gives it (`OPENS_LINKS`) | false | false | true | true |
+
+  A tool that opens links isn't read-only, though it changes nothing: the address can carry what is in the conversation to
+  whoever it belongs to, so the user should be asked. Give a tool that only reads no way to open one.
 
 **Local and remote**: a remote server must never read its own disk. Load media with `load`, and any other file only
 when `localFileDirs` is defined. The post history (`history`) exists only in local mode.
@@ -110,7 +115,7 @@ when `localFileDirs` is defined. The post history (`history`) exists only in loc
 
 The defaults are `openid profile email w_member_social`. A tool that needs more is registered only when its feature is
 on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `statistics`
-(`STATISTICS`) or `listsPages` (`LIST_PAGES`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
+(`STATISTICS`), `listsPages` (`LIST_PAGES`), `readsPages` (`READ_PAGES`) or `readsPageComments` (`READ_PAGE_COMMENTS`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
 setting of its own, as `LIST_PAGES` does.
 
 A new scope also needs all of these:

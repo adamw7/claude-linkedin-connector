@@ -55,7 +55,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   /** An environment for a new run of the script, which finds the stand-ins first. They log to an empty file. */
   function environment(env: Record<string, string>) {
     rmSync(log, { force: true });
-    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, ...env };
+    // Nothing goes into the developer's keychain.
+    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_KEYCHAIN: 'false', ...env };
   }
 
   /** What the last run called, the registrations among it (`adds`) with their settings, and the first one in full. */
@@ -144,11 +145,13 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     expect(setup([], { LINKEDIN_FILE_DIRS: '/none/such' }).status).toBe(0);
   });
 
-  it('adds the scopes for --comments, --pages, --list-pages and --statistics', () => {
+  it('adds the scopes for --comments, --pages, --list-pages, --statistics and --read-pages', () => {
     const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
     expect(scopes(['--list-pages', '--statistics'])).toBe('openid profile email w_member_social rw_organization_admin r_member_postAnalytics');
+    expect(scopes(['--read-pages'])).toBe('openid profile email w_member_social r_organization_social r_organization_social_feed');
+    expect(scopes(['--scopes', 'openid,r_organization_social', '--read-pages'])).toBe('openid,r_organization_social r_organization_social_feed');
   });
 
   describe('run again for a server that is registered', () => {
@@ -192,6 +195,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
         LINKEDIN_SCOPES: 'openid profile email w_member_social',
       });
       expect(change(inUserScope({ ...CURRENT, LINKEDIN_LIST_PAGES: 'true', LINKEDIN_STATISTICS: 'true' }), ['--yes', '--no-list-pages', '--no-statistics']).env).toEqual(CURRENT);
+      const reading = { ...CURRENT, LINKEDIN_SCOPES: `${CURRENT.LINKEDIN_SCOPES} r_organization_social r_organization_social_feed`, LINKEDIN_READ_PAGES: 'true' };
+      expect(change(inUserScope(reading), ['--yes', '--no-read-pages']).env).toEqual(CURRENT);
       const both = change(inUserScope(CURRENT), ['--yes', '--pages', '--no-pages']);
       expect(both.stderr).toContain('Pass either --pages or --no-pages, not both.');
       expect(both.env).toBeUndefined();
@@ -492,7 +497,7 @@ esac
     it('names the redirect URL and the product the options need', async () => {
       const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
       expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
-      expect(stdout).toContain('--comments, --pages, --list-pages and --statistics also need "Community Management API", which LinkedIn grants on\n     application: until you have it, run setup without them, or signing in fails.');
+      expect(stdout).toContain('--comments, --pages, --list-pages, --statistics and --read-pages also need "Community Management API", which LinkedIn grants on\n     application: until you have it, run setup without them, or signing in fails.');
     });
 
     it('copies the redirect URL given, and says so only when it is on the clipboard of this computer', async () => {

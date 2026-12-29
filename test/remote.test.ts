@@ -871,12 +871,13 @@ describe('authorization endpoint', () => {
     };
     const basics = ['See your name, email address and profile photo', 'Publish posts on your behalf, and edit or delete them'];
     expect(await consent(DEFAULT_SCOPES)).toEqual(basics);
-    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin'])).toEqual([
+    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
       'Post, comment and react as LinkedIn Pages you administer',
       'See how your posts did',
       'See which LinkedIn Pages you have a role on, and how the posts of those you administer did',
+      'Read the posts of LinkedIn Pages you administer, and the comments on them',
     ]);
   });
 
@@ -1760,7 +1761,7 @@ describe('approval', () => {
     const questions: string[] = [];
     const actions = ['decline', 'accept'] as const;
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
-    client.setRequestHandler('elicitation/create', ({ params }) => ({ action: actions[questions.push(params.message) - 1]!, content: {} }));
+    client.setRequestHandler('elicitation/create', ({ params }) => ({ action: actions[questions.push(params.message) - 1]!, content: { approve: true } }));
     await client.connect(await signedInTransport(remote));
     const publish = () => client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Launch day' } });
     expect(await publish()).toMatchObject({ isError: true });
@@ -1780,7 +1781,7 @@ describe('approval', () => {
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
     client.setRequestHandler('elicitation/create', ({ params }) => {
       questions.push(params.message);
-      return { action: 'accept', content: {} };
+      return { action: 'accept', content: { approve: true } };
     });
     const transport = await signedInTransport(remote);
     await remote.restart({ scopes });
@@ -1797,7 +1798,7 @@ describe('approval', () => {
     const questions: string[] = [];
     client.setRequestHandler('elicitation/create', ({ params }) => {
       questions.push(params.message);
-      return { action: 'accept', content: {} };
+      return { action: 'accept', content: { approve: true } };
     });
     await client.connect(await signedInTransport(remote));
     const post = { text: 'Launch day' };

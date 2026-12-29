@@ -121,8 +121,7 @@ describe('loadMedia', () => {
 
   it('reads local files in local mode', async () => {
     const media = await loadMedia(join(dir, 'pixel.png'), 'image', { localFileDirs: [dir] });
-    expect(media).toMatchObject({ mimeType: 'image/png', filename: 'pixel.png' });
-    expect(media.data.equals(PNG)).toBe(true);
+    expect(media).toEqual({ data: PNG, mimeType: 'image/png', filename: 'pixel.png', place: dir });
     const relative = await loadMedia('pixel.png', 'image', { localFileDirs: [dir], cwd: dir });
     expect(relative.mimeType).toBe('image/png');
   });
@@ -575,7 +574,7 @@ describe('loadMedia', () => {
 
   it('downloads URLs', async () => {
     const media = await loadMedia(`${server.url}/deck.pdf`, 'document', { allowPrivateNetwork: true });
-    expect(media).toMatchObject({ mimeType: 'application/pdf', filename: 'deck.pdf' });
+    expect(media).toEqual({ data: PDF, mimeType: 'application/pdf', filename: 'deck.pdf', place: new URL(server.url).host });
     // An odd one, that only looks like it holds the data.
     expect((await readSource(`${server.url}/data:x;base64,AAAA`, 1024, 'document', { allowPrivateNetwork: true })).data).toEqual(PDF);
   });

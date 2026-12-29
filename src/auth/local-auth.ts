@@ -6,7 +6,7 @@ import type { ApiVersion } from '../linkedin/versions.js';
 import { HOMEPAGE, NAME } from '../version.js';
 import { LoopbackLogin } from './loopback-login.js';
 import { sessionStatus } from './status.js';
-import { TokenStore, type StoredToken } from './token-store.js';
+import { LockedTokenError, TokenStore, type StoredToken } from './token-store.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from './types.js';
 
 /**
@@ -119,7 +119,11 @@ export class LocalAuth implements LinkedInAuth {
     if (this.config.accessToken) {
       return { accessToken: this.config.accessToken, scopes: this.config.scopes, ...memberFields(this.envMember) };
     }
-    let token = await this.store.read();
+    let token = await this.store.read().catch((error: unknown) => {
+      // Signing in again helps: where the keychain can't be used, the token is stored without it.
+      if (error instanceof LockedTokenError) throw this.notSignedIn(`Your LinkedIn sign-in can't be read: ${sentence(error.message)}`);
+      throw error;
+    });
     if (!token) throw this.signedOut();
     if (isExpired(token.expiresAt, this.now())) {
       this.refreshing ??= this.store.renewing(() => this.tryRefresh()).finally(() => {
@@ -210,7 +214,7 @@ export class LocalAuth implements LinkedInAuth {
       ({ name, scopes, expiresAt }) => {
         if (this.config.accessToken) return { source: 'environment', message: 'Using the access token from LINKEDIN_ACCESS_TOKEN.' };
         const expires = expiresAt === undefined ? '' : ` until ${new Date(expiresAt).toISOString().slice(0, 10)}`;
-        const message = `Signed in${name ? ` as ${name}` : ''}${expires} (token stored in ${this.store.path}).`;
+        const message = `Signed in${name ? ` as ${name}` : ''}${expires} (token stored in ${this.store.location}).`;
         // Scopes added to LINKEDIN_SCOPES after signing in (e.g. for comments) need a new sign-in to take effect.
         const missingScopes = this.config.scopes.filter((scope) => !scopes.includes(scope));
         if (missingScopes.length === 0) return { source: 'token-file', message };

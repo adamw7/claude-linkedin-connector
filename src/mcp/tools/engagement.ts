@@ -3,10 +3,10 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
-import { commentUrl, isOrganizationUrn, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { type CommentThread, commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
-import { given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
+import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
 
@@ -78,6 +78,25 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     return { client, target, actor, as: await actorName(client, actor, session), act };
   };
 
+  /** What a reaction is to: a post, or a comment on it. */
+  const reactedTo = {
+    post: z.string().describe('Post URN or URL.'),
+    comment: z.string().optional().describe(
+      'For a reaction to this comment, or reply, on the post instead of to the post itself: a link to it ("Copy link to comment" in its menu on linkedin.com), or its commentId (urn:li:comment:(…)). ' +
+        "Pass a link as post too, unless you have the post's own.",
+    ),
+  };
+  /** The comment the reaction is to, if it is to one; `purpose` is what is done about it. */
+  const reactedComment = (args: { post: string; comment?: string }, purpose: string): CommentThread | undefined => {
+    const named = given(args.comment);
+    if (named === undefined) return undefined;
+    const comment = parseComment(named, purpose);
+    checkSamePost(args.post, comment, purpose);
+    return comment;
+  };
+  /** Which post or comment it was, in the result. */
+  const reactionResult = { postUrn: z.string(), url: z.string(), commentId: z.string().optional(), actor: z.string() };
+
   /** What a comment says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or deleted nobody could restore it. */
   const rememberedText = async (id: string) => (await remember((history) => history.comments()))?.find((comment) => comment.id === id)?.text;
 
@@ -107,13 +126,8 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const replyTo = given(args.replyTo);
-      const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo);
-      const named = parsePostReference(args.post);
-      const kind = (urn: string) => urn.slice(0, urn.lastIndexOf(':'));
-      // Only of the same kind can two URNs be told to be of different posts: a post and its activity have numbers of their own.
-      if (parent && kind(named) === kind(parent.thread) && named !== parent.thread) {
-        throw new UserInputError(`The comment to reply to is on another post than ${postUrl(named)}: ${commentUrl(parent)}. Check with the user which one they mean.`);
-      }
+      const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo, 'reply to');
+      if (parent) checkSamePost(args.post, parent, 'reply to');
       const { client, target, actor, as, act } = await engage(
         call,
         args,
@@ -131,7 +145,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       );
       if (commentId !== undefined) {
         await remember((history) => {
-          const url = commentId.startsWith('urn:') ? commentUrl(parseCommentThread(commentId)) : postUrl(target);
+          const url = commentId.startsWith('urn:') ? commentUrl(parseComment(commentId, 'link to')) : postUrl(target);
           return history.commented({ id: parseCommentId(commentId), postUrn: target, url, actor, text: args.text });
         });
       }
@@ -173,20 +187,27 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_react_to_post',
     {
       title: 'React to a LinkedIn post',
-      description: 'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, publicly and immediately.',
+      description: 'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, or to a comment on it, publicly and immediately.',
       inputSchema: withOrganization({
-        post: z.string().describe('Post URN or URL.'),
+        ...reactedTo,
         reaction: z.enum(Object.keys(REACTIONS) as Array<keyof typeof REACTIONS>).default('like').describe('Reaction type.'),
       }),
-      outputSchema: z.object({ postUrn: z.string(), url: z.string(), reaction: z.string(), actor: z.string() }),
+      outputSchema: z.object({ ...reactionResult, reaction: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      approval: 'Only call this after the user has asked for or approved this reaction to this post.',
+      approval: 'Only call this after the user has asked for or approved this reaction to this post or comment.',
     },
     async (args, call) => {
-      const { client, target, actor, as, act } = await engage(call, args, 'react to', "The connector can't react to comments.");
-      await call.approve(`React to this LinkedIn post with "${args.reaction}" now, as ${as}?\n${postUrl(target)}`);
-      await act(() => client.createReaction(target, actor, REACTIONS[args.reaction]));
-      return { postUrn: target, url: postUrl(target), reaction: args.reaction, actor };
+      const comment = reactedComment(args, 'react to');
+      const { client, target, actor, as, act } = await engage(
+        call,
+        args,
+        comment ? 'react to a comment on' : 'react to',
+        comment ? undefined : 'To react to that comment, pass its link as comment too.',
+      );
+      const url = comment ? commentUrl(comment) : postUrl(target);
+      await call.approve(`React to this ${comment ? 'comment on LinkedIn' : 'LinkedIn post'} with "${args.reaction}" now, as ${as}?\n${url}`);
+      await act(() => client.createReaction(comment?.urn ?? target, actor, REACTIONS[args.reaction]));
+      return { postUrn: target, url, commentId: comment?.urn, reaction: args.reaction, actor };
     },
   );
 
@@ -219,17 +240,24 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_remove_reaction',
     {
       title: 'Remove a LinkedIn reaction',
-      description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post.",
-      inputSchema: withOrganization({ post: z.string().describe('Post URN or URL.') }),
-      outputSchema: z.object({ removed: z.boolean(), postUrn: z.string(), url: z.string(), actor: z.string() }),
+      description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post, or to a comment on it.",
+      inputSchema: withOrganization(reactedTo),
+      outputSchema: z.object({ removed: z.boolean(), ...reactionResult }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       approval: 'Only call this when the user asks for it.',
     },
     async (args, call) => {
-      const { client, target, actor, as, act } = await engage(call, args, 'remove a reaction from', "The connector can't take back reactions to comments.");
-      await call.approve(`Take back the reaction by ${as} to this LinkedIn post?\n${postUrl(target)}`);
-      await act(() => client.deleteReaction(target, actor));
-      return { removed: true, postUrn: target, url: postUrl(target), actor };
+      const comment = reactedComment(args, 'take back a reaction to');
+      const { client, target, actor, as, act } = await engage(
+        call,
+        args,
+        comment ? 'remove a reaction from a comment on' : 'remove a reaction from',
+        comment ? undefined : 'To take back the reaction to that comment, pass its link as comment too.',
+      );
+      const url = comment ? commentUrl(comment) : postUrl(target);
+      await call.approve(`Take back the reaction by ${as} to this ${comment ? 'comment on LinkedIn' : 'LinkedIn post'}?\n${url}`);
+      await act(() => client.deleteReaction(comment?.urn ?? target, actor));
+      return { removed: true, postUrn: target, url, commentId: comment?.urn, actor };
     },
   );
 }

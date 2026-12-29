@@ -78,7 +78,8 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Find a post or comment ¹ | "What have I posted on LinkedIn this month?", "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'" or "What did I comment about hiring this year?" |
 | Search your connections | "Which marketing directors do I know?", "Who did I connect with this year?" or "How many of my connections work at each company? Top 10." |
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
-| Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>" or "Take back my like on \<post URL>" |
+| Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
+| Read a Page's posts and comments ² | "What did people comment on Acme's last post?" or "Which of Acme's posts mention the 2.0 release?" |
 | See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" or "How did Acme's posts do last week?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
@@ -99,16 +100,17 @@ these, and when trying again would publish something twice. To add it:
 ### Approving a post
 
 - **You approve everything, once.** Before anything is published, edited, commented, reacted to or deleted, the connector
-  asks for your OK with the exact text, the attached files by their own names, a link preview's description and how Claude
-  describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to do. If you
-  don't accept, tell Claude what to change.
+  asks for your OK with the exact text, the attached files by their own names and where they are from, a link preview's
+  description and how Claude describes images to screen readers. To say yes, turn on **Yes, go ahead** and accept: nothing
+  happens otherwise, whatever a page Claude read told it to do. If you don't want it, tell Claude what to change.
 - **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
   With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
 - **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
   before you approve, and tells you what the link preview card will show.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.
 - **Claude also asks you to allow each tool call.** Once you have seen the connector's own question in the app you use, you
-  can allow its tools there permanently: the connector still asks each time.
+  can allow its tools there permanently: the connector still asks each time. Not so for `linkedin_preview_post`, which changes
+  nothing on LinkedIn, but opens the links in a post: while Claude reads pages or messages from others, look at which.
 - **Some apps can't show the connector's question**, among them those that connect to a remote server with an MCP version
   before 2026. There, Claude is told to ask you, and confirms with a code from the connector that stands for exactly this text
   and these files. The connector has to take Claude's word that you approved, so don't permanently allow the tools that publish
@@ -208,7 +210,11 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 - **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 100 it made or
   changed, which it can also undo or post again, and your others in the larger [data export](#find-your-older-posts). If the export
   only says which post a comment is on, Claude needs the comment's link to change it.
-- **It can't read others' comments**, which LinkedIn only lets partner apps, nor react to one.
+- **It can't read others' comments on your own posts**, which LinkedIn only lets partner apps, but it can on a Page's.
+- **To answer the comments on a Page's posts**, turn on **Read my LinkedIn Pages** and ask, for example, "What did people comment
+  on Acme's last post?" Claude gets the text and date of each comment, but not the name of who wrote it, which LinkedIn doesn't
+  tell: its link shows it. The Page has to be one you're super admin of. Anyone can write a comment, so before you approve what
+  Claude makes of one, check that it is what you want.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the number in the address of its admin view, `linkedin.com/company/<ID>/admin/`, or that address:
   the public one usually has a name instead. A Page's posts are always public.

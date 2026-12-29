@@ -5,7 +5,7 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with your
 LinkedIn account: read your profile, search your connections, and publish, repost, edit and delete posts (text, link
 previews, images, PDF/Office carousels, videos, polls). With extra LinkedIn API access it also comments, reacts, posts
-as a LinkedIn Page and says how your posts did.
+as a LinkedIn Page, reads its posts and comments, and says how your posts did.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code; some
 other apps [ask for your approval differently](docs/usage.md#approving-a-post).
@@ -61,15 +61,16 @@ as it takes a while to arrive.
 | `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts and more, for one or all of your posts, in all, in a period or day by day. Also for the posts of a LinkedIn Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES` |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment`, `linkedin_delete_comment` | Changes or deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny; or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment (by its link); or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_list_pages` | Lists the Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
+| `linkedin_list_page_posts`, `linkedin_list_page_comments` | Lists the posts of a Page you administer, with their text; the comments on one of them, or the replies to a comment | `LINKEDIN_READ_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode only |
 
 Before anything is published, edited, commented, reacted to or deleted, you are asked once, with the exact text: by the
 connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post).
 
-**Comments, reactions, posting as a Page and statistics** need LinkedIn's **Community Management API** product, which
+**Comments, reactions, posting as a Page, reading its posts and statistics** need LinkedIn's **Community Management API** product, which
 LinkedIn grants on application. Once you have it, turn on what you want and sign in again. Without the product, signing in
 fails with any of them on. Claude isn't offered the tools of features that are off.
 
@@ -79,6 +80,7 @@ fails with any of them on. Claude isn't offered the tools of features that are o
 | **Post as LinkedIn Pages** | `--pages` | `LINKEDIN_PAGES=true` |
 | **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` |
 | **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` |
+| **Read my LinkedIn Pages** | `--read-pages` | `LINKEDIN_READ_PAGES=true` |
 
 **List my LinkedIn Pages** lets you name a [Page to post as](docs/usage.md#comments-and-pages) instead of giving its ID, and
 ask how its posts did. LinkedIn's permission for it also covers changing your Pages. The connector only reads with it, but
@@ -179,7 +181,7 @@ Kubernetes, how sign-in works, logs, rate limits and rotating the secret.
 ## Limitations
 
 - **Reading:** LinkedIn doesn't let ordinary apps read your feed, past posts or connections, or other people's profiles and
-  comments. The connector reads your connections, and in local mode also your profile and older posts and comments, from the
+  comments, except on your [LinkedIn Pages](docs/usage.md#comments-and-pages). The connector reads your connections, and in local mode also your profile and older posts and comments, from the
   [data export](docs/usage.md#get-your-data-export) you download from LinkedIn. In local mode it also remembers what it
   published itself.
 - **Scheduling:** posts go out as soon as you approve them, as LinkedIn's API has no scheduling or drafts. To schedule one,
@@ -188,7 +190,8 @@ Kubernetes, how sign-in works, logs, rate limits and rotating the secret.
 - **Attachments:** a post has one kind, with [size and format limits](docs/usage.md#attachments). Claude can't pass on files
   attached in the chat: give a file on your computer (local mode) or a link. In remote mode, media sent as `data:` URIs is
   limited to about 20 MB per request.
-- **Comments:** Claude can reply to a comment whose link you give it, but can't react to one.
+- **Comments:** Claude can reply or react to a comment whose link you give it. It can find others' comments by itself only on the posts of
+  a Page you're super admin of.
 - **Text:** posts are plain text, without Markdown. They can tag companies whose
   [Page name and ID](docs/usage.md#text-links-and-tags) you give, but not people; comments can't tag anyone.
 - **Rate limits:** LinkedIn has daily ones per member and per app, which reset at midnight UTC.
@@ -224,7 +227,8 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`) |
 | `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name and see how their posts did (adds `rw_organization_admin`) |
 | `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The four settings above, which need the Community Management API, add to it |
+| `LINKEDIN_READ_PAGES` | `false` | `true` to read the posts of Pages you administer, and the comments on them (adds `r_organization_social` and `r_organization_social_feed`) |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The five settings above, which need the Community Management API, add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
 
@@ -234,6 +238,7 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 |---|---|---|
 | `LINKEDIN_REDIRECT_URI` | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
 | `LINKEDIN_TOKEN_FILE` | `token.json` in the [connector's folder](#files-on-your-computer) | Where the token is stored; `posts.json` goes next to it |
+| `LINKEDIN_KEYCHAIN` | `true` | Whether to [encrypt the token](#files-on-your-computer) with a key in the system's keychain. `false` for a computer that shares the file with others, such as containers |
 | `LINKEDIN_ACCESS_TOKEN` | | Use this token instead of signing in |
 | `LINKEDIN_FILE_DIRS` | Your Downloads, Desktop and Pictures folders, whatever they are called on your system, and in Claude Code the project it runs in | Comma-separated folders local files may be read from, instead of the defaults (list them too to keep them). Symlinks out of them are refused |
 
@@ -242,7 +247,11 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 In local mode, the connector keeps two files in `~/.config/claude-linkedin-connector/` (under `$XDG_CONFIG_HOME` instead of
 `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
 
-- `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it.
+- `token.json`: the LinkedIn token, which lasts 60 days, encrypted since your last sign-in with version 0.8 or later. Signing out
+  deletes it. The key is in the macOS Keychain, or in the keyring on Linux (with `secret-tool`, from the package `libsecret-tools`
+  or `libsecret`); on Windows, your account's data protection encrypts it. A copy of the file, such as one in a backup, is then of no
+  use, but programs you run yourself can still ask for the key. Without a keychain, as on many servers, the token isn't encrypted;
+  `status` says which it is.
 - `posts.json`: the last 100 posts and the last 100 comments you published, with their text, and what you last changed or
   deleted among your others. Delete it to make the connector forget them.
 

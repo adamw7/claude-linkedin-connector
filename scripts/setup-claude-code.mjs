@@ -28,12 +28,13 @@ const DEFAULT_SCOPES = 'openid profile email w_member_social';
 const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
 /** What --comments and the like turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
 const FEATURES = {
-  comments: { scope: 'w_member_social_feed', variable: 'LINKEDIN_COMMENTS' },
-  pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
-  'list-pages': { scope: 'rw_organization_admin', variable: 'LINKEDIN_LIST_PAGES' },
-  statistics: { scope: 'r_member_postAnalytics', variable: 'LINKEDIN_STATISTICS' },
+  comments: { scopes: ['w_member_social_feed'], variable: 'LINKEDIN_COMMENTS' },
+  pages: { scopes: ['w_organization_social'], variable: 'LINKEDIN_PAGES' },
+  'list-pages': { scopes: ['rw_organization_admin'], variable: 'LINKEDIN_LIST_PAGES' },
+  statistics: { scopes: ['r_member_postAnalytics'], variable: 'LINKEDIN_STATISTICS' },
+  'read-pages': { scopes: ['r_organization_social', 'r_organization_social_feed'], variable: 'LINKEDIN_READ_PAGES' },
 };
-const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages and --statistics';
+const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages, --statistics and --read-pages';
 const APPS = 'https://www.linkedin.com/developers/apps';
 /** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
 const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
@@ -64,7 +65,9 @@ Options:
   --list-pages             Let Claude find those Pages by name and say how their posts did (needs the Community Management
                            API, whose permission for it is to manage your Pages; the connector only reads)
   --statistics             Let Claude see how your posts did (needs the Community Management API)
-  --no-comments, --no-pages, --no-list-pages, --no-statistics  Turn these off again
+  --read-pages             Let Claude read the posts of LinkedIn Pages you administer, and the comments on them (needs
+                           the Community Management API)
+  --no-comments, --no-pages, --no-list-pages, --no-statistics, --no-read-pages  Turn these off again
   --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
                            having the connector ask
   --ask-approval           Have the connector ask again, as it does by default
@@ -110,9 +113,12 @@ function cmdArgument(arg) {
   return quoted.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
-/** Resolves a command on the PATH to the file Windows would run, e.g. C:\...\npm.cmd. */
+/** A program that comes with Windows, by its full path: Windows would otherwise look for one by that name in the folder setup runs in first. */
+const system32 = (program) => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', program);
+
+/** Resolves a command on the PATH to the file Windows would run, e.g. C:\...\npm.cmd. Not to one in the folder setup runs in, where `where` looks first unless told so. */
 function whereIs(command) {
-  const result = spawnSync('where', [command], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(system32('where.exe'), [`$PATH:${command}`], { encoding: 'utf8', windowsHide: true });
   // `where` also lists npm's extensionless shell-script shims, which Windows can't run.
   return result.stdout
     ?.split(/\r?\n/)
@@ -126,7 +132,7 @@ function spawnArgs(command, args) {
   if (!file) return [command, args, {}]; // fails with ENOENT below
   if (!/\.(cmd|bat)$/i.test(file)) return [file, args, {}];
   const line = [file.replace(CMD_META, '^$1'), ...args.map(cmdArgument)].join(' ');
-  return [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }];
+  return [process.env.ComSpec ?? system32('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }];
 }
 
 function run(command, args, { env, quiet = false } = {}) {
@@ -210,7 +216,7 @@ function copyToClipboard(value) {
     process.platform === 'darwin'
       ? [['pbcopy']]
       : IS_WINDOWS
-        ? [['clip']]
+        ? [[system32('clip.exe')]]
         : [...(process.env.WAYLAND_DISPLAY ? [['wl-copy']] : []), ['xclip', '-selection', 'clipboard'], ['xsel', '--clipboard', '--input'], ['clip.exe']]; // the last in WSL
   return tools.some(
     ([command, ...args]) => spawnSync(command, args, { input: value, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3_000, windowsHide: true }).status === 0,
@@ -220,7 +226,7 @@ function copyToClipboard(value) {
 /** Opens a page in the user's browser, best effort, as src/auth/open-browser.ts does, which a clone may not have built yet. */
 function openPage(url) {
   const [command, args] =
-    process.platform === 'darwin' ? ['open', [url]] : IS_WINDOWS ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
+    process.platform === 'darwin' ? ['open', [url]] : IS_WINDOWS ? [system32('rundll32.exe'), ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
   // Without a browser here, as over SSH, the user opens the link shown.
   spawn(command, args, { stdio: 'ignore', detached: true })
     .on('error', () => {})
@@ -651,12 +657,12 @@ async function main() {
   delete kept.LINKEDIN_FILE_DIRS;
   if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
   let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
-  for (const [feature, { scope, variable }] of Object.entries(FEATURES)) {
+  for (const [feature, { scopes: needed, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
-    if (options[feature] && !listed.includes(scope)) scopes += ` ${scope}`;
+    if (options[feature]) scopes = [scopes, ...needed.filter((scope) => !listed.includes(scope))].join(' ');
     if (options[`no-${feature}`]) {
       delete kept[variable];
-      if (listed.includes(scope)) scopes = listed.filter((item) => item !== scope).join(' ');
+      if (needed.some((scope) => listed.includes(scope))) scopes = listed.filter((scope) => !needed.includes(scope)).join(' ');
     }
   }
   const env = {
@@ -709,7 +715,7 @@ async function main() {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
         `ask Claude to "connect my LinkedIn account", or run "${SETUP}" again to change a setting (Enter keeps the current one; ` +
-        '--no-comments, --no-pages, --no-list-pages and --no-statistics turn those off).',
+        '--no-comments, --no-pages, --no-list-pages, --no-statistics and --no-read-pages turn those off).',
     );
   }
   // Not to someone who only updates the connector or changes a setting.

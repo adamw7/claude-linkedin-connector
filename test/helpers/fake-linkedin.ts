@@ -64,6 +64,9 @@ export class FakeLinkedIn {
   allowsBatches = true;
   /** Posts of Pages that nobody has seen, which LinkedIn has no statistics of. */
   readonly unseenPosts = new Set<string>();
+  /** The posts of Pages, by the Page's number, newest first, and the comments on posts and other comments, by their URN; both as LinkedIn has them. */
+  pagePosts: Record<string, object[]> = {};
+  comments: Record<string, object[]> = {};
   private overrides: Override[] = [];
   private counter = 0;
 
@@ -185,6 +188,15 @@ export class FakeLinkedIn {
       const id = `urn:li:share:70000000000000000${++this.counter}`;
       return new Response(null, { status: 201, headers: { 'x-restli-id': id } });
     }
+    if (path === '/rest/posts' && method === 'GET' && url.searchParams.get('q') === 'author' && headers.get('x-restli-method') === 'FINDER') {
+      const page = /^urn:li:organization:(\d+)$/.exec(url.searchParams.get('author')!)?.[1];
+      const allowed = this.pageRoles.some(([id, role]) => id === page && ['ADMINISTRATOR', 'CONTENT_ADMIN'].includes(role));
+      if (!allowed) return json(403, { status: 403, message: 'Not enough permissions to access: posts.FINDER-author' });
+      const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];
+      const all = this.pagePosts[page!] ?? [];
+      const links = start + count < all.length ? [{ type: 'application/json', rel: 'next', href: '/rest/posts' }] : [];
+      return json(200, { paging: { start, count, links }, elements: all.slice(start, start + count) });
+    }
     if (path.startsWith('/rest/posts/') && method === 'DELETE') return new Response(null, { status: 204 });
     if (path.startsWith('/rest/posts/') && method === 'POST' && headers.get('x-restli-method') === 'PARTIAL_UPDATE') {
       return new Response(null, { status: 204 });
@@ -214,6 +226,12 @@ export class FakeLinkedIn {
     if (path === '/rest/videos' && url.searchParams.get('action') === 'finalizeUpload') return new Response(null, { status: 200 });
     if (/^\/rest\/(images|documents|videos)\//.test(path) && method === 'GET') {
       return json(200, { status: this.assetStatus });
+    }
+    const commented = /^\/rest\/socialActions\/([^/()]+)\/comments$/.exec(path)?.[1];
+    if (commented && method === 'GET') {
+      const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];
+      // As in LinkedIn's examples, without what says whether there are more.
+      return json(200, { elements: (this.comments[decodeURIComponent(commented)] ?? []).slice(start, start + count) });
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments$/.test(path) && method === 'POST') {
       const id = `${++this.counter}`;

@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.7.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer and say how your posts did: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments on them, and say how your posts did: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -32,6 +32,7 @@
         "LINKEDIN_PAGES": "${user_config.pages}",
         "LINKEDIN_LIST_PAGES": "${user_config.list_pages}",
         "LINKEDIN_STATISTICS": "${user_config.statistics}",
+        "LINKEDIN_READ_PAGES": "${user_config.read_pages}",
         "LINKEDIN_ASK_APPROVAL": "${user_config.ask_approval}",
         "LINKEDIN_FILE_DIRS": "${user_config.file_dirs}"
       }
@@ -50,10 +51,12 @@
     { "name": "linkedin_get_post_statistics", "description": "See how your posts, or a LinkedIn Page's, did, in all or day by day (needs Community Management API access)." },
     { "name": "linkedin_comment_on_post", "description": "Comment on a post or reply to a comment (needs Community Management API access)." },
     { "name": "linkedin_edit_comment", "description": "Change the text of one of your comments (needs Community Management API access)." },
-    { "name": "linkedin_react_to_post", "description": "React to a post (needs Community Management API access)." },
+    { "name": "linkedin_react_to_post", "description": "React to a post or a comment (needs Community Management API access)." },
     { "name": "linkedin_delete_comment", "description": "Delete one of your comments (needs Community Management API access)." },
-    { "name": "linkedin_remove_reaction", "description": "Take back your reaction to a post (needs Community Management API access)." },
+    { "name": "linkedin_remove_reaction", "description": "Take back your reaction to a post or a comment (needs Community Management API access)." },
     { "name": "linkedin_list_pages", "description": "List the LinkedIn Pages you have a role on (needs Community Management API access)." },
+    { "name": "linkedin_list_page_posts", "description": "List the posts of a LinkedIn Page you administer (needs Community Management API access)." },
+    { "name": "linkedin_list_page_comments", "description": "List the comments on a LinkedIn Page's post (needs Community Management API access)." },
     { "name": "linkedin_auth_status", "description": "Show whether LinkedIn is connected." },
     { "name": "linkedin_login", "description": "Sign in to LinkedIn in your browser." },
     { "name": "linkedin_logout", "description": "Forget the stored LinkedIn token." }
@@ -109,6 +112,13 @@
       "type": "boolean",
       "title": "Post statistics",
       "description": "Let Claude see how your posts did: impressions, reactions, comments and more. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+      "default": false,
+      "required": false
+    },
+    "read_pages": {
+      "type": "boolean",
+      "title": "Read my LinkedIn Pages",
+      "description": "Let Claude read the posts of LinkedIn Pages you administer, and the comments on them. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
       "default": false,
       "required": false
     },

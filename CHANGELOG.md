@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   sign in again. It needs LinkedIn's Community Management API.
 - Claude can also say how the posts of a LinkedIn Page did in the past 12 months, if you are its super admin. Turn on **List my LinkedIn
   Pages**, as below.
+- Claude can read the posts of LinkedIn Pages you administer, whoever published them, and what people comment on them, so you can have it
+  find a post, sum up the comments or answer them. Turn on **Read my LinkedIn Pages** (`--read-pages`, or `LINKEDIN_READ_PAGES=true`) and
+  sign in again. It needs the Community Management API too. [What it can read](docs/usage.md#comments-and-pages).
 - You can name the LinkedIn Page to post as, instead of looking up its ID. Turn on **List my LinkedIn Pages** (`--list-pages`, or
   `LINKEDIN_LIST_PAGES=true`) and sign in again. It is a setting of its own because LinkedIn's permission for it also covers changing
   your Pages, which the connector never does. It needs the Community Management API too.
@@ -28,6 +31,7 @@ All notable changes to this project are documented here. The format follows
 - Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
   (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API. In local mode, the question whether to
   edit one lists the words that change, and you can undo the edit, or get a deleted comment back.
+- Claude can react to a comment or a reply when you give it the link to it, and take that back. Before, it could only react to posts.
 - Remote server: if LinkedIn gives your app refresh tokens, as it does for approved partners, Claude stays connected for up to a year.
   Before, everyone had to reconnect after 60 days. The [log](docs/deployment.md#monitoring) says when a connection was renewed
   (`member_renewed`) and when LinkedIn didn't renew one (`linkedin_refresh_failed`).
@@ -37,8 +41,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The question whether to publish names the file of a document or video as well as its title: `With the document "Q3-final.pdf" (PDF, 340 KB),
-  titled "Q3 results".` Before, it had only the title, so you couldn't tell if it was the right file.
+- The question whether to publish names the file of a document or video as well as its title, says which folder or website each file is
+  from, and has all that above the text: `With the document "Q3-final.pdf" (PDF, 340 KB) from /Users/ada/Downloads, titled "Q3 results".`
+  Before, it had only the title, below the text, so you couldn't tell if it was the right file.
 - With several images, that question has room for longer names, and shortens those that are longer still in the middle. Before, it cut
   them off after 15 characters, so photos and screenshots, whose names differ only at the end, all looked the same.
 - When Claude posts, comments or reacts as a LinkedIn Page, the question links to the Page, and has its name if you turned on **List my
@@ -63,6 +68,24 @@ All notable changes to this project are documented here. The format follows
   Before, the card could be published with a title such as "{{title}}".
 - Remote server: in the last minute before a connection's 60 days are over, Claude renews it, or asks you to reconnect, as it does after
   that. Before, its calls failed with the advice to disconnect the connector and connect it again, even if it could be renewed.
+
+### Security
+
+- To approve what Claude is about to do on LinkedIn, turn on **Yes, go ahead** in the connector's question, then accept it. Before,
+  accepting was enough, which apps that are told never to ask you, such as Codex with full access, can do by themselves: a post
+  could go out without anybody having seen the question.
+- Your app may ask you before Claude checks a post with `linkedin_preview_post`, as that opens the links in it. Before, the connector
+  told apps that the tool only reads, so they could let Claude open any link without asking, and with it send its owner something from
+  your conversation, if a page had talked Claude into that. For the same reason, `linkedin_read_connections` no longer opens links on
+  your own computer: save the file in one of the folders Claude may read.
+- On your own computer, the LinkedIn token is encrypted from your next sign-in on, with a key in the macOS Keychain, the keyring on Linux or
+  your Windows account's data protection. Before, anybody with a copy of the file, such as one from a backup, could post as you until the
+  token expired. To encrypt it now, ask Claude to sign you out and in again. If you use the connector in several apps, update it in all of
+  them first: an older version can't read the new file, and asks you to sign in again. Where there is no keychain, the file stays as it
+  was. [How it is stored](README.md#files-on-your-computer).
+- Windows: signing in, and `setup` for Claude Code, start only programs from Windows' own folder and your `PATH`. Before, a
+  `rundll32.exe` in the folder that Claude Code runs in, such as a project you downloaded, could run instead of the one that opens your
+  browser.
 
 ## [0.7.0] - 2026-12-28
 
