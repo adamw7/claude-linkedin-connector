@@ -99,9 +99,11 @@ these, and when trying again would publish something twice. To add it:
 ### Approving a post
 
 - **You approve everything, once.** Before anything is published, edited, commented, reacted to or deleted, the connector
-  asks for your OK with the exact text, the attached files, a link preview's description and how Claude describes images to
-  screen readers. It does nothing unless you accept, whatever a page Claude read told it to do. If you don't accept, tell
-  Claude what to change.
+  asks for your OK with the exact text, the attached files by their own names, a link preview's description and how Claude
+  describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to do. If you
+  don't accept, tell Claude what to change.
+- **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
+  With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
 - **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
   before you approve, and tells you what the link preview card will show.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.

@@ -75,7 +75,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
           `LinkedIn didn't let you ${action} ${target}: ${detail} Check on linkedin.com that you can see the post and ${action} it. ` +
           "Your sign-in has the permission for this, so signing in again won't help.",
       );
-    return { client, target, actor, as: actorName(actor, session), act };
+    return { client, target, actor, as: await actorName(client, actor, session), act };
   };
 
   /** What a comment says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or deleted nobody could restore it. */

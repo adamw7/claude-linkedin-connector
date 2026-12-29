@@ -20,16 +20,26 @@ export function isOrganizationUrn(urn: string): boolean {
   return urn.startsWith('urn:li:organization:');
 }
 
-export function organizationUrn(idOrUrn: string): string {
+/** How to find a Page's ID without looking its name up. */
+const FIND_PAGE =
+  "Open the Page's admin view on linkedin.com: its address, linkedin.com/company/<ID>/admin/, holds the ID. Pass that number, that address, or urn:li:organization:<ID>.";
+
+/** The URN of a Page; `find` is how to get it, for the error about something that names none. */
+export function organizationUrn(idOrUrn: string, find = FIND_PAGE): string {
   const trimmed = idOrUrn.trim();
   const id = COMPANY_URL.exec(trimmed)?.[1] ?? trimmed.replace(/^urn:li:organization:/, '');
   if (!/^\d+$/.test(id)) {
-    throw new UserInputError(
-      `"${idOrUrn}" is not a LinkedIn organization ID. Open the Page's admin view on linkedin.com: its address, linkedin.com/company/<ID>/admin/, ` +
-        'holds the ID. Pass that number, that address, or urn:li:organization:<ID>.',
-    );
+    throw new UserInputError(`"${idOrUrn}" is not a LinkedIn organization ID. ${find}`);
   }
   return `urn:li:organization:${id}`;
+}
+
+/** The number in a Page's URN. */
+export const organizationId = (urn: string): string => urn.slice(urn.lastIndexOf(':') + 1);
+
+/** The address of a Page, by its URN. */
+export function pageUrl(urn: string): string {
+  return `https://www.linkedin.com/company/${organizationId(urn)}/`;
 }
 
 /**

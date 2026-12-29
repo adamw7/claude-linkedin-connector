@@ -18,9 +18,9 @@ import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { type LoadedMedia, loadMedia, type MediaKind, megabytes, readSource } from '../linkedin/media.js';
 import { COMMENTS, type Feature, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
-import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
+import { isOrganizationUrn, organizationId, organizationUrn, pageUrl, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
-import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
+import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField, oneLine } from './approval.js';
 import { errorResult, type Mode, RECONNECT_HINT } from './errors.js';
 import { strictWithOrganization } from './inputs.js';
 import type { MediaBudget, Reservation } from './media-budget.js';
@@ -120,6 +120,20 @@ export const localFolders = (options: ConnectorOptions): string | undefined => {
   const paths = localFolderPaths(options);
   return paths && (paths.join(', ') || 'no folder: local files are disabled');
 };
+
+/**
+ * The name of a Page, as far as LinkedIn tells it. Its super admins get it directly; others only in a request for several, which
+ * LinkedIn refuses apps that are still in development. It is only for the user's convenience, so nothing fails without it but a
+ * call that would fail anyway, as LinkedIn no longer accepts the sign-in.
+ */
+async function pageName(client: LinkedInClient, urn: string): Promise<string | undefined> {
+  const id = organizationId(urn);
+  const untold = (error: unknown) => {
+    if (error instanceof NotAuthenticatedError || (error instanceof LinkedInApiError && error.status === 401)) throw error;
+    return undefined;
+  };
+  return (await client.getPageName(id).catch(untold)) ?? (await client.getPageNames([id]).catch(untold))?.[id];
+}
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
@@ -302,8 +316,22 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     }
   };
 
+  /** The names of Pages by URN, once looked up: a question to the user must read the same when the call comes again with the answer. */
+  const pageNames = new Map<string, string | undefined>();
+
+  /** A Page as the user knows it: by its name, if that was looked up, and by its address, which shows them which one it is. Hardly anyone knows its number. */
+  const describePage = (urn: string): string => {
+    const name = pageNames.get(urn);
+    return `the Page ${name ? `"${oneLine(name)}" (${pageUrl(urn)})` : pageUrl(urn)}`;
+  };
+
   /** Who `actor` is, for a question to the user. */
-  const actorName = (actor: string, { name }: LinkedInSession) => (isOrganizationUrn(actor) ? `the Page ${actor}` : (name ?? 'you'));
+  const actorName = async (client: LinkedInClient, actor: string, { name, scopes }: LinkedInSession): Promise<string> => {
+    if (!isOrganizationUrn(actor)) return name ?? 'you';
+    // Not for a question that nobody is asked.
+    if (askApproval && listsPages && scopes.includes(LIST_PAGES.scope) && !pageNames.has(actor)) pageNames.set(actor, await pageName(client, actor));
+    return describePage(actor);
+  };
 
   /** Keeps the history up to date. What was published must never be reported as failed because it couldn't be remembered. */
   const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> => {
@@ -314,8 +342,12 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     }
   };
 
+  /** The URN of the Page given as `organization`. */
+  const pageUrn = (organization: string): string =>
+    organizationUrn(organization, listsPages ? 'Find the Page by its name with linkedin_list_pages, and pass the organization that gives.' : undefined);
+
   const actorUrn = async (client: LinkedInClient, session: LinkedInSession, organization: string | undefined) =>
-    organization ? organizationUrn(organization) : memberUrn(client, session);
+    organization ? pageUrn(organization) : memberUrn(client, session);
 
   /**
    * Runs `operation` for `actor`. The generic message for a 403 suggests signing in again, which won't fix the ones
@@ -331,7 +363,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
       if (isOrganizationUrn(actor)) {
         throw explained(
           error,
-          `LinkedIn didn't let you act as the Page ${actor}: ${detail} ` +
+          `LinkedIn didn't let you act as ${describePage(actor)}: ${detail} ` +
             "Only a Page's super admins and content admins can post, comment and react as it: check your role on the Page, and that it is the right Page.",
         );
       }
@@ -421,6 +453,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     settingName,
     signIn,
     tool,
+    pageNames,
+    pageUrn,
+    describePage,
     actorUrn,
     actorName,
     actingAs,

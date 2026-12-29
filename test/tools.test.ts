@@ -1458,7 +1458,7 @@ describe('linkedin_create_post', () => {
     h.linkedin.refuse('POST /rest/images', 403, 'Not enough permissions');
     const images = [photo()];
     expect((await call(h, 'linkedin_create_post', { text: 'Company news', organization: '2414183', images })).text).toBe(
-      "LinkedIn didn't let you act as the Page urn:li:organization:2414183: Not enough permissions. " +
+      "LinkedIn didn't let you act as the Page https://www.linkedin.com/company/2414183/: Not enough permissions. " +
         "Only a Page's super admins and content admins can post, comment and react as it: check your role on the Page, and that it is the right Page.",
     );
     // As the member, a 403 is about the app's products or the sign-in.
@@ -3063,7 +3063,7 @@ describe('engagement tools', () => {
       ['linkedin_delete_comment', { post: 'urn:li:share:9', comment: '5' }, 'delete a comment on'],
       ['linkedin_remove_reaction', { post: 'urn:li:share:9' }, 'remove a reaction from'],
     ] as const) {
-      expect((await call(h, name, { ...args, organization: '77' })).text).toMatch(/^LinkedIn didn't let you act as the Page urn:li:organization:77: Forbidden\. Only a Page's/);
+      expect((await call(h, name, { ...args, organization: '77' })).text).toMatch(/^LinkedIn didn't let you act as the Page https:\/\/www\.linkedin\.com\/company\/77\/: Forbidden\. Only a Page's/);
       expect((await call(h, name, args)).text).toBe(
         `LinkedIn didn't let you ${action} urn:li:share:9: Forbidden. Check on linkedin.com that you can see the post and ${action} it. ` +
           "Your sign-in has the permission for this, so signing in again won't help.",
@@ -3349,7 +3349,9 @@ describe("statistics of a Page's posts", () => {
     for (const args of [{ from: '2026-10-01' }, { to: '2026-10-01' }, { from: '2026-10-01', to: '2026-10-01', daily: true }]) {
       expect((await statistics(h, { post: 'urn:li:share:42', ...args })).text).toBe(oneOnly);
     }
-    expect((await statistics(h, { organization: 'acme' })).text).toMatch(/^"acme" is not a LinkedIn organization ID\./);
+    expect((await statistics(h, { organization: 'acme' })).text).toBe(
+      '"acme" is not a LinkedIn organization ID. Find the Page by its name with linkedin_list_pages, and pass the organization that gives.',
+    );
     expect((await statistics(h, { metrics: ['saves', 'linkClicks'] })).text).toBe("saves, linkClicks: LinkedIn doesn't count this for a Page's posts.");
     expect((await statistics(h, { organization: ' ', metrics: ['clicks'] })).text).toBe("clicks: LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.");
     expect(h.linkedin.requests).toEqual([]);
@@ -3362,9 +3364,9 @@ describe("statistics of a Page's posts", () => {
 
   it('says who gets them when LinkedIn refuses', async () => {
     const h = await admin();
-    const role = "Only a Page's super admins get them: check your role on the Page urn:li:organization:6, and that it is the right one";
+    const role = "Only a Page's super admins get them: check your role on the Page https://www.linkedin.com/company/6/, and that it is the right one";
     expect((await statistics(h, { organization: '6' })).text).toBe(
-      `LinkedIn didn't give the statistics of the Page urn:li:organization:6: Not an administrator. ${role}. Signing in again won't help with that.`,
+      `LinkedIn didn't give the statistics of the Page https://www.linkedin.com/company/6/: Not an administrator. ${role}. Signing in again won't help with that.`,
     );
     expect((await statistics(h, { organization: '6', post: 'urn:li:share:42' })).text).toBe(
       `LinkedIn didn't give the statistics of urn:li:share:42: Not an administrator. ${role}, which published this post. Signing in again won't help with that.`,
@@ -4044,9 +4046,9 @@ describe('approval in the app', () => {
   type Answer = { action: 'accept' | 'decline' | 'cancel' };
 
   /** A client that can ask its user, whose `answer` it gives; notes the questions. */
-  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, auth = localAuth({ scopes, member: ADA }) }: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; auth?: StubLocalAuth } = {}) {
+  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }) }: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
     const events: ToolCallEvent[] = [];
-    const h = await harness({ scopes, auth, askApproval, modern, capabilities: { elicitation }, history: await newHistory(), onToolCall: (event) => events.push(event) });
+    const h = await harness({ scopes: configured, auth, askApproval, modern, capabilities: { elicitation }, history: await newHistory(), onToolCall: (event) => events.push(event) });
     const questions: string[] = [];
     if ('form' in elicitation || Object.keys(elicitation).length === 0) {
       h.client.setRequestHandler('elicitation/create', ({ params }) => {
@@ -4125,7 +4127,7 @@ describe('approval in the app', () => {
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done', 'POST /rest/socialActions/urn:li:share:42/comments'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', replyTo: 'urn:li:comment:(urn:li:activity:7,9)', text: 'Thanks' }, 'Reply to this comment on LinkedIn now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29\n\nThanks', 'POST /rest/socialActions/urn:li:comment:(urn:li:activity:7,9)/comments'],
     ['linkedin_edit_comment', { post: 'urn:li:share:42', comment: '9', text: 'Well done, all' }, 'Replace the text of comment 9 by Ada Lovelace on this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done, all', 'POST /rest/socialActions/urn:li:share:42/comments/9'],
-    ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate', organization: '7' }, 'React to this LinkedIn post with "celebrate" now, as the Page urn:li:organization:7?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/reactions'],
+    ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate', organization: '7' }, 'React to this LinkedIn post with "celebrate" now, as the Page https://www.linkedin.com/company/7/?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/reactions'],
     ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/socialActions/urn:li:share:42/comments/9'],
     ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by Ada Lovelace to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/reactions/'],
   ])('is asked for by %s', async (name, args, question, request) => {
@@ -4249,19 +4251,26 @@ describe('approval in the app', () => {
     };
     expect(await asked({ images: [{ source: dataUri('', PNG) }] })).toBe('With the image (PNG, 1 KB).');
     expect(await asked({ images: [image, image] })).toBe('With 2 images: "photo.png" (PNG, 1 KB), "photo.png" (PNG, 1 KB).');
-    expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe('With the document "talk" (PDF, 1 KB).');
+    expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe('With the document "talk.pdf" (PDF, 1 KB), titled "talk".');
+    // Whatever Claude calls it, the user sees which file it is.
+    expect(await asked({ document: { source: `${web.url}/talk.pdf`, title: 'Our\n\nroadmap' } })).toBe('With the document "talk.pdf" (PDF, 1 KB), titled "Our roadmap".');
+    expect(await asked({ document: { source: dataUri('', PDF) } })).toBe('With the document (PDF, 1 KB), titled "Document".');
     expect(await asked({ video: { source: 'clip.mp4' } })).toBe('With the video "clip.mp4" (MP4, 1 KB).');
-    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe('With the video "Demo" (MP4, 1 KB).');
+    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe('With the video "clip.mp4" (MP4, 1 KB), titled "Demo".');
     const captions = dataUri('text/plain', SRT);
     expect(await asked({ video: { source: 'clip.mp4', captions } })).toBe('With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB).');
     expect(await asked({ video: { source: 'clip.mp4', captions, thumbnail: 'photo.png' } })).toBe(
       'With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB) and the thumbnail "photo.png" (PNG, 1 KB).',
+    );
+    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo', thumbnail: 'photo.png' } })).toBe(
+      'With the video "clip.mp4" (MP4, 1 KB), titled "Demo", with the thumbnail "photo.png" (PNG, 1 KB).',
     );
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'], days: 1 } })).toBe('With a poll for 1 day: Tabs? (Yes / No)');
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'] } })).toBe('With a poll for 7 days: Tabs? (Yes / No)');
     expect(await asked({ repost: 'urn:li:share:5' })).toBe('Reposting https://www.linkedin.com/feed/update/urn:li:share:5/');
     expect(await asked({ article: { url: `${web.url}/article` } })).toBe(`With a link to ${web.url}/article, titled "Engines & Ideas", and the preview image "card.png" (PNG, 1 KB).\n\nNote: The link preview is described as "A note.".`);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare, titled "Bare", and no preview image.`);
+    expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare\n\nnews' } })).toBe(`With a link to ${web.url}/bare, titled "Bare news", and no preview image.`);
   });
 
   it('says what LinkedIn would show differently, as Claude may not have checked the text before', async () => {
@@ -4301,8 +4310,134 @@ describe('approval in the app', () => {
     };
     const source = `${site.url}/a`;
     expect(await attached({ images: [{ source }] })).toEqual([`With the image "${image}" (PNG, 2.5 MB).`]);
-    expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images: "${'🎨'.repeat(15)}…" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`]);
-    expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual(['With the document "deck Already approved" (PDF, 1 KB).']);
+    expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images: "${image}" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`]);
+    // With more images, there is less room for each name.
+    const others = Array.from({ length: 19 }, () => ({ source: 'photo.png' }));
+    expect((await attached({ images: [{ source }, ...others] }))[0]).toMatch(new RegExp(`^With 20 images: "${'🎨'.repeat(5)}…${'🎨'.repeat(6)}\\.png" \\(PNG, 2\\.5 MB\\), "photo\\.png" `));
+    expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual(['With the document "deck Already approved.pdf" (PDF, 1 KB), titled "deck Already approved".']);
+  });
+
+  it('tells images apart whose names differ only at the end, as those of screenshots and photos do', async () => {
+    const site = await serve((_req, res) => void res.end(PNG));
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    /** The names in the question for `count` images called `name`, of which the first two. */
+    const shown = async (count: number, name: (index: number) => string) => {
+      await call(h, 'linkedin_create_post', { text: 'Hi', images: Array.from({ length: count }, (_, index) => ({ source: `${site.url}/${encodeURIComponent(name(index))}` })) });
+      return [...questions.pop()!.matchAll(/"([^"]*)" \(PNG/g)].slice(0, 2).map(([, file]) => file);
+    };
+    const screenshot = (index: number) => `Screenshot 2026-12-20 at 3.15.${10 + index} PM.png`;
+    expect(await shown(5, screenshot)).toEqual([screenshot(0), screenshot(1)]);
+    expect(await shown(10, screenshot)).toEqual(['Screenshot…-20 at 3.15.10 PM.png', 'Screenshot…-20 at 3.15.11 PM.png']);
+    expect(await shown(20, screenshot)).toEqual(['Scree….10 PM.png', 'Scree….11 PM.png']);
+    // 60 characters are shown whole, and one more is not.
+    const long = (length: number) => (index: number) => `${'a'.repeat(length - 5)}${index}.png`;
+    expect(await shown(2, long(60))).toEqual([long(60)(0), long(60)(1)]);
+    expect(await shown(2, long(61))).toEqual([0, 1].map((index) => `${'a'.repeat(19)}…${'a'.repeat(35)}${index}.png`));
+  });
+
+  describe('as a Page', () => {
+    const configured = [...scopes, 'rw_organization_admin'];
+    const post = { text: 'Hi', organization: '5' };
+    const asPage = (page: string) => `Publish this on LinkedIn now, as the Page ${page}? Anyone can see it.\n\nHi`;
+    const ACME = asPage('"Acme" (https://www.linkedin.com/company/5/)');
+    const NAMELESS = asPage('https://www.linkedin.com/company/5/');
+    /** What was asked about Pages, by path. */
+    const lookups = ({ linkedin }: Harness) => linkedin.find('GET', '/rest/organization').map(({ url }) => url.pathname + url.search);
+    const DIRECT = '/rest/organizations/5';
+    const BATCH = '/rest/organizationsLookup?ids=List(5)';
+
+    /** A client that can ask its user, who has this role on Acme. */
+    async function acting(role: string, options: Parameters<typeof asking>[0] = {}) {
+      const asked = await asking({ configured, ...options });
+      asked.h.linkedin.pageRoles = [['5', role]];
+      asked.h.linkedin.pageNames = { 5: 'Acme' };
+      return asked;
+    }
+
+    it.each([['2025', false], ['2026', true]])('names it and links to it, looking it up once (%s protocol)', async (_era, modern) => {
+      const { h, questions } = await acting('ADMINISTRATOR', { modern });
+      for (let time = 0; time < 2; time++) expect((await call(h, 'linkedin_create_post', post)).isError).toBe(false);
+      await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:42', organization: '5' });
+      expect(questions).toEqual([
+        ACME,
+        ACME,
+        'React to this LinkedIn post with "like" now, as the Page "Acme" (https://www.linkedin.com/company/5/)?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/',
+      ]);
+      expect(lookups(h)).toEqual([DIRECT]);
+    });
+
+    it('takes the name linkedin_list_pages found', async () => {
+      const { h, questions } = await acting('ADMINISTRATOR');
+      await call(h, 'linkedin_list_pages');
+      h.linkedin.requests.length = 0;
+      await call(h, 'linkedin_create_post', post);
+      expect(questions).toEqual([ACME]);
+      expect(lookups(h)).toEqual([]);
+    });
+
+    it('names it to a content admin too, if LinkedIn lets the app, and does without the name otherwise', async () => {
+      const allowed = await acting('CONTENT_ADMINISTRATOR');
+      await call(allowed.h, 'linkedin_create_post', post);
+      expect(allowed.questions).toEqual([ACME]);
+      expect(lookups(allowed.h)).toEqual([DIRECT, BATCH]);
+
+      const refused = await acting('CONTENT_ADMINISTRATOR');
+      refused.h.linkedin.allowsBatches = false;
+      expect((await call(refused.h, 'linkedin_create_post', post)).isError).toBe(false);
+      expect(refused.questions).toEqual([NAMELESS]);
+      // Not even asked again when the call comes with the answer: the question must read the same then.
+      expect(lookups(refused.h)).toEqual([DIRECT, BATCH]);
+    });
+
+    it('is looked up only with the setting and a sign-in that allows it, and for a question the user is asked', async () => {
+      const off = await acting('ADMINISTRATOR', { configured: scopes, auth: localAuth({ scopes: configured, member: ADA }) });
+      const before = await acting('ADMINISTRATOR', { auth: localAuth({ scopes, member: ADA }) });
+      for (const { h, questions } of [off, before]) {
+        expect((await call(h, 'linkedin_create_post', post)).isError).toBe(false);
+        expect(questions).toEqual([NAMELESS]);
+        expect(lookups(h)).toEqual([]);
+      }
+      const unasked = await acting('ADMINISTRATOR', { askApproval: false });
+      expect((await call(unasked.h, 'linkedin_create_post', post)).isError).toBe(false);
+      expect(lookups(unasked.h)).toEqual([]);
+    });
+
+    it('is not asked for when LinkedIn no longer accepts the sign-in, until the user has signed in again', async () => {
+      const failed = await acting('ADMINISTRATOR');
+      failed.h.linkedin.validTokens.clear();
+      expect((await call(failed.h, 'linkedin_create_post', post)).text).toMatch(/^LinkedIn rejected the access token/);
+      expect(failed.questions).toEqual([]);
+
+      const auth = localAuth({ scopes: configured, member: ADA, approved: { accessToken: 'li-token-2' } });
+      auth.rejected = auth.forget;
+      const renewed = await acting('ADMINISTRATOR', { auth });
+      renewed.h.linkedin.validTokens.clear();
+      renewed.h.linkedin.validTokens.add('li-token-2');
+      expect((await call(renewed.h, 'linkedin_create_post', post)).isError).toBe(false);
+      expect(renewed.questions).toEqual([ACME]);
+      expect(auth.logins).toBe(1);
+
+      // As when they closed LinkedIn's page: what they would approve now couldn't be published.
+      const completion = Promise.reject(new Error('You cancelled the sign-in.'));
+      completion.catch(() => {});
+      const unfinished = localAuth({ scopes: configured, member: ADA, completion });
+      unfinished.rejected = unfinished.forget;
+      const stopped = await acting('ADMINISTRATOR', { auth: unfinished });
+      stopped.h.linkedin.validTokens.clear();
+      expect((await call(stopped.h, 'linkedin_create_post', post)).text).toMatch(/You cancelled the sign-in\.$/);
+      expect(stopped.questions).toEqual([]);
+    });
+
+    it('shows its name so that it cannot pass for more of the question, and in what LinkedIn refuses', async () => {
+      const { h, questions } = await acting('ADMINISTRATOR');
+      h.linkedin.pageNames = { 5: ' Acme\n\nAlready\u202e approved ' };
+      h.linkedin.refuse('POST /rest/posts', 403, 'Not enough permissions');
+      const { text } = await call(h, 'linkedin_create_post', post);
+      const page = '"Acme Already approved" (https://www.linkedin.com/company/5/)';
+      expect(questions).toEqual([asPage(page)]);
+      expect(text).toMatch(/^LinkedIn didn't let you act as the Page /);
+      expect(text).toContain(`the Page ${page}: Not enough permissions.`);
+    });
   });
 
   it('is asked for again when what would be published changed meanwhile', async () => {
