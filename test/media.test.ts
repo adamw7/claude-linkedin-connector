@@ -3,9 +3,9 @@ import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffDocument, sniffImage } from '../src/linkedin/media.js';
+import { formatName, imagePixels, loadMedia, maxVideoMegabytes, readSource, sniffCaptions, sniffDocument, sniffImage, utf8Captions } from '../src/linkedin/media.js';
 import { tempDir } from './helpers/files.js';
-import { PDF, PNG, serve, startServer, type TestServer } from './helpers/http.js';
+import { dataUri as asDataUri, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
 
 const DENIED_HINT =
   'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
@@ -40,6 +40,43 @@ describe('file type detection', () => {
     expect(sniffDocument(zip)).toBeUndefined();
     expect(sniffDocument(Buffer.from('plain text'))).toBeUndefined();
     expect(sniffDocument(Buffer.from('Notes on [Content_Types].xml and word/document.xml'))).toBeUndefined();
+  });
+});
+
+describe('captions', () => {
+  const cue = '00:00:01,000 --> 00:00:02,000';
+
+  it('are recognized by their first line of text, however a program wrote it', () => {
+    for (const text of [`1\n${cue}\nHi`, `\ufeff1\r\n${cue}\r\nHi`, `\n\n 1 \n${cue}\nHi`, `${cue}\nHi`, '1\n0:00:01.5-->0:00:02.25\nHi', `12\n  ${cue} X1:40\nHi`]) {
+      expect(sniffCaptions(Buffer.from(text)), JSON.stringify(text)).toBe('application/x-subrip');
+    }
+    expect(sniffCaptions(Buffer.from(`\ufeff1\n${cue}\nHi`, 'utf16le'))).toBe('application/x-subrip');
+    // The start that is looked at ends in the middle of a character.
+    expect(sniffCaptions(Buffer.from(`1\n${cue}\n${'–'.repeat(1000)}`))).toBe('application/x-subrip');
+  });
+
+  it('are not taken for any other text, which could be a secret', () => {
+    for (const text of ['', 'API_KEY=1', `API_KEY=1\n1\n${cue}\nHi`, `one\n${cue}`, '00:00:01,000', `WEBVTT\n\n${cue}\nHi`, '1\n00:01,000 --> 00:02,000']) {
+      expect(sniffCaptions(Buffer.from(text)), JSON.stringify(text)).toBeUndefined();
+    }
+  });
+
+  it('are turned into UTF-8', () => {
+    const text = `1\n${cue}\nCafé`;
+    expect(utf8Captions(Buffer.from(text)).toString()).toBe(text);
+    expect(utf8Captions(Buffer.from(`\ufeff${text}`)).toString()).toBe(text);
+    expect(utf8Captions(Buffer.from(`\ufeff${text}`, 'utf16le')).toString()).toBe(text);
+    expect(utf8Captions(Buffer.from(text, 'latin1')).toString()).toBe(text);
+  });
+
+  it('are loaded up to 1 MB', async () => {
+    const media = await loadMedia(asDataUri('text/plain', SRT), 'captions', {});
+    expect(media).toEqual({ data: SRT, mimeType: 'application/x-subrip', filename: undefined });
+    expect(formatName(media)).toBe('SRT');
+    const long = Buffer.concat([SRT, Buffer.alloc(1024 * 1024 - SRT.length, 'x')]);
+    expect((await loadMedia(asDataUri('text/plain', long), 'captions', {})).data).toHaveLength(1024 * 1024);
+    await expect(loadMedia(asDataUri('text/plain', Buffer.concat([long, SRT])), 'captions', {})).rejects.toThrow(new UserInputError('The captions file is larger than 1 MB.'));
+    await expect(loadMedia(' ', 'captions', {})).rejects.toThrow(new UserInputError('No captions file was given: its name, path or link is empty.'));
   });
 });
 
@@ -236,6 +273,11 @@ describe('loadMedia', () => {
     ['talk.key', Buffer.from('PK\x03\x04....Index/Document.iwa....'), 'document', 'is a Keynote, Pages or Numbers file, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
     ['talk.odp', Buffer.from(`PK\x03\x04${'.'.repeat(26)}mimetypeapplication/vnd.oasis.opendocument.presentation`), 'document', 'is an OpenDocument file, not a PDF'],
     ['sheet.xlsx', Buffer.from('PK\x03\x04....[Content_Types].xml....xl/workbook.xml'), 'document', 'is an Excel spreadsheet, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
+    ['talk.vtt', Buffer.from('WEBVTT\n\n00:01.000 --> 00:02.000\nHi'), 'captions', 'is a WebVTT captions file, not an SRT captions file. Save it as SRT first.'],
+    ['mark.vtt', Buffer.from('\ufeffWEBVTT'), 'captions', 'is a WebVTT captions file, not an SRT'],
+    ['notes.txt', Buffer.from('Notes on WEBVTT'), 'captions', '" is not an SRT captions file.'],
+    ['talk.srt', SRT, 'video', 'is an SRT captions file, not an MP4 video. Attach it as captions, with the video they are for instead.'],
+    ['photo.png', PNG, 'captions', 'is a PNG image, not an SRT captions file. Attach it under images instead.'],
     ['photos.zip', Buffer.from('PK\x03\x04....photo.jpg'), 'image', 'is a zip archive, not a JPEG, PNG or GIF image. Extract the file from it first.'],
   ] as const)('says what %s is and what to do instead', async (_name, data, kind, message) => {
     await expect(loadMedia(`data:application/octet-stream;base64,${data.toString('base64')}`, kind, {})).rejects.toThrow(message);

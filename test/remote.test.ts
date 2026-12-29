@@ -490,7 +490,7 @@ describe('remote connector discovery', () => {
       revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
-      grant_types_supported: ['authorization_code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       client_id_metadata_document_supported: true,
@@ -780,7 +780,7 @@ describe('dynamic client registration', () => {
     const remote = await startRemote();
     const claude = await register(remote, { client_name: 'Claude', redirect_uris: [CLAUDE_REDIRECT_URIS[0]] });
     expect(claude.status).toBe(201);
-    expect(claude.body).toMatchObject({ token_endpoint_auth_method: 'client_secret_basic', grant_types: ['authorization_code'], client_secret: expect.any(String) });
+    expect(claude.body).toMatchObject({ token_endpoint_auth_method: 'client_secret_basic', grant_types: ['authorization_code', 'refresh_token'], client_secret: expect.any(String) });
     const local = await register(remote, { redirect_uris: ['http://127.0.0.1:5555/cb'], token_endpoint_auth_method: 'none' });
     expect(local.status).toBe(201);
     expect(local.body.client_secret).toBeUndefined();
@@ -871,10 +871,12 @@ describe('authorization endpoint', () => {
     };
     const basics = ['See your name, email address and profile photo', 'Publish posts on your behalf, and edit or delete them'];
     expect(await consent(DEFAULT_SCOPES)).toEqual(basics);
-    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social'])).toEqual([
+    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
       'Post, comment and react as LinkedIn Pages you administer',
+      'See how your posts did',
+      'See which LinkedIn Pages you have a role on',
     ]);
   });
 
@@ -1432,10 +1434,215 @@ describe('token endpoint', () => {
     expect(result.body).toMatchObject({ token_type: 'Bearer', expires_in: 60 * 24 * 60 * 60 });
   });
 
-  it('only supports the authorization_code grant', async () => {
+  it('supports no other grants than authorization_code and refresh_token', async () => {
     const remote = await startRemote();
-    expect((await token(remote, { grant_type: 'refresh_token', refresh_token: 'x' })).body.error).toBe('unsupported_grant_type');
-    expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason: 'Only the authorization_code grant is supported.' }]);
+    const reason = 'Only the authorization_code and refresh_token grants are supported.';
+    expect(await token(remote, { grant_type: 'client_credentials' })).toEqual({ status: 400, body: { error: 'unsupported_grant_type', error_description: reason } });
+    expect(refusals(remote)).toEqual([{ path: '/token', error: 'unsupported_grant_type', reason }]);
+  });
+});
+
+describe('a connection that LinkedIn renews', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-01T12:00:00Z') }));
+  afterEach(() => void vi.useRealTimers());
+  const DAY = 24 * 60 * 60;
+  const pass = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+  const start = async (config: Partial<RemoteConfig> = {}) => {
+    const remote = await startRemote(config);
+    remote.linkedin.givesRefreshTokens = true;
+    return remote;
+  };
+  const connect = async (remote: Remote) => {
+    const { clientId, form } = await obtainCode(remote);
+    const { access_token: bearer, refresh_token: refresh } = (await token(remote, form)).body as Record<string, string>;
+    return { clientId, bearer: bearer!, refresh: refresh! };
+  };
+  const renew = (remote: Remote, clientId: string, refresh: string, extra: Record<string, string> = {}) =>
+    token(remote, { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId, ...extra });
+  const refusal = (error_description: string, error = 'invalid_grant') => ({ status: 400, body: { error, error_description } });
+  const INVALID = refusal('The refresh token is invalid, expired, revoked, or was issued to another client.');
+  /** What LinkedIn was asked to renew, one form after the other. */
+  const renewals = (remote: Remote) =>
+    remote.linkedin
+      .find('POST', '/oauth/v2/accessToken')
+      .map(({ body }) => Object.fromEntries(new URLSearchParams(String(body))))
+      .filter(({ grant_type }) => grant_type === 'refresh_token');
+
+  it('gives the client no refresh token when LinkedIn gives none, as to most apps', async () => {
+    const remote = await startRemote();
+    const { status, body } = await token(remote, (await obtainCode(remote)).form);
+    expect(status).toBe(200);
+    expect(Object.keys(body)).toEqual(['access_token', 'token_type', 'expires_in']);
+  });
+
+  it('goes on after 60 days without the user', async () => {
+    const remote = await start();
+    const { clientId, bearer, refresh } = await connect(remote);
+    pass(60 * DAY + 1);
+    expect((await ping(remote, bearer)).status).toBe(401);
+    const { status, body } = await renew(remote, clientId, refresh, { resource: remote.mcpUrl.href });
+    expect(status).toBe(200);
+    expect(body).toEqual({ access_token: expect.any(String), token_type: 'Bearer', expires_in: 60 * DAY, refresh_token: expect.any(String) });
+    expect(renewals(remote)).toEqual([{ grant_type: 'refresh_token', refresh_token: 'li-refresh', client_id: 'test-client', client_secret: 'test-secret' }]);
+
+    const answer = await mcp(remote, body.access_token, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
+    expect(await answer.text()).toContain('Ada Lovelace');
+    expect(remote.linkedin.find('GET', '/v2/userinfo').at(-1)!.headers.get('authorization')).toBe('Bearer li-token-refreshed');
+    expect(logged(remote, 'member_renewed')).toEqual([{ level: 'info', event: 'member_renewed', member: 'abc123', clientId, requestId: expect.any(String) }]);
+
+    // The next one is made with the refresh token LinkedIn gave last.
+    expect((await renew(remote, clientId, body.refresh_token)).status).toBe(200);
+    expect(renewals(remote).map(({ refresh_token }) => refresh_token)).toEqual(['li-refresh', 'li-refresh-2']);
+    for (const secret of [refresh, body.refresh_token, 'li-refresh']) expect(JSON.stringify(remote.logs)).not.toContain(secret);
+  });
+
+  it('keeps the refresh token, and its end, when LinkedIn sends no new one', async () => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    remote.linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token', expires_in: 60 * DAY }));
+    pass(300 * DAY);
+    const { body: renewed } = await renew(remote, clientId, refresh);
+    pass(64 * DAY);
+    const { status, body: again } = await renew(remote, clientId, renewed.refresh_token);
+    expect(status).toBe(200);
+    expect(renewals(remote).map(({ refresh_token }) => refresh_token)).toEqual(['li-refresh', 'li-refresh']);
+    pass(2 * DAY);
+    expect(await renew(remote, clientId, again.refresh_token)).toEqual(INVALID);
+    expect(renewals(remote)).toHaveLength(2);
+  });
+
+  it('lasts a year at most when LinkedIn does not say how long', async () => {
+    const remote = await startRemote();
+    remote.linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token', refresh_token: 'li-refresh' }));
+    const { clientId, refresh } = await connect(remote);
+    pass(365 * DAY);
+    expect((await renew(remote, clientId, refresh)).status).toBe(200);
+    pass(1);
+    expect(await renew(remote, clientId, refresh)).toEqual(INVALID);
+  });
+
+  it('has the permissions of the sign-in when LinkedIn does not repeat them', async () => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    await remote.restart({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'] });
+    remote.linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token', expires_in: 60 * DAY }));
+    const { body } = await renew(remote, clientId, refresh);
+    const answer = await mcp(remote, body.access_token, 'tools/call', { name: 'linkedin_react_to_post', arguments: { post: 'urn:li:share:1' } });
+    expect(await answer.text()).toContain('Your LinkedIn connection predates LINKEDIN_COMMENTS being turned on');
+  });
+
+  it('is renewed only for the client it belongs to, and for this server', async () => {
+    const remote = await start();
+    const { clientId, bearer, refresh } = await connect(remote);
+    const other = await registerClient(remote, { client_name: 'Other' });
+    expect(await renew(remote, other, refresh)).toEqual(INVALID);
+    expect(await renew(remote, clientId, 'forged')).toEqual(INVALID);
+    expect(await renew(remote, clientId, bearer)).toEqual(INVALID);
+    expect(await token(remote, { grant_type: 'refresh_token', client_id: clientId })).toEqual(INVALID);
+    expect(await renew(remote, clientId, refresh, { resource: 'https://other.example/mcp' })).toEqual(
+      refusal(`This server only issues tokens for ${remote.mcpUrl.href}.`, 'invalid_target'),
+    );
+    expect((await renew(remote, 'nobody', refresh)).status).toBe(401);
+    expect(renewals(remote)).toEqual([]);
+    // Nor is a refresh token one for /mcp.
+    expect((await ping(remote, refresh)).status).toBe(401);
+  });
+
+  it('is not renewed for a member taken off the allowlist', async () => {
+    const remote = await start({ allowedMembers: ['abc123'] });
+    const { clientId, refresh } = await connect(remote);
+    await remote.restart({ allowedMembers: ['someone-else'] });
+    expect(await renew(remote, clientId, refresh)).toEqual(refusal('This LinkedIn account is no longer allowed.'));
+    expect(renewals(remote)).toEqual([]);
+  });
+
+  it('forgives a client that did not get the answer, but ends when a refresh token comes back later, as from a thief', async () => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    const { body: lost } = await renew(remote, clientId, refresh);
+    pass(60);
+    const { status, body: renewed } = await renew(remote, clientId, refresh);
+    expect(status).toBe(200);
+    expect((await ping(remote, renewed.access_token)).status).toBe(200);
+    // A minute from when it was replaced first.
+    pass(1);
+    expect(await renew(remote, clientId, refresh)).toEqual(refusal('The refresh token was already used. This connection has ended: connect again.'));
+    for (const bearer of [lost.access_token, renewed.access_token]) expect((await ping(remote, bearer)).status).toBe(401);
+    expect(await renew(remote, clientId, renewed.refresh_token)).toEqual(INVALID);
+    // Connecting again starts a new one.
+    expect((await ping(remote, (await connect(remote)).bearer)).status).toBe(200);
+  });
+
+  // LinkedIn documents a 400, but answers an unknown authorization code with a 401.
+  it.each([400, 401])('ends when LinkedIn no longer renews it (HTTP %i)', async (status) => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    remote.linkedin.on('/oauth/v2/accessToken', () =>
+      Response.json({ error: 'invalid_request', error_description: 'The provided authorization grant or refresh token is invalid, expired or revoked' }, { status, headers: { 'x-li-uuid': 'li-42' } }),
+    );
+    expect(await renew(remote, clientId, refresh)).toEqual(refusal('LinkedIn no longer renews this connection: connect again.'));
+    expect(logged(remote, 'linkedin_refresh_failed')).toEqual([
+      { level: 'warn', event: 'linkedin_refresh_failed', member: 'abc123', clientId, requestId: expect.any(String), error: expect.objectContaining({ error: 'invalid_request' }), linkedinRequestId: 'li-42' },
+    ]);
+  });
+
+  it('stays when LinkedIn only fails for now, or the operator has to correct the credentials', async () => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    const failures: Array<() => Response> = [
+      () => Response.json({ error: 'slow_down' }, { status: 429 }),
+      () => new Response('Blocked by a proxy', { status: 400 }),
+      () => new Response('Sign in to the proxy', { status: 401 }),
+      () => new Response('<title>Wi-Fi sign-in</title>', { status: 200 }),
+      () => Response.json({ error: 'invalid_client' }, { status: 401 }),
+      () => Response.json({ error: 'invalid_client_id' }, { status: 400 }),
+      () => {
+        throw fetchFailed('ENOTFOUND');
+      },
+    ];
+    let failure: (() => Response) | undefined;
+    remote.linkedin.on('/oauth/v2/accessToken', () => failure?.());
+    for (failure of failures) {
+      expect(await renew(remote, clientId, refresh)).toEqual({
+        status: 503,
+        body: { error: 'temporarily_unavailable', error_description: 'LinkedIn could not renew the connection just now. Try again later.' },
+      });
+    }
+    failure = undefined;
+    pass(DAY);
+    expect((await renew(remote, clientId, refresh)).status).toBe(200);
+  });
+
+  it('is not renewed with a LinkedIn token that has already expired', async () => {
+    const remote = await start();
+    const { clientId, refresh } = await connect(remote);
+    remote.linkedin.on('/oauth/v2/accessToken', () => Response.json({ access_token: 'li-token', expires_in: 0 }));
+    expect(await renew(remote, clientId, refresh)).toEqual(refusal('The LinkedIn authorization has already expired.'));
+    expect(logged(remote, 'member_renewed')).toEqual([]);
+  });
+
+  it('can still be renewed when LinkedIn refuses its access token early', async () => {
+    const remote = await start();
+    const { clientId, bearer, refresh } = await connect(remote);
+    remote.linkedin.validTokens.delete('li-token');
+    await (await mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} })).text();
+    expect((await ping(remote, bearer)).status).toBe(401);
+    const { body } = await renew(remote, clientId, refresh);
+    expect((await ping(remote, body.access_token)).status).toBe(200);
+  });
+
+  it('ends as a whole when the client revokes either of its tokens', async () => {
+    const remote = await start();
+    for (const which of ['bearer', 'refresh'] as const) {
+      const connection = await connect(remote);
+      const { clientId, refresh } = connection;
+      const { body: renewed } = await renew(remote, clientId, refresh);
+      const revoked = await fetch(`${remote.base}/revoke`, { method: 'POST', body: new URLSearchParams({ client_id: clientId, token: connection[which] }) });
+      expect(revoked.status).toBe(200);
+      for (const bearer of [connection.bearer, renewed.access_token]) expect((await ping(remote, bearer)).status, which).toBe(401);
+      expect(await renew(remote, clientId, renewed.refresh_token), which).toEqual(INVALID);
+    }
+    expect(logged(remote, 'member_disconnected')).toHaveLength(2);
   });
 });
 

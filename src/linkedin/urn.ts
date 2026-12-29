@@ -87,6 +87,44 @@ export function parseCommentId(input: string): string {
   );
 }
 
+/** A comment, and the thread it is in: the activity of a post, whose number is another than the post's own, or the post itself. */
+export interface CommentThread {
+  /** `urn:li:comment:(urn:li:activity:1,2)`, as LinkedIn's API wants it. */
+  urn: string;
+  id: string;
+  /** `urn:li:activity:1`, say. */
+  thread: string;
+}
+
+/**
+ * The comment a reply goes under, from what commenting returned or a link to the comment. LinkedIn has one level of replies, so
+ * for a link to a reply it is the comment that one answers, which `commentUrn` holds. The number alone won't do: replying takes
+ * the thread's URN too, which can't be told from the post's.
+ */
+export function parseCommentThread(input: string): CommentThread {
+  const text = decodePercent(input.trim()) ?? input.trim();
+  const plain = /urn:li:comment:\((?:urn:li:)?(activity|share|ugcPost):(\d+),(\d+)\)/.exec(/\bcommentUrn=([^&]*)/.exec(text)?.[1] ?? text);
+  const dash = /\bdashCommentUrn=urn:li:fsd_comment:\((\d+),(?:urn:li:)?(activity|share|ugcPost):(\d+)\)/.exec(text);
+  const [kind, threadId, id] = plain ? plain.slice(1) : dash ? [dash[2], dash[3], dash[1]] : [];
+  if (id === undefined) {
+    throw new UserInputError(
+      `Could not tell which comment "${input}" is. To reply to a comment, pass the whole commentId linkedin_comment_on_post returned (urn:li:comment:(…)), ` +
+        'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
+    );
+  }
+  const thread = `urn:li:${kind}:${threadId}`;
+  return { urn: `urn:li:comment:(${thread},${id})`, id, thread };
+}
+
+/** The address of a comment, as LinkedIn's own "Copy link to comment" writes it. */
+export function commentUrl({ thread, id }: CommentThread): string {
+  const urn = `urn:li:comment:(${thread.replace('urn:li:', '')},${id})`;
+  return `${postUrl(thread)}?commentUrn=${encodeKey(urn)}`;
+}
+
+/** A URN as a key in a path or query of LinkedIn's API, where the parentheses of a comment's would have a meaning of their own. */
+export const encodeKey = (urn: string): string => encodeURIComponent(urn).replaceAll('(', '%28').replaceAll(')', '%29');
+
 export function postUrl(urn: string): string {
   return `https://www.linkedin.com/feed/update/${urn}/`;
 }

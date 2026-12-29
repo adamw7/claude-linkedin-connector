@@ -9,16 +9,16 @@ import {
   foldText,
   matchesWordStart,
   MAX_CONNECTIONS_BYTES,
-  MAX_EXPORT_BYTES,
   NoConnectionsCsvError,
   parseConnections,
   searchConnections,
   similarFinder,
   titleWords,
 } from '../../linkedin/connections.js';
+import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
 import { readSource } from '../../linkedin/media.js';
-import { DamagedZipError } from '../../linkedin/zip.js';
 import { unsearchedFolders } from '../../paths.js';
+import { DATA_EXPORT_URL, searchExports } from '../exports.js';
 import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -27,9 +27,6 @@ const MAX_LISTED = 200;
 
 /** For how many companies nobody works at to look for similar names: more are a list to go through, not a name that was misspelled. */
 const MAX_CORRECTED = 10;
-
-/** Where members request their data export, which holds Connections.csv. */
-const DATA_EXPORT_URL = 'https://www.linkedin.com/mypreferences/d/download-my-data';
 
 /** Longer than any name, company or job title; matching takes longer the more text there is to match. */
 const MAX_FILTER_CHARACTERS = 200;
@@ -60,23 +57,8 @@ async function readNewestExport(dirs: string[], read: (path: string) => Promise<
         `one at ${DATA_EXPORT_URL} (choose Connections) and save the zip archive LinkedIn emails you in one of those folders, or pass its path.`,
     );
   }
-  const damaged: string[] = [];
-  const skipped: Array<{ file: string; reason: string }> = [];
-  for (const file of exports) {
-    try {
-      const connections = await read(file);
-      return {
-        connections,
-        file,
-        damagedFiles: nonEmpty(damaged),
-        skippedFiles: nonEmpty(skipped),
-      };
-    } catch (error) {
-      if (error instanceof DamagedZipError) damaged.push(file);
-      else if (!(error instanceof UserInputError)) throw error;
-      else if (!(error instanceof NoConnectionsCsvError)) skipped.push({ file, reason: error.message });
-    }
-  }
+  const { found, damaged, skipped } = await searchExports(exports, read, (error) => error instanceof NoConnectionsCsvError);
+  if (found) return { connections: found.content, file: found.file, damagedFiles: nonEmpty(damaged), skippedFiles: nonEmpty(skipped) };
   if (skipped.length > 0) {
     const others = exports.length - skipped.length;
     throw new UserInputError(

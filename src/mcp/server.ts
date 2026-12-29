@@ -1,20 +1,24 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { COMMENTS, PAGES } from '../linkedin/scopes.js';
+import { COMMENTS, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
 import { type ConnectorOptions, createToolkit, localFolders } from './toolkit.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerEngagementTools } from './tools/engagement.js';
+import { registerPageTools } from './tools/pages.js';
+import { registerPostListTool } from './tools/list-posts.js';
 import { registerPostTools } from './tools/posts.js';
 import { registerProfileTools } from './tools/profile.js';
 import { registerSignInTools } from './tools/sign-in.js';
+import { registerStatisticsTools } from './tools/statistics.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 
-function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
+function instructions(mode: Mode, engagement: boolean, statistics: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on or react to posts, or take that back.' : '.'),
+      (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.') +
+      (statistics ? ' They also say how the user\'s own posts did.' : ''),
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
         "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."
@@ -26,7 +30,7 @@ function instructions(mode: Mode, engagement: boolean, history: boolean, folders
       : 'Before asking for approval of a post, check it with linkedin_preview_post and tell the user about its link preview card, the companies it tags and any warnings.',
     'Write post text as plain text: LinkedIn does not render Markdown. Use line breaks for structure and a few #hashtags at most.',
     ...(history
-      ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer."]
+      ? ["LinkedIn doesn't let apps read the user's posts. To edit or delete a post from an earlier conversation, find it with linkedin_list_posts, which remembers the posts published from this computer and finds others in LinkedIn's data export, if the user saved it."]
       : []),
     `If linkedin_create_post times out, the post may have been published anyway: ${history ? 'check linkedin_list_posts, and if it is among the unconfirmed ones there, ask the user to look on LinkedIn' : 'ask the user to look on LinkedIn'} before trying again, so it isn't published twice.`,
     // An image attached to the chat reaches Claude as a picture, not as bytes it could pass on as a data: URI.
@@ -46,13 +50,16 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, history !== undefined, localFolders(options), options.askApproval !== false) },
+    { instructions: instructions(mode, engagement, options.scopes.includes(STATISTICS.scope), history !== undefined, localFolders(options), options.askApproval !== false) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);
   registerConnectionTools(toolkit);
   registerPostTools(toolkit);
+  registerPostListTool(toolkit);
+  registerStatisticsTools(toolkit);
   registerEngagementTools(toolkit);
+  registerPageTools(toolkit);
   registerSignInTools(toolkit);
   return server;
 }

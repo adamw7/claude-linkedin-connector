@@ -27,12 +27,14 @@ either, only the checks that need no sign-in run.
 Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
+  --statistics  also read the statistics of your posts (needs the Community Management API)
+  --list-pages  also list the Pages you have a role on (needs the Community Management API)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
   --comments   with --publish: comment on and react to a test post (needs the Community Management API)
   --page <id>  with --publish: also post as the Page with this organization ID (needs the Community Management API)
-  --video <file>  with --publish: also post this MP4
+  --video <file>  with --publish: also post this MP4, with captions and a thumbnail
   --repost <post> with --publish: also repost this public post (its URN or embed code)
   --tag <tag>  with --publish: also tag a company, written as "@[Page name](<organization ID>)"; it is notified
   --keep       with --publish: leave the test posts on LinkedIn to see how they came out; delete them yourself
@@ -48,6 +50,8 @@ try {
     options: {
       login: { type: 'boolean', default: false },
       upload: { type: 'boolean', default: false },
+      statistics: { type: 'boolean', default: false },
+      'list-pages': { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: false },
       page: { type: 'string' },
@@ -82,7 +86,7 @@ const { TokenStore, defaultTokenFile } = await import('../dist/auth/token-store.
 const { LinkedInApiError, LinkedInOAuthError } = await import('../dist/errors.js');
 const { LINKEDIN_API_BASE, LinkedInClient } = await import('../dist/linkedin/client.js');
 const { checkCredentials, exchangeAuthorizationCode, LINKEDIN_OAUTH_BASE } = await import('../dist/linkedin/oauth.js');
-const { ApiVersion, DEFAULT_API_VERSION } = await import('../dist/linkedin/versions.js');
+const { ApiVersion, apiVersionAge, DEFAULT_API_VERSION } = await import('../dist/linkedin/versions.js');
 const { describeError } = await import('../dist/mcp/errors.js');
 const { requireModernTls } = await import('../dist/net/tls.js');
 
@@ -91,6 +95,8 @@ const apiBase = process.env.LINKEDIN_API_BASE_URL || LINKEDIN_API_BASE;
 const oauthBase = process.env.LINKEDIN_OAUTH_BASE_URL || LINKEDIN_OAUTH_BASE;
 /** A LinkedIn-Version that doesn't exist yet. */
 const FUTURE_VERSION = `${new Date().getUTCFullYear() + 2}01`;
+/** LinkedIn supports a version for a year at least: this leaves about three months to test the connector with a newer one. */
+const MAX_VERSION_AGE = 9;
 const INVALID_TOKEN = 'live-test-invalid-token';
 const work = mkdtempSync(join(tmpdir(), 'linkedin-live-'));
 /** The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours. */
@@ -104,6 +110,8 @@ const connectorEnv = {
 delete connectorEnv.LINKEDIN_ACCESS_TOKEN;
 if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
 if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';
+if (options.statistics) connectorEnv.LINKEDIN_STATISTICS = 'true';
+if (options['list-pages']) connectorEnv.LINKEDIN_LIST_PAGES = 'true';
 
 // ------------------------------------------------------------------ results
 
@@ -272,6 +280,15 @@ async function main() {
     check(current.status !== 426, `LinkedIn no longer accepts ${DEFAULT_API_VERSION}, the connector's default`);
   });
 
+  await step(`The API version the connector sends (${DEFAULT_API_VERSION}) is less than ${MAX_VERSION_AGE} months old`, async () => {
+    const age = apiVersionAge(DEFAULT_API_VERSION, new Date());
+    check(
+      age < MAX_VERSION_AGE,
+      `it is ${age} months old, and LinkedIn retires versions after a year. Run this script signed in, with --upload and --publish, against a newer one ` +
+        '(LINKEDIN_API_VERSION), then set DEFAULT_API_VERSION in src/linkedin/versions.ts',
+    );
+  });
+
   // ---------------------------------------------------------------- signed in, read-only
 
   let token;
@@ -338,6 +355,23 @@ async function main() {
       check(version.value !== '202001', 'it kept sending 202001');
       note(`Switched from 202001 to ${version.value}.`);
     });
+
+    if (options.statistics) {
+      await step('LinkedIn counts how your posts did', async () => {
+        const all = await connector.call('linkedin_get_post_statistics');
+        check(!all.isError, 'linkedin_get_post_statistics failed', all.text);
+        const { statistics } = all.structuredContent;
+        check(Object.keys(statistics).length > 0, 'LinkedIn gave no numbers');
+        note(`All posts: ${JSON.stringify(statistics)}`);
+      });
+    }
+    if (options['list-pages']) {
+      await step('LinkedIn lists the Pages you have a role on', async () => {
+        const list = await connector.call('linkedin_list_pages');
+        check(!list.isError, 'linkedin_list_pages failed', list.text);
+        for (const { organization, name, roles } of list.structuredContent.pages) note(`${name ?? '(no name)'}, ${organization}: ${roles.join(', ')}`);
+      });
+    }
 
     // -------------------------------------------------------------- invisible writes
 
@@ -433,7 +467,10 @@ async function main() {
         const clip = join(work, 'clip.mp4');
         copyFileSync(options.video, clip);
         const started = Date.now();
-        await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test' } });
+        const captions = join(work, 'captions.srt');
+        writeFileSync(captions, '1\n00:00:00,000 --> 00:00:03,000\nCaptions of the live test\n');
+        const { url } = await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test', captions, thumbnail: card } });
+        note(options.keep ? `Check on ${url} that it has a blue thumbnail and captions.` : 'Add --keep to check on LinkedIn that it has a blue thumbnail and captions.');
         note(`Published after ${Math.round((Date.now() - started) / 1000)} s; the connector waits up to 45 s for LinkedIn to process it`);
       });
     }
@@ -459,7 +496,7 @@ async function main() {
 
     if (options.comments) {
       let commentId;
-      await step('Commenting on and reacting to a test post', async () => {
+      await step('Commenting on a test post, replying to and editing the comment, and reacting', async () => {
         check(first, 'there is no post to comment on');
         const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
         const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT });
@@ -472,6 +509,12 @@ async function main() {
             ? `Check on ${first.url} that the comment reads exactly: ${COMMENT}  If it shows backslashes, comments must not be escaped.`
             : 'Add --keep to check on LinkedIn that the comment shows no backslashes.',
         );
+        check(commentId?.startsWith('urn:li:comment:('), 'LinkedIn did not return the URN of the comment, which replying to it needs', commentId);
+        const reply = await connector.call('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply (please ignore).' });
+        check(!reply.isError, 'replying with linkedin_comment_on_post failed', reply.text);
+        note(`Reply ${reply.structuredContent.commentId} to ${reply.structuredContent.repliedTo}`);
+        const edited = await connector.call('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
+        check(!edited.isError, 'linkedin_edit_comment failed', edited.text);
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
       });

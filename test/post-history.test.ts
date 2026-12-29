@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -106,7 +105,7 @@ describe('PostHistory', () => {
     expect(await history.unconfirmed()).toHaveLength(1);
     await history.add(post(1));
     expect(await history.unconfirmed()).toEqual([]);
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list() });
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list(), changes: await history.changes() });
   });
 
   it('learns from the refusal of a duplicate that an earlier attempt published the post', async () => {
@@ -178,22 +177,60 @@ describe('PostHistory', () => {
     expect(await history.unconfirmed()).toEqual([]);
   });
 
-  it('leaves the file alone when an edited or deleted post is not in it', async () => {
-    const history = new PostHistory(path);
-    await history.edited('urn:li:share:9', 'New text');
-    await history.deleted('urn:li:share:9');
-    expect(existsSync(path)).toBe(false);
+  it('remembers what was done to posts it does not know, and to those deleted, which an export may still have', async () => {
+    let clock = Date.parse('2026-10-01T09:00:00Z');
+    const history = new PostHistory(path, () => clock);
+    expect(await history.changes()).toEqual([]);
+    await history.add(post(1));
+    await history.edited('urn:li:share:8', 'First');
+    await history.edited('urn:li:share:9', 'Other');
+    clock += 1000;
+    await history.edited('urn:li:share:8', 'Second');
+    await history.deleted('urn:li:share:1');
+    const changes = [
+      { postUrn: 'urn:li:share:1', changedAt: '2026-10-01T09:00:01.000Z' },
+      { postUrn: 'urn:li:share:8', text: 'Second', changedAt: '2026-10-01T09:00:01.000Z' },
+      { postUrn: 'urn:li:share:9', text: 'Other', changedAt: '2026-10-01T09:00:00.000Z' },
+    ];
+    expect(await new PostHistory(path).changes()).toEqual(changes);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: [], changes });
+    await history.deleted('urn:li:share:8');
+    expect((await history.changes()).map(({ postUrn, text }) => [postUrn, text])).toEqual([['urn:li:share:8', undefined], ['urn:li:share:1', undefined], ['urn:li:share:9', 'Other']]);
   });
 
-  it('does not rewrite the file for a post it does not know', async () => {
+  it('knows what a post says, whether it was published or only edited here', async () => {
     const history = new PostHistory(path);
+    expect(await history.textOf('urn:li:share:1')).toBeUndefined();
     await history.add(post(1));
-    // Compact, unlike what PostHistory writes, so any rewrite shows.
-    const compact = JSON.stringify({ version: 1, posts: await history.list() });
-    await writeFile(path, compact);
     await history.edited('urn:li:share:9', 'New text');
-    await history.deleted('urn:li:share:9');
-    expect(await readFile(path, 'utf8')).toBe(compact);
+    expect([await history.textOf('urn:li:share:1'), await history.textOf('urn:li:share:9'), await history.textOf('urn:li:share:7')]).toEqual(['Post 1', 'New text', undefined]);
+    await history.deleted('urn:li:share:1');
+    expect(await history.textOf('urn:li:share:1')).toBeUndefined();
+  });
+
+  it(`keeps what an edited post says once there are ${MAX_REMEMBERED_POSTS} newer ones, and as many changes`, async () => {
+    const history = new PostHistory(path, () => Date.parse('2026-10-01T09:00:00Z'));
+    await history.add(post(1));
+    await history.add(post(2));
+    await history.edited('urn:li:share:2', 'Post 2, fixed');
+    await history.add(post(3));
+    // It is among the posts, so not a change to another.
+    expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('changes');
+    for (let n = 4; n <= MAX_REMEMBERED_POSTS + 2; n++) await history.add(post(n));
+    expect(await history.changes()).toEqual([{ postUrn: 'urn:li:share:2', text: 'Post 2, fixed', changedAt: '2026-10-01T09:00:00.000Z' }]);
+    for (let n = 1; n <= MAX_REMEMBERED_POSTS; n++) await history.edited(`urn:li:ugcPost:${n}`, 'x');
+    const urns = (await history.changes()).map(({ postUrn }) => postUrn);
+    expect(urns).toHaveLength(MAX_REMEMBERED_POSTS);
+    expect([urns[0], urns.at(-1)]).toEqual([`urn:li:ugcPost:${MAX_REMEMBERED_POSTS}`, 'urn:li:ugcPost:1']);
+  });
+
+  it('ignores changes it cannot read', async () => {
+    const history = new PostHistory(join(await tempDir('history'), 'posts.json'));
+    const valid = [{ postUrn: 'urn:li:share:1', changedAt: 'x' }, { postUrn: 'urn:li:share:2', text: 'Hi', changedAt: 'x' }];
+    await writeFile(history.path, JSON.stringify({ version: 1, posts: [], changes: [...valid, null, { postUrn: 7, changedAt: 'x' }, { postUrn: 'urn:li:share:3' }, { ...valid[0], text: 7 }] }));
+    expect(await history.changes()).toEqual(valid);
+    await writeFile(history.path, JSON.stringify({ version: 1, posts: [], changes: 'none' }));
+    expect(await history.changes()).toEqual([]);
   });
 
   it('ignores corrupt and unknown files and entries', async () => {
@@ -222,7 +259,7 @@ describe('PostHistory', () => {
     const history = new PostHistory(path, () => 1234);
     await history.add(post(1));
     await writeFile(path, '{"version": 1, "posts": [{');
-    await history.deleted('urn:li:share:1');
+    expect(await history.list()).toEqual([]);
     expect(await readdir(dirname(path))).toEqual(['posts.json']);
     await history.add(post(2));
     expect((await history.list()).map((known) => known.postUrn)).toEqual(['urn:li:share:2']);

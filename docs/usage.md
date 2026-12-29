@@ -7,7 +7,8 @@ Code, but the requests work the same in Claude Desktop and Claude on the web.
 - Getting started: [install](#1-install-it), [sign in](#2-sign-in-to-linkedin), [ask Claude](#3-ask-claude)
 - [What to expect when posting](#what-to-expect-when-posting): [approval](#approving-a-post), [text and
   tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use),
-  [changing a post later](#changing-a-post-later), [comments and Pages](#comments-and-pages)
+  [changing a post later](#changing-a-post-later), [finding older posts](#find-your-older-posts), [comments and
+  Pages](#comments-and-pages), [how your posts did](#how-your-posts-did)
 - [Your connections](#your-connections): [getting the export](#get-your-data-export), [searching it](#search-your-connections)
 
 ## 1. Install it
@@ -16,8 +17,9 @@ For Claude Code, run `npx claude-linkedin-connector@latest setup`. It
 
 1. asks for your app's Client ID and Client Secret, with the steps to create the app if you haven't yet (press Enter to
    open LinkedIn's page for it and copy the redirect URL),
-2. registers the connector with Claude Code, and
-3. signs you in to LinkedIn in your browser.
+2. offers to add a [skill](#fewer-steps-with-a-skill) that teaches Claude to use it with fewer steps,
+3. registers the connector with Claude Code, and
+4. signs you in to LinkedIn in your browser.
 
 If LinkedIn refuses the Client ID or Client Secret, setup asks for them again. If signing in fails otherwise, or LinkedIn
 shows an error and you press Ctrl+C, it lets you try again or correct them, without starting over.
@@ -78,16 +80,19 @@ More things to try:
 | "Share https://example.com/blog/launch on LinkedIn with a two-line intro." | `linkedin_create_post` (link preview) |
 | "Post these three photos with the caption …" | `linkedin_create_post` (images) |
 | "Publish slides.pdf as a LinkedIn carousel titled 'Q3 results'." | `linkedin_create_post` (document) |
-| "Post demo.mp4 with a line about the new release." | `linkedin_create_post` (video) |
+| "Post demo.mp4 with a line about the new release." / "… with demo.srt as captions and cover.png as the thumbnail." | `linkedin_create_post` (video) |
 | "Ask my network in a poll whether they prefer tabs or spaces, open for three days." | `linkedin_create_post` (poll) |
 | "Repost <post URL> and say why it matters to us." | `linkedin_create_post` (repost) |
 | "Fix the typo in the post you just published." / "Undo that edit." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
 | "Which marketing directors do I know?" | `linkedin_read_connections` |
-| "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
+| "What have I posted on LinkedIn this month?" / "Find my old post about remote work." (local mode) | `linkedin_list_posts` |
 | "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'." (local mode, any conversation) | `linkedin_list_posts`, then `linkedin_edit_post` |
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
+| "Reply 'Thanks, see you there!' to <comment link>" / "Fix the typo in that comment." | `linkedin_comment_on_post` / `linkedin_edit_comment` (need extra LinkedIn access) |
 | "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
+| "How did my last post do?" / "How many people saw my posts in November?" | `linkedin_get_post_statistics` (needs extra LinkedIn access) |
+| "Post this as Acme." | `linkedin_list_pages`, then `linkedin_create_post` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
 ### Fewer steps with a skill
@@ -96,8 +101,9 @@ The [`use-linkedin` skill](../.claude/skills/use-linkedin/SKILL.md) teaches Clau
 tools to call and which to skip, how to search thousands of connections without reading them all, and when trying again would
 publish something twice. The connector works without it. To add it:
 
-- **Claude Code:** save the file as `~/.claude/skills/use-linkedin/SKILL.md`. In a clone of this repository, Claude Code finds it
-  by itself.
+- **Claude Code:** `setup` asks whether to add it. If it is set up already, run
+  `npx claude-linkedin-connector@latest setup --yes --skill`. It goes to `~/.claude/skills/use-linkedin/SKILL.md`, and `setup` updates
+  it along with the connector, unless you change the file. `--no-skill` removes it again.
 - **Claude Desktop, web and mobile:** save it as `SKILL.md` in a folder named `use-linkedin`, zip the folder and
   [upload it as a skill](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
 
@@ -160,12 +166,14 @@ A post takes one kind of attachment:
 | Link preview | One link, with its page's title, description and image, or your own |
 | Images | 1 to 20 in JPEG, PNG or GIF, up to 20 MB each (with a remote server, 100 MB together). Claude warns you of images with more than 36 megapixels, which LinkedIn may refuse |
 | Document | One PDF, Word or PowerPoint file, up to 100 MB and 300 pages, without a password. LinkedIn shows it as a carousel |
-| Video | One MP4 of up to 200 MB (100 MB with a remote server), between 3 seconds and 30 minutes long |
+| Video | One MP4 of up to 200 MB (100 MB with a remote server), between 3 seconds and 30 minutes long; with captions as an SRT file and your own thumbnail, if you like |
 | Poll | A question of up to 140 characters and 2 to 4 options of up to 30, open for 1, 3, 7 or 14 days (a week unless you say otherwise) |
 | Repost | Someone's post, with your text above it |
 
 - **Convert other formats first**: iPhone photos (HEIC) and WebP images to JPEG or PNG, Keynote and Pages files to PDF, MOV
   and other videos to MP4.
+- **Captions can only be in English**, as LinkedIn takes them in no other language. If LinkedIn can't process them, the video is
+  published without.
 - **Large videos can take too long.** Above 50 MB, Claude may stop waiting for the upload on a slow connection, and the
   post may then not go out. LinkedIn may still be processing the video when Claude says the post is published.
 - **To repost a post**, give Claude its embed code (**Embed this post** in the post's menu): LinkedIn may refuse links
@@ -196,19 +204,47 @@ A post takes one kind of attachment:
 - **In local mode, Claude finds your earlier posts from any conversation.** The connector remembers the last 100 it
   published, with their text, so you can name one by its words or date. It also remembers for 30 days which posts LinkedIn
   never confirmed, as after a timeout. Those may be on LinkedIn or not, so look there before you have Claude post one again.
-- **Claude can't read your feed or other past posts**: LinkedIn only lets partner apps. To change a post the connector
-  doesn't remember, as in remote mode, give Claude the URL you got from it when the post was published, or the code from the
-  post's **Embed this post** menu item. A link copied from linkedin.com often won't work.
+- **Claude can't read your feed or other past posts on LinkedIn**, which only lets partner apps. In local mode, it finds them
+  in [your data export](#find-your-older-posts). Without one, or in remote mode, give Claude the URL you got from it when the
+  post was published, or the code from the post's **Embed this post** menu item. A link copied from linkedin.com often won't
+  work.
+
+### Find your older posts
+
+In local mode, Claude also finds posts you didn't publish with the connector, once you have downloaded them from LinkedIn:
+
+1. On LinkedIn, open **Settings → Data privacy →
+   [Get a copy of your data](https://www.linkedin.com/mypreferences/d/download-my-data)** and choose the larger archive. The quick
+   one, with only the connections, has no posts. LinkedIn takes up to a day or so to send it.
+2. Save the zip archive in your Downloads folder. There is no need to unpack it, and it has [your connections](#your-connections) too.
+3. Ask, for example "Which posts did I write about hiring last year?" or "Find my post about the 2.0 release and fix the typo in it."
+
+The export is a snapshot: posts published elsewhere after you requested it are missing, and those you edited or deleted on
+linkedin.com since are in it as they were. As an edit replaces the whole text, check on LinkedIn what a post says now before you
+have Claude change it. What you change or delete with Claude, the connector remembers.
 
 ### Comments and Pages
 
 Both have to be [turned on](../README.md#tools) and need extra access from LinkedIn.
 
-- **Comments can only be written on posts**: Claude can't reply to a comment, react to one or edit one. Given a link to a
-  comment, it says so instead of acting on the post the comment is on. It can delete your own comments.
-- **Posting as a Page** works for Pages you're a super admin or content admin of. Name the Page by the address of its admin
-  view, `linkedin.com/company/<ID>/admin/`: its public address usually has a name instead of the number LinkedIn needs. A
-  Page's posts are always public.
+- **To reply to a comment**, give Claude its link: **Copy link to comment** in the comment's menu on linkedin.com. LinkedIn has one
+  level of replies, so a reply to a reply goes under the comment that one answers.
+- **Claude can change and delete your own comments.** It can't read comments, which LinkedIn only lets partner apps, nor react to
+  one: asked to, it says so instead of reacting to the post the comment is on.
+- **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
+  name the Page. Otherwise give the address of its admin view, `linkedin.com/company/<ID>/admin/`: its public address usually has
+  a name instead of the number LinkedIn needs. A Page's posts are always public.
+
+### How your posts did
+
+With **Post statistics** [turned on](../README.md#tools), Claude can tell you how often one of your posts, or all of them, were
+shown, to how many members, and how many reactions, comments, reposts, saves, link clicks and new followers they got, in all or
+within a period.
+
+- **LinkedIn has these only for your own posts**, not for a Page's or anyone else's.
+- **They lag behind** and can differ a little from what linkedin.com shows, as LinkedIn doesn't count them live for apps.
+- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them, and every number takes one. Comparing many
+  posts can use them up; they start anew at midnight UTC.
 
 ## Your connections
 

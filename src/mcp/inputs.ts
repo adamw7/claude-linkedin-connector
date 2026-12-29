@@ -5,6 +5,10 @@ import { textWarnings } from '../linkedin/text.js';
 /** The most characters LinkedIn allows in a post. */
 export const MAX_POST_CHARACTERS = 3000;
 
+/** Where to get the URN of a post known only by its activity URN. */
+export const EMBED_HINT =
+  'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
+
 /** Optional text as given, or undefined when it is blank: Claude sometimes passes "" for an argument it leaves out. */
 export const given = (text: string | undefined) => (text?.trim() ? text : undefined);
 

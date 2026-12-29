@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -143,10 +144,11 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     expect(setup([], { LINKEDIN_FILE_DIRS: '/none/such' }).status).toBe(0);
   });
 
-  it('adds the scopes for --comments and --pages', () => {
+  it('adds the scopes for --comments, --pages, --list-pages and --statistics', () => {
     const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
+    expect(scopes(['--list-pages', '--statistics'])).toBe('openid profile email w_member_social rw_organization_admin r_member_postAnalytics');
   });
 
   describe('run again for a server that is registered', () => {
@@ -189,6 +191,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
         ...CURRENT,
         LINKEDIN_SCOPES: 'openid profile email w_member_social',
       });
+      expect(change(inUserScope({ ...CURRENT, LINKEDIN_LIST_PAGES: 'true', LINKEDIN_STATISTICS: 'true' }), ['--yes', '--no-list-pages', '--no-statistics']).env).toEqual(CURRENT);
       const both = change(inUserScope(CURRENT), ['--yes', '--pages', '--no-pages']);
       expect(both.stderr).toContain('Pass either --pages or --no-pages, not both.');
       expect(both.env).toBeUndefined();
@@ -431,8 +434,8 @@ esac
     type Answer = string | undefined | ((stdout: string, pid: number) => void);
 
     /** Runs setup without credentials, giving each answer once its question appears. */
-    async function talk(answers: [question: string, answer: Answer][], args: string[] = [], env: Record<string, string> = {}, { login = false } = {}) {
-      const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', ...(login ? [] : ['--no-login']), ...args], {
+    async function talk(answers: [question: string, answer: Answer][], args: string[] = [], env: Record<string, string> = {}, { login = false, skill = false } = {}) {
+      const child = spawn(process.execPath, ['--import', FAKE_TERMINAL, SCRIPT, '--skip-build', ...(login ? [] : ['--no-login']), ...(skill ? [] : ['--no-skill']), ...args], {
         env: environment(env),
         // A process group of its own, which a terminal sends Ctrl+C to.
         detached: true,
@@ -489,7 +492,7 @@ esac
     it('names the redirect URL and the product the options need', async () => {
       const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
       expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
-      expect(stdout).toContain('--comments and --pages also need "Community Management API"');
+      expect(stdout).toContain('--comments, --pages, --list-pages and --statistics also need "Community Management API", which LinkedIn grants on\n     application: until you have it, run setup without them, or signing in fails.');
     });
 
     it('copies the redirect URL given, and says so only when it is on the clipboard of this computer', async () => {
@@ -524,6 +527,24 @@ esac
       expect(status).toBe(0);
       expect(stdout).toContain('LinkedIn app credentials are on the Auth tab of https://www.linkedin.com/developers/apps\n');
       expect(stdout).not.toContain('Create app');
+    });
+
+    it('asks whether to add the skill, once', async () => {
+      const file = join(dir, '.claude', 'skills', 'use-linkedin', 'SKILL.md');
+      const question = `Add a skill that teaches Claude to use LinkedIn with fewer steps, to ${file}? [Y/n] `;
+      const start: [string, Answer][] = [[ID, 'id-123\n'], [SECRET, 'secret-456\r']];
+      for (const answer of ['n\n', 'No\n']) {
+        expect((await talk([...start, [question, answer]], [], {}, { skill: true })).status).toBe(0);
+        expect(existsSync(file)).toBe(false);
+      }
+      const stopped = await talk([...start, [question, undefined]], [], {}, { skill: true });
+      expect(stopped).toMatchObject({ status: 1, stderr: '\nCancelled: nothing was changed.\n', env: undefined });
+      expect((await talk([...start, [question, '\n']], [], {}, { skill: true })).status).toBe(0);
+      expect(existsSync(file)).toBe(true);
+      // It is there now, and kept up to date without asking.
+      const again = await talk(start, [], {}, { skill: true });
+      expect(again.stdout).not.toContain(question);
+      expect(again.stdout).toContain(`Saved the use-linkedin skill to ${file}.`);
     });
 
     it('says that nothing was changed when stopped', async () => {
@@ -666,6 +687,76 @@ esac
     });
   });
 
+  describe('the skill', () => {
+    const saved = () => join(dir, '.claude', 'skills', 'use-linkedin', 'SKILL.md');
+    const read = () => (existsSync(saved()) ? readFileSync(saved(), 'utf8') : undefined);
+    const SOURCE = readFileSync(new URL('../.claude/skills/use-linkedin/SKILL.md', import.meta.url), 'utf8');
+
+    it('is saved where Claude Code finds it in every project, for --skill', () => {
+      const { status, stdout } = setup(['--skill']);
+      expect(status).toBe(0);
+      expect(stdout).toContain(`\nSaved the use-linkedin skill to ${saved()}.\n`);
+      expect(stdout).not.toContain("add the connector's skill");
+      const [content, mark] = read()!.split(/(?=<!-- Saved by )/);
+      expect(content).toBe(`${SOURCE.trimEnd()}\n\n`);
+      expect(mark).toMatch(/^<!-- Saved by claude-linkedin-connector setup, which updates it with the connector, unless you change it: [0-9a-f]{64} -->\n$/);
+    });
+
+    it("goes to Claude Code's own folder when that is elsewhere", () => {
+      setup(['--skill'], { CLAUDE_CONFIG_DIR: join(dir, 'config') });
+      expect(read()).toBeUndefined();
+      expect(existsSync(join(dir, 'config', 'skills', 'use-linkedin', 'SKILL.md'))).toBe(true);
+    });
+
+    it('is left out without a word from the user, also in an update', () => {
+      expect(setup([]).status).toBe(0);
+      expect(setup(['--yes'], { FAKE_EXISTS: '1' }).status).toBe(0);
+      expect(read()).toBeUndefined();
+    });
+
+    it('is updated along with the connector, unless the user changed it', () => {
+      setup(['--skill']);
+      const current = read()!;
+      // As an earlier version saved it: with other text, and the hash of that.
+      const text = 'An earlier version\n\n';
+      const earlier = text + current.slice(current.indexOf('<!-- Saved by ')).replace(/[0-9a-f]{64}/, createHash('sha256').update(text).digest('hex'));
+      writeFileSync(saved(), earlier);
+      setup(['--yes'], { FAKE_EXISTS: '1' });
+      expect(read()).toBe(current);
+
+      for (const changed of [`Mine. ${current}`, `${current}Mine.`, 'Mine.']) {
+        writeFileSync(saved(), changed);
+        expect(setup(['--yes'], { FAKE_EXISTS: '1' }).stdout).not.toContain('skill');
+        expect(setup(['--yes', '--skill'], { FAKE_EXISTS: '1' }).stdout).toContain(
+          `\nLeft the skill in ${saved()} as it is, as it isn't the one setup saved. To get this version, delete it and run "node scripts/setup-claude-code.mjs --yes --skill".\n`,
+        );
+        expect(setup(['--yes', '--no-skill'], { FAKE_EXISTS: '1' }).stdout).toContain(`\nLeft the skill in ${saved()}, as it isn't the one setup saved. Delete it yourself if you don't want it.\n`);
+        expect(read()).toBe(changed);
+      }
+    });
+
+    it('is removed again with --no-skill, but nothing else in its folder', () => {
+      setup(['--skill']);
+      expect(setup(['--yes', '--no-skill']).stdout).toContain(`\nRemoved the use-linkedin skill from ${saved()}.\n`);
+      expect(existsSync(join(dir, '.claude', 'skills', 'use-linkedin'))).toBe(false);
+      expect(existsSync(join(dir, '.claude', 'skills'))).toBe(true);
+      setup(['--skill']);
+      const notes = join(dir, '.claude', 'skills', 'use-linkedin', 'notes.md');
+      writeFileSync(notes, 'Mine.');
+      setup(['--yes', '--no-skill']);
+      expect([read(), readFileSync(notes, 'utf8')]).toEqual([undefined, 'Mine.']);
+      const both = setup(['--skill', '--no-skill']);
+      expect(both.stderr).toContain('Pass either --skill or --no-skill, not both.');
+    });
+
+    it('does not keep the connector from being set up when it cannot be saved', () => {
+      writeFileSync(join(dir, '.claude'), 'in the way');
+      const { status, stdout, adds } = setup(['--skill']);
+      expect([status, adds.length]).toEqual([0, 1]);
+      expect(stdout).toContain("\nCouldn't save the use-linkedin skill, which the connector works without: ");
+    });
+  });
+
   describe('what to do next', () => {
     const DRAFT = '"Draft a LinkedIn post about ..." works too: nothing is published before you approve it.';
     const EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data\nSave the zip archive LinkedIn emails you in ';
@@ -681,7 +772,10 @@ esac
       const { stdout } = setup([]);
       expect(stdout).toContain(
         `\nDone. In Claude Code, ask Claude to "connect my LinkedIn account" to sign in.\n${DRAFT}\n` +
-          `To ask who you know at a company, request your connections from LinkedIn first (choose Connections), which takes a while:\n  ${EXPORT}your Downloads folder, where Claude finds it.\n`,
+          'To ask who you know at a company, or for a post you wrote before, request your data from LinkedIn first, which takes a while.\n' +
+          'Choose the larger archive: the quick one with only the connections has no posts.\n' +
+          `  ${EXPORT}your Downloads folder, where Claude finds it.\n` +
+          "To have Claude do all this in fewer steps, add the connector's skill: node scripts/setup-claude-code.mjs --yes --skill\n",
       );
       // Claude doesn't look in Downloads when it was given other folders.
       expect(setup(['--file-dirs', dir]).stdout).toContain(`${EXPORT}a folder you allowed with --file-dirs, where Claude finds it.\n`);

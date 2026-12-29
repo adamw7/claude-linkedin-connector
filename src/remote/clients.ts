@@ -27,6 +27,7 @@ interface RegisteredClientPayload {
 }
 
 export const AUTH_METHODS: ClientAuthMethod[] = ['none', 'client_secret_post', 'client_secret_basic'];
+export const GRANT_TYPES = ['authorization_code', 'refresh_token'];
 const METADATA_CACHE_MS = 5 * 60_000;
 const METADATA_CACHE_LIMIT = 500;
 
@@ -122,7 +123,7 @@ export class ClientRegistry {
     if (typeof method !== 'string' || !AUTH_METHODS.includes(method as ClientAuthMethod)) {
       return fail('invalid_client_metadata', `Unsupported token_endpoint_auth_method. Use one of: ${AUTH_METHODS.join(', ')}.`);
     }
-    if (lacks(m.grant_types, 'authorization_code')) return fail('invalid_client_metadata', 'Only the authorization_code grant is supported.');
+    if (lacks(m.grant_types, 'authorization_code')) return fail('invalid_client_metadata', 'grant_types must include authorization_code: nobody can connect without it.');
     if (lacks(m.response_types, 'code')) return fail('invalid_client_metadata', 'Only the "code" response type is supported.');
     const name = clientName(m.client_name);
     const clientId = this.sealer.sign('client', { v: 1, r: redirectUris, m: method as ClientAuthMethod, n: name } satisfies RegisteredClientPayload);
@@ -134,7 +135,7 @@ export class ClientRegistry {
         ...(method === 'none' ? {} : { client_secret: this.sealer.mac('client-secret', clientId), client_secret_expires_at: 0 }),
         redirect_uris: redirectUris,
         token_endpoint_auth_method: method,
-        grant_types: ['authorization_code'],
+        grant_types: GRANT_TYPES,
         response_types: ['code'],
         ...(name ? { client_name: name } : {}),
       },

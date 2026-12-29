@@ -16,7 +16,7 @@ import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
 import { CancelledError, explained, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
 import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
 import { type LoadedMedia, loadMedia, type MediaKind, megabytes } from '../linkedin/media.js';
-import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
+import { COMMENTS, type Feature, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
@@ -125,6 +125,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const memberEngagement = scopes.has(COMMENTS.scope);
+  const statistics = scopes.has(STATISTICS.scope);
+  const listsPages = scopes.has(LIST_PAGES.scope);
   const { sleep = delay, now = Date.now } = options;
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
@@ -337,24 +339,29 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     return urn;
   };
 
-  /** Uploads a video part by part, then waits like {@link upload}. `ready` is false when LinkedIn was still processing it. */
+  /**
+   * Uploads a video part by part, and what goes with it, then waits like {@link upload}. `ready` is false when LinkedIn was
+   * still processing it.
+   */
   const uploadVideo = async (
     client: LinkedInClient,
     owner: string,
-    media: LoadedMedia,
+    { media, captions, thumbnail }: { media: LoadedMedia; captions?: LoadedMedia; thumbnail?: LoadedMedia },
     deadline: number,
     report: Report,
   ): Promise<{ urn: string; ready: boolean }> => {
     let uploaded = 0;
     const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(media.data.length)} MB`);
     uploading();
-    const video = await client.initializeVideoUpload(owner, media.data.length);
+    const video = await client.initializeVideoUpload(owner, media.data.length, { captions: captions !== undefined, thumbnail: thumbnail !== undefined });
     const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, async ({ uploadUrl, firstByte, lastByte }) => {
       const partId = await client.uploadVideoPart(uploadUrl, media.data.subarray(firstByte, lastByte + 1));
       uploaded += lastByte + 1 - firstByte;
       uploading();
       return partId;
     });
+    if (captions) await client.uploadVideoCaptions(video.captionsUrl!, captions.data);
+    if (thumbnail) await client.uploadVideoThumbnail(video.thumbnailUrl!, thumbnail.data);
     report('Waiting for LinkedIn to process the video');
     await client.finalizeVideoUpload(video, partIds);
     return { urn: video.urn, ready: await processed(client, 'videos', video.urn, deadline) };
@@ -377,7 +384,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   const organizationField = z.string().optional().describe(
     "Act as this LinkedIn Page instead of as the member: its organization ID (the number in the address of the Page's admin view, " +
-      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.',
+      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.' +
+      (listsPages ? ' linkedin_list_pages finds it by the name of the Page.' : ''),
   );
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.
@@ -396,6 +404,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     askApproval,
     organizations,
     memberEngagement,
+    statistics,
+    listsPages,
     now,
     localFileDirs,
     mediaSources,

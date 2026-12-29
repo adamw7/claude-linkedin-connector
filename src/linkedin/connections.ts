@@ -1,10 +1,7 @@
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
-import { newestFiles } from '../paths.js';
-import { edits, markedEncoding, straightApostrophes, UNSPACED_LETTERS } from './text.js';
-import { extractZipEntry, isZip } from './zip.js';
+import { exportedText, findExports, findTable } from './data-export.js';
+import { edits, straightApostrophes, UNSPACED_LETTERS } from './text.js';
 
 /** One row of the Connections.csv file in LinkedIn's "Get a copy of your data" export. */
 export interface Connection {
@@ -20,8 +17,6 @@ export interface Connection {
 }
 
 export const MAX_CONNECTIONS_BYTES = 20 * 1024 * 1024;
-/** The largest export archive read whole, to take Connections.csv out of it; the complete export holds much more. */
-export const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
 
 /** More connections than any export lists, as LinkedIn allows 30,000: a small file can hold millions, which would fill the memory. */
 const MAX_CONNECTIONS = 100_000;
@@ -29,8 +24,6 @@ const MAX_CONNECTIONS = 100_000;
 const isConnectionsCsv = (path: string) => /(^|\/)connections\.csv$/i.test(path);
 /** Connections.csv as browsers save it when the folder already has one: "Connections (1).csv", "Connections(1).csv" or "Connections-1.csv". */
 const SAVED_CONNECTIONS_CSV = /^connections(?: ?\(\d+\)|[ -]\d+)?\.csv$/i;
-/** LinkedIn names its archives Basic_LinkedInDataExport_MM-DD-YYYY.zip and Complete_LinkedInDataExport_….zip. */
-const EXPORT_NAME = /linkedindataexport/i;
 
 /**
  * How the names of each month start (folded) in English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish,
@@ -63,57 +56,6 @@ const COLUMNS = {
 } satisfies Record<keyof Omit<Connection, 'name'>, string[]>;
 
 /**
- * What stands between the cells: a comma in LinkedIn's file, but Excel saves it with semicolons where people write decimals with a
- * comma, as in most of Europe, and as "Unicode Text", or copied from a sheet, with tabs.
- */
-const SEPARATORS = [',', ';', '\t'] as const;
-
-/**
- * Splits CSV text into rows of cells (RFC 4180: quoted fields may hold separators, quotes and line breaks), leaving out empty
- * lines. A quote within an unquoted cell is just text. The file may come from any link, and a small zip archive can hold
- * megabytes of anything: so the time this takes must stay linear, and the rows come one by one, not in an array.
- */
-export function* parseCsv(text: string, separator: (typeof SEPARATORS)[number] = ','): Generator<string[]> {
-  // What ends the text at hand in a cell: a quote too, but only while the cell is blank.
-  const cellEnd = new RegExp(`[${separator}\\r\\n]`, 'g');
-  const cellEndOrQuote = new RegExp(`["${separator}\\r\\n]`, 'g');
-  let row: string[] = [];
-  let cell = '';
-  /** Whether the cell holds nothing but whitespace so far, so that a quote would open a quoted field. */
-  let blank = true;
-  let at = 0;
-  const append = (part: string) => {
-    cell += part;
-    blank &&= part.trim() === '';
-  };
-  while (at < text.length) {
-    const next = blank ? cellEndOrQuote : cellEnd;
-    next.lastIndex = at;
-    const end = next.exec(text)?.index ?? text.length;
-    append(text.slice(at, end));
-    const char = text[end];
-    at = end + 1;
-    if (char === '"' && !blank) append(char);
-    else if (char === '"') {
-      let close = text.indexOf('"', at);
-      while (close >= 0 && text[close + 1] === '"') close = text.indexOf('"', close + 2);
-      if (close < 0) close = text.length;
-      append(text.slice(at, close).replaceAll('""', '"'));
-      at = close + 1;
-    } else if (char !== undefined) {
-      if (char === separator) row.push(cell);
-      else if (cell !== '' || row.length > 0) {
-        yield [...row, cell];
-        row = [];
-      }
-      cell = '';
-      blank = true;
-    }
-  }
-  if (cell !== '' || row.length > 0) yield [...row, cell];
-}
-
-/**
  * Converts the export's dates ("15 Oct 2026", or "15-Oct-26" in older exports) to YYYY-MM-DD, also as a spreadsheet saved them
  * again. Not those with slashes and the year last: "03/04/2026" is in March for some people and in April for others.
  */
@@ -143,52 +85,15 @@ function isoDate(year: number, month: number, day: number): string | undefined {
 /** An export archive without Connections.csv, as LinkedIn sends when only other data, such as messages, was requested. */
 export class NoConnectionsCsvError extends UserInputError {}
 
-/** Which cell of a row holds what; -1 for a column the file doesn't have. */
-type Columns = Record<keyof typeof COLUMNS, number>;
-
-/** The columns `row` names when it is the header of the table. */
-function headerColumns(row: string[]): Columns | undefined {
-  const header = row.map((cell) => cell.trim().toLowerCase());
-  if (!header.includes('first name') || !header.includes('last name')) return undefined;
-  const column = (names: string[]) => header.findIndex((cell) => names.includes(cell));
-  return Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, column(names)])) as Columns;
-}
-
-/**
- * The table in a Connections.csv: its columns, and the rows under its header. The export starts with a few "Notes" lines,
- * so the header is located by its column names rather than assumed to be first. They also tell what separates the cells:
- * read with another separator, the header is a single cell. A separator that follows neither name can't be the one, so most
- * files that are no export are turned down without reading them cell by cell, which takes seconds for a large one.
- */
-function findTable(text: string): { columns: Columns; rows: Iterable<string[]> } | undefined {
-  for (const separator of SEPARATORS) {
-    if (!new RegExp(`(?:first|last) name[\\s"]*?${separator}`, 'i').test(text)) continue;
-    const rows = parseCsv(text, separator);
-    // Not with for...of, which would end the generator along with the loop.
-    for (let next = rows.next(); !next.done; next = rows.next()) {
-      const columns = headerColumns(next.value);
-      if (columns) return { columns, rows };
-    }
-  }
-  return undefined;
-}
-
 /** Parses LinkedIn's Connections.csv, or the export archive it comes in; also one that a spreadsheet saved again. */
 export function parseConnections(data: Buffer | string): Connection[] {
-  if (Buffer.isBuffer(data) && isZip(data)) {
-    const csv = extractZipEntry(data, isConnectionsCsv, MAX_CONNECTIONS_BYTES);
-    if (!csv) {
-      throw new NoConnectionsCsvError(
-        'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
-      );
-    }
-    data = csv;
-  } else if (data.length > MAX_CONNECTIONS_BYTES) {
-    throw new UserInputError(`The file is larger than ${MAX_CONNECTIONS_BYTES / 1024 / 1024} MB.`);
+  const text = exportedText(data, isConnectionsCsv, MAX_CONNECTIONS_BYTES);
+  if (text === undefined) {
+    throw new NoConnectionsCsvError(
+      'This zip archive has no Connections.csv. Request your data again on LinkedIn under Settings → Data privacy → Get a copy of your data, and include Connections.',
+    );
   }
-  // The decoder leaves out the byte order mark, which text that was pasted can still have.
-  const text = Buffer.isBuffer(data) ? new TextDecoder(markedEncoding(data)).decode(data) : data.replace(/^\ufeff/, '');
-  const table = findTable(text);
+  const table = findTable(text, COLUMNS, ['firstName', 'lastName']);
   if (!table) {
     // Never echo the content: in local mode this may be any file on the user's disk.
     throw new UserInputError(
@@ -198,7 +103,7 @@ export function parseConnections(data: Buffer | string): Connection[] {
   const { columns, rows } = table;
   const connections: Connection[] = [];
   for (const row of rows) {
-    const get = (key: keyof Columns) => row[columns[key]]?.trim() || undefined;
+    const get = (key: keyof typeof COLUMNS) => row[columns[key]]?.trim() || undefined;
     const firstName = get('firstName') ?? '';
     const lastName = get('lastName') ?? '';
     const profileUrl = get('profileUrl');
@@ -544,22 +449,6 @@ export function countCompanies(connections: Connection[]): Array<{ company: stri
     .sort((a, b) => b.count - a.count || a.company.localeCompare(b.company));
 }
 
-/**
- * Finds the LinkedIn exports in these folders, newest first: a Connections.csv or export archive directly in one, or
- * the Connections.csv in an extracted export folder.
- */
-export async function findConnectionsExports(dirs: string[]): Promise<string[]> {
-  const candidates: string[] = [];
-  for (const dir of dirs) {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isFile() && (SAVED_CONNECTIONS_CSV.test(entry.name) || (EXPORT_NAME.test(entry.name) && /\.zip$/i.test(entry.name)))) {
-        candidates.push(path);
-      } else if (entry.isDirectory() && EXPORT_NAME.test(entry.name)) {
-        candidates.push(join(path, 'Connections.csv'));
-      }
-    }
-  }
-  return newestFiles(candidates);
-}
+/** Finds the exports in these folders that may have the connections, newest first. */
+export const findConnectionsExports = (dirs: string[]): Promise<string[]> =>
+  findExports(dirs, (name) => SAVED_CONNECTIONS_CSV.test(name), isConnectionsCsv);

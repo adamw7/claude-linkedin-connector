@@ -1,17 +1,16 @@
 import { z } from 'zod';
-import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
+import type { PostHistory } from '../../auth/post-history.js';
 import type { LinkedInSession } from '../../auth/types.js';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import type { LinkedInClient, PollDuration, PostContent } from '../../linkedin/client.js';
-import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes } from '../../linkedin/media.js';
+import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes, utf8Captions } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChanges } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
-import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
+import { characters, EMBED_HINT, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -35,21 +34,11 @@ const LARGE_VIDEO_MB = 50;
 
 const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 'poll', 'repost'] as const;
 
-/** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
-function localDay(time: string): string {
-  const date = new Date(time);
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
-}
-
 /**
  * LinkedIn's refusals that say nothing about the post a request names: the token (401, which signs the user in again),
  * the API version (426) or the rate limit (429).
  */
 const NOT_ABOUT_THE_POST = new Set([401, 426, 429]);
-
-/** Where to get the URN of a post known only by its activity URN. */
-const EMBED_HINT =
-  'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
 
 /** Explains LinkedIn's refusal of a request that names a post, when that may be because it was named by its activity URN. */
 function activityMixUp(verb: string, urn: string, error: LinkedInApiError, source = ''): UserInputError | undefined {
@@ -85,7 +74,7 @@ interface PreparedPost {
   attachment: (typeof ATTACHMENTS)[number];
   images?: Array<{ media: LoadedMedia; altText?: string }>;
   document?: { media: LoadedMedia; title: string };
-  video?: { media: LoadedMedia; title?: string };
+  video?: { media: LoadedMedia; title?: string; captions?: LoadedMedia; thumbnail?: LoadedMedia };
   poll?: { question: string; options: string[]; days: keyof typeof POLL_DURATIONS };
   /** URN of the post it reposts. */
   repostOf?: string;
@@ -123,7 +112,11 @@ function describeAttachment({ images, document, video, poll, repostOf, article }
     return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, undefined, LISTED_NAME_CHARACTERS)).join(', ')}.`;
   }
   if (document) return `With the document ${describeFile(document.media, document.title)}.`;
-  if (video) return `With the video ${describeFile(video.media, video.title)}.`;
+  if (video) {
+    const { captions, thumbnail } = video;
+    const extras = [captions && `the captions ${describeFile(captions)}`, thumbnail && `the thumbnail ${describeFile(thumbnail)}`].filter(Boolean);
+    return `With the video ${describeFile(video.media, video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
+  }
   if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
   if (repostOf) return `Reposting ${postUrl(repostOf)}`;
   if (article) {
@@ -171,12 +164,12 @@ function attachedContent({ images, document, video, article }: PreparedPost): un
   return {
     images: images?.map(({ media }) => digest(media.data)),
     document: document && [document.title, digest(document.media.data)],
-    video: video && digest(video.media.data),
+    video: video && [video.media, video.captions, video.thumbnail].map((media) => media && digest(media.data)),
     article: article && [article.title, article.description, article.thumbnail && digest(article.thumbnail.data)],
   };
 }
 
-/** Previewing, publishing, editing, deleting and finding posts. */
+/** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
   const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
 
@@ -211,6 +204,8 @@ export function registerPostTools(toolkit: Toolkit): void {
     video: z.strictObject({
       source: z.string().describe(`An MP4 (max ${maxVideoMegabytes(sources)} MB) as ${mediaSources}.`),
       title: z.string().max(300).optional().describe('Title of the video.'),
+      captions: z.string().optional().describe(`Captions in English, the only language LinkedIn takes them in: an SRT file as ${mediaSources}.`),
+      thumbnail: z.string().optional().describe(`The picture shown before the video plays: a JPEG or PNG as ${mediaSources}. Defaults to a frame LinkedIn picks.`),
     }).optional().describe('Attach a video.'),
     poll: z.strictObject({
       question: limitedText(MAX_QUESTION_CHARACTERS, 'poll question').describe(`What to ask, max ${MAX_QUESTION_CHARACTERS} characters.`),
@@ -319,16 +314,27 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { attachment: 'document', document: { media, title }, warnings };
     }
     if (args.video) {
-      const loaded = await reserve(maxMediaBytes('video', sources));
+      const [captionsSource, thumbnailSource] = [args.video.captions, args.video.thumbnail].map(given);
+      const largest =
+        maxMediaBytes('video', sources) * (1 + COPIES.video) +
+        (captionsSource ? maxMediaBytes('captions', sources) : 0) +
+        (thumbnailSource ? maxMediaBytes('image', sources) * (1 + COPIES.image) : 0);
+      const loaded = await reserve(largest);
+      // The small ones first, so that a mistake there shows before a large download.
+      const captions = captionsSource ? await load(captionsSource, 'captions', signal) : undefined;
+      if (captions) captions.data = utf8Captions(captions.data);
+      const thumbnail = thumbnailSource ? await load(thumbnailSource, 'image', signal) : undefined;
+      if (thumbnail) warnings.push(...pixelWarning(thumbnail, "The video's thumbnail"));
       const media = await load(args.video.source, 'video', signal);
-      loaded([media.data], COPIES.video);
+      // The thumbnail twice, for the copy made to send it.
+      loaded([media, captions, thumbnail, thumbnail].flatMap((file) => file?.data ?? []), COPIES.video);
       const size = megabytes(media.data.length);
       if (mode === 'local' && size > LARGE_VIDEO_MB) {
         warnings.push(
           `The video has ${size} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,
         );
       }
-      return { attachment: 'video', video: { media, title: given(args.video.title) }, warnings };
+      return { attachment: 'video', video: { media, title: given(args.video.title), captions, thumbnail }, warnings };
     }
     if (args.poll) {
       const options = args.poll.options.map((option) => option.trim());
@@ -374,7 +380,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { content: { media: { id: await upload(client, 'documents', author, document.media, deadline), title: document.title } } };
     }
     if (video) {
-      const { urn, ready } = await uploadVideo(client, author, video.media, deadline, report);
+      const { urn, ready } = await uploadVideo(client, author, video, deadline, report);
       return { content: { media: { id: urn, title: video.title } }, stillProcessing: !ready };
     }
     if (poll) {
@@ -399,7 +405,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     history && (await update(history).catch(() => undefined));
 
   /** What a post says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody could restore it. */
-  const rememberedText = async (urn: string) => (await remember((history) => history.list()))?.find((post) => post.postUrn === urn)?.text;
+  const rememberedText = (urn: string) => remember((history) => history.textOf(urn));
 
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
@@ -448,7 +454,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment: z.enum(ATTACHMENTS),
         images: z.number().optional().describe('Number of images, all checked.'),
         document: z.object({ title: z.string() }).optional(),
-        video: z.object({ megabytes: z.number(), title: z.string().optional() }).optional(),
+        video: z.object({ megabytes: z.number(), title: z.string().optional(), captions: z.boolean(), thumbnail: z.boolean() }).optional(),
         poll: z.object({ question: z.string(), options: z.array(z.string()), days: z.number() }).optional(),
         repostOf: z.object({ postUrn: z.string(), url: z.string() }).optional().describe("The post it reposts. The connector can't read it: give the user the URL to check."),
         companyTags: z.array(z.object({ name: z.string(), organization: z.string() })).optional().describe(
@@ -479,7 +485,12 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment,
         images: images?.length,
         document: document && { title: document.title },
-        video: video && { megabytes: megabytes(video.media.data.length), title: video.title },
+        video: video && {
+          megabytes: megabytes(video.media.data.length),
+          title: video.title,
+          captions: video.captions !== undefined,
+          thumbnail: video.thumbnail !== undefined,
+        },
         poll,
         repostOf: repostOf ? { postUrn: repostOf, url: postUrl(repostOf) } : undefined,
         companyTags: nonEmpty(tags),
@@ -576,11 +587,11 @@ export function registerPostTools(toolkit: Toolkit): void {
   const onOwnPost = async (
     { connect, approve }: Call,
     post: string,
-    verb: string,
+    verb: 'edit' | 'delete',
     question: (urn: string) => string | Promise<string>,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
-    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? '; linkedin_delete_comment deletes the user\'s own' : ''}.`);
+    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
     await approve(await question(urn));
     try {
@@ -675,55 +686,4 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { deleted: true, postUrn: urn, text };
     },
   );
-
-  if (history) {
-    tool(
-      'linkedin_list_posts',
-      {
-        title: 'List posts published from Claude',
-        description:
-          "Lists the posts published with linkedin_create_post on this computer, newest first, with their URN and current text. LinkedIn's API doesn't let apps read the member's posts, so posts made elsewhere aren't included. " +
-          'Use it to find a post from an earlier conversation to edit or delete; to edit one, change the text it returns.',
-        // Strict, like linkedin_read_connections: a mistyped filter must not return every post.
-        inputSchema: z.strictObject({
-          query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Ignores case and accents.'),
-          publishedAfter: isoDate.optional().describe("Only posts published on or after this date (YYYY-MM-DD, in the user's time zone)."),
-          publishedBefore: isoDate.optional().describe("Only posts published on or before this date (YYYY-MM-DD, in the user's time zone)."),
-          limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum posts to return.'),
-        }),
-        outputSchema: z.object({
-          posts: z.array(
-            z.object({
-              postUrn: z.string(),
-              url: z.string(),
-              author: z.string(),
-              text: z.string(),
-              visibility: z.string(),
-              attachment: z.string(),
-              publishedAt: z.string(),
-              editedAt: z.string().optional(),
-            }),
-          ),
-          matched: z.number().describe('Remembered posts matching the filters.'),
-          unconfirmed: z.array(
-            z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }),
-          ).optional().describe(
-            "Posts that may or may not be on LinkedIn, as it never answered or the connector was stopped first. Have the user look for them there before publishing one again; a link they copy there can be used to edit or delete it.",
-          ),
-        }),
-        annotations: { readOnlyHint: true, openWorldHint: false },
-      },
-      async (args) => {
-        checkPeriod(args, 'publishedAfter', 'publishedBefore');
-        const words = foldText(args.query ?? '').split(' ');
-        const wanted = (post: { text: string }, time: string) => {
-          const text = foldText(post.text);
-          return words.every((word) => text.includes(word)) && inPeriod(localDay(time), args.publishedAfter, args.publishedBefore);
-        };
-        const matches = (await history.list()).filter((post) => wanted(post, post.publishedAt));
-        const unconfirmed = (await history.unconfirmed()).filter((post) => wanted(post, post.attemptedAt)).map(({ id: _id, ...post }) => post);
-        return { posts: matches.slice(0, args.limit), matched: matches.length, unconfirmed: nonEmpty(unconfirmed) };
-      },
-    );
-  }
 }

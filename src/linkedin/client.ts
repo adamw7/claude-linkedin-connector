@@ -4,6 +4,7 @@ import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
 import { retrying } from './retry.js';
+import { encodeKey } from './urn.js';
 import type { ApiVersion } from './versions.js';
 
 export const LINKEDIN_API_BASE = 'https://api.linkedin.com';
@@ -47,10 +48,49 @@ export interface VideoUpload {
   urn: string;
   uploadToken: string;
   parts: Array<{ uploadUrl: string; firstByte: number; lastByte: number }>;
+  /** Where to send what goes with the video, if it was announced. */
+  captionsUrl?: string;
+  thumbnailUrl?: string;
 }
+
+/** What LinkedIn wants to know about captions. It takes them in English only. */
+const CAPTIONS_METADATA = {
+  format: 'SRT',
+  formattedForEasyReader: true,
+  largeText: true,
+  source: 'USER_PROVIDED',
+  locale: { variant: 'AMERICAN', country: 'US', language: 'EN' },
+  transcriptType: 'CLOSED_CAPTION',
+};
 
 /** Reaction types as named by the API (the UI labels differ, see tools). */
 export type ReactionType = 'LIKE' | 'PRAISE' | 'APPRECIATION' | 'EMPATHY' | 'INTEREST' | 'ENTERTAINMENT';
+
+/** What LinkedIn counts for a post, as named by the API. */
+export type PostMetric =
+  | 'IMPRESSION'
+  | 'MEMBERS_REACHED'
+  | 'REACTION'
+  | 'COMMENT'
+  | 'RESHARE'
+  | 'POST_SAVE'
+  | 'POST_SEND'
+  | 'LINK_CLICKS'
+  | 'PREMIUM_CTA_CLICKS'
+  | 'FOLLOWER_GAINED_FROM_CONTENT'
+  | 'PROFILE_VIEW_FROM_CONTENT';
+
+/** Days as YYYY-MM-DD, `from` included and `until` not. */
+export interface Period {
+  from?: string;
+  until?: string;
+}
+
+/** A role the member has on a Page, such as ADMINISTRATOR. */
+export interface PageRole {
+  organization: string;
+  role: string;
+}
 
 export interface LinkedInClientOptions {
   accessToken: string;
@@ -92,6 +132,24 @@ const authHeaders = (token: string): Record<string, string> => ({ Authorization:
 /** A failure told by LinkedIn's answer `response`, with the request's ID, which LinkedIn's support asks for. */
 const failed = (response: Response, message: string, details: LinkedInApiError['details'] = {}) =>
   new LinkedInApiError(response.status, message, { ...details, requestId: requestIdFrom(response.headers) });
+
+/** A period as LinkedIn's API wants it: (start:(day:4,month:5,year:2024),end:(day:6,month:5,year:2024)). */
+function dateRange({ from, until }: Period): string {
+  const date = (name: string, day: string | undefined) => {
+    if (day === undefined) return [];
+    const [year, month, dayOfMonth] = day.split('-').map(Number);
+    return [`${name}:(day:${dayOfMonth},month:${month},year:${year})`];
+  };
+  return `(${[...date('start', from), ...date('end', until)].join(',')})`;
+}
+
+/** The most roles on Pages looked through, ten at a time: far more than a member has. */
+const MAX_ROLE_REQUESTS = 10;
+const ROLES_PER_REQUEST = 10;
+
+/** Where a comment is, by its number; LinkedIn wants the actor only when it is a Page. */
+const commentPath = (target: string, commentId: string, organization: string | undefined): string =>
+  `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${organization ? `?actor=${encodeURIComponent(organization)}` : ''}`;
 
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
 export class LinkedInClient {
@@ -158,31 +216,51 @@ export class LinkedInClient {
     await this.authorized((token) => this.put(uploadUrl, data, authHeaders(token)));
   }
 
-  /** Registers a video of `size` bytes; LinkedIn decides how to split it. */
-  async initializeVideoUpload(owner: string, size: number): Promise<VideoUpload> {
-    const { status, json } = await this.callForJson<{ value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } }>(
-      'POST',
-      '/rest/videos?action=initializeUpload',
-      { body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } } },
-    );
-    const { value } = json;
-    if (!value?.video || !value.uploadInstructions?.length) {
+  /** Registers a video of `size` bytes, and what goes with it; LinkedIn decides how to split it. */
+  async initializeVideoUpload(owner: string, size: number, { captions = false, thumbnail = false } = {}): Promise<VideoUpload> {
+    const { status, json } = await this.callForJson<{
+      value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts']; captionsUploadUrl?: string; thumbnailUploadUrl?: string };
+    }>('POST', '/rest/videos?action=initializeUpload', {
+      body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: captions, uploadThumbnail: thumbnail } },
+    });
+    const { video, uploadToken = '', uploadInstructions: parts, captionsUploadUrl: captionsUrl, thumbnailUploadUrl: thumbnailUrl } = json.value ?? {};
+    if (!video || !parts?.length || (captions && !captionsUrl) || (thumbnail && !thumbnailUrl)) {
       throw new LinkedInApiError(status, 'LinkedIn returned an unexpected videos upload response.');
     }
-    return { urn: value.video, uploadToken: value.uploadToken ?? '', parts: value.uploadInstructions };
+    return { urn: video, uploadToken, parts, ...(captions && { captionsUrl }), ...(thumbnail && { thumbnailUrl }) };
   }
 
   /** Uploads one part of a video and returns its ID, which finishing the upload needs. */
   async uploadVideoPart(uploadUrl: string, data: Uint8Array): Promise<string> {
-    // Unlike the other uploads, LinkedIn wants no access token here: the URL is signed.
-    // So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
-    const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }).catch((error: unknown) => {
-      if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
-      throw explained(error, `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
-    });
+    const response = await this.toSignedUrl('a part of the video', () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }));
     const id = response.headers.get('etag');
     if (!id) throw failed(response, 'LinkedIn accepted a part of the video but did not return its ID.');
     return id;
+  }
+
+  /** Uploads the picture a video shows before it plays. */
+  async uploadVideoThumbnail(uploadUrl: string, data: Uint8Array): Promise<void> {
+    await this.toSignedUrl("the video's thumbnail", () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT, 'media-type-family': 'STILLIMAGE' }));
+  }
+
+  /** Uploads a video's captions, an SRT file in UTF-8. */
+  async uploadVideoCaptions(uploadUrl: string, data: Uint8Array): Promise<void> {
+    const form = new FormData();
+    form.append('metadata', JSON.stringify(CAPTIONS_METADATA));
+    form.append('file', new Blob([data], { type: 'text/plain' }), 'captions.srt');
+    // fetch() adds the Content-Type, which names what separates the parts of the form.
+    await this.toSignedUrl("the video's captions", () => this.sendFile(uploadUrl, { method: 'POST', headers: { 'User-Agent': USER_AGENT }, body: form }));
+  }
+
+  /**
+   * Uploads `what` for a video. Unlike for the other uploads, LinkedIn wants no access token here: the URL is signed.
+   * So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
+   */
+  private toSignedUrl(what: string, upload: () => Promise<Response>): Promise<Response> {
+    return upload().catch((error: unknown) => {
+      if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
+      throw explained(error, `LinkedIn refused ${what} (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
+    });
   }
 
   /** Puts a video's parts together; `partIds` are in the order of the upload's parts. */
@@ -194,14 +272,13 @@ export class LinkedInClient {
   }
 
   private put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
+    return this.sendFile(uploadUrl, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: data });
+  }
+
+  private sendFile(uploadUrl: string, request: Pick<RequestInit, 'method' | 'headers' | 'body'>): Promise<Response> {
     return this.retrying(async () => {
       this.options.signal?.throwIfAborted();
-      const response = await this.fetchImpl(uploadUrl, {
-        method: 'PUT',
-        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-        body: data,
-        signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
-      });
+      const response = await this.fetchImpl(uploadUrl, { ...request, signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true) });
       await this.check(response);
       await response.body?.cancel();
       return response;
@@ -232,26 +309,80 @@ export class LinkedInClient {
     return (await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`)).json.status;
   }
 
-  /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
-  async createComment(target: string, actor: string, text: string): Promise<string | undefined> {
-    const response = await this.call('POST', `/rest/socialActions/${encodeURIComponent(target)}/comments`, {
-      body: { actor, object: target, message: { text } },
+  /**
+   * Comments on a post, or replies to `parentComment` (`urn:li:comment:(…)`) on it, and returns the new comment's URN, or just its
+   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs.
+   */
+  async createComment(target: string, actor: string, text: string, parentComment?: string): Promise<string | undefined> {
+    const response = await this.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
+      body: { actor, object: target, message: { text }, parentComment },
     });
-    return response.headers.get('x-restli-id') ?? undefined;
+    // The comment is there, whatever becomes of the rest of the answer.
+    const { commentUrn } = (parseJson(await response.text().catch(() => '')) ?? {}) as { commentUrn?: unknown };
+    return typeof commentUrn === 'string' ? commentUrn : (response.headers.get('x-restli-id') ?? undefined);
+  }
+
+  /** Replaces a comment's text (Rest.li partial update); as for {@link deleteComment}, `organization` is the Page that wrote it. */
+  async updateCommentText(target: string, commentId: string, text: string, organization?: string): Promise<void> {
+    await this.call('POST', commentPath(target, commentId, organization), {
+      body: { patch: { message: { $set: { text } } } },
+      restliMethod: 'PARTIAL_UPDATE',
+    });
   }
 
   async createReaction(target: string, actor: string, reactionType: ReactionType): Promise<void> {
     await this.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
 
-  /** Takes back a comment, by its number; LinkedIn wants the actor only when it is a Page. */
+  /** Takes back a comment, by its number; `organization` is the Page that wrote it, if one did. */
   async deleteComment(target: string, commentId: string, organization?: string): Promise<void> {
-    const actor = organization ? `?actor=${encodeURIComponent(organization)}` : '';
-    await this.call('DELETE', `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${actor}`);
+    await this.call('DELETE', commentPath(target, commentId, organization));
   }
 
   async deleteReaction(target: string, actor: string): Promise<void> {
     await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+  }
+
+  /** How often `metric` was counted for one of the member's posts, or for all of them without `postUrn`; undefined when LinkedIn doesn't say. */
+  async getPostStatistic(metric: PostMetric, postUrn: string | undefined, period: Period): Promise<number | undefined> {
+    const kind = postUrn?.startsWith('urn:li:ugcPost:') ? 'ugc' : 'share';
+    const which = postUrn === undefined ? 'q=me' : `q=entity&entity=(${kind}:${encodeURIComponent(postUrn)})`;
+    const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
+    const { json } = await this.callForJson<{ elements?: Array<{ count?: unknown }> }>(
+      'GET',
+      `/rest/memberCreatorPostAnalytics?${which}&queryType=${metric}&aggregation=TOTAL${range}`,
+    );
+    const counts = (json.elements ?? []).flatMap(({ count }) => (typeof count === 'number' ? [count] : []));
+    return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+  }
+
+  /** The member's roles on Pages, which they have accepted. */
+  async getPageRoles(): Promise<PageRole[]> {
+    // LinkedIn's documentation names the Page both ways.
+    type Element = { role?: string; organization?: string; organizationTarget?: string };
+    type Answer = { elements?: Element[]; paging?: { links?: Array<{ rel?: string }> } };
+    const roles: PageRole[] = [];
+    for (let request = 0; request < MAX_ROLE_REQUESTS; request++) {
+      const start = request * ROLES_PER_REQUEST;
+      const { json } = await this.callForJson<Answer>('GET', `/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
+      for (const { role, organization, organizationTarget } of json.elements ?? []) {
+        const page = organization ?? organizationTarget;
+        if (page !== undefined && role !== undefined) roles.push({ organization: page, role });
+      }
+      if (!json.paging?.links?.some(({ rel }) => rel === 'next')) break;
+    }
+    return roles;
+  }
+
+  /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */
+  async getPageName(id: string): Promise<string | undefined> {
+    return (await this.callForJson<{ localizedName?: string }>('GET', `/rest/organizations/${id}`)).json.localizedName;
+  }
+
+  /** The names of Pages, by their numbers, whatever the member's role. LinkedIn refuses this to apps that are still in development. */
+  async getPageNames(ids: string[]): Promise<Record<string, string | undefined>> {
+    const { json } = await this.callForJson<{ results?: Record<string, { localizedName?: string }> }>('GET', `/rest/organizationsLookup?ids=List(${ids.join(',')})`);
+    return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
   }
 
   /**
@@ -274,9 +405,13 @@ export class LinkedInClient {
     return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
   }
 
+  private send(method: string, path: string, options: CallOptions): Promise<Response> {
+    return this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
+  }
+
   /** Runs a request whose answer's body is not needed. */
   private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    const response = await this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
+    const response = await this.send(method, path, options);
     await response.body?.cancel();
     return response;
   }

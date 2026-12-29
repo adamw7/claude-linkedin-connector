@@ -3,7 +3,7 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
 PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
-extra LinkedIn API access, comment, react and post as a LinkedIn Page.
+extra LinkedIn API access, comment, react, post as a LinkedIn Page and see how your posts did.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code, where the
 connector itself asks before anything goes out; in apps that can't show its question, [Claude
@@ -59,11 +59,14 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 | `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
-| `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
-| `linkedin_comment_on_post` | Comments on a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_list_posts` | Lists the posts published from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
+| `linkedin_get_post_statistics` | Says how one of your posts did, or all of them: impressions, members reached, reactions, comments, reposts and more | `LINKEDIN_STATISTICS` |
+| `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_edit_comment` | Changes the text of a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_delete_comment` | Deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_list_pages` | Lists the Pages you have a role on, with their names, so you needn't look up their IDs | `LINKEDIN_LIST_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
 | `linkedin_logout` | Deletes the stored token | local mode only |
@@ -71,13 +74,21 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 Nothing is published, edited, commented on, reacted to or deleted before you approve it. You are asked once, with the exact
 text: by the connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post).
 
-**Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
-grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the
-Claude Desktop extension's settings (`--comments` / `--pages` for `setup`, or `LINKEDIN_COMMENTS=true` /
-`LINKEDIN_PAGES=true`) and sign in again; without the product, signing in with them turned on fails. Posting,
-commenting and reacting then take an `organization` argument to act as a Page you're a super admin or content admin
-of: give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it. Tools for
-features you haven't turned on aren't offered to Claude.
+**Comments, reactions, posting as a Page and statistics** need LinkedIn's **Community Management API** product, which LinkedIn
+grants on application. Once you have it, turn on what you want and sign in again; without the product, signing in with any of
+them turned on fails. Tools for features you haven't turned on aren't offered to Claude.
+
+| In the Claude Desktop extension's settings | For `setup` | Elsewhere |
+|---|---|---|
+| **Comments and reactions** | `--comments` | `LINKEDIN_COMMENTS=true` |
+| **Post as LinkedIn Pages** | `--pages` | `LINKEDIN_PAGES=true` |
+| **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` |
+| **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` |
+
+You can post, comment and react as a Page you're a super admin or content admin of. Name the Page if you turned on **List my
+LinkedIn Pages**; otherwise give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it.
+For listing them, LinkedIn only has a permission that also covers changing your Pages. The connector only reads their names
+with it, but leave it off if you'd rather not grant that.
 
 ## Other ways to install locally
 
@@ -119,7 +130,7 @@ features you haven't turned on aren't offered to Claude.
   `$(npm root -g)/claude-linkedin-connector/dist/index.js`.
 
 **Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them, such as `--scope local`,
-`--no-ask-approval` and `--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g.
+`--no-ask-approval`, `--skill` and `--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g.
 `--yes --comments`: it keeps the others.
 
 **Signing in from a terminal** works too, with the same environment variables set:
@@ -139,6 +150,8 @@ stay:
 | **npm package, installed globally** | `npm install -g claude-linkedin-connector@latest` | `claude mcp remove linkedin`, then `npm uninstall -g claude-linkedin-connector` |
 | **Clone** | `git pull && npm ci` in it | `claude mcp remove linkedin`, then delete the clone |
 | **Remote server** | Pull the new image and restart it with the same `SERVER_SECRET` ([details](docs/deployment.md#updating-and-scaling)) | Remove the connector in Claude, then stop the server |
+
+If `setup` added the [skill](docs/usage.md#fewer-steps-with-a-skill), delete its folder too: `~/.claude/skills/use-linkedin`.
 
 Before uninstalling a local connector, ask Claude to "sign me out of LinkedIn", which deletes the stored token. What is
 left is the list of posts you published, [`posts.json`](#files-on-your-computer): delete it too if you like. To withdraw the
@@ -179,14 +192,15 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
 ## Limitations
 
 - LinkedIn only lets ordinary apps **write**: reading your feed, your past posts or other people's profiles needs
-  partner access. In local mode the connector remembers the posts it published itself.
+  partner access. In local mode the connector remembers the posts it published itself, and finds your others in the
+  [data export](docs/usage.md#find-your-older-posts) you download from LinkedIn.
 - LinkedIn's API doesn't give apps your connections, so the connector reads the
   [data export](docs/usage.md#get-your-data-export) you download from LinkedIn instead.
 - LinkedIn's API can't schedule posts or save drafts: a post goes out as soon as you approve it. To schedule one, paste
   Claude's text into LinkedIn's own post editor and use its clock icon.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
   video, a poll or a repost. A poll can't be changed once published.
-- Comments can only be written on posts: Claude can't reply to a comment, react to one or edit one.
+- Claude can't read comments or react to one. To reply to one, give Claude its link.
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
 - Images, documents, videos and polls have [size and format limits](docs/usage.md#attachments). In remote mode, media sent as
@@ -224,9 +238,11 @@ the common ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_CLIENT_SECRET` | | LinkedIn app Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
 | `LINKEDIN_COMMENTS` | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
+| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name (adds `rw_organization_admin`; needs the Community Management API) |
+| `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`; needs the Community Management API) |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The four settings above add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#approving-a-post) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
-| `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
+| `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
 
 ### Local mode
 
@@ -243,7 +259,8 @@ In local mode, the connector keeps two files in `~/.config/claude-linkedin-conne
 `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
 
 - `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it.
-- `posts.json`: the last 100 posts you published, with their text. Delete it to make the connector forget them.
+- `posts.json`: the last 100 posts you published, with their text, and what you last changed or deleted among your other posts.
+  Delete it to make the connector forget them.
 
 ### Remote mode
 

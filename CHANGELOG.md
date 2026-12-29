@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude can say how your posts did: impressions, members reached, reactions, comments, reposts and more, for one post or all of them,
+  in all or within a period. Turn on **Post statistics** (`--statistics` for `setup`, or `LINKEDIN_STATISTICS=true`) and sign in again.
+  It needs LinkedIn's Community Management API.
+- You can name the LinkedIn Page to post as, instead of looking up its ID. Turn on **List my LinkedIn Pages** (`--list-pages`, or
+  `LINKEDIN_LIST_PAGES=true`) and sign in again. It is a setting of its own because LinkedIn's permission for it also covers changing
+  your Pages, which the connector never does. It needs the Community Management API too.
+- Claude finds the posts you didn't publish with it, back to your first one: save LinkedIn's data export in your Downloads folder and ask
+  for a post by its words or date, to read, edit or delete it. [How to get the export](docs/usage.md#find-your-older-posts). Local
+  mode only.
+- A video can have captions, as an SRT file in English, and a thumbnail of your own. The question whether to publish names both.
+- Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
+  (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API.
+- Remote server: if LinkedIn gives your app refresh tokens, as it does for approved partners, Claude stays connected for up to a year.
+  Before, everyone had to reconnect after 60 days. The [log](docs/deployment.md#monitoring) says when a connection was renewed
+  (`member_renewed`) and when LinkedIn didn't renew one (`linkedin_refresh_failed`).
+- `setup` for Claude Code offers to add the [`use-linkedin` skill](docs/usage.md#fewer-steps-with-a-skill), with which Claude takes fewer
+  steps, and updates it along with the connector. Before, you had to copy the file yourself. If the connector is set up already, run
+  `npx claude-linkedin-connector@latest setup --yes --skill`.
+
+### Changed
+
+- When LinkedIn retires the version of its API that the connector uses, the connector switches to the closest version LinkedIn still
+  has, which differs the least from the one it was tested with. Before, it took the newest.
+- Remote server with [`deploy/`](deploy): the connector may use 768 MB of memory at most, as the deployment guide recommends. If you
+  raised `MEDIA_MEMORY`, set `CONNECTOR_MEMORY` in `.env` to about 500 MB more than that.
+
 ### Fixed
 
 - Asking which VPs you know finds them: "VPs" now means the same as VP and "vice presidents". Before, it found nobody.

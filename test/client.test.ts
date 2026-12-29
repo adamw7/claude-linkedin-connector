@@ -3,7 +3,7 @@ import { LinkedInApiError, UserInputError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER } from './helpers/fake-linkedin.js';
-import { PNG } from './helpers/http.js';
+import { PNG, SRT } from './helpers/http.js';
 
 describe('LinkedInClient', () => {
   let linkedin: FakeLinkedIn;
@@ -108,6 +108,54 @@ describe('LinkedInClient', () => {
     expect(await client.getAssetStatus('videos', upload.urn)).toBe('AVAILABLE');
   });
 
+  it('uploads the captions and the thumbnail of a video to URLs that are signed, so without the token', async () => {
+    const upload = await client.initializeVideoUpload('urn:li:person:abc123', 6, { captions: true, thumbnail: true });
+    expect(linkedin.requests.at(-1)!.json).toEqual({
+      initializeUploadRequest: { owner: 'urn:li:person:abc123', fileSizeBytes: 6, uploadCaptions: true, uploadThumbnail: true },
+    });
+    expect(upload).toMatchObject({ captionsUrl: 'https://upload.linkedin.test/captions/1', thumbnailUrl: 'https://upload.linkedin.test/thumbnails/1' });
+
+    await client.uploadVideoCaptions(upload.captionsUrl!, SRT);
+    const captions = linkedin.requests.at(-1)!;
+    expect([captions.method, captions.url.href, [...captions.headers.keys()]]).toEqual(['POST', upload.captionsUrl, ['user-agent']]);
+    const form = captions.body as FormData;
+    expect([...form.keys()]).toEqual(['metadata', 'file']);
+    expect(JSON.parse(form.get('metadata') as string)).toEqual({
+      format: 'SRT',
+      formattedForEasyReader: true,
+      largeText: true,
+      source: 'USER_PROVIDED',
+      locale: { variant: 'AMERICAN', country: 'US', language: 'EN' },
+      transcriptType: 'CLOSED_CAPTION',
+    });
+    const file = form.get('file') as File;
+    expect([file.name, file.type, await file.text()]).toEqual(['captions.srt', 'text/plain', SRT.toString()]);
+
+    await client.uploadVideoThumbnail(upload.thumbnailUrl!, PNG);
+    const thumbnail = linkedin.requests.at(-1)!;
+    expect([thumbnail.method, thumbnail.url.href, thumbnail.body]).toEqual(['PUT', upload.thumbnailUrl, PNG]);
+    expect(Object.fromEntries(thumbnail.headers)).toEqual({
+      'content-type': 'application/octet-stream',
+      'media-type-family': 'STILLIMAGE',
+      'user-agent': expect.stringMatching(/^claude-linkedin-connector\//),
+    });
+  });
+
+  it('says which part of a video upload LinkedIn refused', async () => {
+    linkedin.refuse('/', 401, 'Expired');
+    const refusal = (what: string) => `LinkedIn refused ${what} (HTTP 401): Expired. Nothing was published. Try again, which uploads the video anew.`;
+    await expect(client.uploadVideoCaptions('https://upload.linkedin.test/captions/1', SRT)).rejects.toThrow(refusal("the video's captions"));
+    await expect(client.uploadVideoThumbnail('https://upload.linkedin.test/thumbnails/1', PNG)).rejects.toThrow(refusal("the video's thumbnail"));
+  });
+
+  it('refuses a video upload without the URLs for what was announced', async () => {
+    const value = { video: 'urn:li:video:1', uploadInstructions: [{ uploadUrl: 'https://upload.linkedin.test/videos/1/0', firstByte: 0, lastByte: 3 }] };
+    linkedin.on('/rest/videos', () => Response.json({ value }));
+    for (const extras of [{ captions: true }, { thumbnail: true }]) {
+      await expect(client.initializeVideoUpload('urn:li:person:abc123', 4, extras)).rejects.toThrow('LinkedIn returned an unexpected videos upload response.');
+    }
+  });
+
   it('refuses a video upload LinkedIn did not describe, and a part it gave no ID', async () => {
     let value: unknown;
     linkedin.on('/rest/videos', () => Response.json({ value }));
@@ -135,7 +183,7 @@ describe('LinkedInClient', () => {
 
   it('sends comments and reactions in the documented shapes', async () => {
     const id = await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice');
-    expect(id).toMatch(/^urn:li:comment:/);
+    expect(id).toBe('urn:li:comment:(urn:li:activity:1,1)');
     expect(linkedin.find('POST', '/rest/socialActions/urn%3Ali%3Ashare%3A1/comments')[0]!.json).toEqual({
       actor: 'urn:li:person:abc123',
       object: 'urn:li:share:1',
@@ -181,12 +229,15 @@ describe('LinkedInClient', () => {
     const uploads: Operation[] = [
       ['uploading a file', (c) => c.upload('https://upload.example/', PNG)],
       ['uploading a part of a video', (c) => c.uploadVideoPart('https://upload.example/', PNG)],
+      ['uploading captions', (c) => c.uploadVideoCaptions('https://upload.example/', SRT)],
+      ['uploading a thumbnail', (c) => c.uploadVideoThumbnail('https://upload.example/', PNG)],
     ];
     const writes: Operation[] = [
       ['publishing a post', (c) => c.createPost({ author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' })],
       ['editing a post', (c) => c.updatePostText('urn:li:share:1', 'Hi')],
       ['deleting a post', (c) => c.deletePost('urn:li:share:1')],
       ['commenting', (c) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi')],
+      ['editing a comment', (c) => c.updateCommentText('urn:li:share:1', '1', 'Hi')],
       ['deleting a comment', (c) => c.deleteComment('urn:li:share:1', '1')],
       ['reacting', (c) => c.createReaction('urn:li:share:1', 'urn:li:person:1', 'LIKE')],
       ['taking back a reaction', (c) => c.deleteReaction('urn:li:share:1', 'urn:li:person:1')],
@@ -217,7 +268,7 @@ describe('LinkedInClient', () => {
       for (const [, run] of uploads) await run(recording);
       const { recording: patient } = recorder({ timeoutMs: 600_000 });
       await uploads[0]![1](patient);
-      expect(timeouts.mock.calls).toEqual([[300_000], [300_000], [600_000]]);
+      expect(timeouts.mock.calls).toEqual([...uploads.map(() => [300_000]), [600_000]]);
     });
   });
 
@@ -560,6 +611,62 @@ describe('LinkedInClient', () => {
     },
   );
 
+  it('asks for the statistics of a post, or of all, in the documented shapes', async () => {
+    const asked = async (...args: Parameters<LinkedInClient['getPostStatistic']>) => {
+      expect(await client.getPostStatistic(...args)).toBe(args[0].length);
+      const { url } = linkedin.requests.at(-1)!;
+      return url.pathname + url.search;
+    };
+    const path = '/rest/memberCreatorPostAnalytics?';
+    expect(await asked('REACTION', 'urn:li:share:7', {})).toBe(`${path}q=entity&entity=(share:urn%3Ali%3Ashare%3A7)&queryType=REACTION&aggregation=TOTAL`);
+    expect(await asked('COMMENT', 'urn:li:ugcPost:7', { from: '2024-05-04', until: '2024-12-31' })).toBe(
+      `${path}q=entity&entity=(ugc:urn%3Ali%3AugcPost%3A7)&queryType=COMMENT&aggregation=TOTAL&dateRange=(start:(day:4,month:5,year:2024),end:(day:31,month:12,year:2024))`,
+    );
+    expect(await asked('IMPRESSION', undefined, { from: '2024-05-04' })).toBe(`${path}q=me&queryType=IMPRESSION&aggregation=TOTAL&dateRange=(start:(day:4,month:5,year:2024))`);
+    expect(await asked('IMPRESSION', undefined, { until: '2024-05-04' })).toBe(`${path}q=me&queryType=IMPRESSION&aggregation=TOTAL&dateRange=(end:(day:4,month:5,year:2024))`);
+  });
+
+  it('adds up what LinkedIn counts, and says nothing when it does not', async () => {
+    let elements: unknown;
+    linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json({ elements }));
+    for (const [answer, count] of [[[{ count: 0 }], 0], [[{ count: 3 }, { count: 4 }, {}], 7], [[], undefined], [[{ count: '3' }], undefined], [undefined, undefined]] as const) {
+      elements = answer;
+      expect(await client.getPostStatistic('REACTION', undefined, {})).toBe(count);
+    }
+  });
+
+  it('reads all roles on Pages, ten at a time, by either name of the Page', async () => {
+    linkedin.pageRoles = Array.from({ length: 21 }, (_, index) => [`${index}`, 'ANALYST']);
+    expect(await client.getPageRoles()).toEqual(linkedin.pageRoles.map(([id, role]) => ({ organization: `urn:li:organization:${id}`, role })));
+    expect(linkedin.find('GET', '/rest/organizationAcls').map(({ url }) => url.search)).toEqual([0, 10, 20].map((start) => `?q=roleAssignee&state=APPROVED&count=10&start=${start}`));
+    linkedin.on('/rest/organizationAcls', () => Response.json({ elements: [{ role: 'ANALYST', organizationTarget: 'urn:li:organization:5' }, { role: 'ANALYST' }, { organization: 'urn:li:organization:6' }] }));
+    expect(await client.getPageRoles()).toEqual([{ organization: 'urn:li:organization:5', role: 'ANALYST' }]);
+  });
+
+  it('stops reading roles on Pages after 100', async () => {
+    linkedin.on('/rest/organizationAcls', () => Response.json({ elements: [{ role: 'ANALYST', organization: 'urn:li:organization:5' }], paging: { links: [{ rel: 'prev' }, { rel: 'next' }] } }));
+    expect(await client.getPageRoles()).toHaveLength(10);
+  });
+
+  it('looks up the names of Pages', async () => {
+    linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    linkedin.pageNames = { 5: 'Acme', 6: 'Globex' };
+    expect(await client.getPageName('5')).toBe('Acme');
+    expect(await client.getPageNames(['5', '6', '7'])).toEqual({ 5: 'Acme', 6: 'Globex' });
+    expect(linkedin.requests.at(-1)!.url.search).toBe('?ids=List(5,6,7)');
+    linkedin.on('/rest/organizationsLookup', () => Response.json({}));
+    expect(await client.getPageNames(['5'])).toEqual({});
+  });
+
+  it('returns the number of a comment when LinkedIn says no more, or its answer breaks off', async () => {
+    const broken = () => new ReadableStream({ pull: (controller) => controller.error(new TypeError('terminated')) });
+    for (const body of [null, 'OK', '[]', '{"commentUrn":7}', broken()]) {
+      linkedin.on('POST /', () => new Response(body, { status: 201, headers: { 'x-restli-id': '42' } }));
+      expect(await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice')).toBe('42');
+      linkedin.reset();
+    }
+  });
+
   it('returns no comment ID when LinkedIn sends none', async () => {
     linkedin.on('/', ({ url }) => (url.pathname.endsWith('/comments') ? new Response(null, { status: 201 }) : undefined));
     expect(await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice')).toBeUndefined();
@@ -578,13 +685,14 @@ describe('LinkedInClient', () => {
 
   it('recovers from a sunset API version and remembers the live one', async () => {
     const version = new ApiVersion('202409', () => new Date('2026-10-17T00:00:00Z'));
+    linkedin.activeVersions = new Set(['202511', '202609']);
     const stale = new LinkedInClient({ accessToken: 'li-token', version, apiBaseUrl: API_BASE, fetch: linkedin.fetch });
     await stale.createPost({ author: 'urn:li:person:abc123', commentary: 'Hi', visibility: 'PUBLIC' });
-    expect(version.value).toBe('202610');
+    expect(version.value).toBe('202511');
     const posts = linkedin.find('POST', '/rest/posts');
-    expect(posts.map((r) => r.headers.get('linkedin-version'))).toEqual(['202409', '202610']);
+    expect(posts.map((r) => r.headers.get('linkedin-version'))).toEqual(['202409', '202510', '202511']);
     // Subsequent calls use the discovered version directly.
     await stale.deletePost('urn:li:share:1');
-    expect(linkedin.find('DELETE', '/rest/posts/')[0]!.headers.get('linkedin-version')).toBe('202610');
+    expect(linkedin.find('DELETE', '/rest/posts/')[0]!.headers.get('linkedin-version')).toBe('202511');
   });
 });

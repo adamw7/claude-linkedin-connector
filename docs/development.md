@@ -99,14 +99,20 @@ to a live version when one is retired. Get a token from the OAuth 2.0 tools on y
 portal (with the `openid profile email w_member_social` scopes), or sign in with `--login`, which keeps the token
 apart from yours. The `Live test` workflow runs it without options every Monday, and when the script,
 `src/linkedin/` or `src/mcp/errors.ts` changes. It has no sign-in, so it checks only how LinkedIn refuses made-up
-credentials: LinkedIn checks the token before the version.
+credentials (LinkedIn checks the token before the version), and that the API version the connector sends is less than nine
+months old. LinkedIn retires one after about a year; when the workflow says that it is time, run the script signed in with
+`LINKEDIN_API_VERSION` set to a newer version, then make that the default in `src/linkedin/versions.ts`. Until then the
+connector goes on working: it switches to the closest version LinkedIn still has.
 
+- `--statistics` and `--list-pages` read the statistics of your posts and list the Pages you have a role on. Both need the
+  Community Management API, and a token with their scopes: sign in with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to
   process them.
 - `--publish` publishes test posts visible to your connections (text with every character LinkedIn treats as markup,
   one image, two images, a PDF, a link and a poll), edits one and deletes them all. `--video <file>`, `--repost <post>`
-  and `--tag "@[Page name](<ID>)"` also post that MP4, repost that public post and tag that company.
-  `--comments` and `--page <id>` add a comment and a reaction, and a post as a Page; both need the Community
+  and `--tag "@[Page name](<ID>)"` also post that MP4 (with captions and a thumbnail), repost that public post and tag that
+  company.
+  `--comments` and `--page <id>` add a comment, a reply to it and a reaction, and a post as a Page; both need the Community
   Management API. `--keep` leaves the posts up to check how they look.
 - `--remote` connects to the remote server the way Claude does, through its consent screen and LinkedIn's in your
   browser. Add `http://localhost:3000/oauth/callback` to your app's redirect URLs first.

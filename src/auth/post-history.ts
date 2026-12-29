@@ -24,7 +24,19 @@ export interface UnconfirmedPost extends Pick<PublishedPost, 'author' | 'text' |
   attemptedAt: string;
 }
 
-/** Older posts are forgotten beyond this many. */
+/**
+ * What was done from here to a post that isn't remembered: one published elsewhere, or long ago. LinkedIn's data export, where
+ * it can still be found, has it as it was when the export was made.
+ */
+export interface PostChange {
+  postUrn: string;
+  /** What the post says since; none when it was deleted. */
+  text?: string;
+  /** ISO 8601. */
+  changedAt: string;
+}
+
+/** Older posts are forgotten beyond this many, and so are changes to others. */
 export const MAX_REMEMBERED_POSTS = 100;
 /** Unconfirmed posts are forgotten beyond this many, or after this long: by then the user has looked, or never will. */
 const MAX_UNCONFIRMED_POSTS = 20;
@@ -33,12 +45,25 @@ const UNCONFIRMED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 interface Remembered {
   posts: PublishedPost[];
   unconfirmed: UnconfirmedPost[];
+  changes: PostChange[];
 }
+
+/** The posts there is room for. What the edited ones among the others say is kept as a change. */
+function trimmed(posts: PublishedPost[], changes: PostChange[]): Pick<Remembered, 'posts' | 'changes'> {
+  const forgotten = posts.slice(MAX_REMEMBERED_POSTS).flatMap(({ postUrn, text, editedAt }) => (editedAt === undefined ? [] : [{ postUrn, text, changedAt: editedAt }]));
+  return { posts: posts.slice(0, MAX_REMEMBERED_POSTS), changes: withChanges(changes, forgotten) };
+}
+
+/** `changes` with `latest`, which take the place of earlier ones to the same posts. */
+const withChanges = (changes: PostChange[], latest: PostChange[]): PostChange[] =>
+  [...latest, ...changes.filter(({ postUrn }) => !latest.some((change) => change.postUrn === postUrn))].slice(0, MAX_REMEMBERED_POSTS);
 
 /** Recognizes a `T` in what the file holds by the text it has in each of `keys`. */
 const having = <T>(...keys: Array<keyof T>) => (value: unknown): value is T => keys.every((key) => typeof (value as T | null | undefined)?.[key] === 'string');
 const isPublishedPost = having<PublishedPost>('postUrn', 'text', 'publishedAt');
 const isUnconfirmedPost = having<UnconfirmedPost>('id', 'text', 'attemptedAt');
+const isPostChange = (value: unknown): value is PostChange =>
+  having<PostChange>('postUrn', 'changedAt')(value) && (value.text === undefined || typeof value.text === 'string');
 
 /**
  * The posts published from this computer, newest first, kept in a JSON file readable only by the user.
@@ -61,12 +86,27 @@ export class PostHistory {
     return ((await this.read())?.unconfirmed ?? []).filter(({ attemptedAt }) => Date.parse(attemptedAt) >= since);
   }
 
+  /** What was done from here to posts that {@link list} doesn't have, latest first. */
+  async changes(): Promise<PostChange[]> {
+    return (await this.read())?.changes ?? [];
+  }
+
+  /** What a post says, as last published or edited from here; undefined when that isn't known, or it was deleted. */
+  async textOf(postUrn: string): Promise<string | undefined> {
+    const known = await this.read();
+    return (known?.posts.find((post) => post.postUrn === postUrn) ?? known?.changes.find((change) => change.postUrn === postUrn))?.text;
+  }
+
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<Remembered | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown } | undefined;
+    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown } | undefined;
     if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
-    const unconfirmed = Array.isArray(data.unconfirmed) ? data.unconfirmed.filter(isUnconfirmedPost) : [];
-    return { posts: data.posts.filter(isPublishedPost), unconfirmed };
+    const readable = <T>(items: unknown, isItem: (item: unknown) => item is T): T[] => (Array.isArray(items) ? items.filter(isItem) : []);
+    return {
+      posts: data.posts.filter(isPublishedPost),
+      unconfirmed: readable(data.unconfirmed, isUnconfirmedPost),
+      changes: readable(data.changes, isPostChange),
+    };
   }
 
   /**
@@ -91,7 +131,7 @@ export class PostHistory {
    * that was never confirmed is then what published it, so that one is remembered as published.
    */
   duplicate(id: string, published: Pick<PublishedPost, 'postUrn' | 'url'>): Promise<void> {
-    return this.update(({ posts, unconfirmed }) => {
+    return this.update(({ posts, unconfirmed, changes }) => {
       const refused = unconfirmed.find((attempt) => attempt.id === id);
       const same = (attempt: UnconfirmedPost) => attempt.author === refused?.author && attempt.text === refused.text;
       const earlier = unconfirmed.find((attempt) => attempt.id !== id && same(attempt));
@@ -101,31 +141,32 @@ export class PostHistory {
       // Newest first, and other posts may have been published since; the times are all in one format, so they sort as text.
       const index = posts.findIndex(({ publishedAt }) => publishedAt <= attemptedAt);
       const found = posts.toSpliced(index < 0 ? posts.length : index, 0, { ...published, ...post, publishedAt: attemptedAt });
-      return { ...settled, posts: found.slice(0, MAX_REMEMBERED_POSTS) };
+      return { ...settled, ...trimmed(found, changes) };
     });
   }
 
   /** Earlier attempts at the same post are settled too: LinkedIn refuses to publish the same text twice. */
   add(post: Omit<PublishedPost, 'publishedAt' | 'editedAt'>): Promise<void> {
-    return this.update(({ posts, unconfirmed }) => ({
-      posts: [{ ...post, publishedAt: this.timestamp() }, ...posts.filter((known) => known.postUrn !== post.postUrn)].slice(0, MAX_REMEMBERED_POSTS),
+    return this.update(({ posts, unconfirmed, changes }) => ({
+      ...trimmed([{ ...post, publishedAt: this.timestamp() }, ...posts.filter((known) => known.postUrn !== post.postUrn)], changes),
       unconfirmed: unconfirmed.filter(({ author, text }) => author !== post.author || text !== post.text),
     }));
   }
 
   edited(postUrn: string, text: string): Promise<void> {
-    return this.update(({ posts }) =>
+    return this.update(({ posts, changes }) =>
       posts.some((post) => post.postUrn === postUrn)
         ? { posts: posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post)) }
-        : undefined,
+        : { changes: withChanges(changes, [{ postUrn, text, changedAt: this.timestamp() }]) },
     );
   }
 
   deleted(postUrn: string): Promise<void> {
-    return this.update(({ posts }) => {
-      const remaining = posts.filter((post) => post.postUrn !== postUrn);
-      return remaining.length < posts.length ? { posts: remaining } : undefined;
-    });
+    return this.update(({ posts, changes }) => ({
+      posts: posts.filter((post) => post.postUrn !== postUrn),
+      // Also of one that was published here: an export may have it.
+      changes: withChanges(changes, [{ postUrn, changedAt: this.timestamp() }]),
+    }));
   }
 
   private timestamp(): string {
@@ -138,17 +179,15 @@ export class PostHistory {
     });
   }
 
-  /** Applies `change` to the stored posts; it returns what is new, or undefined when there is nothing to write. */
-  private update(change: (known: Remembered) => Partial<Remembered> | undefined): Promise<void> {
+  /** Applies `change` to what is stored; it returns what is new. */
+  private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const before = known ?? { posts: [], unconfirmed: [] };
-      const changed = change(before);
-      if (!changed) return;
+      const before = known ?? { posts: [], unconfirmed: [], changes: [] };
       // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
       if (!known) await this.setAside();
-      const { posts, unconfirmed } = { ...before, ...changed };
-      await writePrivateJsonFile(this.path, { version: 1, posts, ...(unconfirmed.length > 0 ? { unconfirmed } : {}) });
+      const { posts, unconfirmed, changes } = { ...before, ...change(before) };
+      await writePrivateJsonFile(this.path, { version: 1, posts, ...(unconfirmed.length > 0 && { unconfirmed }), ...(changes.length > 0 && { changes }) });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));
     this.updating = result.catch(() => {});

@@ -9,7 +9,13 @@ export interface Feature {
 
 export const COMMENTS: Feature = { scope: 'w_member_social_feed', setting: 'Comments and reactions', variable: 'LINKEDIN_COMMENTS' };
 export const PAGES: Feature = { scope: 'w_organization_social', setting: 'Post as LinkedIn Pages', variable: 'LINKEDIN_PAGES' };
-export const FEATURES = [COMMENTS, PAGES];
+export const STATISTICS: Feature = { scope: 'r_member_postAnalytics', setting: 'Post statistics', variable: 'LINKEDIN_STATISTICS' };
+/**
+ * Apart from {@link PAGES}, as LinkedIn has no narrower scope for it in this product: this one would also let an app change the
+ * Pages, which the connector never does.
+ */
+export const LIST_PAGES: Feature = { scope: 'rw_organization_admin', setting: 'List my LinkedIn Pages', variable: 'LINKEDIN_LIST_PAGES' };
+export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES];
 
 /** The product a LinkedIn app needs for each scope the connector asks for. */
 const PRODUCTS: Record<string, string> = {
@@ -19,6 +25,8 @@ const PRODUCTS: Record<string, string> = {
   w_member_social: 'Share on LinkedIn',
   w_member_social_feed: 'Community Management API',
   w_organization_social: 'Community Management API',
+  r_member_postAnalytics: 'Community Management API',
+  rw_organization_admin: 'Community Management API',
 };
 
 export interface RefusedScope {

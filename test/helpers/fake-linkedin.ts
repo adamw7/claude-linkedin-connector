@@ -3,7 +3,7 @@ export interface RecordedRequest {
   method: string;
   url: URL;
   headers: Headers;
-  body: string | Uint8Array | undefined;
+  body: string | Uint8Array | FormData | undefined;
   json: unknown;
 }
 
@@ -43,9 +43,17 @@ export class FakeLinkedIn {
   /** API versions LinkedIn accepts. */
   activeVersions = new Set<string>(['202609', '202610']);
   grantedScope = 'email,openid,profile,w_member_social';
+  /** Whether the app is one of those LinkedIn gives refresh tokens. */
+  givesRefreshTokens = false;
+  /** Refresh tokens LinkedIn takes. */
+  readonly validRefreshTokens = new Set<string>(['li-refresh', 'li-refresh-2']);
   assetStatus = 'AVAILABLE';
   /** How many bytes of a video LinkedIn wants per part. */
   videoPartSize = 4 * 1024 * 1024;
+  /** The member's roles on Pages, by the Page's number; the names of the Pages, and whether the app may look up several at once. */
+  pageRoles: Array<[id: string, role: string]> = [];
+  pageNames: Record<string, string> = {};
+  allowsBatches = true;
   private overrides: Override[] = [];
   private counter = 0;
 
@@ -53,8 +61,9 @@ export class FakeLinkedIn {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = (init?.method ?? 'GET').toUpperCase();
     const headers = new Headers(init?.headers);
-    let body: string | Uint8Array | undefined;
+    let body: RecordedRequest['body'];
     if (typeof init?.body === 'string') body = init.body;
+    else if (init?.body instanceof FormData) body = init.body;
     else if (init?.body instanceof URLSearchParams) body = init.body.toString();
     else if (init?.body instanceof Uint8Array) body = init.body;
     let parsed: unknown;
@@ -87,6 +96,11 @@ export class FakeLinkedIn {
     });
   }
 
+  /** Answers as usual again, after {@link on} or {@link refuse}. */
+  reset(): void {
+    this.overrides = [];
+  }
+
   /** Turns down requests, named as for {@link on}, with `message` as the reason. */
   refuse(which: string, status: number, message: string): void {
     this.on(which, () => json(status, { message }));
@@ -109,9 +123,10 @@ export class FakeLinkedIn {
       const form = new URLSearchParams(String(request.body));
       if (form.get('client_secret') !== 'test-secret') return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
       if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'li-code') {
-        return json(200, { access_token: 'li-token', expires_in: 5_184_000, scope: this.grantedScope });
+        const refresh = this.givesRefreshTokens ? { refresh_token: 'li-refresh', refresh_token_expires_in: 31_536_000 } : {};
+        return json(200, { access_token: 'li-token', expires_in: 5_184_000, scope: this.grantedScope, ...refresh });
       }
-      if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'li-refresh') {
+      if (form.get('grant_type') === 'refresh_token' && this.validRefreshTokens.has(form.get('refresh_token')!)) {
         this.validTokens.add('li-token-refreshed');
         return json(200, { access_token: 'li-token-refreshed', expires_in: 5_184_000, scope: this.grantedScope, refresh_token: 'li-refresh-2', refresh_token_expires_in: 31_536_000 });
       }
@@ -126,7 +141,14 @@ export class FakeLinkedIn {
       return json(200, { active: false });
     }
 
+    if (url.origin === UPLOAD_BASE && path.startsWith('/captions/') && method === 'POST') {
+      if (headers.has('authorization')) return json(400, { message: 'Unexpected Authorization header' });
+      return new Response(null, { status: request.body instanceof FormData ? 201 : 400 });
+    }
     if (url.origin === UPLOAD_BASE && method === 'PUT') {
+      if (path.startsWith('/thumbnails/')) {
+        return new Response(null, { status: !headers.has('authorization') && headers.get('media-type-family') === 'STILLIMAGE' ? 201 : 400 });
+      }
       if (path.startsWith('/videos/')) {
         // Signed URLs, which take no access token.
         if (headers.has('authorization')) return json(400, { message: 'Unexpected Authorization header' });
@@ -165,25 +187,58 @@ export class FakeLinkedIn {
       });
     }
     if (path === '/rest/videos' && url.searchParams.get('action') === 'initializeUpload') {
-      const { fileSizeBytes } = (request.json as { initializeUploadRequest: { fileSizeBytes: number } }).initializeUploadRequest;
+      type Announced = { initializeUploadRequest: { fileSizeBytes: number; uploadCaptions: boolean; uploadThumbnail: boolean } };
+      const { fileSizeBytes, uploadCaptions, uploadThumbnail } = (request.json as Announced).initializeUploadRequest;
       const n = ++this.counter;
       const uploadInstructions = Array.from({ length: Math.ceil(fileSizeBytes / this.videoPartSize) }, (_, part) => ({
         uploadUrl: `${UPLOAD_BASE}/videos/${n}/${part}`,
         firstByte: part * this.videoPartSize,
         lastByte: Math.min((part + 1) * this.videoPartSize, fileSizeBytes) - 1,
       }));
-      return json(200, { value: { uploadUrlsExpireAt: Date.now() + 3_600_000, video: `urn:li:video:D${n}`, uploadInstructions, uploadToken: `token${n}` } });
+      const extras = {
+        ...(uploadCaptions && { captionsUploadUrl: `${UPLOAD_BASE}/captions/${n}` }),
+        ...(uploadThumbnail && { thumbnailUploadUrl: `${UPLOAD_BASE}/thumbnails/${n}` }),
+      };
+      return json(200, { value: { uploadUrlsExpireAt: Date.now() + 3_600_000, video: `urn:li:video:D${n}`, uploadInstructions, uploadToken: `token${n}`, ...extras } });
     }
     if (path === '/rest/videos' && url.searchParams.get('action') === 'finalizeUpload') return new Response(null, { status: 200 });
     if (/^\/rest\/(images|documents|videos)\//.test(path) && method === 'GET') {
       return json(200, { status: this.assetStatus });
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments$/.test(path) && method === 'POST') {
-      return new Response(null, { status: 201, headers: { 'x-restli-id': `urn:li:comment:(urn:li:activity:1,${++this.counter})` } });
+      const id = `${++this.counter}`;
+      return json(201, { id, commentUrn: `urn:li:comment:(urn:li:activity:1,${id})` }, { 'x-restli-id': id });
+    }
+    if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'POST' && headers.get('x-restli-method') === 'PARTIAL_UPDATE') {
+      return json(200, {});
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });
     if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
+    if (path === '/rest/memberCreatorPostAnalytics' && method === 'GET') {
+      const metricType = url.searchParams.get('queryType')!;
+      return json(200, { elements: [{ count: metricType.length, metricType }], paging: { count: 10, start: 0, links: [] } });
+    }
+    if (path === '/rest/organizationAcls' && method === 'GET') {
+      const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];
+      const elements = this.pageRoles
+        .slice(start, start + count)
+        .map(([id, role]) => ({ role, organization: `urn:li:organization:${id}`, roleAssignee: `urn:li:person:${MEMBER.sub}`, state: 'APPROVED' }));
+      const links = start + count < this.pageRoles.length ? [{ type: 'application/json', rel: 'next', href: '/rest/organizationAcls' }] : [];
+      return json(200, { elements, paging: { count, start, links } });
+    }
+    const page = /^\/rest\/organizations\/(\d+)$/.exec(path)?.[1];
+    if (page && method === 'GET') {
+      // Only the Page's super admins get this.
+      const allowed = this.pageRoles.some(([id, role]) => id === page && role === 'ADMINISTRATOR');
+      return allowed ? json(200, { id: Number(page), localizedName: this.pageNames[page] }) : json(403, { status: 403, message: 'Not an administrator' });
+    }
+    if (path === '/rest/organizationsLookup' && method === 'GET') {
+      if (!this.allowsBatches) return json(403, { status: 403, message: 'Batch requests are not allowed' });
+      const ids = /^List\((.*)\)$/.exec(url.searchParams.get('ids')!)![1]!.split(',');
+      const results = Object.fromEntries(ids.filter((id) => this.pageNames[id]).map((id) => [id, { id: Number(id), localizedName: this.pageNames[id] }]));
+      return json(200, { results, statuses: {}, errors: {} });
+    }
     return json(404, { status: 404, message: `No route for ${method} ${path}` });
   }
 }
