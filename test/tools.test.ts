@@ -14,7 +14,7 @@ import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js'
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
 import { tempDir } from './helpers/files.js';
-import { dataUri, MP4, PDF, PNG, serve, startServer, type TestServer } from './helpers/http.js';
+import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
 import { zipArchive } from './helpers/zip.js';
 
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
@@ -1513,13 +1513,47 @@ describe('video posts', () => {
       characters: 5,
       visibility: 'PUBLIC',
       attachment: 'video',
-      video: { megabytes: 1 },
+      video: { megabytes: 1, captions: false, thumbnail: false },
       warnings: [],
     });
     expect((await call(h, 'linkedin_create_post', { text: 'Watch', video: photo() })).text).toMatch(
       /is a PNG image, not an MP4 video\. Attach it under images instead\.$/,
     );
     expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('comes with captions and a thumbnail', async () => {
+    const h = await harness();
+    const args = { text: 'Watch', video: { ...video(), captions: dataUri('text/plain', Buffer.from(`\ufeff${SRT}`, 'utf16le')), thumbnail: photo().source } };
+    expect((await call(h, 'linkedin_preview_post', args)).data!.video).toEqual({ megabytes: 1, captions: true, thumbnail: true });
+    expect((await call(h, 'linkedin_create_post', args)).data).toMatchObject({ attachment: 'video' });
+    expect(h.linkedin.requests.filter(({ method, url }) => method !== 'GET' && url.pathname !== '/rest/posts').map(({ method, url }) => `${method} ${url.pathname}${url.search}`)).toEqual([
+      'POST /rest/videos?action=initializeUpload',
+      'PUT /videos/1/0',
+      'POST /captions/1',
+      'PUT /thumbnails/1',
+      'POST /rest/videos?action=finalizeUpload',
+    ]);
+    const [captions] = h.linkedin.find('POST', '/captions/');
+    expect(await ((captions!.body as FormData).get('file') as File).text()).toBe(SRT.toString());
+    expect(h.linkedin.find('PUT', '/thumbnails/')[0]!.body).toEqual(PNG);
+  });
+
+  it('has neither when they are blank, and refuses other files for them', async () => {
+    const h = await harness();
+    const preview = async (extra: Record<string, unknown>) => call(h, 'linkedin_preview_post', { text: 'Watch', video: { ...video(), ...extra } });
+    expect((await preview({ captions: '', thumbnail: ' ' })).data!.video).toEqual({ megabytes: 1, captions: false, thumbnail: false });
+    expect((await preview({ captions: photo().source })).text).toMatch(/is a PNG image, not an SRT captions file\. Attach it under images instead\.$/);
+    expect((await preview({ thumbnail: dataUri('text/plain', SRT) })).text).toMatch(/is an SRT captions file, not a JPEG, PNG or GIF image\. Attach it as captions, with the video they are for instead\.$/);
+  });
+
+  it('publishes nothing when LinkedIn refuses the captions', async () => {
+    const h = await harness();
+    h.linkedin.refuse('POST /captions/', 403, 'Expired');
+    expect((await call(h, 'linkedin_create_post', { text: 'Watch', video: { ...video(), captions: dataUri('text/plain', SRT) } })).text).toBe(
+      "LinkedIn refused the video's captions (HTTP 403): Expired. Nothing was published. Try again, which uploads the video anew.",
+    );
+    expect(h.linkedin.posts).toEqual([]);
   });
 
   it('warns before publishing that a large one may take too long to upload from the user’s computer', async () => {
@@ -3418,6 +3452,11 @@ describe('approval in the app', () => {
     expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe('With the document "talk" (PDF, 1 KB).');
     expect(await asked({ video: { source: 'clip.mp4' } })).toBe('With the video "clip.mp4" (MP4, 1 KB).');
     expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe('With the video "Demo" (MP4, 1 KB).');
+    const captions = dataUri('text/plain', SRT);
+    expect(await asked({ video: { source: 'clip.mp4', captions } })).toBe('With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB).');
+    expect(await asked({ video: { source: 'clip.mp4', captions, thumbnail: 'photo.png' } })).toBe(
+      'With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB) and the thumbnail "photo.png" (PNG, 1 KB).',
+    );
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'], days: 1 } })).toBe('With a poll for 1 day: Tabs? (Yes / No)');
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'] } })).toBe('With a poll for 7 days: Tabs? (Yes / No)');
     expect(await asked({ repost: 'urn:li:share:5' })).toBe('Reposting https://www.linkedin.com/feed/update/urn:li:share:5/');
@@ -3498,6 +3537,20 @@ describe('approval in the app', () => {
     expect(questions[1]).toBe(`${CHANGED}\n\n${questions[0]}`);
     // What the user approved in the end is what LinkedIn got.
     expect(Buffer.from(h.linkedin.find('PUT', '/')[0]!.body as Uint8Array)).toEqual(changed);
+  });
+
+  it.each([
+    ['captions', SRT, 'POST /captions/', async (body: unknown) => Buffer.from(await ((body as FormData).get('file') as File).arrayBuffer())],
+    ['thumbnail', PNG, 'PUT /thumbnails/', async (body: unknown) => Buffer.from(body as Uint8Array)],
+  ] as const)("counts only for a video's %s as they were then", async (kind, file, sent, content) => {
+    const changed = Buffer.concat([file, Buffer.from('x')]);
+    const site = await changing(file, changed);
+    const { h, questions } = await asking();
+    await call(h, 'linkedin_create_post', { text: 'Look', video: { source: 'clip.mp4', [kind]: `${site.url}/file` } });
+    expect(questions).toHaveLength(2);
+    expect(questions[1]).toBe(`${CHANGED}\n\n${questions[0]}`);
+    const [method, path] = sent.split(' ') as [string, string];
+    expect(await content(h.linkedin.find(method, path)[0]!.body)).toEqual(changed);
   });
 
   it('is asked for in at most 4,000 characters, all that Claude shows, however much the post has', async () => {

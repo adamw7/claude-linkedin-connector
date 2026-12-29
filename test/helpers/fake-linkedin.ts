@@ -3,7 +3,7 @@ export interface RecordedRequest {
   method: string;
   url: URL;
   headers: Headers;
-  body: string | Uint8Array | undefined;
+  body: string | Uint8Array | FormData | undefined;
   json: unknown;
 }
 
@@ -57,8 +57,9 @@ export class FakeLinkedIn {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = (init?.method ?? 'GET').toUpperCase();
     const headers = new Headers(init?.headers);
-    let body: string | Uint8Array | undefined;
+    let body: RecordedRequest['body'];
     if (typeof init?.body === 'string') body = init.body;
+    else if (init?.body instanceof FormData) body = init.body;
     else if (init?.body instanceof URLSearchParams) body = init.body.toString();
     else if (init?.body instanceof Uint8Array) body = init.body;
     let parsed: unknown;
@@ -136,7 +137,14 @@ export class FakeLinkedIn {
       return json(200, { active: false });
     }
 
+    if (url.origin === UPLOAD_BASE && path.startsWith('/captions/') && method === 'POST') {
+      if (headers.has('authorization')) return json(400, { message: 'Unexpected Authorization header' });
+      return new Response(null, { status: request.body instanceof FormData ? 201 : 400 });
+    }
     if (url.origin === UPLOAD_BASE && method === 'PUT') {
+      if (path.startsWith('/thumbnails/')) {
+        return new Response(null, { status: !headers.has('authorization') && headers.get('media-type-family') === 'STILLIMAGE' ? 201 : 400 });
+      }
       if (path.startsWith('/videos/')) {
         // Signed URLs, which take no access token.
         if (headers.has('authorization')) return json(400, { message: 'Unexpected Authorization header' });
@@ -175,14 +183,19 @@ export class FakeLinkedIn {
       });
     }
     if (path === '/rest/videos' && url.searchParams.get('action') === 'initializeUpload') {
-      const { fileSizeBytes } = (request.json as { initializeUploadRequest: { fileSizeBytes: number } }).initializeUploadRequest;
+      type Announced = { initializeUploadRequest: { fileSizeBytes: number; uploadCaptions: boolean; uploadThumbnail: boolean } };
+      const { fileSizeBytes, uploadCaptions, uploadThumbnail } = (request.json as Announced).initializeUploadRequest;
       const n = ++this.counter;
       const uploadInstructions = Array.from({ length: Math.ceil(fileSizeBytes / this.videoPartSize) }, (_, part) => ({
         uploadUrl: `${UPLOAD_BASE}/videos/${n}/${part}`,
         firstByte: part * this.videoPartSize,
         lastByte: Math.min((part + 1) * this.videoPartSize, fileSizeBytes) - 1,
       }));
-      return json(200, { value: { uploadUrlsExpireAt: Date.now() + 3_600_000, video: `urn:li:video:D${n}`, uploadInstructions, uploadToken: `token${n}` } });
+      const extras = {
+        ...(uploadCaptions && { captionsUploadUrl: `${UPLOAD_BASE}/captions/${n}` }),
+        ...(uploadThumbnail && { thumbnailUploadUrl: `${UPLOAD_BASE}/thumbnails/${n}` }),
+      };
+      return json(200, { value: { uploadUrlsExpireAt: Date.now() + 3_600_000, video: `urn:li:video:D${n}`, uploadInstructions, uploadToken: `token${n}`, ...extras } });
     }
     if (path === '/rest/videos' && url.searchParams.get('action') === 'finalizeUpload') return new Response(null, { status: 200 });
     if (/^\/rest\/(images|documents|videos)\//.test(path) && method === 'GET') {

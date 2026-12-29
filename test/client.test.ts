@@ -3,7 +3,7 @@ import { LinkedInApiError, UserInputError } from '../src/errors.js';
 import { LinkedInClient } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER } from './helpers/fake-linkedin.js';
-import { PNG } from './helpers/http.js';
+import { PNG, SRT } from './helpers/http.js';
 
 describe('LinkedInClient', () => {
   let linkedin: FakeLinkedIn;
@@ -108,6 +108,54 @@ describe('LinkedInClient', () => {
     expect(await client.getAssetStatus('videos', upload.urn)).toBe('AVAILABLE');
   });
 
+  it('uploads the captions and the thumbnail of a video to URLs that are signed, so without the token', async () => {
+    const upload = await client.initializeVideoUpload('urn:li:person:abc123', 6, { captions: true, thumbnail: true });
+    expect(linkedin.requests.at(-1)!.json).toEqual({
+      initializeUploadRequest: { owner: 'urn:li:person:abc123', fileSizeBytes: 6, uploadCaptions: true, uploadThumbnail: true },
+    });
+    expect(upload).toMatchObject({ captionsUrl: 'https://upload.linkedin.test/captions/1', thumbnailUrl: 'https://upload.linkedin.test/thumbnails/1' });
+
+    await client.uploadVideoCaptions(upload.captionsUrl!, SRT);
+    const captions = linkedin.requests.at(-1)!;
+    expect([captions.method, captions.url.href, [...captions.headers.keys()]]).toEqual(['POST', upload.captionsUrl, ['user-agent']]);
+    const form = captions.body as FormData;
+    expect([...form.keys()]).toEqual(['metadata', 'file']);
+    expect(JSON.parse(form.get('metadata') as string)).toEqual({
+      format: 'SRT',
+      formattedForEasyReader: true,
+      largeText: true,
+      source: 'USER_PROVIDED',
+      locale: { variant: 'AMERICAN', country: 'US', language: 'EN' },
+      transcriptType: 'CLOSED_CAPTION',
+    });
+    const file = form.get('file') as File;
+    expect([file.name, file.type, await file.text()]).toEqual(['captions.srt', 'text/plain', SRT.toString()]);
+
+    await client.uploadVideoThumbnail(upload.thumbnailUrl!, PNG);
+    const thumbnail = linkedin.requests.at(-1)!;
+    expect([thumbnail.method, thumbnail.url.href, thumbnail.body]).toEqual(['PUT', upload.thumbnailUrl, PNG]);
+    expect(Object.fromEntries(thumbnail.headers)).toEqual({
+      'content-type': 'application/octet-stream',
+      'media-type-family': 'STILLIMAGE',
+      'user-agent': expect.stringMatching(/^claude-linkedin-connector\//),
+    });
+  });
+
+  it('says which part of a video upload LinkedIn refused', async () => {
+    linkedin.refuse('/', 401, 'Expired');
+    const refusal = (what: string) => `LinkedIn refused ${what} (HTTP 401): Expired. Nothing was published. Try again, which uploads the video anew.`;
+    await expect(client.uploadVideoCaptions('https://upload.linkedin.test/captions/1', SRT)).rejects.toThrow(refusal("the video's captions"));
+    await expect(client.uploadVideoThumbnail('https://upload.linkedin.test/thumbnails/1', PNG)).rejects.toThrow(refusal("the video's thumbnail"));
+  });
+
+  it('refuses a video upload without the URLs for what was announced', async () => {
+    const value = { video: 'urn:li:video:1', uploadInstructions: [{ uploadUrl: 'https://upload.linkedin.test/videos/1/0', firstByte: 0, lastByte: 3 }] };
+    linkedin.on('/rest/videos', () => Response.json({ value }));
+    for (const extras of [{ captions: true }, { thumbnail: true }]) {
+      await expect(client.initializeVideoUpload('urn:li:person:abc123', 4, extras)).rejects.toThrow('LinkedIn returned an unexpected videos upload response.');
+    }
+  });
+
   it('refuses a video upload LinkedIn did not describe, and a part it gave no ID', async () => {
     let value: unknown;
     linkedin.on('/rest/videos', () => Response.json({ value }));
@@ -181,6 +229,8 @@ describe('LinkedInClient', () => {
     const uploads: Operation[] = [
       ['uploading a file', (c) => c.upload('https://upload.example/', PNG)],
       ['uploading a part of a video', (c) => c.uploadVideoPart('https://upload.example/', PNG)],
+      ['uploading captions', (c) => c.uploadVideoCaptions('https://upload.example/', SRT)],
+      ['uploading a thumbnail', (c) => c.uploadVideoThumbnail('https://upload.example/', PNG)],
     ];
     const writes: Operation[] = [
       ['publishing a post', (c) => c.createPost({ author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' })],
@@ -218,7 +268,7 @@ describe('LinkedInClient', () => {
       for (const [, run] of uploads) await run(recording);
       const { recording: patient } = recorder({ timeoutMs: 600_000 });
       await uploads[0]![1](patient);
-      expect(timeouts.mock.calls).toEqual([[300_000], [300_000], [600_000]]);
+      expect(timeouts.mock.calls).toEqual([...uploads.map(() => [300_000]), [600_000]]);
     });
   });
 

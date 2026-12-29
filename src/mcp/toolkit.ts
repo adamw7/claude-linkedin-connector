@@ -337,24 +337,29 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     return urn;
   };
 
-  /** Uploads a video part by part, then waits like {@link upload}. `ready` is false when LinkedIn was still processing it. */
+  /**
+   * Uploads a video part by part, and what goes with it, then waits like {@link upload}. `ready` is false when LinkedIn was
+   * still processing it.
+   */
   const uploadVideo = async (
     client: LinkedInClient,
     owner: string,
-    media: LoadedMedia,
+    { media, captions, thumbnail }: { media: LoadedMedia; captions?: LoadedMedia; thumbnail?: LoadedMedia },
     deadline: number,
     report: Report,
   ): Promise<{ urn: string; ready: boolean }> => {
     let uploaded = 0;
     const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(media.data.length)} MB`);
     uploading();
-    const video = await client.initializeVideoUpload(owner, media.data.length);
+    const video = await client.initializeVideoUpload(owner, media.data.length, { captions: captions !== undefined, thumbnail: thumbnail !== undefined });
     const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, async ({ uploadUrl, firstByte, lastByte }) => {
       const partId = await client.uploadVideoPart(uploadUrl, media.data.subarray(firstByte, lastByte + 1));
       uploaded += lastByte + 1 - firstByte;
       uploading();
       return partId;
     });
+    if (captions) await client.uploadVideoCaptions(video.captionsUrl!, captions.data);
+    if (thumbnail) await client.uploadVideoThumbnail(video.thumbnailUrl!, thumbnail.data);
     report('Waiting for LinkedIn to process the video');
     await client.finalizeVideoUpload(video, partIds);
     return { urn: video.urn, ready: await processed(client, 'videos', video.urn, deadline) };

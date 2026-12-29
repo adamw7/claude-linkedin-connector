@@ -53,5 +53,8 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAA
 
 export const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
 
+/** Captions for a video, with one line. */
+export const SRT = Buffer.from('1\n00:00:00,000 --> 00:00:02,500\nHello – and welcome\n');
+
 /** The start of an MP4 file, padded to a recognizable 40 bytes. */
 export const MP4 = Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0mp42isom0123456789abcdef');

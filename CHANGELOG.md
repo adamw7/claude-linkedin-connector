@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A video can have captions, as an SRT file in English, and a thumbnail of your own. The question whether to publish names both.
 - Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
   (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API.
 - Remote server: if LinkedIn gives your app refresh tokens, as it does for approved partners, Claude stays connected for up to a year.

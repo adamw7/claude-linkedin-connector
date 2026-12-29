@@ -32,7 +32,7 @@ Options:
                and delete them
   --comments   with --publish: comment on and react to a test post (needs the Community Management API)
   --page <id>  with --publish: also post as the Page with this organization ID (needs the Community Management API)
-  --video <file>  with --publish: also post this MP4
+  --video <file>  with --publish: also post this MP4, with captions and a thumbnail
   --repost <post> with --publish: also repost this public post (its URN or embed code)
   --tag <tag>  with --publish: also tag a company, written as "@[Page name](<organization ID>)"; it is notified
   --keep       with --publish: leave the test posts on LinkedIn to see how they came out; delete them yourself
@@ -444,7 +444,10 @@ async function main() {
         const clip = join(work, 'clip.mp4');
         copyFileSync(options.video, clip);
         const started = Date.now();
-        await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test' } });
+        const captions = join(work, 'captions.srt');
+        writeFileSync(captions, '1\n00:00:00,000 --> 00:00:03,000\nCaptions of the live test\n');
+        const { url } = await publish({ text: `${intro} A video.`, visibility: 'CONNECTIONS', video: { source: clip, title: 'Live test', captions, thumbnail: card } });
+        note(options.keep ? `Check on ${url} that it has a blue thumbnail and captions.` : 'Add --keep to check on LinkedIn that it has a blue thumbnail and captions.');
         note(`Published after ${Math.round((Date.now() - started) / 1000)} s; the connector waits up to 45 s for LinkedIn to process it`);
       });
     }

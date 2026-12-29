@@ -48,7 +48,20 @@ export interface VideoUpload {
   urn: string;
   uploadToken: string;
   parts: Array<{ uploadUrl: string; firstByte: number; lastByte: number }>;
+  /** Where to send what goes with the video, if it was announced. */
+  captionsUrl?: string;
+  thumbnailUrl?: string;
 }
+
+/** What LinkedIn wants to know about captions. It takes them in English only. */
+const CAPTIONS_METADATA = {
+  format: 'SRT',
+  formattedForEasyReader: true,
+  largeText: true,
+  source: 'USER_PROVIDED',
+  locale: { variant: 'AMERICAN', country: 'US', language: 'EN' },
+  transcriptType: 'CLOSED_CAPTION',
+};
 
 /** Reaction types as named by the API (the UI labels differ, see tools). */
 export type ReactionType = 'LIKE' | 'PRAISE' | 'APPRECIATION' | 'EMPATHY' | 'INTEREST' | 'ENTERTAINMENT';
@@ -163,31 +176,51 @@ export class LinkedInClient {
     await this.authorized((token) => this.put(uploadUrl, data, authHeaders(token)));
   }
 
-  /** Registers a video of `size` bytes; LinkedIn decides how to split it. */
-  async initializeVideoUpload(owner: string, size: number): Promise<VideoUpload> {
-    const { status, json } = await this.callForJson<{ value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts'] } }>(
-      'POST',
-      '/rest/videos?action=initializeUpload',
-      { body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } } },
-    );
-    const { value } = json;
-    if (!value?.video || !value.uploadInstructions?.length) {
+  /** Registers a video of `size` bytes, and what goes with it; LinkedIn decides how to split it. */
+  async initializeVideoUpload(owner: string, size: number, { captions = false, thumbnail = false } = {}): Promise<VideoUpload> {
+    const { status, json } = await this.callForJson<{
+      value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts']; captionsUploadUrl?: string; thumbnailUploadUrl?: string };
+    }>('POST', '/rest/videos?action=initializeUpload', {
+      body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: captions, uploadThumbnail: thumbnail } },
+    });
+    const { video, uploadToken = '', uploadInstructions: parts, captionsUploadUrl: captionsUrl, thumbnailUploadUrl: thumbnailUrl } = json.value ?? {};
+    if (!video || !parts?.length || (captions && !captionsUrl) || (thumbnail && !thumbnailUrl)) {
       throw new LinkedInApiError(status, 'LinkedIn returned an unexpected videos upload response.');
     }
-    return { urn: value.video, uploadToken: value.uploadToken ?? '', parts: value.uploadInstructions };
+    return { urn: video, uploadToken, parts, ...(captions && { captionsUrl }), ...(thumbnail && { thumbnailUrl }) };
   }
 
   /** Uploads one part of a video and returns its ID, which finishing the upload needs. */
   async uploadVideoPart(uploadUrl: string, data: Uint8Array): Promise<string> {
-    // Unlike the other uploads, LinkedIn wants no access token here: the URL is signed.
-    // So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
-    const response = await this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }).catch((error: unknown) => {
-      if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
-      throw explained(error, `LinkedIn refused a part of the video (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
-    });
+    const response = await this.toSignedUrl('a part of the video', () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }));
     const id = response.headers.get('etag');
     if (!id) throw failed(response, 'LinkedIn accepted a part of the video but did not return its ID.');
     return id;
+  }
+
+  /** Uploads the picture a video shows before it plays. */
+  async uploadVideoThumbnail(uploadUrl: string, data: Uint8Array): Promise<void> {
+    await this.toSignedUrl("the video's thumbnail", () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT, 'media-type-family': 'STILLIMAGE' }));
+  }
+
+  /** Uploads a video's captions, an SRT file in UTF-8. */
+  async uploadVideoCaptions(uploadUrl: string, data: Uint8Array): Promise<void> {
+    const form = new FormData();
+    form.append('metadata', JSON.stringify(CAPTIONS_METADATA));
+    form.append('file', new Blob([data], { type: 'text/plain' }), 'captions.srt');
+    // fetch() adds the Content-Type, which names what separates the parts of the form.
+    await this.toSignedUrl("the video's captions", () => this.sendFile(uploadUrl, { method: 'POST', headers: { 'User-Agent': USER_AGENT }, body: form }));
+  }
+
+  /**
+   * Uploads `what` for a video. Unlike for the other uploads, LinkedIn wants no access token here: the URL is signed.
+   * So a refusal, such as of a URL that has expired (401), says nothing about the token or the member's rights.
+   */
+  private toSignedUrl(what: string, upload: () => Promise<Response>): Promise<Response> {
+    return upload().catch((error: unknown) => {
+      if (!(error instanceof LinkedInApiError) || (error.status !== 401 && error.status !== 403)) throw error;
+      throw explained(error, `LinkedIn refused ${what} (HTTP ${error.status}): ${sentence(error.message)} Nothing was published. Try again, which uploads the video anew.`);
+    });
   }
 
   /** Puts a video's parts together; `partIds` are in the order of the upload's parts. */
@@ -199,14 +232,13 @@ export class LinkedInClient {
   }
 
   private put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
+    return this.sendFile(uploadUrl, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: data });
+  }
+
+  private sendFile(uploadUrl: string, request: Pick<RequestInit, 'method' | 'headers' | 'body'>): Promise<Response> {
     return this.retrying(async () => {
       this.options.signal?.throwIfAborted();
-      const response = await this.fetchImpl(uploadUrl, {
-        method: 'PUT',
-        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-        body: data,
-        signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true),
-      });
+      const response = await this.fetchImpl(uploadUrl, { ...request, signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true) });
       await this.check(response);
       await response.body?.cancel();
       return response;

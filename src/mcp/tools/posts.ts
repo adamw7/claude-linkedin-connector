@@ -5,7 +5,7 @@ import { explained, LinkedInApiError, sentence, UserInputError } from '../../err
 import type { LinkedInClient, PollDuration, PostContent } from '../../linkedin/client.js';
 import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
-import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes } from '../../linkedin/media.js';
+import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes, utf8Captions } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChanges } from '../../linkedin/text.js';
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
@@ -85,7 +85,7 @@ interface PreparedPost {
   attachment: (typeof ATTACHMENTS)[number];
   images?: Array<{ media: LoadedMedia; altText?: string }>;
   document?: { media: LoadedMedia; title: string };
-  video?: { media: LoadedMedia; title?: string };
+  video?: { media: LoadedMedia; title?: string; captions?: LoadedMedia; thumbnail?: LoadedMedia };
   poll?: { question: string; options: string[]; days: keyof typeof POLL_DURATIONS };
   /** URN of the post it reposts. */
   repostOf?: string;
@@ -123,7 +123,11 @@ function describeAttachment({ images, document, video, poll, repostOf, article }
     return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, undefined, LISTED_NAME_CHARACTERS)).join(', ')}.`;
   }
   if (document) return `With the document ${describeFile(document.media, document.title)}.`;
-  if (video) return `With the video ${describeFile(video.media, video.title)}.`;
+  if (video) {
+    const { captions, thumbnail } = video;
+    const extras = [captions && `the captions ${describeFile(captions)}`, thumbnail && `the thumbnail ${describeFile(thumbnail)}`].filter(Boolean);
+    return `With the video ${describeFile(video.media, video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
+  }
   if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
   if (repostOf) return `Reposting ${postUrl(repostOf)}`;
   if (article) {
@@ -171,7 +175,7 @@ function attachedContent({ images, document, video, article }: PreparedPost): un
   return {
     images: images?.map(({ media }) => digest(media.data)),
     document: document && [document.title, digest(document.media.data)],
-    video: video && digest(video.media.data),
+    video: video && [video.media, video.captions, video.thumbnail].map((media) => media && digest(media.data)),
     article: article && [article.title, article.description, article.thumbnail && digest(article.thumbnail.data)],
   };
 }
@@ -211,6 +215,8 @@ export function registerPostTools(toolkit: Toolkit): void {
     video: z.strictObject({
       source: z.string().describe(`An MP4 (max ${maxVideoMegabytes(sources)} MB) as ${mediaSources}.`),
       title: z.string().max(300).optional().describe('Title of the video.'),
+      captions: z.string().optional().describe(`Captions in English, the only language LinkedIn takes them in: an SRT file as ${mediaSources}.`),
+      thumbnail: z.string().optional().describe(`The picture shown before the video plays: a JPEG or PNG as ${mediaSources}. Defaults to a frame LinkedIn picks.`),
     }).optional().describe('Attach a video.'),
     poll: z.strictObject({
       question: limitedText(MAX_QUESTION_CHARACTERS, 'poll question').describe(`What to ask, max ${MAX_QUESTION_CHARACTERS} characters.`),
@@ -319,16 +325,27 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { attachment: 'document', document: { media, title }, warnings };
     }
     if (args.video) {
-      const loaded = await reserve(maxMediaBytes('video', sources));
+      const [captionsSource, thumbnailSource] = [args.video.captions, args.video.thumbnail].map(given);
+      const largest =
+        maxMediaBytes('video', sources) * (1 + COPIES.video) +
+        (captionsSource ? maxMediaBytes('captions', sources) : 0) +
+        (thumbnailSource ? maxMediaBytes('image', sources) * (1 + COPIES.image) : 0);
+      const loaded = await reserve(largest);
+      // The small ones first, so that a mistake there shows before a large download.
+      const captions = captionsSource ? await load(captionsSource, 'captions', signal) : undefined;
+      if (captions) captions.data = utf8Captions(captions.data);
+      const thumbnail = thumbnailSource ? await load(thumbnailSource, 'image', signal) : undefined;
+      if (thumbnail) warnings.push(...pixelWarning(thumbnail, "The video's thumbnail"));
       const media = await load(args.video.source, 'video', signal);
-      loaded([media.data], COPIES.video);
+      // The thumbnail twice, for the copy made to send it.
+      loaded([media, captions, thumbnail, thumbnail].flatMap((file) => file?.data ?? []), COPIES.video);
       const size = megabytes(media.data.length);
       if (mode === 'local' && size > LARGE_VIDEO_MB) {
         warnings.push(
           `The video has ${size} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,
         );
       }
-      return { attachment: 'video', video: { media, title: given(args.video.title) }, warnings };
+      return { attachment: 'video', video: { media, title: given(args.video.title), captions, thumbnail }, warnings };
     }
     if (args.poll) {
       const options = args.poll.options.map((option) => option.trim());
@@ -374,7 +391,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { content: { media: { id: await upload(client, 'documents', author, document.media, deadline), title: document.title } } };
     }
     if (video) {
-      const { urn, ready } = await uploadVideo(client, author, video.media, deadline, report);
+      const { urn, ready } = await uploadVideo(client, author, video, deadline, report);
       return { content: { media: { id: urn, title: video.title } }, stillProcessing: !ready };
     }
     if (poll) {
@@ -448,7 +465,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment: z.enum(ATTACHMENTS),
         images: z.number().optional().describe('Number of images, all checked.'),
         document: z.object({ title: z.string() }).optional(),
-        video: z.object({ megabytes: z.number(), title: z.string().optional() }).optional(),
+        video: z.object({ megabytes: z.number(), title: z.string().optional(), captions: z.boolean(), thumbnail: z.boolean() }).optional(),
         poll: z.object({ question: z.string(), options: z.array(z.string()), days: z.number() }).optional(),
         repostOf: z.object({ postUrn: z.string(), url: z.string() }).optional().describe("The post it reposts. The connector can't read it: give the user the URL to check."),
         companyTags: z.array(z.object({ name: z.string(), organization: z.string() })).optional().describe(
@@ -479,7 +496,12 @@ export function registerPostTools(toolkit: Toolkit): void {
         attachment,
         images: images?.length,
         document: document && { title: document.title },
-        video: video && { megabytes: megabytes(video.media.data.length), title: video.title },
+        video: video && {
+          megabytes: megabytes(video.media.data.length),
+          title: video.title,
+          captions: video.captions !== undefined,
+          thumbnail: video.thumbnail !== undefined,
+        },
         poll,
         repostOf: repostOf ? { postUrn: repostOf, url: postUrl(repostOf) } : undefined,
         companyTags: nonEmpty(tags),

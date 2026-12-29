@@ -78,7 +78,7 @@ More things to try:
 | "Share https://example.com/blog/launch on LinkedIn with a two-line intro." | `linkedin_create_post` (link preview) |
 | "Post these three photos with the caption …" | `linkedin_create_post` (images) |
 | "Publish slides.pdf as a LinkedIn carousel titled 'Q3 results'." | `linkedin_create_post` (document) |
-| "Post demo.mp4 with a line about the new release." | `linkedin_create_post` (video) |
+| "Post demo.mp4 with a line about the new release." / "… with demo.srt as captions and cover.png as the thumbnail." | `linkedin_create_post` (video) |
 | "Ask my network in a poll whether they prefer tabs or spaces, open for three days." | `linkedin_create_post` (poll) |
 | "Repost <post URL> and say why it matters to us." | `linkedin_create_post` (repost) |
 | "Fix the typo in the post you just published." / "Undo that edit." | `linkedin_edit_post` |
@@ -161,12 +161,14 @@ A post takes one kind of attachment:
 | Link preview | One link, with its page's title, description and image, or your own |
 | Images | 1 to 20 in JPEG, PNG or GIF, up to 20 MB each (with a remote server, 100 MB together). Claude warns you of images with more than 36 megapixels, which LinkedIn may refuse |
 | Document | One PDF, Word or PowerPoint file, up to 100 MB and 300 pages, without a password. LinkedIn shows it as a carousel |
-| Video | One MP4 of up to 200 MB (100 MB with a remote server), between 3 seconds and 30 minutes long |
+| Video | One MP4 of up to 200 MB (100 MB with a remote server), between 3 seconds and 30 minutes long; with captions as an SRT file and your own thumbnail, if you like |
 | Poll | A question of up to 140 characters and 2 to 4 options of up to 30, open for 1, 3, 7 or 14 days (a week unless you say otherwise) |
 | Repost | Someone's post, with your text above it |
 
 - **Convert other formats first**: iPhone photos (HEIC) and WebP images to JPEG or PNG, Keynote and Pages files to PDF, MOV
   and other videos to MP4.
+- **Captions can only be in English**, as LinkedIn takes them in no other language. If LinkedIn can't process them, the video is
+  published without.
 - **Large videos can take too long.** Above 50 MB, Claude may stop waiting for the upload on a slow connection, and the
   post may then not go out. LinkedIn may still be processing the video when Claude says the post is published.
 - **To repost a post**, give Claude its embed code (**Embed this post** in the post's menu): LinkedIn may refuse links

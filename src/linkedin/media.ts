@@ -7,17 +7,19 @@ import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
-import { straightApostrophes } from './text.js';
+import { markedEncoding, straightApostrophes } from './text.js';
 
-export type MediaKind = 'image' | 'document' | 'video';
+export type MediaKind = 'image' | 'document' | 'video' | 'captions';
 
 const MB = 1024 * 1024;
-/** `place` is where a post takes that kind, for one given in the wrong place. */
-const KINDS: Record<MediaKind, { maxBytes: number; sniff: (data: Uint8Array) => string | undefined; expected: string; place: string }> = {
-  image: { maxBytes: 20 * MB, sniff: sniffImage, expected: 'a JPEG, PNG or GIF image', place: 'under images' },
-  document: { maxBytes: 100 * MB, sniff: sniffDocument, expected: 'a PDF, DOC, DOCX, PPT or PPTX document', place: "as the post's document" },
+/** `noun` is what messages call a file of that kind, and `place` where a post takes it, for one given in the wrong place. */
+const KINDS: Record<MediaKind, { noun: string; maxBytes: number; sniff: (data: Uint8Array) => string | undefined; expected: string; place: string }> = {
+  image: { noun: 'image', maxBytes: 20 * MB, sniff: sniffImage, expected: 'a JPEG, PNG or GIF image', place: 'under images' },
+  document: { noun: 'document', maxBytes: 100 * MB, sniff: sniffDocument, expected: 'a PDF, DOC, DOCX, PPT or PPTX document', place: "as the post's document" },
   // LinkedIn takes larger videos, but one is held in memory, and has to be uploaded before Claude gives up on the tool call.
-  video: { maxBytes: 200 * MB, sniff: sniffVideo, expected: 'an MP4 video', place: "as the post's video" },
+  video: { noun: 'video', maxBytes: 200 * MB, sniff: sniffVideo, expected: 'an MP4 video', place: "as the post's video" },
+  // LinkedIn names no limit. Half an hour of speech, the longest video it takes, is well under 100 KB.
+  captions: { noun: 'captions file', maxBytes: MB, sniff: sniffCaptions, expected: 'an SRT captions file', place: 'as captions, with the video they are for' },
 };
 
 /** A file's size in whole MB, rounded up. */
@@ -112,6 +114,32 @@ export function sniffVideo(data: Uint8Array): string | undefined {
   if (brand === undefined || NO_VIDEO_BRAND.test(brand) || otherIsoFormat(brand)) return undefined;
   return [brand, ...compatible].some((name) => MP4_BRAND.test(name)) ? 'video/mp4' : undefined;
 }
+
+/**
+ * What a text file holds, by its byte order mark, or as UTF-8 or else Windows-1252, in which older programs save. `partial`
+ * when `data` is only its start, which may end in the middle of a character.
+ */
+function decodeText(data: Uint8Array, partial = false): string {
+  const marked = markedEncoding(Buffer.from(data.subarray(0, 3)));
+  if (marked) return new TextDecoder(marked).decode(data);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(data, { stream: partial });
+  } catch {
+    return new TextDecoder('windows-1252').decode(data);
+  }
+}
+
+const CUE_TIME = String.raw`\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}`;
+/** The first caption: its number, which some programs leave out, and when it shows. */
+const FIRST_CUE = new RegExp(String.raw`^\s*(?:\d+[ \t]*\r?\n)?[ \t]*${CUE_TIME}[ \t]*-->[ \t]*${CUE_TIME}`);
+
+/** Identifies SRT, the captions format LinkedIn accepts, by its first caption: any other text file must never be uploaded as one. */
+export function sniffCaptions(data: Uint8Array): string | undefined {
+  return FIRST_CUE.test(decodeText(data.subarray(0, 1024), true)) ? 'application/x-subrip' : undefined;
+}
+
+/** Captions as UTF-8, whatever a program saved them in: LinkedIn isn't told the encoding. */
+export const utf8Captions = (data: Buffer): Buffer => Buffer.from(decodeText(data), 'utf8');
 
 /** LinkedIn takes images with fewer pixels than this. */
 export const MAX_IMAGE_PIXELS = 36_152_320;
@@ -346,12 +374,12 @@ export async function readSource(source: string, maxBytes: number, noun: string,
 }
 
 /**
- * Loads an image, document or video from a local path (stdio mode), an http(s) URL
+ * Loads an image, document, video or captions from a local path (stdio mode), an http(s) URL
  * or a base64 data: URI, and verifies from its bytes that it is a format
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const { data, filename } = await readSource(source, maxMediaBytes(kind, options), kind, options);
+  const { data, filename } = await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options);
   const mimeType = KINDS[kind].sniff(data);
   if (!mimeType) {
     const actual = identifyUnsupported(data);
@@ -366,6 +394,7 @@ const FORMATS: Record<string, { name: string; file: string }> = {
   'image/png': { name: 'PNG', file: 'a PNG image' },
   'image/gif': { name: 'GIF', file: 'a GIF image' },
   'video/mp4': { name: 'MP4', file: 'a video' },
+  'application/x-subrip': { name: 'SRT', file: 'an SRT captions file' },
   'application/pdf': { name: 'PDF', file: 'a PDF' },
   'application/x-ole-storage': { name: 'Office', file: 'an Office document' },
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { name: 'Word', file: 'a Word document' },
@@ -403,6 +432,7 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
       fix: 'Pass a link to the file itself: for a picture on a web page, right-click it and copy the image address. Share links from cloud drives usually lead to a page.',
     };
   }
+  if (/^(?:\xef\xbb\xbf)?WEBVTT/.test(head)) return { what: 'a WebVTT captions file', fix: 'Save it as SRT first.' };
   const [brand] = isoBrands(data);
   const isoFormat = brand && otherIsoFormat(brand);
   if (isoFormat) return isoFormat;
