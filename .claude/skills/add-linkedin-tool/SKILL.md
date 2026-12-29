@@ -65,7 +65,8 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
   `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
   In local mode it also signs in a user who is signed out, and the call goes on from there: call it before
   `approve`, whose question then says as whom.
-- `actorUrn(client, session, organization)` says who acts.
+- `actorUrn(client, session, organization)` says who acts, and `await actorName(client, actor, session)` names them for the question to
+  the user: a URN alone tells nobody which Page it is.
 - Before the first request that changes anything on LinkedIn, `await approve(question, content)` with exactly what will happen,
   the text included, and register the tool with `approval: '…'`: what Claude has to do first, such as `Confirm with the user first.`,
   when `LINKEDIN_ASK_APPROVAL` is off. Otherwise the description says that the connector asks, so that the user isn't asked twice.

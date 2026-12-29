@@ -37,6 +37,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The question whether to publish names the file of a document or video as well as its title: `With the document "Q3-final.pdf" (PDF, 340 KB),
+  titled "Q3 results".` Before, it had only the title, so you couldn't tell if it was the right file.
+- With several images, that question has room for longer names, and shortens those that are longer still in the middle. Before, it cut
+  them off after 15 characters, so photos and screenshots, whose names differ only at the end, all looked the same.
+- When Claude posts, comments or reacts as a LinkedIn Page, the question links to the Page, and has its name if you turned on **List my
+  LinkedIn Pages**. So do the messages when LinkedIn refuses it. Before, they had only the Page's number.
 - When LinkedIn retires the version of its API that the connector uses, the connector switches to the closest version LinkedIn still
   has, which differs the least from the one it was tested with. Before, it took the newest.
 - Remote server with [`deploy/`](deploy): the connector may use 768 MB of memory at most, as the deployment guide recommends. If you

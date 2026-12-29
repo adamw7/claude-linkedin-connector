@@ -44,6 +44,9 @@ const MAX_QUESTION_CHARACTERS = 4000;
 /** `question` with `notes` under it on what the user may not expect, the most important first: nobody else may have told them. */
 export const withNotes = (question: string, notes: string[]): string => [question, ...notes.map((note) => `Note: ${note}`)].join('\n\n');
 
+/** What others wrote, such as the name of a file or a Page, on one line and without control characters, so that it can't pass for more of a question. */
+export const oneLine = (text: string): string => text.replace(/[\s\p{C}]+/gu, ' ').trim();
+
 /** Says first that the end of a question is missing: whatever it asks about could be there, and be published without the user knowing. */
 const cutOff = (missing: number) =>
   `This is too long to show in full: the last ${missing.toLocaleString('en-US')} characters are missing. To check them first, decline and ask Claude for them.`;
