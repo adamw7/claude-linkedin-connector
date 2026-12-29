@@ -16,7 +16,7 @@ import type { LinkedInAuth, LinkedInSession } from '../auth/types.js';
 import { CancelledError, explained, LinkedInApiError, NotAuthenticatedError, sentence, UserInputError } from '../errors.js';
 import { type AssetKind, LinkedInClient } from '../linkedin/client.js';
 import { type LoadedMedia, loadMedia, type MediaKind, megabytes } from '../linkedin/media.js';
-import { COMMENTS, type Feature, PAGES } from '../linkedin/scopes.js';
+import { COMMENTS, type Feature, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationUrn, personUrn } from '../linkedin/urn.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { type Approval, type Approve, ApprovalNeeded, approver, askedBy, confirmationCode, confirmationField } from './approval.js';
@@ -125,6 +125,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const memberEngagement = scopes.has(COMMENTS.scope);
+  const statistics = scopes.has(STATISTICS.scope);
+  const listsPages = scopes.has(LIST_PAGES.scope);
   const { sleep = delay, now = Date.now } = options;
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
@@ -382,7 +384,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   const organizationField = z.string().optional().describe(
     "Act as this LinkedIn Page instead of as the member: its organization ID (the number in the address of the Page's admin view, " +
-      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.',
+      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.' +
+      (listsPages ? ' linkedin_list_pages finds it by the name of the Page.' : ''),
   );
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.
@@ -401,6 +404,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     askApproval,
     organizations,
     memberEngagement,
+    statistics,
+    listsPages,
     now,
     localFileDirs,
     mediaSources,

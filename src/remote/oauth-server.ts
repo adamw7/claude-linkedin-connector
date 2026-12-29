@@ -5,7 +5,7 @@ import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
-import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
+import { COMMENTS, LIST_PAGES, PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { linkedInRequestId, LinkedInOAuthError, refusesCredentials } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
@@ -222,6 +222,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     'Publish posts on your behalf, and edit or delete them',
     ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back'] : []),
     ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer'] : []),
+    ...(scopes.includes(STATISTICS.scope) ? ['See how your posts did'] : []),
+    ...(scopes.includes(LIST_PAGES.scope) ? ['See which LinkedIn Pages you have a role on'] : []),
   ];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */

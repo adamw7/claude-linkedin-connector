@@ -611,6 +611,53 @@ describe('LinkedInClient', () => {
     },
   );
 
+  it('asks for the statistics of a post, or of all, in the documented shapes', async () => {
+    const asked = async (...args: Parameters<LinkedInClient['getPostStatistic']>) => {
+      expect(await client.getPostStatistic(...args)).toBe(args[0].length);
+      const { url } = linkedin.requests.at(-1)!;
+      return url.pathname + url.search;
+    };
+    const path = '/rest/memberCreatorPostAnalytics?';
+    expect(await asked('REACTION', 'urn:li:share:7', {})).toBe(`${path}q=entity&entity=(share:urn%3Ali%3Ashare%3A7)&queryType=REACTION&aggregation=TOTAL`);
+    expect(await asked('COMMENT', 'urn:li:ugcPost:7', { from: '2024-05-04', until: '2024-12-31' })).toBe(
+      `${path}q=entity&entity=(ugc:urn%3Ali%3AugcPost%3A7)&queryType=COMMENT&aggregation=TOTAL&dateRange=(start:(day:4,month:5,year:2024),end:(day:31,month:12,year:2024))`,
+    );
+    expect(await asked('IMPRESSION', undefined, { from: '2024-05-04' })).toBe(`${path}q=me&queryType=IMPRESSION&aggregation=TOTAL&dateRange=(start:(day:4,month:5,year:2024))`);
+    expect(await asked('IMPRESSION', undefined, { until: '2024-05-04' })).toBe(`${path}q=me&queryType=IMPRESSION&aggregation=TOTAL&dateRange=(end:(day:4,month:5,year:2024))`);
+  });
+
+  it('adds up what LinkedIn counts, and says nothing when it does not', async () => {
+    let elements: unknown;
+    linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json({ elements }));
+    for (const [answer, count] of [[[{ count: 0 }], 0], [[{ count: 3 }, { count: 4 }, {}], 7], [[], undefined], [[{ count: '3' }], undefined], [undefined, undefined]] as const) {
+      elements = answer;
+      expect(await client.getPostStatistic('REACTION', undefined, {})).toBe(count);
+    }
+  });
+
+  it('reads all roles on Pages, ten at a time, by either name of the Page', async () => {
+    linkedin.pageRoles = Array.from({ length: 21 }, (_, index) => [`${index}`, 'ANALYST']);
+    expect(await client.getPageRoles()).toEqual(linkedin.pageRoles.map(([id, role]) => ({ organization: `urn:li:organization:${id}`, role })));
+    expect(linkedin.find('GET', '/rest/organizationAcls').map(({ url }) => url.search)).toEqual([0, 10, 20].map((start) => `?q=roleAssignee&state=APPROVED&count=10&start=${start}`));
+    linkedin.on('/rest/organizationAcls', () => Response.json({ elements: [{ role: 'ANALYST', organizationTarget: 'urn:li:organization:5' }, { role: 'ANALYST' }, { organization: 'urn:li:organization:6' }] }));
+    expect(await client.getPageRoles()).toEqual([{ organization: 'urn:li:organization:5', role: 'ANALYST' }]);
+  });
+
+  it('stops reading roles on Pages after 100', async () => {
+    linkedin.on('/rest/organizationAcls', () => Response.json({ elements: [{ role: 'ANALYST', organization: 'urn:li:organization:5' }], paging: { links: [{ rel: 'prev' }, { rel: 'next' }] } }));
+    expect(await client.getPageRoles()).toHaveLength(10);
+  });
+
+  it('looks up the names of Pages', async () => {
+    linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    linkedin.pageNames = { 5: 'Acme', 6: 'Globex' };
+    expect(await client.getPageName('5')).toBe('Acme');
+    expect(await client.getPageNames(['5', '6', '7'])).toEqual({ 5: 'Acme', 6: 'Globex' });
+    expect(linkedin.requests.at(-1)!.url.search).toBe('?ids=List(5,6,7)');
+    linkedin.on('/rest/organizationsLookup', () => Response.json({}));
+    expect(await client.getPageNames(['5'])).toEqual({});
+  });
+
   it('returns the number of a comment when LinkedIn says no more, or its answer breaks off', async () => {
     const broken = () => new ReadableStream({ pull: (controller) => controller.error(new TypeError('terminated')) });
     for (const body of [null, 'OK', '[]', '{"commentUrn":7}', broken()]) {

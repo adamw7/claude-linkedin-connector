@@ -50,6 +50,10 @@ export class FakeLinkedIn {
   assetStatus = 'AVAILABLE';
   /** How many bytes of a video LinkedIn wants per part. */
   videoPartSize = 4 * 1024 * 1024;
+  /** The member's roles on Pages, by the Page's number; the names of the Pages, and whether the app may look up several at once. */
+  pageRoles: Array<[id: string, role: string]> = [];
+  pageNames: Record<string, string> = {};
+  allowsBatches = true;
   private overrides: Override[] = [];
   private counter = 0;
 
@@ -211,6 +215,30 @@ export class FakeLinkedIn {
     if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });
     if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
+    if (path === '/rest/memberCreatorPostAnalytics' && method === 'GET') {
+      const metricType = url.searchParams.get('queryType')!;
+      return json(200, { elements: [{ count: metricType.length, metricType }], paging: { count: 10, start: 0, links: [] } });
+    }
+    if (path === '/rest/organizationAcls' && method === 'GET') {
+      const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];
+      const elements = this.pageRoles
+        .slice(start, start + count)
+        .map(([id, role]) => ({ role, organization: `urn:li:organization:${id}`, roleAssignee: `urn:li:person:${MEMBER.sub}`, state: 'APPROVED' }));
+      const links = start + count < this.pageRoles.length ? [{ type: 'application/json', rel: 'next', href: '/rest/organizationAcls' }] : [];
+      return json(200, { elements, paging: { count, start, links } });
+    }
+    const page = /^\/rest\/organizations\/(\d+)$/.exec(path)?.[1];
+    if (page && method === 'GET') {
+      // Only the Page's super admins get this.
+      const allowed = this.pageRoles.some(([id, role]) => id === page && role === 'ADMINISTRATOR');
+      return allowed ? json(200, { id: Number(page), localizedName: this.pageNames[page] }) : json(403, { status: 403, message: 'Not an administrator' });
+    }
+    if (path === '/rest/organizationsLookup' && method === 'GET') {
+      if (!this.allowsBatches) return json(403, { status: 403, message: 'Batch requests are not allowed' });
+      const ids = /^List\((.*)\)$/.exec(url.searchParams.get('ids')!)![1]!.split(',');
+      const results = Object.fromEntries(ids.filter((id) => this.pageNames[id]).map((id) => [id, { id: Number(id), localizedName: this.pageNames[id] }]));
+      return json(200, { results, statuses: {}, errors: {} });
+    }
     return json(404, { status: 404, message: `No route for ${method} ${path}` });
   }
 }

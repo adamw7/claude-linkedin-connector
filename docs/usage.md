@@ -8,7 +8,7 @@ Code, but the requests work the same in Claude Desktop and Claude on the web.
 - [What to expect when posting](#what-to-expect-when-posting): [approval](#approving-a-post), [text and
   tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use),
   [changing a post later](#changing-a-post-later), [finding older posts](#find-your-older-posts), [comments and
-  Pages](#comments-and-pages)
+  Pages](#comments-and-pages), [how your posts did](#how-your-posts-did)
 - [Your connections](#your-connections): [getting the export](#get-your-data-export), [searching it](#search-your-connections)
 
 ## 1. Install it
@@ -90,6 +90,8 @@ More things to try:
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
 | "Reply 'Thanks, see you there!' to <comment link>" / "Fix the typo in that comment." | `linkedin_comment_on_post` / `linkedin_edit_comment` (need extra LinkedIn access) |
 | "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
+| "How did my last post do?" / "How many people saw my posts in November?" | `linkedin_get_post_statistics` (needs extra LinkedIn access) |
+| "Post this as Acme." | `linkedin_list_pages`, then `linkedin_create_post` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
 ### Fewer steps with a skill
@@ -226,9 +228,20 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
   level of replies, so a reply to a reply goes under the comment that one answers.
 - **Claude can change and delete your own comments**, but not react to a comment, nor read any: LinkedIn only lets partner apps.
   Asked to react to a comment, it says so instead of reacting to the post the comment is on.
-- **Posting as a Page** works for Pages you're a super admin or content admin of. Name the Page by the address of its admin
-  view, `linkedin.com/company/<ID>/admin/`: its public address usually has a name instead of the number LinkedIn needs. A
-  Page's posts are always public.
+- **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
+  name the Page. Otherwise give the address of its admin view, `linkedin.com/company/<ID>/admin/`: its public address usually has
+  a name instead of the number LinkedIn needs. A Page's posts are always public.
+
+### How your posts did
+
+With **Post statistics** [turned on](../README.md#tools), Claude can tell you how often one of your posts, or all of them, were
+shown, to how many members, and how many reactions, comments, reposts, saves, link clicks and new followers they got, in all or
+within a period.
+
+- **LinkedIn has these only for your own posts**, not for a Page's or anyone else's.
+- **They lag behind** and can differ a little from what linkedin.com shows, as LinkedIn doesn't count them live for apps.
+- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them, and every number takes one. Comparing many
+  posts can use them up; they start anew at midnight UTC.
 
 ## Your connections
 

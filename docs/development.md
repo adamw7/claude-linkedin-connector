@@ -104,6 +104,8 @@ months old. LinkedIn retires one after about a year; when the workflow says that
 `LINKEDIN_API_VERSION` set to a newer version, then make that the default in `src/linkedin/versions.ts`. Until then the
 connector goes on working: it switches to the closest version LinkedIn still has.
 
+- `--statistics` and `--list-pages` read the statistics of your posts and list the Pages you have a role on. Both need the
+  Community Management API, and a token with their scopes: sign in with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to
   process them.
 - `--publish` publishes test posts visible to your connections (text with every character LinkedIn treats as markup,

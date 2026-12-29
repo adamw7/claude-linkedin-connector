@@ -22,11 +22,14 @@ const IS_NPX = !IS_CLONE && /[\\/]_npx[\\/]/.test(ROOT);
 const PROJECT = IS_CLONE ? ROOT : process.cwd();
 const DEFAULT_SCOPES = 'openid profile email w_member_social';
 const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
-/** What --comments and --pages turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
+/** What --comments and the like turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
 const FEATURES = {
   comments: { scope: 'w_member_social_feed', variable: 'LINKEDIN_COMMENTS' },
   pages: { scope: 'w_organization_social', variable: 'LINKEDIN_PAGES' },
+  'list-pages': { scope: 'rw_organization_admin', variable: 'LINKEDIN_LIST_PAGES' },
+  statistics: { scope: 'r_member_postAnalytics', variable: 'LINKEDIN_STATISTICS' },
 };
+const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages and --statistics';
 const APPS = 'https://www.linkedin.com/developers/apps';
 /** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
 const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
@@ -54,7 +57,10 @@ Options:
   --client-secret <secret> LinkedIn app Client Secret (default: $LINKEDIN_CLIENT_SECRET, else asks)
   --comments               Let Claude comment on and react to posts (needs the Community Management API)
   --pages                  Let Claude act as LinkedIn Pages you administer (needs the Community Management API)
-  --no-comments, --no-pages  Turn these off again
+  --list-pages             Let Claude find those Pages by name (needs the Community Management API, whose permission for
+                           it is to manage your Pages; the connector only reads their names)
+  --statistics             Let Claude see how your posts did (needs the Community Management API)
+  --no-comments, --no-pages, --no-list-pages, --no-statistics  Turn these off again
   --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
                            having the connector ask
   --ask-approval           Have the connector ask again, as it does by default
@@ -219,10 +225,7 @@ const OPTIONS = {
   scopes: { type: 'string' },
   'redirect-uri': { type: 'string' },
   'file-dirs': { type: 'string' },
-  comments: { type: 'boolean', default: false },
-  pages: { type: 'boolean', default: false },
-  'no-comments': { type: 'boolean', default: false },
-  'no-pages': { type: 'boolean', default: false },
+  ...Object.fromEntries(Object.keys(FEATURES).flatMap((feature) => [feature, `no-${feature}`]).map((option) => [option, { type: 'boolean', default: false }])),
   'ask-approval': { type: 'boolean', default: false },
   'no-ask-approval': { type: 'boolean', default: false },
   scope: { type: 'string' },
@@ -235,8 +238,8 @@ const OPTIONS = {
 
 // Without `--`, `npm run setup --scope local` hands the options to npm, which keeps them as its own config
 // (npm_config_*) and runs this script without them. `--yes` isn't checked: npm_config_yes may come from .npmrc.
-// Nor are --no-comments, --no-pages and --no-ask-approval, which npm keeps under the names without the "no-".
-const NPM_CONFIG_OPTIONS = Object.keys(OPTIONS).filter((option) => !['no-comments', 'no-pages', 'no-ask-approval', 'yes', 'help'].includes(option));
+// Nor are those that turn something off, such as --no-comments, which npm keeps under the names without the "no-".
+const NPM_CONFIG_OPTIONS = Object.keys(OPTIONS).filter((option) => !['yes', 'help'].includes(option) && !(option.replace(/^no-/, '') in OPTIONS && option.startsWith('no-')));
 
 function checkOptionsReachedSetup(env) {
   if (!IS_CLONE || !env.npm_lifecycle_event) return;
@@ -287,7 +290,7 @@ function checkFolders(dirs) {
 function appGuide(redirectUri, communityManagement) {
   const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
   const extra = communityManagement
-    ? '\n     --comments and --pages also need "Community Management API", which LinkedIn grants on application:\n     until you have it, run setup without them, or signing in fails.'
+    ? `\n     ${COMMUNITY_OPTIONS} also need "Community Management API", which LinkedIn grants on\n     application: until you have it, run setup without them, or signing in fails.`
     : '';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 
@@ -565,7 +568,7 @@ async function main() {
   const knownId = options['client-id'] || process.env.LINKEDIN_CLIENT_ID || current.LINKEDIN_CLIENT_ID;
   console.log(
     interactive && !knownId
-      ? appGuide(callback, options.comments || options.pages)
+      ? appGuide(callback, Object.keys(FEATURES).some((feature) => options[feature]))
       : `LinkedIn app credentials are on the Auth tab of ${APPS}`,
   );
   const clientId = await value('client-id', 'LINKEDIN_CLIENT_ID', { kept: current.LINKEDIN_CLIENT_ID, redirectUri: callback });
@@ -634,7 +637,7 @@ async function main() {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
         `ask Claude to "connect my LinkedIn account", or run "${SETUP}" again to change a setting (Enter keeps the current one; ` +
-        '--no-comments and --no-pages turn those off).',
+        '--no-comments, --no-pages, --no-list-pages and --no-statistics turn those off).',
     );
   }
   // Not to someone who only updates the connector or changes a setting.

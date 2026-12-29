@@ -10,7 +10,7 @@ import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChan
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
-import { characters, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
+import { characters, EMBED_HINT, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -39,10 +39,6 @@ const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 
  * the API version (426) or the rate limit (429).
  */
 const NOT_ABOUT_THE_POST = new Set([401, 426, 429]);
-
-/** Where to get the URN of a post known only by its activity URN. */
-const EMBED_HINT =
-  'To find it, choose "Embed this post" in the post\'s menu on linkedin.com and pass the embed code, which contains urn:li:share:… or urn:li:ugcPost:….';
 
 /** Explains LinkedIn's refusal of a request that names a post, when that may be because it was named by its activity URN. */
 function activityMixUp(verb: string, urn: string, error: LinkedInApiError, source = ''): UserInputError | undefined {

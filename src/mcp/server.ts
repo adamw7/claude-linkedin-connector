@@ -1,21 +1,24 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { COMMENTS, PAGES } from '../linkedin/scopes.js';
+import { COMMENTS, PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
 import { type ConnectorOptions, createToolkit, localFolders } from './toolkit.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerEngagementTools } from './tools/engagement.js';
+import { registerPageTools } from './tools/pages.js';
 import { registerPostListTool } from './tools/list-posts.js';
 import { registerPostTools } from './tools/posts.js';
 import { registerProfileTools } from './tools/profile.js';
 import { registerSignInTools } from './tools/sign-in.js';
+import { registerStatisticsTools } from './tools/statistics.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 
-function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
+function instructions(mode: Mode, engagement: boolean, statistics: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.'),
+      (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.') +
+      (statistics ? ' They also say how the user\'s own posts did.' : ''),
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
         "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."
@@ -47,14 +50,16 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, history !== undefined, localFolders(options), options.askApproval !== false) },
+    { instructions: instructions(mode, engagement, options.scopes.includes(STATISTICS.scope), history !== undefined, localFolders(options), options.askApproval !== false) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);
   registerConnectionTools(toolkit);
   registerPostTools(toolkit);
   registerPostListTool(toolkit);
+  registerStatisticsTools(toolkit);
   registerEngagementTools(toolkit);
+  registerPageTools(toolkit);
   registerSignInTools(toolkit);
   return server;
 }

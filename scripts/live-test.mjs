@@ -27,6 +27,8 @@ either, only the checks that need no sign-in run.
 Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
+  --statistics  also read the statistics of your posts (needs the Community Management API)
+  --list-pages  also list the Pages you have a role on (needs the Community Management API)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
@@ -48,6 +50,8 @@ try {
     options: {
       login: { type: 'boolean', default: false },
       upload: { type: 'boolean', default: false },
+      statistics: { type: 'boolean', default: false },
+      'list-pages': { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: false },
       page: { type: 'string' },
@@ -106,6 +110,8 @@ const connectorEnv = {
 delete connectorEnv.LINKEDIN_ACCESS_TOKEN;
 if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
 if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';
+if (options.statistics) connectorEnv.LINKEDIN_STATISTICS = 'true';
+if (options['list-pages']) connectorEnv.LINKEDIN_LIST_PAGES = 'true';
 
 // ------------------------------------------------------------------ results
 
@@ -349,6 +355,23 @@ async function main() {
       check(version.value !== '202001', 'it kept sending 202001');
       note(`Switched from 202001 to ${version.value}.`);
     });
+
+    if (options.statistics) {
+      await step('LinkedIn counts how your posts did', async () => {
+        const all = await connector.call('linkedin_get_post_statistics');
+        check(!all.isError, 'linkedin_get_post_statistics failed', all.text);
+        const { statistics } = all.structuredContent;
+        check(Object.keys(statistics).length > 0, 'LinkedIn gave no numbers');
+        note(`All posts: ${JSON.stringify(statistics)}`);
+      });
+    }
+    if (options['list-pages']) {
+      await step('LinkedIn lists the Pages you have a role on', async () => {
+        const list = await connector.call('linkedin_list_pages');
+        check(!list.isError, 'linkedin_list_pages failed', list.text);
+        for (const { organization, name, roles } of list.structuredContent.pages) note(`${name ?? '(no name)'}, ${organization}: ${roles.join(', ')}`);
+      });
+    }
 
     // -------------------------------------------------------------- invisible writes
 

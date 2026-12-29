@@ -66,6 +66,32 @@ const CAPTIONS_METADATA = {
 /** Reaction types as named by the API (the UI labels differ, see tools). */
 export type ReactionType = 'LIKE' | 'PRAISE' | 'APPRECIATION' | 'EMPATHY' | 'INTEREST' | 'ENTERTAINMENT';
 
+/** What LinkedIn counts for a post, as named by the API. */
+export type PostMetric =
+  | 'IMPRESSION'
+  | 'MEMBERS_REACHED'
+  | 'REACTION'
+  | 'COMMENT'
+  | 'RESHARE'
+  | 'POST_SAVE'
+  | 'POST_SEND'
+  | 'LINK_CLICKS'
+  | 'PREMIUM_CTA_CLICKS'
+  | 'FOLLOWER_GAINED_FROM_CONTENT'
+  | 'PROFILE_VIEW_FROM_CONTENT';
+
+/** Days as YYYY-MM-DD, `from` included and `until` not. */
+export interface Period {
+  from?: string;
+  until?: string;
+}
+
+/** A role the member has on a Page, such as ADMINISTRATOR. */
+export interface PageRole {
+  organization: string;
+  role: string;
+}
+
 export interface LinkedInClientOptions {
   accessToken: string;
   version: ApiVersion;
@@ -106,6 +132,20 @@ const authHeaders = (token: string): Record<string, string> => ({ Authorization:
 /** A failure told by LinkedIn's answer `response`, with the request's ID, which LinkedIn's support asks for. */
 const failed = (response: Response, message: string, details: LinkedInApiError['details'] = {}) =>
   new LinkedInApiError(response.status, message, { ...details, requestId: requestIdFrom(response.headers) });
+
+/** A period as LinkedIn's API wants it: (start:(day:4,month:5,year:2024),end:(day:6,month:5,year:2024)). */
+function dateRange({ from, until }: Period): string {
+  const date = (name: string, day: string | undefined) => {
+    if (day === undefined) return [];
+    const [year, month, dayOfMonth] = day.split('-').map(Number);
+    return [`${name}:(day:${dayOfMonth},month:${month},year:${year})`];
+  };
+  return `(${[...date('start', from), ...date('end', until)].join(',')})`;
+}
+
+/** The most roles on Pages looked through, ten at a time: far more than a member has. */
+const MAX_ROLE_REQUESTS = 10;
+const ROLES_PER_REQUEST = 10;
 
 /** Where a comment is, by its number; LinkedIn wants the actor only when it is a Page. */
 const commentPath = (target: string, commentId: string, organization: string | undefined): string =>
@@ -301,6 +341,48 @@ export class LinkedInClient {
 
   async deleteReaction(target: string, actor: string): Promise<void> {
     await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeURIComponent(target)})`);
+  }
+
+  /** How often `metric` was counted for one of the member's posts, or for all of them without `postUrn`; undefined when LinkedIn doesn't say. */
+  async getPostStatistic(metric: PostMetric, postUrn: string | undefined, period: Period): Promise<number | undefined> {
+    const kind = postUrn?.startsWith('urn:li:ugcPost:') ? 'ugc' : 'share';
+    const which = postUrn === undefined ? 'q=me' : `q=entity&entity=(${kind}:${encodeURIComponent(postUrn)})`;
+    const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
+    const { json } = await this.callForJson<{ elements?: Array<{ count?: unknown }> }>(
+      'GET',
+      `/rest/memberCreatorPostAnalytics?${which}&queryType=${metric}&aggregation=TOTAL${range}`,
+    );
+    const counts = (json.elements ?? []).flatMap(({ count }) => (typeof count === 'number' ? [count] : []));
+    return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+  }
+
+  /** The member's roles on Pages, which they have accepted. */
+  async getPageRoles(): Promise<PageRole[]> {
+    // LinkedIn's documentation names the Page both ways.
+    type Element = { role?: string; organization?: string; organizationTarget?: string };
+    type Answer = { elements?: Element[]; paging?: { links?: Array<{ rel?: string }> } };
+    const roles: PageRole[] = [];
+    for (let request = 0; request < MAX_ROLE_REQUESTS; request++) {
+      const start = request * ROLES_PER_REQUEST;
+      const { json } = await this.callForJson<Answer>('GET', `/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
+      for (const { role, organization, organizationTarget } of json.elements ?? []) {
+        const page = organization ?? organizationTarget;
+        if (page !== undefined && role !== undefined) roles.push({ organization: page, role });
+      }
+      if (!json.paging?.links?.some(({ rel }) => rel === 'next')) break;
+    }
+    return roles;
+  }
+
+  /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */
+  async getPageName(id: string): Promise<string | undefined> {
+    return (await this.callForJson<{ localizedName?: string }>('GET', `/rest/organizations/${id}`)).json.localizedName;
+  }
+
+  /** The names of Pages, by their numbers, whatever the member's role. LinkedIn refuses this to apps that are still in development. */
+  async getPageNames(ids: string[]): Promise<Record<string, string | undefined>> {
+    const { json } = await this.callForJson<{ results?: Record<string, { localizedName?: string }> }>('GET', `/rest/organizationsLookup?ids=List(${ids.join(',')})`);
+    return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
   }
 
   /**

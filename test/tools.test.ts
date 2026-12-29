@@ -22,6 +22,8 @@ const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
 const COMMENT_SCOPES = [...DEFAULT_SCOPES, 'w_member_social_feed'];
 const PAGE_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social'];
 const ALL_SCOPES = [...COMMENT_SCOPES, 'w_organization_social'];
+const STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_postAnalytics'];
+const LIST_PAGES_SCOPES = [...PAGE_SCOPES, 'rw_organization_admin'];
 /** What a sign-in that is still waiting says to check, should LinkedIn show an error page instead. */
 const CHECK_APP = signInPageHint('http://localhost:8723/callback');
 /** What says that the sign-in page is open. */
@@ -285,7 +287,7 @@ describe('tool list', () => {
   });
 
   it('tells clients what each tool does to the account, so read-only ones can run without asking', async () => {
-    const h = await harness({ scopes: COMMENT_SCOPES, history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'], history: new PostHistory(join(files, 'unused-posts.json')) });
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
@@ -300,6 +302,8 @@ describe('tool list', () => {
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
       linkedin_list_posts: ['List your LinkedIn posts', reads],
+      linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
+      linkedin_list_pages: ['List your LinkedIn Pages', reads],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
       linkedin_edit_comment: ['Edit a LinkedIn comment', changes],
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
@@ -408,7 +412,7 @@ describe('tool list', () => {
   });
 
   it('describes every tool and every argument, as that is all Claude knows about them', async () => {
-    const scopes = ALL_SCOPES;
+    const scopes = [...ALL_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'];
     const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')) });
     interface Schema {
       description?: string;
@@ -424,7 +428,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(17);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
   });
@@ -2822,6 +2826,146 @@ describe('engagement tools', () => {
     const duplicate = await harness({ scopes });
     duplicate.linkedin.refuse('/rest/reactions', 409, 'Duplicate');
     expect((await call(duplicate, 'linkedin_react_to_post', { post: 'urn:li:share:9' })).text).toBe('LinkedIn rejected the request (HTTP 409): Duplicate.');
+  });
+});
+
+describe('linkedin_get_post_statistics', () => {
+  const asked = (h: Harness) => h.linkedin.find('GET', '/rest/memberCreatorPostAnalytics').map(({ url }) => `${url.searchParams.get('entity')} ${url.searchParams.get('queryType')} ${url.searchParams.get('dateRange')}`);
+
+  it('says how a post did', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    // The fake counts the letters of what LinkedIn calls the metric.
+    expect((await call(h, 'linkedin_get_post_statistics', { post: 'https://www.linkedin.com/feed/update/urn:li:share:42/' })).data).toEqual({
+      postUrn: 'urn:li:share:42',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:42/',
+      statistics: { impressions: 10, membersReached: 15, reactions: 8, comments: 7, reposts: 7 },
+    });
+    expect(asked(h).sort()).toEqual(['COMMENT', 'IMPRESSION', 'MEMBERS_REACHED', 'REACTION', 'RESHARE'].map((metric) => `(share:urn:li:share:42) ${metric} null`));
+  });
+
+  it('says how all posts did in a period, whose last day counts too', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const args = { from: '2026-10-01', to: '2026-12-31', metrics: ['followersGained', 'followersGained', 'linkClicks'] };
+    expect((await call(h, 'linkedin_get_post_statistics', args)).data).toEqual({ from: '2026-10-01', to: '2026-12-31', statistics: { followersGained: 28, linkClicks: 11 } });
+    const period = '(start:(day:1,month:10,year:2026),end:(day:1,month:1,year:2027))';
+    expect(asked(h)).toEqual([`null FOLLOWER_GAINED_FROM_CONTENT ${period}`, `null LINK_CLICKS ${period}`]);
+    // Claude sometimes passes "" for an argument it leaves out.
+    expect((await call(h, 'linkedin_get_post_statistics', { post: '', metrics: ['saves', 'sends', 'premiumButtonClicks', 'profileViews'] })).data).toEqual({
+      statistics: { saves: 9, sends: 9, premiumButtonClicks: 18, profileViews: 25 },
+    });
+  });
+
+  it('refuses what LinkedIn has no statistics of before asking it', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const refusal = async (args: Record<string, unknown>) => (await call(h, 'linkedin_get_post_statistics', args)).text;
+    expect(await refusal({ post: 'urn:li:activity:7' })).toBe(
+      `LinkedIn has statistics only by a post's share or ugcPost URN, not by the activity URN that links copied from linkedin.com often contain (urn:li:activity:7). ${EMBED_HINT}`,
+    );
+    expect(await refusal({ post: 'urn:li:comment:(urn:li:activity:7,42)' })).toContain('LinkedIn has no statistics of comments.');
+    expect(await refusal({ from: '2026-10-02', to: '2026-10-01' })).toBe('from (2026-10-02) is later than to (2026-10-01), so nothing can match. Swap the dates.');
+    expect(await refusal({ post: 'urn:li:share:42', since: '2026-10-01' })).toContain('Unrecognized key: "since"');
+    expect(await refusal({ metrics: ['likes'] })).toContain('Invalid option');
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('says whose posts have them when LinkedIn refuses one', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    h.linkedin.refuse('/rest/memberCreatorPostAnalytics', 403, 'Not the author');
+    expect((await call(h, 'linkedin_get_post_statistics', { post: 'urn:li:share:42' })).text).toBe(
+      "LinkedIn didn't give the statistics of urn:li:share:42: Not the author. It has them only for the signed-in member's own posts, " +
+        "not a Page's or someone else's: check whose post it is. Signing in again won't help with that.",
+    );
+    expect((await call(h, 'linkedin_get_post_statistics')).text).toMatch(/^LinkedIn denied permission for this action: Not the author\./);
+    const failing = await harness({ scopes: STATISTICS_SCOPES });
+    failing.linkedin.refuse('/rest/memberCreatorPostAnalytics', 400, 'Unsupported query type');
+    expect((await call(failing, 'linkedin_get_post_statistics', { post: 'urn:li:share:42' })).text).toBe('LinkedIn rejected the request (HTTP 400): Unsupported query type.');
+  });
+
+  it('is offered, and spoken of, only when it is turned on, and signs in again when the sign-in predates that', async () => {
+    const off = await harness();
+    expect(await offeredTools(off)).not.toHaveProperty('linkedin_get_post_statistics');
+    expect(off.client.getInstructions()).not.toContain('how the user\'s own posts did');
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    expect(h.client.getInstructions()).toContain("and edit or delete them. They also say how the user's own posts did.");
+    h.auth.scopes = DEFAULT_SCOPES;
+    expect((await call(h, 'linkedin_get_post_statistics')).text).toMatch(/^Your LinkedIn sign-in predates turning on "Post statistics" \(LINKEDIN_STATISTICS\), so LinkedIn doesn't allow this yet\./);
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('says where the URN of a post comes from', async () => {
+    const described = async (h: Harness) => JSON.stringify((await offeredTools(h)).linkedin_get_post_statistics!.inputSchema);
+    expect(await described(await harness({ scopes: STATISTICS_SCOPES, history: await newHistory() }))).toContain('which linkedin_list_posts has');
+    expect(await described(await harness({ scopes: STATISTICS_SCOPES, mode: 'remote' }))).toContain('as linkedin_create_post returned it');
+  });
+});
+
+describe('linkedin_list_pages', () => {
+  const page = (id: string, name: string | undefined, roles: string[], canPost: boolean) => ({
+    organization: `urn:li:organization:${id}`,
+    name,
+    url: `https://www.linkedin.com/company/${id}/`,
+    roles,
+    canPost,
+  });
+
+  it('lists the Pages the member has a role on, by name', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR'], ['6', 'CONTENT_ADMINISTRATOR'], ['5', 'ANALYST'], ['5', 'ADMINISTRATOR'], ['7', 'LEAD_GEN_FORMS_MANAGER'], ['8', 'CONTENT_ADMIN']];
+    h.linkedin.pageNames = { 5: 'Acme', 6: 'Globex', 7: 'Initech' };
+    expect((await call(h, 'linkedin_list_pages')).data).toEqual({
+      pages: [
+        page('5', 'Acme', ['super admin', 'analyst'], true),
+        page('6', 'Globex', ['content admin'], true),
+        page('7', 'Initech', ['lead gen forms manager'], false),
+        page('8', undefined, ['content admin'], true),
+      ],
+    });
+    // The names of those it isn't super admin of come in one request.
+    expect(h.linkedin.requests.map(({ url }) => url.pathname + (url.searchParams.get('ids') ?? ''))).toEqual(['/rest/organizationAcls', '/rest/organizations/5', '/rest/organizationsLookupList(6,7,8)']);
+  });
+
+  it('asks for no names it has, and does without those LinkedIn does not tell', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    h.linkedin.pageNames = { 5: 'Acme', 6: 'Globex' };
+    await call(h, 'linkedin_list_pages');
+    expect(h.linkedin.find('GET', '/rest/organizationsLookup')).toEqual([]);
+    h.linkedin.allowsBatches = false;
+    h.linkedin.pageRoles.push(['6', 'CONTENT_ADMINISTRATOR']);
+    expect((await call(h, 'linkedin_list_pages')).data!.pages.map(({ name }: { name?: string }) => name)).toEqual(['Acme', undefined]);
+    h.linkedin.refuse('/rest/organizations/5', 429, 'Too many requests');
+    expect((await call(h, 'linkedin_list_pages')).data!.pages.map(({ name }: { name?: string }) => name)).toEqual([undefined, undefined]);
+  });
+
+  it('asks for 20 names one by one at most', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    const ids = Array.from({ length: 21 }, (_, index) => `${index + 1}`);
+    h.linkedin.pageRoles = ids.map((id) => [id, 'ADMINISTRATOR']);
+    h.linkedin.pageNames = Object.fromEntries(ids.map((id) => [id, `Page ${id}`]));
+    expect((await call(h, 'linkedin_list_pages')).data!.pages.map(({ name }: { name?: string }) => name)).toEqual(ids.map((id) => `Page ${id}`));
+    expect(h.linkedin.find('GET', '/rest/organizations/')).toHaveLength(20);
+    expect(h.linkedin.requests.at(-1)!.url.search).toBe('?ids=List(21)');
+  });
+
+  it('leaves out brands, which the connector cannot act as, and says when there is no Page', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    expect((await call(h, 'linkedin_list_pages')).data).toEqual({ pages: [] });
+    h.linkedin.on('/rest/organizationAcls', () => Response.json({ elements: [{ role: 'ADMINISTRATOR', organization: 'urn:li:organizationBrand:5' }] }));
+    expect((await call(h, 'linkedin_list_pages')).data).toEqual({ pages: [] });
+    expect(h.linkedin.requests).toHaveLength(2);
+  });
+
+  it('is offered only when it is turned on, and then named where a Page is asked for', async () => {
+    const withPages = await offeredTools(await harness({ scopes: PAGE_SCOPES }));
+    expect(withPages).not.toHaveProperty('linkedin_list_pages');
+    expect(JSON.stringify(withPages.linkedin_create_post!.inputSchema)).not.toContain('linkedin_list_pages');
+    const listing = await offeredTools(await harness({ scopes: LIST_PAGES_SCOPES }));
+    expect(JSON.stringify(listing.linkedin_create_post!.inputSchema)).toContain('content admin of the Page. linkedin_list_pages finds it by the name of the Page.');
+    expect(listing.linkedin_list_pages!.description).toBe(
+      'Lists the LinkedIn Pages the signed-in member has a role on, with their names. Use it when the user names a Page to act as, and pass its organization on to the tool that posts, comments or reacts.',
+    );
+    const alone = await offeredTools(await harness({ scopes: [...DEFAULT_SCOPES, 'rw_organization_admin'] }));
+    expect(alone.linkedin_list_pages!.description).toBe('Lists the LinkedIn Pages the signed-in member has a role on, with their names.');
   });
 });
 

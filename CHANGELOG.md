@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Claude can say how your posts did: impressions, members reached, reactions, comments, reposts and more, for one post or all of them,
+  in all or within a period. Turn on **Post statistics** (`--statistics` for `setup`, or `LINKEDIN_STATISTICS=true`) and sign in again.
+  It needs LinkedIn's Community Management API.
+- You can name the LinkedIn Page to post as, instead of looking up its ID. Turn on **List my LinkedIn Pages** (`--list-pages`, or
+  `LINKEDIN_LIST_PAGES=true`) and sign in again. It is a setting of its own because LinkedIn's permission for it also covers changing
+  your Pages, which the connector never does. It needs the Community Management API too.
 - Claude finds the posts you didn't publish with it, back to your first one: save LinkedIn's data export in your Downloads folder and ask
   for a post by its words or date, to read, edit or delete it. [How to get the export](docs/usage.md#find-your-older-posts). Local
   mode only.

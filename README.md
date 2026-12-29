@@ -3,7 +3,7 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with
 your LinkedIn account: read your profile, search your connections, publish posts (text, link previews, images,
 PDF/Office carousels, videos, polls), repost others' posts with your comment, edit and delete your posts, and, with
-extra LinkedIn API access, comment, react and post as a LinkedIn Page.
+extra LinkedIn API access, comment, react, post as a LinkedIn Page and see how your posts did.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code, where the
 connector itself asks before anything goes out; in apps that can't show its question, [Claude
@@ -60,11 +60,13 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
+| `linkedin_get_post_statistics` | Says how one of your posts did, or all of them: impressions, members reached, reactions, comments, reposts and more | `LINKEDIN_STATISTICS` |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment` | Changes the text of a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_delete_comment` | Deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_list_pages` | Lists the Pages you have a role on, with their names, so you needn't look up their IDs | `LINKEDIN_LIST_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login` | Opens LinkedIn's sign-in page in your browser and waits for your approval | local mode only |
 | `linkedin_logout` | Deletes the stored token | local mode only |
@@ -72,13 +74,21 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 Nothing is published, edited, commented on, reacted to or deleted before you approve it. You are asked once, with the exact
 text: by the connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post).
 
-**Comments, reactions and posting as a Page** need LinkedIn's **Community Management API** product, which LinkedIn
-grants on application. Once you have it, turn on **Comments and reactions** and/or **Post as LinkedIn Pages** in the
-Claude Desktop extension's settings (`--comments` / `--pages` for `setup`, or `LINKEDIN_COMMENTS=true` /
-`LINKEDIN_PAGES=true`) and sign in again; without the product, signing in with them turned on fails. Posting,
-commenting and reacting then take an `organization` argument to act as a Page you're a super admin or content admin
-of: give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it. Tools for
-features you haven't turned on aren't offered to Claude.
+**Comments, reactions, posting as a Page and statistics** need LinkedIn's **Community Management API** product, which LinkedIn
+grants on application. Once you have it, turn on what you want and sign in again; without the product, signing in with any of
+them turned on fails. Tools for features you haven't turned on aren't offered to Claude.
+
+| In the Claude Desktop extension's settings | For `setup` | Elsewhere |
+|---|---|---|
+| **Comments and reactions** | `--comments` | `LINKEDIN_COMMENTS=true` |
+| **Post as LinkedIn Pages** | `--pages` | `LINKEDIN_PAGES=true` |
+| **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` |
+| **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` |
+
+You can post, comment and react as a Page you're a super admin or content admin of. Name the Page if you turned on **List my
+LinkedIn Pages**; otherwise give Claude the address of its admin view, `linkedin.com/company/<ID>/admin/`, or the number in it.
+For listing them, LinkedIn only has a permission that also covers changing your Pages. The connector only reads their names
+with it, but leave it off if you'd rather not grant that.
 
 ## Other ways to install locally
 
@@ -226,7 +236,9 @@ the common ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_CLIENT_SECRET` | | LinkedIn app Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
 | `LINKEDIN_COMMENTS` | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope; needs the Community Management API) |
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
+| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name (adds `rw_organization_admin`; needs the Community Management API) |
+| `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`; needs the Community Management API) |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The four settings above add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#approving-a-post) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
 
