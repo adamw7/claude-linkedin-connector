@@ -218,9 +218,12 @@ describe('LoopbackLogin', () => {
     await storing.promise;
     // The page reloaded mid-exchange: LinkedIn would refuse its code, already used.
     const again = fetch(callback(flow, { code: 'li-code-again' }));
+    // Another tab of the same page, in which the user cancels, or that comes back with nothing.
+    const cancelled = fetch(callback(flow, { error: 'user_cancelled_authorize' }));
+    const empty = fetch(callback(flow, {}));
     await new Promise((resolve) => setTimeout(resolve, 50));
     stored.resolve();
-    for (const response of await Promise.all([first, again])) {
+    for (const response of await Promise.all([first, again, cancelled, empty])) {
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('Connected to LinkedIn as <strong>Ada</strong>');
     }

@@ -340,7 +340,7 @@ const FILLER_WORDS = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'the', 
 
 /** Job titles written in more than one way (folded), and the one spelling searches compare. */
 const TITLE_SPELLINGS: Array<[RegExp, string]> = [
-  [/\bvice presidents?\b|\bv\.p\b\.?/g, 'vp '],
+  [/\bvice presidents?\b|\bvps\b|\bv\.p\b\.?/g, 'vp '],
   [/\bsr\b\.?/g, 'senior '],
   [/\bjr\b\.?/g, 'junior '],
   // Written as one word or, once a hyphen is folded, as two; as two, "founder" finds a cofounder as well.

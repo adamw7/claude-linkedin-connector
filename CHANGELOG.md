@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Asking which VPs you know finds them: "VPs" now means the same as VP and "vice presidents". Before, it found nobody.
+- A document behind a download link keeps its whole name when the site leaves out the quotes around one with spaces. Before,
+  "Q3 board results.pdf" was published with the title "Q3" if you gave no other.
+- When you approve access to LinkedIn in one browser tab and cancel in another while the first is still finishing, Claude says that
+  you are signed in, as you are. Before, it said that the sign-in had failed.
+- When a proxy or gateway answers instead of LinkedIn with a web page that has no title, the error message gives only the text people
+  would see on that page. Before, it could be full of the page's style sheets and scripts.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

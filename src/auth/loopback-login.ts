@@ -139,7 +139,8 @@ export class LoopbackLogin {
     let finished = false;
     /**
      * The code exchange under way. A callback that arrives meanwhile, as when the page is reloaded, gets its outcome:
-     * exchanging its code too would fail, LinkedIn's codes being single-use, and report a sign-in that worked as failed.
+     * exchanging its code too would fail, LinkedIn's codes being single-use, and report a sign-in that worked as failed. So
+     * would a refusal, as when the user approves in one tab and cancels in another.
      */
     let exchange: Promise<string | undefined> | undefined;
     const finish = (error?: Error, name?: string) => {
@@ -163,18 +164,20 @@ export class LoopbackLogin {
       if (finished || url.searchParams.get('state') !== state) {
         return respond(res, 400, 'Sign-in link expired', '<h1>This sign-in link has expired</h1><p>Start the LinkedIn sign-in again from Claude.</p>');
       }
-      const error = url.searchParams.get('error');
-      if (error) {
-        // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
-        const description = decodeHtmlEntities(url.searchParams.get('error_description') ?? error);
-        const refused = refusedScope(error, description, this.options.app.scopes);
-        const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
-        respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${messageHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
-        return finish(new Error(`LinkedIn sign-in was not completed: ${message}`));
+      if (!exchange) {
+        const error = url.searchParams.get('error');
+        if (error) {
+          // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
+          const description = decodeHtmlEntities(url.searchParams.get('error_description') ?? error);
+          const refused = refusedScope(error, description, this.options.app.scopes);
+          const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
+          respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${messageHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
+          return finish(new Error(`LinkedIn sign-in was not completed: ${message}`));
+        }
+        const code = url.searchParams.get('code');
+        if (!code) return respond(res, 400, 'Missing code', `<h1>LinkedIn did not return an authorization code</h1>${TRY_AGAIN}`);
+        exchange = exchangeAuthorizationCode(this.options.app, code, this.options.redirectUri).then((tokens) => this.options.onTokens(tokens));
       }
-      const code = url.searchParams.get('code');
-      if (!code) return respond(res, 400, 'Missing code', `<h1>LinkedIn did not return an authorization code</h1>${TRY_AGAIN}`);
-      exchange ??= exchangeAuthorizationCode(this.options.app, code, this.options.redirectUri).then((tokens) => this.options.onTokens(tokens));
       try {
         const name = await exchange;
         const who = name ? ` as <strong>${escapeHtml(name)}</strong>` : '';
