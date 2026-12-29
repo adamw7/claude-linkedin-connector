@@ -274,7 +274,7 @@ describe('tool list', () => {
       'linkedin_login',
       'linkedin_logout',
     ]);
-    expect(tools.linkedin_preview_post!.annotations).toMatchObject({ readOnlyHint: true });
+    expect(tools.linkedin_preview_post!.annotations).toMatchObject({ readOnlyHint: false });
     const create = tools.linkedin_create_post!;
     expect(Object.keys(create.inputSchema.properties ?? {})).toEqual(['text', 'visibility', 'allowReposts', 'article', 'images', 'document', 'video', 'poll', 'repost']);
     expect(create.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
@@ -294,14 +294,15 @@ describe('tool list', () => {
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
+    // An address can carry what is in the conversation to whoever it belongs to, so the user should be asked.
+    const opensLinks = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true };
     const publishes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
     const changes = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
     expect(contract).toEqual({
       linkedin_get_profile: ['Get LinkedIn profile', reads],
       linkedin_read_exported_profile: ['Read your exported LinkedIn profile', reads],
-      // It downloads the export when given a link to it.
-      linkedin_read_connections: ['Read exported LinkedIn connections', { readOnlyHint: true, openWorldHint: true }],
-      linkedin_preview_post: ['Preview a LinkedIn post', { readOnlyHint: true, openWorldHint: true }],
+      linkedin_read_connections: ['Read exported LinkedIn connections', reads],
+      linkedin_preview_post: ['Preview a LinkedIn post', opensLinks],
       linkedin_create_post: ['Publish a LinkedIn post', publishes],
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
@@ -318,6 +319,8 @@ describe('tool list', () => {
       linkedin_login: ['Sign in to LinkedIn', { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }],
       linkedin_logout: ['Sign out of LinkedIn', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
     });
+    // A remote server has no files of the user's, so there the export can be a link.
+    expect((await offeredTools(await harness({ mode: 'remote' }))).linkedin_read_connections!.annotations).toEqual(opensLinks);
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
@@ -913,6 +916,25 @@ describe('linkedin_read_connections', () => {
     const local = await call(remote, 'linkedin_read_connections', { file: join(files, 'Connections.csv') });
     expect(local.isError).toBe(true);
     expect(local.text).toMatch(/Local files cannot be read/);
+  });
+
+  it('opens no links in local mode, where it may run without asking the user', async () => {
+    let visits = 0;
+    const site = await serve((_req, res) => {
+      visits += 1;
+      res.end(CONNECTIONS_CSV);
+    });
+    const h = await harness();
+    for (const file of [`${site.url}/?q=secret`, ` ${site.url.toUpperCase()}/`]) {
+      expect(await call(h, 'linkedin_read_connections', { file })).toEqual({
+        isError: true,
+        data: undefined,
+        text: `This doesn't open links. Have the user save the file in one of the folders local files may come from (${files}), and pass its name or path.`,
+      });
+    }
+    expect(visits).toBe(0);
+    const { file } = (await offeredTools(h)).linkedin_read_connections!.inputSchema.properties as Record<string, { description: string }>;
+    expect(file!.description).toBe(`Connections.csv or LinkedIn's export zip archive, as a local file in ${files} (its absolute path, or just its name) or a base64 data: URI.`);
   });
 
   /** Writes a file that was last changed so many minutes ago. */
@@ -4043,20 +4065,23 @@ describe('progress', () => {
 
 describe('approval in the app', () => {
   const scopes = ALL_SCOPES;
-  type Answer = { action: 'accept' | 'decline' | 'cancel' };
+  type Answer = { action: 'accept' | 'decline' | 'cancel'; content?: Record<string, boolean | string> };
+  const YES: Answer = { action: 'accept', content: { approve: true } };
 
   /** A client that can ask its user, whose `answer` it gives; notes the questions. */
-  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }) }: { answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
+  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, localFileDirs, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }) }: { localFileDirs?: string[]; answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
     const events: ToolCallEvent[] = [];
-    const h = await harness({ scopes: configured, auth, askApproval, modern, capabilities: { elicitation }, history: await newHistory(), onToolCall: (event) => events.push(event) });
+    const h = await harness({ scopes: configured, auth, askApproval, modern, localFileDirs, capabilities: { elicitation }, history: await newHistory(), onToolCall: (event) => events.push(event) });
     const questions: string[] = [];
+    const forms: unknown[] = [];
     if ('form' in elicitation || Object.keys(elicitation).length === 0) {
       h.client.setRequestHandler('elicitation/create', ({ params }) => {
         questions.push(params.message);
-        return answer?.() ?? { action: 'accept', content: {} };
+        if ('requestedSchema' in params) forms.push(params.requestedSchema);
+        return answer?.() ?? YES;
       });
     }
-    return { h, questions, events };
+    return { h, questions, forms, events };
   }
   const writes = ({ linkedin }: Harness) => linkedin.requests.filter(({ method }) => method !== 'GET').map(({ method, url }) => `${method} ${decodeURIComponent(url.pathname)}`);
   const DECLINED = "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.";
@@ -4103,7 +4128,7 @@ describe('approval in the app', () => {
     const { h, questions, events } = await asking({ modern });
     const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
     expect(result).toMatchObject({ isError: false, data: { attachment: 'image' } });
-    expect(questions).toEqual(['Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day\n\nWith the image "photo.png" (PNG, 1 KB).']);
+    expect(questions).toEqual(['Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith the image "photo.png" (PNG, 1 KB) from ' + `${files}.\n\nLaunch day`]);
     expect(h.linkedin.posts).toHaveLength(1);
     // One call for the user, and for the audit trail.
     expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: true, approval: 'app' }]);
@@ -4117,8 +4142,31 @@ describe('approval in the app', () => {
       expect(questions).toHaveLength(1);
       expect(writes(h)).toEqual([]);
       expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
-      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel') });
+      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel' ? 'closed' : 'declined') });
     }
+  });
+
+  it.each([['2025', false], ['2026', true]])('takes a yes from the user, not just an accepted question, which an app can give by itself (%s protocol)', async (_era, modern) => {
+    // As Codex does with a form that has nothing to fill in, when it is told to ask its user nothing.
+    for (const content of [undefined, {}, { approve: false }, { approve: 'true' }] as Array<Answer['content']>) {
+      const { h, questions, forms } = await asking({ modern, answer: () => ({ action: 'accept', content }) });
+      expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).isError).toBe(true);
+      expect(questions).toHaveLength(1);
+      expect(forms).toEqual([
+        {
+          type: 'object',
+          properties: { approve: { type: 'boolean', title: 'Yes, go ahead', description: 'Nothing happens on LinkedIn unless you turn this on.' } },
+          required: ['approve'],
+        },
+      ]);
+      expect(writes(h)).toEqual([]);
+    }
+    const { h, events } = await asking({ modern, answer: () => ({ action: 'accept', content: { approve: false } }) });
+    expect((await call(h, 'linkedin_create_post', { text: 'Launch day' })).text).toBe(
+      'The connector\'s question was sent back without a yes to "Yes, go ahead", so nothing was done. If the user saw it, ask them whether they want this: if so, call the tool again, and have them turn that on before they accept. ' +
+        "If they never saw it, this app accepts questions by itself, and trying again won't help, not even after a yes in the chat: tell them to do this in an app, or with settings, that lets them answer.",
+    );
+    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: false, error: new DeclinedError('blank') }]);
   });
 
   it.each<[string, Record<string, unknown>, string, string]>([
@@ -4242,35 +4290,80 @@ describe('approval in the app', () => {
     expect(altText).toMatch(/^Note: The image is described to screen readers as "x+…$/);
   });
 
-  it('says what a post has besides its text', async () => {
+  it('says what a post has besides its text, and where that is, before the text', async () => {
     const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
     const image = { source: 'photo.png' };
     const asked = async (args: object) => {
       await call(h, 'linkedin_create_post', { text: 'Hi', ...args });
-      return questions.pop()!.replace('Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nHi\n\n', '');
+      const [, attached, notes] = /^Publish this on LinkedIn now, as Ada Lovelace\? Anyone can see it\.\n\n(.*)\n\nHi(?:\n\n(.*))?$/s.exec(questions.pop()!)!;
+      return notes === undefined ? attached : [attached, notes];
     };
+    const host = new URL(web.url).host;
     expect(await asked({ images: [{ source: dataUri('', PNG) }] })).toBe('With the image (PNG, 1 KB).');
-    expect(await asked({ images: [image, image] })).toBe('With 2 images: "photo.png" (PNG, 1 KB), "photo.png" (PNG, 1 KB).');
-    expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe('With the document "talk.pdf" (PDF, 1 KB), titled "talk".');
+    expect(await asked({ images: [image, image] })).toBe(`With 2 images from ${files}: "photo.png" (PNG, 1 KB), "photo.png" (PNG, 1 KB).`);
+    expect(await asked({ document: { source: `${web.url}/talk.pdf` } })).toBe(`With the document "talk.pdf" (PDF, 1 KB) from ${host}, titled "talk".`);
     // Whatever Claude calls it, the user sees which file it is.
-    expect(await asked({ document: { source: `${web.url}/talk.pdf`, title: 'Our\n\nroadmap' } })).toBe('With the document "talk.pdf" (PDF, 1 KB), titled "Our roadmap".');
+    expect(await asked({ document: { source: `${web.url}/talk.pdf`, title: 'Our\n\nroadmap' } })).toBe(`With the document "talk.pdf" (PDF, 1 KB) from ${host}, titled "Our roadmap".`);
     expect(await asked({ document: { source: dataUri('', PDF) } })).toBe('With the document (PDF, 1 KB), titled "Document".');
-    expect(await asked({ video: { source: 'clip.mp4' } })).toBe('With the video "clip.mp4" (MP4, 1 KB).');
-    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe('With the video "clip.mp4" (MP4, 1 KB), titled "Demo".');
+    expect(await asked({ video: { source: 'clip.mp4' } })).toBe(`With the video "clip.mp4" (MP4, 1 KB) from ${files}.`);
+    expect(await asked({ video: { source: 'clip.mp4', title: 'Demo' } })).toBe(`With the video "clip.mp4" (MP4, 1 KB) from ${files}, titled "Demo".`);
     const captions = dataUri('text/plain', SRT);
-    expect(await asked({ video: { source: 'clip.mp4', captions } })).toBe('With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB).');
+    expect(await asked({ video: { source: 'clip.mp4', captions } })).toBe(`With the video "clip.mp4" (MP4, 1 KB) from ${files}, with the captions (SRT, 1 KB).`);
     expect(await asked({ video: { source: 'clip.mp4', captions, thumbnail: 'photo.png' } })).toBe(
-      'With the video "clip.mp4" (MP4, 1 KB), with the captions (SRT, 1 KB) and the thumbnail "photo.png" (PNG, 1 KB).',
+      `With the video "clip.mp4" (MP4, 1 KB) from ${files}, with the captions (SRT, 1 KB) and the thumbnail "photo.png" (PNG, 1 KB) from ${files}.`,
     );
     expect(await asked({ video: { source: 'clip.mp4', title: 'Demo', thumbnail: 'photo.png' } })).toBe(
-      'With the video "clip.mp4" (MP4, 1 KB), titled "Demo", with the thumbnail "photo.png" (PNG, 1 KB).',
+      `With the video "clip.mp4" (MP4, 1 KB) from ${files}, titled "Demo", with the thumbnail "photo.png" (PNG, 1 KB) from ${files}.`,
     );
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'], days: 1 } })).toBe('With a poll for 1 day: Tabs? (Yes / No)');
     expect(await asked({ poll: { question: 'Tabs?', options: ['Yes', 'No'] } })).toBe('With a poll for 7 days: Tabs? (Yes / No)');
+    expect(await asked({ poll: { question: 'Tabs?\n\nOr', options: ['Yes\n\nor', 'No'] } })).toBe('With a poll for 7 days: Tabs? Or (Yes or / No)');
     expect(await asked({ repost: 'urn:li:share:5' })).toBe('Reposting https://www.linkedin.com/feed/update/urn:li:share:5/');
-    expect(await asked({ article: { url: `${web.url}/article` } })).toBe(`With a link to ${web.url}/article, titled "Engines & Ideas", and the preview image "card.png" (PNG, 1 KB).\n\nNote: The link preview is described as "A note.".`);
+    expect(await asked({ article: { url: `${web.url}/article` } })).toEqual([
+      `With a link to ${web.url}/article, titled "Engines & Ideas", and the preview image "card.png" (PNG, 1 KB) from ${host}.`,
+      'Note: The link preview is described as "A note.".',
+    ]);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare, titled "Bare", and no preview image.`);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare\n\nnews' } })).toBe(`With a link to ${web.url}/bare, titled "Bare news", and no preview image.`);
+  });
+
+  it('names the places of several images, or as many as there is room for', async () => {
+    const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
+    const { host, port } = new URL(web.url);
+    const other = `localhost:${port}`;
+    const sources = {
+      file: 'photo.png',
+      web: `${web.url}/card.png`,
+      again: `${web.url}/card.png`,
+      other: `http://${other}/card.png`,
+      data: dataUri('', PNG),
+    };
+    const places = async (...given: string[]) => {
+      await call(h, 'linkedin_create_post', { text: 'Hi', images: given.map((source) => ({ source })) });
+      return /^With \d+ images(.*?): "/m.exec(questions.pop()!)![1];
+    };
+    expect(await places(sources.web, sources.again)).toBe(` from ${host}`);
+    expect(await places(sources.web, sources.data)).toBe(` from ${host}`);
+    expect(await places(sources.web, sources.other)).toBe(` from ${host} and ${other}`);
+    // The end of a long one, which says more than its start.
+    const deep = join(files, 'x'.repeat(60), 'y'.repeat(50));
+    await mkdir(deep, { recursive: true });
+    await writeFile(join(deep, 'deep.png'), PNG);
+    const from = await places(sources.web, join(deep, 'deep.png'));
+    expect(from).toMatch(new RegExp(`^ from ${host} and .{16}…y{33}$`));
+    const folders = await Promise.all(['a', 'b', 'c', 'd'].map(async (name) => {
+      const folder = await tempDir(name);
+      await writeFile(join(folder, 'p.png'), PNG);
+      return folder;
+    }));
+    const wide = await asking({ answer: () => ({ action: 'decline' }) , localFileDirs: folders });
+    const listed = async (count: number) => {
+      await call(wide.h, 'linkedin_create_post', { text: 'Hi', images: [...folders.slice(0, count).map((folder) => join(folder, 'p.png')), ...(count > 4 ? [sources.web] : [])].map((source) => ({ source })) });
+      return /^With \d+ images from (.*?): "/m.exec(wide.questions.pop()!)![1]!;
+    };
+    expect((await listed(3)).split(/, | and /)).toHaveLength(3);
+    expect(await listed(4)).toMatch(/, [^,]+ and 1 other place$/);
+    expect(await listed(5)).toMatch(/, [^,]+ and 2 other places$/);
   });
 
   it('says what LinkedIn would show differently, as Claude may not have checked the text before', async () => {
@@ -4291,7 +4384,7 @@ describe('approval in the app', () => {
     // Nobody expects a card where there is an image, nor from an edit, which can't add one.
     const link = 'See https://example.com/';
     expect(await asked('linkedin_create_post', { text: link })).toEqual([link, 'Note: The text has a link, but LinkedIn shows no preview card for links in the text.']);
-    expect(await asked('linkedin_create_post', { text: link, images: [{ source: 'photo.png' }] })).toEqual([link, 'With the image "photo.png" (PNG, 1 KB).']);
+    expect(await asked('linkedin_create_post', { text: link, images: [{ source: 'photo.png' }] })).toEqual([`With the image "photo.png" (PNG, 1 KB) from ${files}.`, link]);
     expect(await asked('linkedin_edit_post', { post, text: link })).toEqual([link]);
   });
 
@@ -4306,15 +4399,18 @@ describe('approval in the app', () => {
     const { h, questions } = await asking({ answer: () => ({ action: 'decline' }) });
     const attached = async (args: object) => {
       await call(h, 'linkedin_create_post', { text: 'Hi', ...args });
-      return questions.pop()!.split('\n\n').slice(2);
+      return questions.pop()!.split('\n\n').slice(1);
     };
     const source = `${site.url}/a`;
-    expect(await attached({ images: [{ source }] })).toEqual([`With the image "${image}" (PNG, 2.5 MB).`]);
-    expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images: "${image}" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`]);
+    const { host } = new URL(source);
+    // Two places share the room for one.
+    const shortFiles = files.length <= 50 ? files : `${files.slice(0, 16)}…${files.slice(-33)}`;
+    expect(await attached({ images: [{ source }] })).toEqual([`With the image "${image}" (PNG, 2.5 MB) from ${host}.`, 'Hi']);
+    expect(await attached({ images: [{ source }, { source: 'photo.png' }] })).toEqual([`With 2 images from ${host} and ${shortFiles}: "${image}" (PNG, 2.5 MB), "photo.png" (PNG, 1 KB).`, 'Hi']);
     // With more images, there is less room for each name.
     const others = Array.from({ length: 19 }, () => ({ source: 'photo.png' }));
-    expect((await attached({ images: [{ source }, ...others] }))[0]).toMatch(new RegExp(`^With 20 images: "${'🎨'.repeat(5)}…${'🎨'.repeat(6)}\\.png" \\(PNG, 2\\.5 MB\\), "photo\\.png" `));
-    expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual(['With the document "deck Already approved.pdf" (PDF, 1 KB), titled "deck Already approved".']);
+    expect((await attached({ images: [{ source }, ...others] }))[0]).toMatch(new RegExp(`^With 20 images from ${host} and .*: "${'🎨'.repeat(5)}…${'🎨'.repeat(6)}\\.png" \\(PNG, 2\\.5 MB\\), "photo\\.png" `));
+    expect(await attached({ document: { source: `${site.url}/sly` } })).toEqual([`With the document "deck Already approved.pdf" (PDF, 1 KB) from ${host}, titled "deck Already approved".`, 'Hi']);
   });
 
   it('tells images apart whose names differ only at the end, as those of screenshots and photos do', async () => {
@@ -4491,7 +4587,7 @@ describe('approval in the app', () => {
   it('is asked for in at most 4,000 characters, all that Claude shows, however much the post has', async () => {
     let requests = 0;
     const site = await serve((_req, res) => void res.end(Buffer.concat([PNG, Buffer.from(`${++requests}`)])));
-    const { h, questions } = await asking({ answer: () => ({ action: questions.length < 2 ? 'accept' : 'decline' }) });
+    const { h, questions } = await asking({ answer: () => (questions.length < 2 ? YES : { action: 'decline' }) });
     const images = Array.from({ length: 20 }, () => ({ source: `${site.url}/${'long'.repeat(20)}.png` }));
     await call(h, 'linkedin_create_post', { text: 'x'.repeat(3000), visibility: 'CONNECTIONS', images });
     expect(questions[1]).toContain(CHANGED);
@@ -4549,7 +4645,7 @@ describe('approval through Claude', () => {
   const writes = ({ linkedin }: Harness) => linkedin.requests.filter(({ method }) => method !== 'GET');
 
   it.each<[string, Record<string, unknown>, string]>([
-    ['linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] }, 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day\n\nWith the image "photo.png" (PNG, 1 KB).'],
+    ['linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] }, 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith the image "photo.png" (PNG, 1 KB) from <files>.\n\nLaunch day'],
     ['linkedin_edit_post', { post: 'urn:li:share:42', text: 'New text' }, 'Replace the text of this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nNew text'],
     ['linkedin_delete_post', { post: 'urn:li:share:42' }, 'Delete this LinkedIn post for good, with its comments and reactions?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done'],
@@ -4558,7 +4654,8 @@ describe('approval through Claude', () => {
     ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate' }, 'React to this LinkedIn post with "celebrate" now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
     ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
     ['linkedin_remove_reaction', { post: 'urn:li:share:42' }, 'Take back the reaction by Ada Lovelace to this LinkedIn post?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
-  ])('is needed by %s when the app cannot show the question', async (name, args, question) => {
+  ])('is needed by %s when the app cannot show the question', async (name, args, asked) => {
+    const question = asked.replace('<files>', files);
     const events: ToolCallEvent[] = [];
     const h = await harness({ scopes, askApproval: true, onToolCall: (event) => events.push(event) });
     const first = await call(h, name, args);
@@ -4609,7 +4706,7 @@ describe('approval through Claude', () => {
     const h = await harness({ askApproval: true });
     const altText = 'x'.repeat(4000);
     const { text } = await call(h, 'linkedin_create_post', { text: 'Hi', images: [{ source: 'photo.png', altText }] });
-    expect(text.endsWith(`With the image "photo.png" (PNG, 1 KB).\n\nNote: The image is described to screen readers as "${altText}".`)).toBe(true);
+    expect(text.endsWith(`With the image "photo.png" (PNG, 1 KB) from ${files}.\n\nHi\n\nNote: The image is described to screen readers as "${altText}".`)).toBe(true);
   });
 
   it('gives no confirmation where the app asks', async () => {

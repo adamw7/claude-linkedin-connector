@@ -101,7 +101,10 @@ to do about it.
   | Publishes | false | false | false | true |
   | Edits, deletes, takes back | false | true | true | true |
   | Reads only the user's own data | true | – | – | false |
-  | Reads and may fetch a URL | true | – | – | true |
+  | Opens links Claude gives it (`OPENS_LINKS`) | false | false | true | true |
+
+  A tool that opens links isn't read-only, though it changes nothing: the address can carry what is in the conversation to
+  whoever it belongs to, so the user should be asked. Give a tool that only reads no way to open one.
 
 **Local and remote**: a remote server must never read its own disk. Load media with `load`, and any other file only
 when `localFileDirs` is defined. The post history (`history`) exists only in local mode.

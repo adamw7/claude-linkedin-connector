@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 
 /** How long an opener may run before the page counts as open: some run for as long as the browser they started. */
 const OPENED_AFTER_MS = 3_000;
@@ -13,7 +14,8 @@ export function openBrowser(url: string, openedAfterMs = OPENED_AFTER_MS): Promi
     process.platform === 'darwin'
       ? ['open', [url]]
       : process.platform === 'win32'
-        ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
+        ? // By its full path, as Windows would otherwise look for a rundll32.exe in the project the connector runs in first.
+          [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', url]]
         : ['xdg-open', [url]];
   return new Promise((resolve) => {
     try {

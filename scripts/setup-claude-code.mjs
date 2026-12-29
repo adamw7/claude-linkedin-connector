@@ -110,9 +110,12 @@ function cmdArgument(arg) {
   return quoted.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
-/** Resolves a command on the PATH to the file Windows would run, e.g. C:\...\npm.cmd. */
+/** A program that comes with Windows, by its full path: Windows would otherwise look for one by that name in the folder setup runs in first. */
+const system32 = (program) => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', program);
+
+/** Resolves a command on the PATH to the file Windows would run, e.g. C:\...\npm.cmd. Not to one in the folder setup runs in, where `where` looks first unless told so. */
 function whereIs(command) {
-  const result = spawnSync('where', [command], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(system32('where.exe'), [`$PATH:${command}`], { encoding: 'utf8', windowsHide: true });
   // `where` also lists npm's extensionless shell-script shims, which Windows can't run.
   return result.stdout
     ?.split(/\r?\n/)
@@ -126,7 +129,7 @@ function spawnArgs(command, args) {
   if (!file) return [command, args, {}]; // fails with ENOENT below
   if (!/\.(cmd|bat)$/i.test(file)) return [file, args, {}];
   const line = [file.replace(CMD_META, '^$1'), ...args.map(cmdArgument)].join(' ');
-  return [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }];
+  return [process.env.ComSpec ?? system32('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }];
 }
 
 function run(command, args, { env, quiet = false } = {}) {
@@ -210,7 +213,7 @@ function copyToClipboard(value) {
     process.platform === 'darwin'
       ? [['pbcopy']]
       : IS_WINDOWS
-        ? [['clip']]
+        ? [[system32('clip.exe')]]
         : [...(process.env.WAYLAND_DISPLAY ? [['wl-copy']] : []), ['xclip', '-selection', 'clipboard'], ['xsel', '--clipboard', '--input'], ['clip.exe']]; // the last in WSL
   return tools.some(
     ([command, ...args]) => spawnSync(command, args, { input: value, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3_000, windowsHide: true }).status === 0,
@@ -220,7 +223,7 @@ function copyToClipboard(value) {
 /** Opens a page in the user's browser, best effort, as src/auth/open-browser.ts does, which a clone may not have built yet. */
 function openPage(url) {
   const [command, args] =
-    process.platform === 'darwin' ? ['open', [url]] : IS_WINDOWS ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
+    process.platform === 'darwin' ? ['open', [url]] : IS_WINDOWS ? [system32('rundll32.exe'), ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
   // Without a browser here, as over SSH, the user opens the link shown.
   spawn(command, args, { stdio: 'ignore', detached: true })
     .on('error', () => {})

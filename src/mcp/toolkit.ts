@@ -99,6 +99,12 @@ export interface Call {
 const CONNECTOR_ASKS =
   "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
 
+/**
+ * For a tool that changes nothing on LinkedIn, but opens links Claude gives it. Not marked read-only, as apps may run those without
+ * asking: a page that talks Claude into it could then have what is in the conversation sent to its owner, in the address of a link.
+ */
+export const OPENS_LINKS = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const satisfies ToolAnnotations;
+
 /** `check` is for when LinkedIn can't process an upload, for which it gives no reason: its limits the connector doesn't check. */
 const ASSETS = {
   images: { noun: 'image', check: 'Check that it opens, and that it has at most 36 megapixels, or save it again as a JPEG or PNG.' },
@@ -150,6 +156,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     localFileDirs !== undefined
       ? `a local file in ${folders} (its absolute path, or just its name), an http(s) URL or a base64 data: URI`
       : 'an http(s) URL or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files)';
+  /** Where a data export may come from. Not a link on the user's computer, where they have the file: reading one can then do without their permission. */
+  const exportSources =
+    localFileDirs !== undefined ? `a local file in ${folders} (its absolute path, or just its name) or a base64 data: URI` : mediaSources;
   /** Names a feature's setting for whoever can change it: the user (in the Claude Desktop extension or as a variable), or the server's operator. */
   const settingName = (feature: Feature) => (mode === 'local' ? `"${feature.setting}" (${feature.variable})` : feature.variable);
 
@@ -374,8 +383,12 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
   const load = (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> => loadMedia(source, kind, { ...sources, signal });
   /** The content of one of LinkedIn's data exports, or of a file from one. */
-  const loadExport = async (source: string, signal: AbortSignal, maxBytes = MAX_EXPORT_BYTES): Promise<Buffer> =>
-    (await readSource(source, maxBytes, 'file', { ...sources, signal })).data;
+  const loadExport = async (source: string, signal: AbortSignal, maxBytes = MAX_EXPORT_BYTES): Promise<Buffer> => {
+    if (localFileDirs !== undefined && /^\s*https?:/i.test(source)) {
+      throw new UserInputError(`This doesn't open links. Have the user save the file in one of the folders local files may come from (${folders}), and pass its name or path.`);
+    }
+    return (await readSource(source, maxBytes, 'file', { ...sources, signal })).data;
+  };
 
   /** Uploads an image or document, then waits a while (until `deadline` at the latest) for LinkedIn to process it. */
   const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
@@ -450,6 +463,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     now,
     localFileDirs,
     mediaSources,
+    exportSources,
     settingName,
     signIn,
     tool,

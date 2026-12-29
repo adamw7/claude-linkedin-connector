@@ -13,7 +13,7 @@ import { describeChanges } from '../changes.js';
 import { characters, EMBED_HINT, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
-import type { Call, Toolkit } from '../toolkit.js';
+import { type Call, OPENS_LINKS, type Toolkit } from '../toolkit.js';
 
 /**
  * Stop waiting for uploads to finish processing this long after the post was asked for, and publish anyway.
@@ -94,6 +94,10 @@ function pixelWarning({ data }: LoadedMedia, name: string): string[] {
 /** The most characters of a file's name in a question to the user, and of those of several images together: apps show 4,000 in all, of which the post's text can take 3,000. */
 const NAME_CHARACTERS = 60;
 const LISTED_NAMES_CHARACTERS = 320;
+/** The same for where files are: their folder, or the host of the link to them. */
+const PLACE_CHARACTERS = 100;
+/** The most places named; of more, the others are only counted. */
+const LISTED_PLACES = 3;
 
 /** `name` with at most `longest` characters: without its middle, and with more of its end than of its start, as the names of photos and screenshots differ there. */
 function shortened(name: string, longest: number): string {
@@ -101,6 +105,16 @@ function shortened(name: string, longest: number): string {
   if (characters.length <= longest) return name;
   const start = Math.floor((longest - 1) / 3);
   return `${characters.slice(0, start).join('')}…${characters.slice(start + 1 - longest).join('')}`;
+}
+
+/** Says where files are, as their names alone don't tell which of two they are, or whose: from /home/ada/Downloads. */
+function describePlaces(files: LoadedMedia[]): string {
+  const places = [...new Set(files.flatMap(({ place }) => place ?? []))];
+  if (places.length === 0) return '';
+  const named = places.slice(0, LISTED_PLACES).map((place) => shortened(oneLine(place), Math.floor(PLACE_CHARACTERS / Math.min(places.length, LISTED_PLACES))));
+  const others = places.length - named.length;
+  if (others > 0) named.push(`${others} other place${others === 1 ? '' : 's'}`);
+  return ` from ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`}`;
 }
 
 /** Tells a file from another for the user: "photo.png" (PNG, 340 KB). */
@@ -112,26 +126,30 @@ function describeFile(media: LoadedMedia, longest = NAME_CHARACTERS): string {
   return `${shown && `"${shown}" `}(${formatName(media)}, ${size})`;
 }
 
+/** The same with where it is: "photo.png" (PNG, 340 KB) from /home/ada/Downloads. */
+const describePlaced = (media: LoadedMedia) => `${describeFile(media)}${describePlaces([media])}`;
+
 /** What the post calls a file or a link, which is published too, and may say something else than the file's own name. */
 const titled = (title: string | undefined) => (title === undefined ? '' : `, titled "${oneLine(title)}"`);
 
 /** What a post has besides its text, for the question whether to publish it. */
 function describeAttachment({ images, document, video, poll, repostOf, article }: PreparedPost): string {
-  if (images?.length === 1) return `With the image ${describeFile(images[0]!.media)}.`;
+  if (images?.length === 1) return `With the image ${describePlaced(images[0]!.media)}.`;
   if (images) {
     const longest = Math.min(NAME_CHARACTERS, Math.floor(LISTED_NAMES_CHARACTERS / images.length));
-    return `With ${images.length} images: ${images.map(({ media }) => describeFile(media, longest)).join(', ')}.`;
+    const files = images.map(({ media }) => media);
+    return `With ${images.length} images${describePlaces(files)}: ${files.map((media) => describeFile(media, longest)).join(', ')}.`;
   }
-  if (document) return `With the document ${describeFile(document.media)}${titled(document.title)}.`;
+  if (document) return `With the document ${describePlaced(document.media)}${titled(document.title)}.`;
   if (video) {
     const { captions, thumbnail } = video;
-    const extras = [captions && `the captions ${describeFile(captions)}`, thumbnail && `the thumbnail ${describeFile(thumbnail)}`].filter(Boolean);
-    return `With the video ${describeFile(video.media)}${titled(video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
+    const extras = [captions && `the captions ${describePlaced(captions)}`, thumbnail && `the thumbnail ${describePlaced(thumbnail)}`].filter(Boolean);
+    return `With the video ${describePlaced(video.media)}${titled(video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
   }
-  if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${poll.question} (${poll.options.join(' / ')})`;
+  if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${oneLine(poll.question)} (${poll.options.map(oneLine).join(' / ')})`;
   if (repostOf) return `Reposting ${postUrl(repostOf)}`;
   if (article) {
-    const image = article.thumbnail ? `the preview image ${describeFile(article.thumbnail)}` : 'no preview image';
+    const image = article.thumbnail ? `the preview image ${describePlaced(article.thumbnail)}` : 'no preview image';
     return `With a link to ${article.url}${titled(article.title)}, and ${image}.`;
   }
   return '';
@@ -456,7 +474,7 @@ export function registerPostTools(toolkit: Toolkit): void {
           confirmation: z.string().optional().describe('Once the user has approved this post, pass this to linkedin_create_post, with the same arguments.'),
         }),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: OPENS_LINKS,
     },
     async (args, call) => {
       const post = await preparePost(args, call);
@@ -527,7 +545,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment } = post;
       const audience = `${args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.'}${args.allowReposts ? '' : ' Nobody can repost it.'}`;
       const extra = describeAttachment(post);
-      const question = `Publish this on LinkedIn now, as ${await actorName(client, author, session)}? ${audience}\n\n${args.text}${extra && `\n\n${extra}`}`;
+      // What is attached comes before the text, which could otherwise bury it, or end in words that pass for it.
+      const question = `Publish this on LinkedIn now, as ${await actorName(client, author, session)}? ${audience}${extra && `\n\n${extra}`}\n\n${args.text}`;
       const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
       await call.approve(withNotes(question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };

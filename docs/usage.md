@@ -99,16 +99,17 @@ these, and when trying again would publish something twice. To add it:
 ### Approving a post
 
 - **You approve everything, once.** Before anything is published, edited, commented, reacted to or deleted, the connector
-  asks for your OK with the exact text, the attached files by their own names, a link preview's description and how Claude
-  describes images to screen readers. It does nothing unless you accept, whatever a page Claude read told it to do. If you
-  don't accept, tell Claude what to change.
+  asks for your OK with the exact text, the attached files by their own names and where they are from, a link preview's
+  description and how Claude describes images to screen readers. To say yes, turn on **Yes, go ahead** and accept: nothing
+  happens otherwise, whatever a page Claude read told it to do. If you don't want it, tell Claude what to change.
 - **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
   With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
 - **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
   before you approve, and tells you what the link preview card will show.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.
 - **Claude also asks you to allow each tool call.** Once you have seen the connector's own question in the app you use, you
-  can allow its tools there permanently: the connector still asks each time.
+  can allow its tools there permanently: the connector still asks each time. Not so for `linkedin_preview_post`, which changes
+  nothing on LinkedIn, but opens the links in a post: while Claude reads pages or messages from others, look at which.
 - **Some apps can't show the connector's question**, among them those that connect to a remote server with an MCP version
   before 2026. There, Claude is told to ask you, and confirms with a code from the connector that stands for exactly this text
   and these files. The connector has to take Claude's word that you approved, so don't permanently allow the tools that publish

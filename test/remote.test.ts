@@ -1760,7 +1760,7 @@ describe('approval', () => {
     const questions: string[] = [];
     const actions = ['decline', 'accept'] as const;
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
-    client.setRequestHandler('elicitation/create', ({ params }) => ({ action: actions[questions.push(params.message) - 1]!, content: {} }));
+    client.setRequestHandler('elicitation/create', ({ params }) => ({ action: actions[questions.push(params.message) - 1]!, content: { approve: true } }));
     await client.connect(await signedInTransport(remote));
     const publish = () => client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Launch day' } });
     expect(await publish()).toMatchObject({ isError: true });
@@ -1780,7 +1780,7 @@ describe('approval', () => {
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } });
     client.setRequestHandler('elicitation/create', ({ params }) => {
       questions.push(params.message);
-      return { action: 'accept', content: {} };
+      return { action: 'accept', content: { approve: true } };
     });
     const transport = await signedInTransport(remote);
     await remote.restart({ scopes });
@@ -1797,7 +1797,7 @@ describe('approval', () => {
     const questions: string[] = [];
     client.setRequestHandler('elicitation/create', ({ params }) => {
       questions.push(params.message);
-      return { action: 'accept', content: {} };
+      return { action: 'accept', content: { approve: true } };
     });
     await client.connect(await signedInTransport(remote));
     const post = { text: 'Launch day' };

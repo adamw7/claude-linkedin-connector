@@ -234,7 +234,7 @@ async function main() {
     const questions = [];
     const signedOut = await connect(bin, { ...local, PATH: `${browser}:${local.PATH}` }, (question) => {
       questions.push(question);
-      return { action: 'accept', content: {} };
+      return { action: 'accept', content: { approve: true } };
     });
     linkedin.requests.length = 0;
     const first = await signedOut.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'First post' } });

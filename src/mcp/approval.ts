@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { type CallToolResult, type ClientCapabilities, inputRequired, type InputRequiredResult, inputResponse, type ServerContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DeclinedError } from '../errors.js';
+import { APPROVE_LABEL, DeclinedError } from '../errors.js';
 
 /**
  * Has the user approve what a call is about to do on LinkedIn: Claude is told to get their approval first, but text it
@@ -28,6 +28,16 @@ export class ApprovalNeeded extends Error {
 
 /** The name of the question in what the client gets and sends back. */
 const QUESTION = 'approval';
+
+/**
+ * What the app has the user fill in. Not an empty form, although a yes is all it takes: apps that are told to ask their user nothing,
+ * such as Codex, accept that by themselves, and would publish without anybody having seen the question.
+ */
+const FORM = {
+  type: 'object' as const,
+  properties: { approve: { type: 'boolean' as const, title: APPROVE_LABEL, description: 'Nothing happens on LinkedIn unless you turn this on.' } },
+  required: ['approve'],
+};
 
 /** The argument Claude passes a code in. */
 export const confirmationField = z
@@ -88,13 +98,14 @@ function throughApp({ mcpReq }: ServerContext, tool: string, args: unknown): App
   return async (question, content) => {
     const answer = inputResponse(mcpReq.inputResponses, QUESTION);
     // Whatever changed since they were asked, a no stays one.
-    if (answer.kind === 'elicit' && answer.action !== 'accept') throw new DeclinedError(answer.action === 'cancel');
+    if (answer.kind === 'elicit' && answer.action !== 'accept') throw new DeclinedError(answer.action === 'cancel' ? 'closed' : 'declined');
+    if (answer.kind === 'elicit' && answer.content?.approve !== true) throw new DeclinedError('blank');
     // A yes counts only for exactly what was asked.
     const asked = createHash('sha256').update(JSON.stringify([tool, args, content?.(), question])).digest('base64url');
     const before = mcpReq.requestState();
     if (answer.kind === 'elicit' && before === asked) return;
     const message = shownInApp(before === undefined || before === asked ? question : `${CHANGED}\n\n${question}`);
-    const request = inputRequired.elicit({ message, requestedSchema: { type: 'object', properties: {} } });
+    const request = inputRequired.elicit({ message, requestedSchema: FORM });
     throw new ApprovalNeeded(inputRequired({ inputRequests: { [QUESTION]: request }, requestState: asked }));
   };
 }

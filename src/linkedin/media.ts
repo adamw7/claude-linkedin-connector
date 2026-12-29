@@ -43,6 +43,8 @@ export interface LoadedMedia {
   mimeType: string;
   /** File name from the path, or from the download (its Content-Disposition, else its URL), when there is one. */
   filename?: string;
+  /** Where it is: the folder of a local file, or the host of the link to it; none for a data: URI. */
+  place?: string;
 }
 
 export interface MediaSourceOptions {
@@ -281,10 +283,7 @@ async function locate(path: string, dirs: string[], cwd: string, home: string): 
   throw new UserInputError(`${notFound} If it is somewhere else, pass its full path.`);
 }
 
-interface SourceFile {
-  data: Buffer;
-  filename?: string;
-}
+type SourceFile = Omit<LoadedMedia, 'mimeType'>;
 
 /** The content of a base64 data: URI; undefined for a source that is no data: URI. */
 function readDataUri(source: string, maxBytes: number, noun: string): Buffer | undefined {
@@ -308,7 +307,9 @@ async function download(url: string, maxBytes: number, { allowPrivateNetwork, si
   const name = basename(new URL(result.url).pathname);
   // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
   // slash (%2F), as in links to files in cloud storage, only shows once decoded.
-  return { data: result.data, filename: dispositionFilename(result.contentDisposition) ?? nameOnly(decodePercent(name) ?? name) };
+  const filename = dispositionFilename(result.contentDisposition) ?? nameOnly(decodePercent(name) ?? name);
+  // Of the link that was given, which the user may know, and not of what it redirects to.
+  return { data: result.data, filename, place: new URL(url).host };
 }
 
 /** The error about a file outside `dirs`, which says how to have it read all the same. */
@@ -348,7 +349,7 @@ async function readLocalFile(source: string, maxBytes: number, dirs: string[], o
     const info = await stat(real);
     if (!info.isFile()) throw new UserInputError(`${absolute} is not a file.`);
     if (info.size > maxBytes) throw new UserInputError(`${absolute} is larger than ${maxBytes / MB} MB.`);
-    return { data: await readFile(real), filename: basename(absolute) };
+    return { data: await readFile(real), filename: basename(absolute), place: dirname(absolute) };
   } catch (error) {
     if (error instanceof UserInputError) throw error;
     // Not even whether it exists.
@@ -380,13 +381,14 @@ export async function readSource(source: string, maxBytes: number, noun: string,
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const { data, filename } = await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options);
+  const file = await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options);
+  const { data } = file;
   const mimeType = KINDS[kind].sniff(data);
   if (!mimeType) {
     const actual = identifyUnsupported(data);
     throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not ${KINDS[kind].expected}.${actual ? ` ${actual.fix}` : ''}`);
   }
-  return { data, mimeType, filename };
+  return { ...file, mimeType };
 }
 
 /** What people call the formats LinkedIn accepts, and a file in one. */

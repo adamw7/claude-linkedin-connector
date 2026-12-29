@@ -37,8 +37,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The question whether to publish names the file of a document or video as well as its title: `With the document "Q3-final.pdf" (PDF, 340 KB),
-  titled "Q3 results".` Before, it had only the title, so you couldn't tell if it was the right file.
+- The question whether to publish names the file of a document or video as well as its title, says which folder or website each file is
+  from, and has all that above the text: `With the document "Q3-final.pdf" (PDF, 340 KB) from /Users/ada/Downloads, titled "Q3 results".`
+  Before, it had only the title, below the text, so you couldn't tell if it was the right file.
 - With several images, that question has room for longer names, and shortens those that are longer still in the middle. Before, it cut
   them off after 15 characters, so photos and screenshots, whose names differ only at the end, all looked the same.
 - When Claude posts, comments or reacts as a LinkedIn Page, the question links to the Page, and has its name if you turned on **List my
@@ -63,6 +64,19 @@ All notable changes to this project are documented here. The format follows
   Before, the card could be published with a title such as "{{title}}".
 - Remote server: in the last minute before a connection's 60 days are over, Claude renews it, or asks you to reconnect, as it does after
   that. Before, its calls failed with the advice to disconnect the connector and connect it again, even if it could be renewed.
+
+### Security
+
+- To approve what Claude is about to do on LinkedIn, turn on **Yes, go ahead** in the connector's question, then accept it. Before,
+  accepting was enough, which apps that are told never to ask you, such as Codex with full access, can do by themselves: a post
+  could go out without anybody having seen the question.
+- Your app may ask you before Claude checks a post with `linkedin_preview_post`, as that opens the links in it. Before, the connector
+  told apps that the tool only reads, so they could let Claude open any link without asking, and with it send its owner something from
+  your conversation, if a page had talked Claude into that. For the same reason, `linkedin_read_connections` no longer opens links on
+  your own computer: save the file in one of the folders Claude may read.
+- Windows: signing in, and `setup` for Claude Code, start only programs from Windows' own folder and your `PATH`. Before, a
+  `rundll32.exe` in the folder that Claude Code runs in, such as a project you downloaded, could run instead of the one that opens your
+  browser.
 
 ## [0.7.0] - 2026-12-28
 

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,13 +8,17 @@ const URL = 'https://www.linkedin.com/oauth/v2/authorization?response_type=code&
 
 describe.skipIf(process.platform === 'win32')('openBrowser', () => {
   let dir: string;
-  const path = process.env.PATH;
+  const { PATH, SystemRoot } = process.env;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'opener-'));
     process.env.PATH = dir;
+    process.env.SystemRoot = join(dir, 'windows');
+    mkdirSync(join(dir, 'windows', 'System32'), { recursive: true });
   });
   afterEach(() => {
-    process.env.PATH = path;
+    process.env.PATH = PATH;
+    if (SystemRoot === undefined) delete process.env.SystemRoot;
+    else process.env.SystemRoot = SystemRoot;
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -34,7 +38,8 @@ describe.skipIf(process.platform === 'win32')('openBrowser', () => {
 
   describe.each([
     ['darwin', 'open', [URL]],
-    ['win32', 'rundll32', ['url.dll,FileProtocolHandler', URL]],
+    // By its full path: Windows looks for one without in the working directory first, which can be a project somebody else wrote.
+    ['win32', 'windows/System32/rundll32.exe', ['url.dll,FileProtocolHandler', URL]],
     ['linux', 'xdg-open', [URL]],
     ['freebsd', 'xdg-open', [URL]],
   ])('on %s', (platform, command, args) => {
