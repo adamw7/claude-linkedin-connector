@@ -33,20 +33,18 @@ describe('parseLinkPreview', () => {
 
   it('parses hostile pages in linear time', () => {
     const megabyte = 1024 * 1024;
-    const start = performance.now();
-    parseLinkPreview(`<meta ${'a'.repeat(megabyte)}>`, 'https://example.com/');
-    parseLinkPreview('<meta'.repeat(megabyte / 5), 'https://example.com/');
-    parseLinkPreview('<title'.repeat(megabyte / 6), 'https://example.com/');
-    parseLinkPreview('<!--'.repeat(megabyte / 4), 'https://example.com/');
-    parseLinkPreview('<!---->'.repeat(megabyte / 7), 'https://example.com/');
-    parseLinkPreview('<title>'.repeat(megabyte / 7), 'https://example.com/');
-    parseLinkPreview('<script>'.repeat(megabyte / 8), 'https://example.com/');
-    parseLinkPreview('<script></script>'.repeat(megabyte / 17), 'https://example.com/');
-    parseLinkPreview('<script></style><style></script>'.repeat(megabyte / 32), 'https://example.com/');
-    for (const part of ['<meta ="', "<meta ='<meta =\"", '=""', '<meta =" ', '= ']) {
-      parseLinkPreview(`<meta ${part.repeat(megabyte / part.length)}`, 'https://example.com/');
+    const filled = (part: string) => part.repeat(megabyte / part.length);
+    const pages = [
+      `<meta ${filled('a')}>`,
+      ...['<meta', '<title', '<!--', '<!---->', '<title>', '<script>', '<script></script>', '<script></style><style></script>'].map(filled),
+      ...['<meta ="', "<meta ='<meta =\"", '=""', '<meta =" ', '= '].map((part) => `<meta ${filled(part)}`),
+    ];
+    for (const page of pages) {
+      const start = performance.now();
+      parseLinkPreview(page, 'https://example.com/');
+      // Milliseconds, or up to a second as the mutation tests run it; searching a page again and again took minutes.
+      expect(performance.now() - start, page.slice(0, 40)).toBeLessThan(5_000);
     }
-    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   it('ignores tags in HTML comments', () => {
