@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OUT = join(ROOT, 'npm-package');
-const COPIED = ['scripts/setup-claude-code.mjs', 'README.md', 'CHANGELOG.md', 'LICENSE'];
+const COPIED = ['scripts/setup-claude-code.mjs', '.claude/skills/use-linkedin/SKILL.md', 'README.md', 'CHANGELOG.md', 'LICENSE'];
 const LICENSES = 'THIRD-PARTY-LICENSES.txt';
 
 /** The licenses of the bundled packages, which ask for their text to go wherever their code goes. */

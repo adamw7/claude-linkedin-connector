@@ -137,9 +137,9 @@ async function main() {
   }
   const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : join(ROOT, 'npm-package')));
   const files = pack.files.map((file) => file.path);
-  const expected = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'scripts/setup-claude-code.mjs'];
+  const expected = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'scripts/setup-claude-code.mjs', '.claude/skills/use-linkedin/SKILL.md'];
   const stray = files.filter((path) => !path.startsWith('dist/') && !expected.includes(path));
-  check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, README, changelog and licenses', stray);
+  check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, the skill, README, changelog and licenses', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
   const unmapped = files.filter((path) => path.endsWith('.js') && !files.includes(`${path}.map`));
   check(unmapped.length === 0, 'compiled files without a source map', unmapped);
@@ -165,8 +165,10 @@ async function main() {
   // `mcp get` fails: no such server yet.
   writeFileSync(claude, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${work}/claude.log'\n[ "$1 $2" != "mcp get" ]\n`);
   chmodSync(claude, 0o755);
-  const setup = await run(bin, ['setup', '--no-login', '--client-id', 'smoke-client', '--client-secret', 'smoke-secret'], env({ PATH: `${work}:${env().PATH}` }));
+  // Releases up to 0.7.0 came without the skill.
+  const setup = await run(bin, ['setup', '--no-login', '--client-id', 'smoke-client', '--client-secret', 'smoke-secret', ...(spec ? [] : ['--skill'])], env({ PATH: `${work}:${env().PATH}` }));
   check(setup.status === 0, 'setup failed', setup);
+  if (!spec) check(existsSync(join(work, 'home', '.claude', 'skills', 'use-linkedin', 'SKILL.md')), 'setup did not save the skill', setup);
   const added = readFileSync(join(work, 'claude.log'), 'utf8').split('\n').find((line) => line.startsWith('mcp add-json linkedin '));
   const server = JSON.parse(/\{.*\}/.exec(added ?? '{}')[0]);
   check(server.args?.length === 1 && realpathSync(server.args[0]) === realpathSync(join(installed, 'dist', 'index.js')), 'setup registered an unexpected server', server);

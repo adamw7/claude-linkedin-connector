@@ -130,7 +130,7 @@ with it, but leave it off if you'd rather not grant that.
   `$(npm root -g)/claude-linkedin-connector/dist/index.js`.
 
 **Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them, such as `--scope local`,
-`--no-ask-approval` and `--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g.
+`--no-ask-approval`, `--skill` and `--no-login`. To change a setting later, run setup again with `--yes` and that option, e.g.
 `--yes --comments`: it keeps the others.
 
 **Signing in from a terminal** works too, with the same environment variables set:
@@ -150,6 +150,8 @@ stay:
 | **npm package, installed globally** | `npm install -g claude-linkedin-connector@latest` | `claude mcp remove linkedin`, then `npm uninstall -g claude-linkedin-connector` |
 | **Clone** | `git pull && npm ci` in it | `claude mcp remove linkedin`, then delete the clone |
 | **Remote server** | Pull the new image and restart it with the same `SERVER_SECRET` ([details](docs/deployment.md#updating-and-scaling)) | Remove the connector in Claude, then stop the server |
+
+If `setup` added the [skill](docs/usage.md#fewer-steps-with-a-skill), delete its folder too: `~/.claude/skills/use-linkedin`.
 
 Before uninstalling a local connector, ask Claude to "sign me out of LinkedIn", which deletes the stored token. What is
 left is the list of posts you published, [`posts.json`](#files-on-your-computer): delete it too if you like. To withdraw the

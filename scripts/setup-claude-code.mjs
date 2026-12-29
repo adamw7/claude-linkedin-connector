@@ -4,7 +4,8 @@
 //   npm run setup                             (a clone, which it builds first)
 // Uses only Node built-ins, so it runs before `npm ci`.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -13,6 +14,9 @@ import { parseArgs } from 'node:util';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ENTRY = join(ROOT, 'dist', 'index.js');
+/** The skill that teaches Claude to use the connector with fewer calls, and where Claude Code finds it in every project. */
+const SKILL_SOURCE = join(ROOT, '.claude', 'skills', 'use-linkedin', 'SKILL.md');
+const SKILL = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'skills', 'use-linkedin', 'SKILL.md');
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 /** Whether this is a clone of the repository, which has the sources to build, rather than the npm package. */
 const IS_CLONE = existsSync(join(ROOT, 'src'));
@@ -64,6 +68,10 @@ Options:
   --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
                            having the connector ask
   --ask-approval           Have the connector ask again, as it does by default
+  --skill                  Add the use-linkedin skill, which teaches Claude to use the connector with fewer steps, to
+                           ${SKILL}
+                           without asking. Setup then updates it along with the connector, unless you change the file
+  --no-skill               Don't add it, or remove it again
   --scopes <scopes>        LinkedIn permissions (default: $LINKEDIN_SCOPES, else "${DEFAULT_SCOPES}")
   --redirect-uri <url>     Sign-in callback, if not ${DEFAULT_REDIRECT_URI} (default: $LINKEDIN_REDIRECT_URI);
                            add it to your LinkedIn app's redirect URLs too
@@ -226,6 +234,8 @@ const OPTIONS = {
   'redirect-uri': { type: 'string' },
   'file-dirs': { type: 'string' },
   ...Object.fromEntries(Object.keys(FEATURES).flatMap((feature) => [feature, `no-${feature}`]).map((option) => [option, { type: 'boolean', default: false }])),
+  skill: { type: 'boolean', default: false },
+  'no-skill': { type: 'boolean', default: false },
   'ask-approval': { type: 'boolean', default: false },
   'no-ask-approval': { type: 'boolean', default: false },
   scope: { type: 'string' },
@@ -457,6 +467,62 @@ async function signIn(name, server, configScope, interactive) {
   }
 }
 
+/** The last line of a skill that setup saved, by which it tells later whether anyone has changed the file. */
+const skillMark = (content) =>
+  `<!-- Saved by ${PACKAGE.name} setup, which updates it with the connector, unless you change it: ${createHash('sha256').update(content).digest('hex')} -->\n`;
+
+/** The skill Claude Code has: 'none', 'ours' (as setup saved it) or 'changed' (also when someone else saved it). */
+function skillState() {
+  let saved;
+  try {
+    saved = readFileSync(SKILL, 'utf8');
+  } catch (error) {
+    // One that is there but can't be read is best left alone.
+    return ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'none' : 'changed';
+  }
+  const at = saved.lastIndexOf('<!-- Saved by ');
+  return at >= 0 && saved.slice(at) === skillMark(saved.slice(0, at)) ? 'ours' : 'changed';
+}
+
+/** Whether to save the skill. In a terminal, setup asks for it the first time; without one, it takes --skill. */
+async function wantsSkill(options, interactive) {
+  if (options['no-skill'] || !existsSync(SKILL_SOURCE)) return false;
+  if (options.skill || skillState() === 'ours') return true;
+  if (!interactive || options.yes || skillState() !== 'none') return false;
+  const answer = await ask(`Add a skill that teaches Claude to use LinkedIn with fewer steps, to ${SKILL}? [Y/n] `);
+  return !/^n(o)?$/i.test(answer);
+}
+
+/** Saves the skill, or the version of it that comes with this connector. Best effort: the connector works without it. */
+function saveSkill() {
+  if (skillState() === 'changed') {
+    console.log(`\nLeft the skill in ${SKILL} as it is, as it isn't the one setup saved. To get this version, delete it and run "${SETUP} --yes --skill".`);
+    return;
+  }
+  try {
+    const content = `${readFileSync(SKILL_SOURCE, 'utf8').trimEnd()}\n\n`;
+    mkdirSync(dirname(SKILL), { recursive: true });
+    writeFileSync(SKILL, content + skillMark(content));
+    console.log(`\nSaved the use-linkedin skill to ${SKILL}.`);
+  } catch (error) {
+    console.log(`\nCouldn't save the use-linkedin skill, which the connector works without: ${error.message}`);
+  }
+}
+
+/** Removes the skill setup saved, for --no-skill. */
+function removeSkill() {
+  const state = skillState();
+  if (state === 'changed') console.log(`\nLeft the skill in ${SKILL}, as it isn't the one setup saved. Delete it yourself if you don't want it.`);
+  if (state !== 'ours') return;
+  rmSync(SKILL);
+  try {
+    rmdirSync(dirname(SKILL));
+  } catch {
+    // Something else is in the folder, which setup didn't put there.
+  }
+  console.log(`\nRemoved the use-linkedin skill from ${SKILL}.`);
+}
+
 /**
  * What to do first. LinkedIn takes a while to send the export, so whoever wants to search their connections had better
  * request it now, rather than learn of it once they ask Claude.
@@ -464,9 +530,12 @@ async function signIn(name, server, configScope, interactive) {
 function firstSteps(fileDirs) {
   return `
 "Draft a LinkedIn post about ..." works too: nothing is published before you approve it.
-To ask who you know at a company, request your connections from LinkedIn first (choose Connections), which takes a while:
+To ask who you know at a company, or for a post you wrote before, request your data from LinkedIn first, which takes a while.
+Choose the larger archive: the quick one with only the connections has no posts.
   ${DATA_EXPORT}
-Save the zip archive LinkedIn emails you in ${fileDirs ? 'a folder you allowed with --file-dirs' : 'your Downloads folder'}, where Claude finds it.`;
+Save the zip archive LinkedIn emails you in ${fileDirs ? 'a folder you allowed with --file-dirs' : 'your Downloads folder'}, where Claude finds it.${
+    skillState() === 'none' ? `\nTo have Claude do all this in fewer steps, add the connector's skill: ${SETUP} --yes --skill` : ''
+  }`;
 }
 
 /** How Claude Code starts the connector. Through npx it is this version, so that updating is up to the user. */
@@ -519,7 +588,7 @@ async function main() {
     const hint = options.scope === 'project' ? '' : ' LinkedIn permissions go in --scopes.';
     throw new SetupError(`--scope must be "user" or "local", not "${options.scope}".${hint}`);
   }
-  for (const option of [...Object.keys(FEATURES), 'ask-approval']) {
+  for (const option of [...Object.keys(FEATURES), 'ask-approval', 'skill']) {
     if (options[option] && options[`no-${option}`]) throw new SetupError(`Pass either --${option} or --no-${option}, not both.`);
   }
   const major = Number(process.versions.node.split('.')[0]);
@@ -575,6 +644,7 @@ async function main() {
   // The secret belongs to the app: another app's Client ID needs its own.
   const currentSecret = clientId === current.LINKEDIN_CLIENT_ID ? current.LINKEDIN_CLIENT_SECRET : undefined;
   const clientSecret = await value('client-secret', 'LINKEDIN_CLIENT_SECRET', { kept: currentSecret, clientId });
+  const skill = await wantsSkill(options, interactive);
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
   const kept = { ...current };
   delete kept.LINKEDIN_REDIRECT_URI;
@@ -622,6 +692,8 @@ async function main() {
   if (exists) replaceServer(options.name, server, configScope, servers);
   else register(options.name, server, configScope);
   console.log(`Added. \`claude mcp get ${options.name}\` shows it.`);
+  if (skill) saveSkill();
+  else if (options['no-skill']) removeSkill();
 
   if (options['no-login']) {
     console.log(`\nDone. In Claude Code, ask Claude to "connect my LinkedIn account" to sign in.${exists ? '' : firstSteps(fileDirs)}`);

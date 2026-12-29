@@ -17,8 +17,9 @@ For Claude Code, run `npx claude-linkedin-connector@latest setup`. It
 
 1. asks for your app's Client ID and Client Secret, with the steps to create the app if you haven't yet (press Enter to
    open LinkedIn's page for it and copy the redirect URL),
-2. registers the connector with Claude Code, and
-3. signs you in to LinkedIn in your browser.
+2. offers to add a [skill](#fewer-steps-with-a-skill) that teaches Claude to use it with fewer steps,
+3. registers the connector with Claude Code, and
+4. signs you in to LinkedIn in your browser.
 
 If LinkedIn refuses the Client ID or Client Secret, setup asks for them again. If signing in fails otherwise, or LinkedIn
 shows an error and you press Ctrl+C, it lets you try again or correct them, without starting over.
@@ -100,8 +101,9 @@ The [`use-linkedin` skill](../.claude/skills/use-linkedin/SKILL.md) teaches Clau
 tools to call and which to skip, how to search thousands of connections without reading them all, and when trying again would
 publish something twice. The connector works without it. To add it:
 
-- **Claude Code:** save the file as `~/.claude/skills/use-linkedin/SKILL.md`. In a clone of this repository, Claude Code finds it
-  by itself.
+- **Claude Code:** `setup` asks whether to add it. If it is set up already, run
+  `npx claude-linkedin-connector@latest setup --yes --skill`. It goes to `~/.claude/skills/use-linkedin/SKILL.md`, and `setup` updates
+  it along with the connector, unless you change the file. `--no-skill` removes it again.
 - **Claude Desktop, web and mobile:** save it as `SKILL.md` in a folder named `use-linkedin`, zip the folder and
   [upload it as a skill](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
 

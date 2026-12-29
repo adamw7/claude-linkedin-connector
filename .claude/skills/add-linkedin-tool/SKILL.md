@@ -20,8 +20,8 @@ Then copy the closest existing tool:
 | Publishes something | `linkedin_comment_on_post` | `engagement.ts` |
 | Acts on someone's post, can be repeated safely | `linkedin_react_to_post` | `engagement.ts` |
 | Changes or deletes the user's own post | `linkedin_edit_post`, `linkedin_delete_post` | `posts.ts` |
-| Reads from LinkedIn | `linkedin_get_profile` | `profile.ts` |
-| Reads local data, with filters | `linkedin_list_posts`, `linkedin_read_connections` | `posts.ts`, `connections.ts` |
+| Reads from LinkedIn | `linkedin_get_profile`, `linkedin_get_post_statistics` | `profile.ts`, `statistics.ts` |
+| Reads local data, with filters | `linkedin_list_posts`, `linkedin_read_connections` | `list-posts.ts`, `connections.ts` |
 
 To see everything a tool touches, search for its neighbour:
 `grep -rnI linkedin_react_to_post README.md docs mcpb scripts bench src test .claude/skills`.
@@ -108,8 +108,9 @@ when `localFileDirs` is defined. The post history (`history`) exists only in loc
 ## 3. Scopes
 
 The defaults are `openid profile email w_member_social`. A tool that needs more is registered only when its feature is
-on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`) or `organizations` (`PAGES`) from the
-toolkit.
+on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `statistics`
+(`STATISTICS`) or `listsPages` (`LIST_PAGES`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
+setting of its own, as `LIST_PAGES` does.
 
 A new scope also needs all of these:
 
@@ -118,8 +119,9 @@ A new scope also needs all of these:
 - `src/mcp/toolkit.ts`: a boolean for it, like `organizations`.
 - `mcpb/manifest.json`: a `user_config` entry titled exactly as the feature's `setting`, and its variable in
   `mcp_config.env`. Add the feature to `test/scopes.test.ts`, which compares them.
-- `scripts/setup-claude-code.mjs`: the feature everywhere `comments` and `no-comments` appear, with a test in
-  `test/setup-script.test.ts`.
+- `scripts/setup-claude-code.mjs`: an entry in `FEATURES`, and the feature in the help and messages that name `--comments`,
+  with a test in `test/setup-script.test.ts`.
+- `server.json`: the variable, as the manifest describes it; a test compares them.
 - `README.md`: the **Both modes** table under **Configuration**, and the paragraph on optional features under the tools table.
 
 ## 4. Tests
