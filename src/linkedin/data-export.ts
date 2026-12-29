@@ -15,7 +15,7 @@ const EXPORT_NAME = /linkedindataexport/i;
  * What stands between the cells: a comma in LinkedIn's file, but Excel saves it with semicolons where people write decimals with a
  * comma, as in most of Europe, and as "Unicode Text", or copied from a sheet, with tabs.
  */
-const SEPARATORS = [',', ';', '\t'] as const;
+export const SEPARATORS = [',', ';', '\t'] as const;
 
 /**
  * Splits CSV text into rows of cells (RFC 4180: quoted fields may hold separators, quotes and line breaks), leaving out empty
@@ -93,6 +93,25 @@ export function findTable<Key extends string>(
   return undefined;
 }
 
+/** The export's times, such as "2026-10-15 08:30:00", which are in UTC, as ISO 8601. */
+export function exportedTime(value: string): string | undefined {
+  const [, day, time] = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/.exec(value.trim()) ?? [];
+  const date = new Date(`${day}T${time}Z`);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/**
+ * The text of a post or comment, which LinkedIn puts in quotes line by line before it writes the cell: read as CSV, every line but the
+ * first still starts with a quote, and every one but the last ends with one.
+ */
+export function unquoteLines(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const last = lines.length - 1;
+  const quoted = last > 0 && lines.every((line, index) => (index === 0 || line.startsWith('"')) && (index === last || line.endsWith('"')));
+  if (!quoted) return text;
+  return lines.map((line, index) => (index === 0 ? line : line.slice(1))).map((line, index) => (index === last ? line : line.replace(/"$/, ''))).join('\n');
+}
+
 /**
  * The text of the file `matches` finds in an export archive, or of `data` itself when that is no archive; undefined when the
  * archive doesn't have it. It may have up to `maxBytes`.
@@ -105,6 +124,12 @@ export function exportedText(data: Buffer | string, matches: (path: string) => b
   // The decoder leaves out the byte order mark, which text that was pasted can still have.
   return Buffer.isBuffer(file) ? new TextDecoder(markedEncoding(file)).decode(file) : file.replace(/^\ufeff/, '');
 }
+
+/** Recognizes `name`.csv of the export, or in some archives name_123.csv; and as browsers save it when the folder already has one, "name (1).csv". */
+export const isExportedCsv = (name: string): ((path: string) => boolean) => {
+  const pattern = new RegExp(String.raw`(^|/)${name}[ _()\d-]*\.csv$`, 'i');
+  return (path) => pattern.test(path);
+};
 
 /**
  * Finds the LinkedIn exports in these folders, newest first: an export archive, or a file `isSaved` knows by its name, directly

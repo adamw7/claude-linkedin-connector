@@ -635,6 +635,70 @@ describe('LinkedInClient', () => {
     }
   });
 
+  it('asks for the statistics of each day, and reads on when LinkedIn gives them in parts', async () => {
+    const period = { from: '2024-05-04', until: '2024-05-06' };
+    expect(await client.getDailyPostStatistic('REACTION', 'urn:li:share:7', period)).toEqual([{ day: '2024-05-04', count: 8 }, { day: '2024-05-05', count: 8 }]);
+    const path = '/rest/memberCreatorPostAnalytics?q=entity&entity=(share:urn%3Ali%3Ashare%3A7)&queryType=REACTION&aggregation=DAILY&dateRange=(start:(day:4,month:5,year:2024),end:(day:6,month:5,year:2024))';
+    const asked = () => linkedin.requests.splice(0).map(({ url }) => url.pathname + url.search);
+    expect(asked()).toEqual([path]);
+
+    const day = (day: number, count: unknown = day) => ({ count, dateRange: { start: { day, month: 12, year: 987 } } });
+    const next = [{ rel: 'prev' }, { rel: 'next' }];
+    const answers: unknown[] = [
+      { elements: [day(1), day(2)], paging: { links: next } },
+      // What LinkedIn doesn't say is left out.
+      { elements: [day(3), day(4, null), { count: 5 }, { count: 6, dateRange: { start: { day: 6, month: 1 } } }], paging: { links: [{ rel: 'prev' }] } },
+    ];
+    linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json(answers.shift()));
+    expect(await client.getDailyPostStatistic('REACTION', 'urn:li:share:7', period)).toEqual([1, 2, 3].map((n) => ({ day: `0987-12-0${n}`, count: n })));
+    expect(asked()).toEqual([path, `${path}&start=2`]);
+    answers.push({ paging: { links: next } });
+    expect(await client.getDailyPostStatistic('REACTION', undefined, period)).toEqual([]);
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('gives up on days that never end', async () => {
+    linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json({ elements: [{ count: 1, dateRange: { start: { day: 1, month: 2, year: 2026 } } }], paging: { links: [{ rel: 'next' }] } }));
+    expect(await client.getDailyPostStatistic('REACTION', undefined, {})).toHaveLength(10);
+    expect(linkedin.requests.map(({ url }) => url.searchParams.get('start'))).toEqual([null, '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  });
+
+  it("asks for the statistics of a Page's posts in the documented shapes", async () => {
+    linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    const page = 'urn:li:organization:5';
+    const asked = () => {
+      const { url } = linkedin.requests.at(-1)!;
+      return url.pathname + url.search;
+    };
+    const path = '/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=urn%3Ali%3Aorganization%3A5';
+    const counts = { impressionCount: 80, likeCount: 5, commentCount: 2, shareCount: 1, clickCount: 9 };
+    expect(await client.getPageStatistics(page)).toEqual([{ counts: { ...counts, uniqueImpressionsCount: 60 } }]);
+    expect(asked()).toBe(path);
+    expect(await client.getPageStatistics(page, { postUrn: 'urn:li:share:7' })).toEqual([{ counts }]);
+    expect(asked()).toBe(`${path}&shares=List(urn%3Ali%3Ashare%3A7)`);
+    expect(await client.getPageStatistics(page, { postUrn: 'urn:li:ugcPost:7' })).toEqual([{ counts }]);
+    expect(asked()).toBe(`${path}&ugcPosts=List(urn%3Ali%3AugcPost%3A7)`);
+    expect(await client.getPageStatistics(page, { period: { from: '2019-03-01', until: '2019-03-03' } })).toEqual(
+      ['2019-03-01', '2019-03-02'].map((day) => ({ day, counts: { ...counts, uniqueImpressionsCount: 60 } })),
+    );
+    expect(asked()).toBe(`${path}&timeIntervals=(timeRange:(start:1551398400000,end:1551571200000),timeGranularityType:DAY)`);
+
+    linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({ elements: [{ totalShareStatistics: { likeCount: -1, clickCount: '3' } }, {}] }));
+    expect(await client.getPageStatistics(page, { period: { from: '2019-03-01' } })).toEqual([{ counts: { likeCount: -1 } }, { counts: {} }]);
+    expect(asked()).toBe(`${path}&timeIntervals=(timeRange:(start:1551398400000),timeGranularityType:DAY)`);
+    linkedin.reset();
+    linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({}));
+    expect(await client.getPageStatistics(page, { period: { until: '2019-03-03' } })).toEqual([]);
+    expect(asked()).toBe(`${path}&timeIntervals=(timeRange:(end:1551571200000),timeGranularityType:DAY)`);
+  });
+
+  it('lets others repost a post unless told otherwise', async () => {
+    const post = { author: 'urn:li:person:1', commentary: 'Hi', visibility: 'PUBLIC' } as const;
+    await client.createPost(post);
+    await client.createPost({ ...post, isReshareDisabledByAuthor: true });
+    expect(linkedin.posts.map(({ isReshareDisabledByAuthor }) => isReshareDisabledByAuthor)).toEqual([false, true]);
+  });
+
   it('reads all roles on Pages, ten at a time, by either name of the Page', async () => {
     linkedin.pageRoles = Array.from({ length: 21 }, (_, index) => [`${index}`, 'ANALYST']);
     expect(await client.getPageRoles()).toEqual(linkedin.pageRoles.map(([id, role]) => ({ organization: `urn:li:organization:${id}`, role })));

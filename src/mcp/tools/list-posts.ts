@@ -1,18 +1,12 @@
 import { z } from 'zod';
 import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
-import { foldText } from '../../linkedin/connections.js';
+import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
 import { MAX_EXPORT_BYTES } from '../../linkedin/data-export.js';
 import { readSource } from '../../linkedin/media.js';
 import { type ExportedPost, findSharesExports, NoSharesCsvError, parseShares } from '../../linkedin/shares.js';
-import { DATA_EXPORT_URL, searchExports } from '../exports.js';
-import { checkPeriod, inPeriod, isoDate, nonEmpty } from '../inputs.js';
+import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
+import { checkPeriod, inPeriod, isoDate, localDay, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
-
-/** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
-function localDay(time: string): string {
-  const date = new Date(time);
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
-}
 
 /**
  * The posts of an export that aren't remembered, as they are now as far as the connector knows: an export stays as it was made,
@@ -44,7 +38,7 @@ export function registerPostListTool({ history, localFileDirs = [], tool, source
         `If a post is missing and the result has no export, tell the user that they can get one at ${DATA_EXPORT_URL}: the larger archive, as the quick one with only the connections has no posts.`,
       // Strict, like linkedin_read_connections: a mistyped filter must not return every post.
       inputSchema: z.strictObject({
-        query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Ignores case and accents.'),
+        query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Words match from their start ("hir" finds hiring, "ai" not said), ignoring case and accents.'),
         publishedAfter: isoDate.optional().describe("Only posts published on or after this date (YYYY-MM-DD, in the user's time zone)."),
         publishedBefore: isoDate.optional().describe("Only posts published on or before this date (YYYY-MM-DD, in the user's time zone)."),
         limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum posts to return.'),
@@ -83,13 +77,11 @@ export function registerPostListTool({ history, localFileDirs = [], tool, source
     },
     async (args, { signal }) => {
       checkPeriod(args, 'publishedAfter', 'publishedBefore');
-      const words = foldText(args.query ?? '').split(' ');
-      const wanted = (post: { text: string }, time: string | undefined) => {
-        const text = foldText(post.text);
-        return words.every((word) => text.includes(word)) && inPeriod(time && localDay(time), args.publishedAfter, args.publishedBefore);
-      };
+      const query = foldText(args.query ?? '');
+      const wanted = (post: { text: string }, time: string | undefined) =>
+        matchesWords(foldField(post.text), query) && inPeriod(time && localDay(time), args.publishedAfter, args.publishedBefore);
       const read = async (file: string) => parseShares((await readSource(file, MAX_EXPORT_BYTES, 'file', { ...sources, signal })).data);
-      const { found, damaged, skipped } = await searchExports(await findSharesExports(localFileDirs), read, (error) => error instanceof NoSharesCsvError);
+      const { found, ...passedOver } = await searchExports(await findSharesExports(localFileDirs), read, (error) => error instanceof NoSharesCsvError);
       const exported = found ? await exportedSince(history, found.content) : [];
       const posts = [...(await history.list()), ...exported.map((post) => ({ ...post, fromExport: true }))];
       // Newest first; the times are all in one format, so they sort as text. The sort is stable, and posts without one go last.
@@ -97,13 +89,12 @@ export function registerPostListTool({ history, localFileDirs = [], tool, source
         .filter((post) => wanted(post, post.publishedAt))
         .sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''));
       const unconfirmed = (await history.unconfirmed()).filter((post) => wanted(post, post.attemptedAt)).map(({ id: _id, ...post }) => post);
-      const latestPostAt = found?.content.reduce<string | undefined>((latest, { publishedAt }) => ((publishedAt ?? '') > (latest ?? '') ? publishedAt : latest), undefined);
       return {
         posts: matches.slice(0, args.limit),
         matched: matches.length,
         unconfirmed: nonEmpty(unconfirmed),
-        export: found && { file: found.file, latestPostAt },
-        unreadableExports: nonEmpty([...damaged.map((file) => ({ file, reason: 'The archive is damaged or incomplete: it has to be downloaded from LinkedIn again.' })), ...skipped]),
+        export: found && { file: found.file, latestPostAt: latest(found.content.map(({ publishedAt }) => publishedAt)) },
+        unreadableExports: unreadableExports(passedOver),
       };
     },
   );

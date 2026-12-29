@@ -224,7 +224,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back'] : []),
     ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer'] : []),
     ...(scopes.includes(STATISTICS.scope) ? ['See how your posts did'] : []),
-    ...(scopes.includes(LIST_PAGES.scope) ? ['See which LinkedIn Pages you have a role on'] : []),
+    ...(scopes.includes(LIST_PAGES.scope) ? ['See which LinkedIn Pages you have a role on, and how the posts of those you administer did'] : []),
   ];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */

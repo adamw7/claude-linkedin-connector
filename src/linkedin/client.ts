@@ -38,6 +38,8 @@ export interface PostRequest {
   content?: PostContent;
   /** The post this one reposts (urn:li:share:… or urn:li:ugcPost:…). */
   reshareContext?: { parent: string };
+  /** Keeps others from reposting it, which can't be changed once it is published. */
+  isReshareDisabledByAuthor?: boolean;
 }
 
 /** Assets uploaded in one request; videos go up in parts. */
@@ -85,6 +87,16 @@ export interface Period {
   from?: string;
   until?: string;
 }
+
+/** What was counted on one day, YYYY-MM-DD. */
+export interface DailyCount {
+  day: string;
+  count: number;
+}
+
+/** What LinkedIn counts for the posts of a Page, as named by the API, as far as it says. */
+export type PageStatistics = Partial<Record<(typeof PAGE_COUNTS)[number], number>>;
+const PAGE_COUNTS = ['impressionCount', 'uniqueImpressionsCount', 'likeCount', 'commentCount', 'shareCount', 'clickCount'] as const;
 
 /** A role the member has on a Page, such as ADMINISTRATOR. */
 export interface PageRole {
@@ -143,6 +155,20 @@ function dateRange({ from, until }: Period): string {
   return `(${[...date('start', from), ...date('end', until)].join(',')})`;
 }
 
+/** An answer that may be one part of several, which its links then say. */
+type Paged = { paging?: { links?: Array<{ rel?: string }> } };
+const hasNext = ({ paging }: Paged): boolean => paging?.links?.some(({ rel }) => rel === 'next') ?? false;
+
+type LinkedInDate = { day?: number; month?: number; year?: number };
+/** A day from LinkedIn's API as YYYY-MM-DD; undefined for anything else. */
+function isoDay({ day, month, year }: LinkedInDate = {}): string | undefined {
+  if (day === undefined || month === undefined || year === undefined) return undefined;
+  return [String(year).padStart(4, '0'), ...[month, day].map((part) => String(part).padStart(2, '0'))].join('-');
+}
+
+/** The answers a list of days is read from at most, should LinkedIn give it in parts; its smallest have ten. */
+const MAX_DAILY_REQUESTS = 10;
+
 /** The most roles on Pages looked through, ten at a time: far more than a member has. */
 const MAX_ROLE_REQUESTS = 10;
 const ROLES_PER_REQUEST = 10;
@@ -175,7 +201,7 @@ export class LinkedInClient {
       ...post,
       distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
       lifecycleState: 'PUBLISHED',
-      isReshareDisabledByAuthor: false,
+      isReshareDisabledByAuthor: post.isReshareDisabledByAuthor ?? false,
     };
     const response = await this.call('POST', '/rest/posts', { body });
     const id = response.headers.get('x-restli-id') ?? response.headers.get('x-linkedin-id');
@@ -345,22 +371,67 @@ export class LinkedInClient {
 
   /** How often `metric` was counted for one of the member's posts, or for all of them without `postUrn`; undefined when LinkedIn doesn't say. */
   async getPostStatistic(metric: PostMetric, postUrn: string | undefined, period: Period): Promise<number | undefined> {
+    const { elements } = await this.postAnalytics(metric, 'TOTAL', postUrn, period);
+    const counts = elements.flatMap(({ count }) => (typeof count === 'number' ? [count] : []));
+    return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+  }
+
+  /** Like {@link getPostStatistic}, day by day, without the days LinkedIn gives no number for. It doesn't count every metric that way. */
+  async getDailyPostStatistic(metric: PostMetric, postUrn: string | undefined, period: Period): Promise<DailyCount[]> {
+    const days: DailyCount[] = [];
+    let read = 0;
+    for (let request = 0; request < MAX_DAILY_REQUESTS; request++) {
+      const { elements, more } = await this.postAnalytics(metric, 'DAILY', postUrn, period, read);
+      for (const { count, dateRange } of elements) {
+        const day = isoDay(dateRange?.start);
+        if (day !== undefined && typeof count === 'number') days.push({ day, count });
+      }
+      read += elements.length;
+      if (!more || elements.length === 0) break;
+    }
+    return days;
+  }
+
+  private async postAnalytics(metric: PostMetric, aggregation: 'TOTAL' | 'DAILY', postUrn: string | undefined, period: Period, start = 0) {
+    type Element = { count?: unknown; dateRange?: { start?: LinkedInDate } };
     const kind = postUrn?.startsWith('urn:li:ugcPost:') ? 'ugc' : 'share';
     const which = postUrn === undefined ? 'q=me' : `q=entity&entity=(${kind}:${encodeURIComponent(postUrn)})`;
     const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
-    const { json } = await this.callForJson<{ elements?: Array<{ count?: unknown }> }>(
+    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>(
       'GET',
-      `/rest/memberCreatorPostAnalytics?${which}&queryType=${metric}&aggregation=TOTAL${range}`,
+      `/rest/memberCreatorPostAnalytics?${which}&queryType=${metric}&aggregation=${aggregation}${range}${start > 0 ? `&start=${start}` : ''}`,
     );
-    const counts = (json.elements ?? []).flatMap(({ count }) => (typeof count === 'number' ? [count] : []));
-    return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+    return { elements: json.elements ?? [], more: hasNext(json) };
+  }
+
+  /**
+   * What was counted for a Page's posts in the past 12 months, as LinkedIn keeps no more, for its super admins only: of one of
+   * its posts, of all without `postUrn`, or of all on each day of a `period`, with that `day`. LinkedIn leaves out a post
+   * that nobody has seen.
+   */
+  async getPageStatistics(organization: string, { postUrn, period }: { postUrn?: string; period?: Period } = {}): Promise<Array<{ day?: string; counts: PageStatistics }>> {
+    type Element = { timeRange?: { start?: number }; totalShareStatistics?: Record<string, unknown> };
+    const query = [`q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`];
+    // The brackets LinkedIn documents for the latter, ugcPosts[0]=…, it refuses together with the protocol version sent with every request.
+    if (postUrn !== undefined) query.push(`${postUrn.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${encodeURIComponent(postUrn)})`);
+    if (period !== undefined) {
+      const bounds = [['start', period.from], ['end', period.until]].flatMap(([name, day]) => (day === undefined ? [] : [`${name}:${Date.parse(day)}`]));
+      query.push(`timeIntervals=(timeRange:(${bounds.join(',')}),timeGranularityType:DAY)`);
+    }
+    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityShareStatistics?${query.join('&')}`);
+    return (json.elements ?? []).map(({ timeRange, totalShareStatistics: given = {} }) => {
+      // LinkedIn's own example of days spells one name differently.
+      const numbers: Record<string, unknown> = { uniqueImpressionsCount: given.uniqueImpressionsCounts, ...given };
+      const counts = Object.fromEntries(PAGE_COUNTS.flatMap((name) => (typeof numbers[name] === 'number' ? [[name, numbers[name]]] : [])));
+      return { ...(timeRange?.start !== undefined && { day: new Date(timeRange.start).toISOString().slice(0, 10) }), counts };
+    });
   }
 
   /** The member's roles on Pages, which they have accepted. */
   async getPageRoles(): Promise<PageRole[]> {
     // LinkedIn's documentation names the Page both ways.
     type Element = { role?: string; organization?: string; organizationTarget?: string };
-    type Answer = { elements?: Element[]; paging?: { links?: Array<{ rel?: string }> } };
+    type Answer = { elements?: Element[] } & Paged;
     const roles: PageRole[] = [];
     for (let request = 0; request < MAX_ROLE_REQUESTS; request++) {
       const start = request * ROLES_PER_REQUEST;
@@ -369,7 +440,7 @@ export class LinkedInClient {
         const page = organization ?? organizationTarget;
         if (page !== undefined && role !== undefined) roles.push({ organization: page, role });
       }
-      if (!json.paging?.links?.some(({ rel }) => rel === 'next')) break;
+      if (!hasNext(json)) break;
     }
     return roles;
   }

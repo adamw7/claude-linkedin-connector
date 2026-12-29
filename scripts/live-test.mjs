@@ -28,7 +28,8 @@ Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
   --statistics  also read the statistics of your posts (needs the Community Management API)
-  --list-pages  also list the Pages you have a role on (needs the Community Management API)
+  --list-pages  also list the Pages you have a role on, and read the statistics of those you are super admin of
+               (needs the Community Management API)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
@@ -364,12 +365,30 @@ async function main() {
         check(Object.keys(statistics).length > 0, 'LinkedIn gave no numbers');
         note(`All posts: ${JSON.stringify(statistics)}`);
       });
+      await step('LinkedIn counts them day by day, for more days than fit in the smallest of its answers', async () => {
+        const [from, to] = [30, 1].map((ago) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+        const daily = await connector.call('linkedin_get_post_statistics', { from, to, daily: true, metrics: ['impressions'] });
+        check(!daily.isError, 'linkedin_get_post_statistics failed', daily.text);
+        const { statistics, days } = daily.structuredContent;
+        note(`From ${from} to ${to}: ${statistics.impressions} impressions on ${days.length} days`);
+        // LinkedIn doesn't document whether it leaves out days without any, or gives long lists in parts.
+        const total = await connector.call('linkedin_get_post_statistics', { from, to, metrics: ['impressions'] });
+        note(`Without daily: ${total.structuredContent?.statistics.impressions}. If that is much more, some days are missing.`);
+      });
     }
     if (options['list-pages']) {
       await step('LinkedIn lists the Pages you have a role on', async () => {
         const list = await connector.call('linkedin_list_pages');
         check(!list.isError, 'linkedin_list_pages failed', list.text);
         for (const { organization, name, roles } of list.structuredContent.pages) note(`${name ?? '(no name)'}, ${organization}: ${roles.join(', ')}`);
+        const own = list.structuredContent.pages.find(({ roles }) => roles.includes('super admin'));
+        if (!own) return note("You are no Page's super admin, so there are no statistics to read.");
+        const to = new Date().toISOString().slice(0, 10);
+        for (const args of [{}, { from: `${to.slice(0, 7)}-01`, to }, { from: to, to, daily: true }]) {
+          const result = await connector.call('linkedin_get_post_statistics', { organization: own.organization, ...args });
+          check(!result.isError, `linkedin_get_post_statistics failed with ${JSON.stringify(args)}`, result.text);
+          note(`${JSON.stringify(args)}: ${JSON.stringify(result.structuredContent.days ?? result.structuredContent.statistics)}`);
+        }
       });
     }
 
@@ -461,6 +480,10 @@ async function main() {
       const post = await publish({ text: `${intro} A poll.`, visibility: 'CONNECTIONS', poll });
       check(post.attachment === 'poll', 'unexpected attachment', post.attachment);
     });
+    await step('A post nobody can repost', async () => {
+      const { url } = await publish({ text: `${intro} No reposts.`, visibility: 'CONNECTIONS', allowReposts: false });
+      note(options.keep ? `Check on ${url} that it can't be reposted.` : "Add --keep to check on LinkedIn that it can't be reposted.");
+    });
     if (options.video) {
       await step('A video', async () => {
         // Into the one folder the connector may read here.
@@ -515,6 +538,7 @@ async function main() {
         note(`Reply ${reply.structuredContent.commentId} to ${reply.structuredContent.repliedTo}`);
         const edited = await connector.call('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
         check(!edited.isError, 'linkedin_edit_comment failed', edited.text);
+        check(edited.structuredContent.previousText === COMMENT, 'the connector did not remember the comment', edited.structuredContent);
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
       });
@@ -533,6 +557,10 @@ async function main() {
       await step(`Posting as the Page ${options.page}`, async () => {
         const post = await publish({ text: `${intro} As a Page.`, organization: options.page });
         check(post.author === `urn:li:organization:${options.page.replace(/\D/g, '')}`, 'unexpected author', post.author);
+        if (!options['list-pages']) return;
+        const statistics = await connector.call('linkedin_get_post_statistics', { organization: options.page, post: post.postUrn });
+        check(!statistics.isError, `linkedin_get_post_statistics failed for ${post.postUrn}`, statistics.text);
+        note(`Its statistics: ${JSON.stringify(statistics.structuredContent.statistics)}`);
       });
     }
   } finally {

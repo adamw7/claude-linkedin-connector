@@ -16,6 +16,12 @@ export const given = (text: string | undefined) => (text?.trim() ? text : undefi
 export const inPeriod = (day: string | undefined, after: string | undefined, before: string | undefined) =>
   (!after || (day !== undefined && day >= after)) && (!before || (day !== undefined && day <= before));
 
+/** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
+export function localDay(time: string): string {
+  const date = new Date(time);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
+}
+
 /** Refuses a period that ends before it starts: finding nothing in it would read as if there were nothing to find. */
 export function checkPeriod<Key extends string>(args: { [key in Key]?: string }, after: Key, before: Key): void {
   const [start, end] = [args[after], args[before]];

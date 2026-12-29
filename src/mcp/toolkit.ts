@@ -303,6 +303,15 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** Who `actor` is, for a question to the user. */
   const actorName = (actor: string, { name }: LinkedInSession) => (isOrganizationUrn(actor) ? `the Page ${actor}` : (name ?? 'you'));
 
+  /** Keeps the history up to date. What was published must never be reported as failed because it couldn't be remembered. */
+  const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> => {
+    try {
+      return history && (await update(history));
+    } catch {
+      return undefined;
+    }
+  };
+
   const actorUrn = async (client: LinkedInClient, session: LinkedInSession, organization: string | undefined) =>
     organization ? organizationUrn(organization) : memberUrn(client, session);
 
@@ -420,6 +429,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     upload,
     uploadVideo,
     withOrganization,
+    remember,
   };
 }
 

@@ -32,6 +32,14 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What LinkedIn doesn't count by day. */
+const NOT_DAILY = ['MEMBERS_REACHED', 'LINK_CLICKS', 'FOLLOWER_GAINED_FROM_CONTENT', 'PROFILE_VIEW_FROM_CONTENT'];
+
+/** The start of each day from `start` until `end`, in milliseconds. */
+const daysBetween = (start: number, end: number): number[] => Array.from({ length: (end - start) / DAY_MS }, (_, day) => start + day * DAY_MS);
+
 /**
  * An in-memory stand-in for LinkedIn's OAuth, REST and upload endpoints,
  * used as the `fetch` implementation. It records every request.
@@ -54,6 +62,8 @@ export class FakeLinkedIn {
   pageRoles: Array<[id: string, role: string]> = [];
   pageNames: Record<string, string> = {};
   allowsBatches = true;
+  /** Posts of Pages that nobody has seen, which LinkedIn has no statistics of. */
+  readonly unseenPosts = new Set<string>();
   private overrides: Override[] = [];
   private counter = 0;
 
@@ -217,7 +227,40 @@ export class FakeLinkedIn {
     if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/memberCreatorPostAnalytics' && method === 'GET') {
       const metricType = url.searchParams.get('queryType')!;
-      return json(200, { elements: [{ count: metricType.length, metricType }], paging: { count: 10, start: 0, links: [] } });
+      const paging = { count: 10, start: 0, links: [] };
+      if (url.searchParams.get('aggregation') !== 'DAILY') return json(200, { elements: [{ count: metricType.length, metricType }], paging });
+      if (NOT_DAILY.includes(metricType) || (metricType === 'IMPRESSION' && url.searchParams.get('q') === 'entity')) {
+        return json(400, { status: 400, message: `Unsupported query type DAILY for metric type ${metricType}.` });
+      }
+      const [start, end] = [...url.searchParams.get('dateRange')!.matchAll(/day:(\d+),month:(\d+),year:(\d+)/g)].map(([, day, month, year]) => Date.UTC(Number(year), Number(month) - 1, Number(day)));
+      const date = (time: number) => ({ year: new Date(time).getUTCFullYear(), month: new Date(time).getUTCMonth() + 1, day: new Date(time).getUTCDate() });
+      const elements = daysBetween(start!, end!).map((day) => ({ count: metricType.length, metricType, dateRange: { start: date(day), end: date(day + DAY_MS) } }));
+      return json(200, { elements, paging });
+    }
+    if (path === '/rest/organizationalEntityShareStatistics' && method === 'GET') {
+      const organizationalEntity = url.searchParams.get('organizationalEntity')!;
+      const other = [...url.searchParams.keys()].find((key) => /[[.]/.test(key));
+      if (other) return json(403, { status: 403, message: `Unpermitted fields present in PARAMETER: Data Processing Exception while processing fields [/${other}]` });
+      if (!this.pageRoles.some(([id, role]) => role === 'ADMINISTRATOR' && organizationalEntity === `urn:li:organization:${id}`)) {
+        return json(403, { status: 403, message: 'Not an administrator' });
+      }
+      const counts = { clickCount: 9, commentCount: 2, engagement: 0.2, impressionCount: 80, likeCount: 5, shareCount: 1 };
+      const [param, urn] = ['shares', 'ugcPosts'].flatMap((name) => (url.searchParams.has(name) ? [name, /^List\((.+)\)$/.exec(url.searchParams.get(name)!)![1]] : []));
+      if (param) {
+        const elements = this.unseenPosts.has(urn!) ? [] : [{ organizationalEntity, [param.slice(0, -1)]: urn, totalShareStatistics: counts }];
+        return json(200, { elements, paging: { count: 10, links: [], start: 0 } });
+      }
+      const [, start, end] = /^\(timeRange:\((?:start:(\d+))?,?(?:end:(\d+))?\),timeGranularityType:DAY\)$/.exec(url.searchParams.get('timeIntervals') ?? '') ?? [];
+      if (!url.searchParams.has('timeIntervals')) {
+        return json(200, { elements: [{ organizationalEntity, totalShareStatistics: { ...counts, uniqueImpressionsCount: 60 } }], paging: { count: 10, start: 0 } });
+      }
+      const elements = daysBetween(Number(start), Number(end)).map((day) => ({
+        organizationalEntity,
+        timeRange: { start: day, end: day + DAY_MS },
+        // Spelled as in LinkedIn's example.
+        totalShareStatistics: { ...counts, uniqueImpressionsCounts: 60 },
+      }));
+      return json(200, { elements, paging: { count: 10, start: 0 } });
     }
     if (path === '/rest/organizationAcls' && method === 'GET') {
       const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];

@@ -39,13 +39,15 @@
   },
   "tools": [
     { "name": "linkedin_get_profile", "description": "Read your basic LinkedIn profile." },
+    { "name": "linkedin_read_exported_profile", "description": "Read your positions, education, skills and more from LinkedIn's data export." },
     { "name": "linkedin_read_connections", "description": "Search your connections in LinkedIn's data export." },
     { "name": "linkedin_preview_post", "description": "Check a post and its link preview card before publishing." },
     { "name": "linkedin_create_post", "description": "Publish a post, optionally with a link preview, images, a document, a video or a poll, or repost one." },
     { "name": "linkedin_edit_post", "description": "Change the text of one of your posts." },
     { "name": "linkedin_delete_post", "description": "Delete one of your posts." },
     { "name": "linkedin_list_posts", "description": "Find the posts you published from Claude, and your others in LinkedIn's data export, to edit or delete them." },
-    { "name": "linkedin_get_post_statistics", "description": "See how your posts did (needs Community Management API access)." },
+    { "name": "linkedin_list_comments", "description": "Find the comments you made from Claude, and your others in LinkedIn's data export." },
+    { "name": "linkedin_get_post_statistics", "description": "See how your posts, or a LinkedIn Page's, did, in all or day by day (needs Community Management API access)." },
     { "name": "linkedin_comment_on_post", "description": "Comment on a post or reply to a comment (needs Community Management API access)." },
     { "name": "linkedin_edit_comment", "description": "Change the text of one of your comments (needs Community Management API access)." },
     { "name": "linkedin_react_to_post", "description": "React to a post (needs Community Management API access)." },
@@ -99,7 +101,7 @@
     "list_pages": {
       "type": "boolean",
       "title": "List my LinkedIn Pages",
-      "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+      "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs, and say how their posts did. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names and statistics. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
       "default": false,
       "required": false
     },

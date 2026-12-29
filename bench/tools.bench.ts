@@ -91,7 +91,7 @@ test('reads the profile and manages posts', { timeout: TIMEOUT }, async ({ bench
   for (let index = 0; index < 100; index++) await callTool(local.client, 'linkedin_create_post', { text: `Post ${index}` });
   const { postUrn } = await callTool(local.client, 'linkedin_create_post', { text: POST });
 
-  expect((await local.client.listTools()).tools).toHaveLength(10);
+  expect((await local.client.listTools()).tools).toHaveLength(12);
   expect(await callTool(local.client, 'linkedin_get_profile')).toMatchObject({ memberUrn: 'urn:li:person:abc123', name: 'Ada Lovelace' });
   expect(await callTool(local.client, 'linkedin_auth_status')).toMatchObject({ authenticated: true, source: 'token-file' });
   expect((await callTool(local.client, 'linkedin_list_posts', { limit: 100 })).posts).toHaveLength(100);
