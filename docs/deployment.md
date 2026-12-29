@@ -239,7 +239,7 @@ together set aside for them. Others wait their turn for up to 20 seconds, and ar
 nothing was published.
 
 Node.js needs memory of its own on top, and frees what it has sent only a little later, so give the container about 500 MB more
-than `MEDIA_MEMORY`. With the default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people
+than `MEDIA_MEMORY`. [`deploy/`](../deploy) limits it to 768 MB, which `CONNECTOR_MEMORY` in `.env` changes. With the default, 14 posts at once with 90 to 100 MB of media each took up to 540 MB. Raise it if people
 often post large videos at the same time.
 
 Files sent inline, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those under
@@ -253,7 +253,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | Event | Level | Meaning |
 |---|---|---|
 | `listening` / `listen_failed` | info / error | Started, with the MCP URL and the LinkedIn redirect URL to register; or the port couldn't be opened |
-| `warning` | warn | Something to look at, e.g. LinkedIn retired the configured API version and the server switched to a newer one |
+| `warning` | warn | Something to look at, e.g. LinkedIn retired the configured API version and the server switched to the closest one it still has |
 | `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
 | `member_disconnected` | info | A client ended someone's connection at `/revoke` |

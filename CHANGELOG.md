@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- When LinkedIn retires the version of its API that the connector uses, the connector switches to the closest version LinkedIn still
+  has, which differs the least from the one it was tested with. Before, it took the newest.
+- Remote server with [`deploy/`](deploy): the connector may use 768 MB of memory at most, as the deployment guide recommends. If you
+  raised `MEDIA_MEMORY`, set `CONNECTOR_MEMORY` in `.env` to about 500 MB more than that.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

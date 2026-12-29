@@ -82,7 +82,7 @@ const { TokenStore, defaultTokenFile } = await import('../dist/auth/token-store.
 const { LinkedInApiError, LinkedInOAuthError } = await import('../dist/errors.js');
 const { LINKEDIN_API_BASE, LinkedInClient } = await import('../dist/linkedin/client.js');
 const { checkCredentials, exchangeAuthorizationCode, LINKEDIN_OAUTH_BASE } = await import('../dist/linkedin/oauth.js');
-const { ApiVersion, DEFAULT_API_VERSION } = await import('../dist/linkedin/versions.js');
+const { ApiVersion, apiVersionAge, DEFAULT_API_VERSION } = await import('../dist/linkedin/versions.js');
 const { describeError } = await import('../dist/mcp/errors.js');
 const { requireModernTls } = await import('../dist/net/tls.js');
 
@@ -91,6 +91,8 @@ const apiBase = process.env.LINKEDIN_API_BASE_URL || LINKEDIN_API_BASE;
 const oauthBase = process.env.LINKEDIN_OAUTH_BASE_URL || LINKEDIN_OAUTH_BASE;
 /** A LinkedIn-Version that doesn't exist yet. */
 const FUTURE_VERSION = `${new Date().getUTCFullYear() + 2}01`;
+/** LinkedIn supports a version for a year at least: this leaves about three months to test the connector with a newer one. */
+const MAX_VERSION_AGE = 9;
 const INVALID_TOKEN = 'live-test-invalid-token';
 const work = mkdtempSync(join(tmpdir(), 'linkedin-live-'));
 /** The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours. */
@@ -270,6 +272,15 @@ async function main() {
     note(`Version ${DEFAULT_API_VERSION}: ${await summarize(current)}`);
     if (futureStatus !== 426) skip('LinkedIn checks the token first, so this needs a sign-in (see the version checks below).');
     check(current.status !== 426, `LinkedIn no longer accepts ${DEFAULT_API_VERSION}, the connector's default`);
+  });
+
+  await step(`The API version the connector sends (${DEFAULT_API_VERSION}) is less than ${MAX_VERSION_AGE} months old`, async () => {
+    const age = apiVersionAge(DEFAULT_API_VERSION, new Date());
+    check(
+      age < MAX_VERSION_AGE,
+      `it is ${age} months old, and LinkedIn retires versions after a year. Run this script signed in, with --upload and --publish, against a newer one ` +
+        '(LINKEDIN_API_VERSION), then set DEFAULT_API_VERSION in src/linkedin/versions.ts',
+    );
   });
 
   // ---------------------------------------------------------------- signed in, read-only

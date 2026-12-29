@@ -226,7 +226,7 @@ the common ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`; needs the Community Management API) |
 | `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. `LINKEDIN_COMMENTS` and `LINKEDIN_PAGES` add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | Before publishing, editing or deleting anything, the connector itself asks for your OK in apps that can show its question (MCP elicitation), and elsewhere has [Claude confirm](docs/usage.md#approving-a-post) that you gave it. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
-| `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); replaced automatically if LinkedIn retires it |
+| `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
 
 ### Local mode
 

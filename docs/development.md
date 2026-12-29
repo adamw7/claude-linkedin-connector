@@ -99,7 +99,10 @@ to a live version when one is retired. Get a token from the OAuth 2.0 tools on y
 portal (with the `openid profile email w_member_social` scopes), or sign in with `--login`, which keeps the token
 apart from yours. The `Live test` workflow runs it without options every Monday, and when the script,
 `src/linkedin/` or `src/mcp/errors.ts` changes. It has no sign-in, so it checks only how LinkedIn refuses made-up
-credentials: LinkedIn checks the token before the version.
+credentials (LinkedIn checks the token before the version), and that the API version the connector sends is less than nine
+months old. LinkedIn retires one after about a year; when the workflow says that it is time, run the script signed in with
+`LINKEDIN_API_VERSION` set to a newer version, then make that the default in `src/linkedin/versions.ts`. Until then the
+connector goes on working: it switches to the closest version LinkedIn still has.
 
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to
   process them.

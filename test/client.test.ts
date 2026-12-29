@@ -578,13 +578,14 @@ describe('LinkedInClient', () => {
 
   it('recovers from a sunset API version and remembers the live one', async () => {
     const version = new ApiVersion('202409', () => new Date('2026-10-17T00:00:00Z'));
+    linkedin.activeVersions = new Set(['202511', '202609']);
     const stale = new LinkedInClient({ accessToken: 'li-token', version, apiBaseUrl: API_BASE, fetch: linkedin.fetch });
     await stale.createPost({ author: 'urn:li:person:abc123', commentary: 'Hi', visibility: 'PUBLIC' });
-    expect(version.value).toBe('202610');
+    expect(version.value).toBe('202511');
     const posts = linkedin.find('POST', '/rest/posts');
-    expect(posts.map((r) => r.headers.get('linkedin-version'))).toEqual(['202409', '202610']);
+    expect(posts.map((r) => r.headers.get('linkedin-version'))).toEqual(['202409', '202510', '202511']);
     // Subsequent calls use the discovered version directly.
     await stale.deletePost('urn:li:share:1');
-    expect(linkedin.find('DELETE', '/rest/posts/')[0]!.headers.get('linkedin-version')).toBe('202610');
+    expect(linkedin.find('DELETE', '/rest/posts/')[0]!.headers.get('linkedin-version')).toBe('202511');
   });
 });

@@ -16,6 +16,8 @@ services:
       TRUST_PROXY: '1'
     # Only Caddy can reach it; nothing is published on the host.
     expose: ['3000']
+    # Enough for the default MEDIA_MEMORY. Without a limit, a leak or a flood of uploads would take the whole machine down.
+    mem_limit: ${CONNECTOR_MEMORY:-768m}
     read_only: true
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']

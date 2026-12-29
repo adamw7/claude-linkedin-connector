@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiVersion, DEFAULT_API_VERSION, isValidApiVersion, recentApiVersions } from '../src/linkedin/versions.js';
+import { ApiVersion, apiVersionAge, DEFAULT_API_VERSION, isValidApiVersion, recentApiVersions } from '../src/linkedin/versions.js';
 
 const rejected = () => new Response('{"code":"NONEXISTENT_VERSION"}', { status: 426 });
 const accepted = () => new Response('{}', { status: 200 });
@@ -16,18 +16,44 @@ describe('LinkedIn API versions', () => {
     expect(recentApiVersions(new Date('2026-02-10T00:00:00Z'), 4)).toEqual(['202602', '202601', '202512', '202511']);
   });
 
-  it('switches to the newest live version when the configured one is rejected', async () => {
-    const logs: string[] = [];
-    const version = new ApiVersion('202409', () => new Date('2026-10-17T00:00:00Z'), (m) => logs.push(m));
+  it('tells how many months ago a version came out', () => {
+    expect(apiVersionAge('202609', new Date('2026-09-30T23:59:59Z'))).toBe(0);
+    expect(apiVersionAge('202609', new Date('2027-06-01T00:00:00Z'))).toBe(9);
+    expect(apiVersionAge('202609.01', new Date('2027-06-01T00:00:00Z'))).toBe(9);
+    expect(apiVersionAge('202611', new Date('2026-10-01T00:00:00Z'))).toBe(-1);
+  });
+
+  /** The versions tried, in order, when LinkedIn rejects `failed` in October 2026 and accepts only `live`. */
+  async function triedUntil(live: string, failed: string): Promise<string[]> {
+    const version = new ApiVersion(failed, () => new Date('2026-10-17T00:00:00Z'));
     const tried: string[] = [];
-    const response = await version.recover('202409', async (candidate) => {
+    const response = await version.recover(failed, async (candidate) => {
       tried.push(candidate);
-      return candidate === '202609' ? accepted() : rejected();
+      return candidate === live ? accepted() : rejected();
     });
     expect(response?.status).toBe(200);
-    expect(tried).toEqual(['202610', '202609']);
-    expect(version.value).toBe('202609');
-    expect(logs[0]).toContain('switched to 202609');
+    expect(version.value).toBe(live);
+    return tried;
+  }
+
+  it('switches from a version LinkedIn has retired to the oldest live one, which has changed the least since', async () => {
+    expect(await triedUntil('202512', '202409')).toEqual(['202510', '202511', '202512']);
+    expect(await triedUntil('202512', '202409.02')).toEqual(['202510', '202511', '202512']);
+  });
+
+  it('switches from a version LinkedIn does not have yet to the newest live one', async () => {
+    expect(await triedUntil('202609', '202701')).toEqual(['202610', '202609']);
+  });
+
+  it('switches from a version in between to the closest live one, the newer of two as close', async () => {
+    expect(await triedUntil('202604', '202606')).toEqual(['202607', '202605', '202608', '202604']);
+  });
+
+  it('says in the log which version it switched to', async () => {
+    const logs: string[] = [];
+    const version = new ApiVersion('202409', () => new Date('2026-10-17T00:00:00Z'), (m) => logs.push(m));
+    await version.recover('202409', async (candidate) => (candidate === '202511' ? accepted() : rejected()));
+    expect(logs).toEqual(['LinkedIn API version 202409 is not active; switched to 202511.']);
   });
 
   it('switches once when several requests sent with the rejected version recover', async () => {
