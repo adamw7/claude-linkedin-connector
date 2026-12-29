@@ -583,6 +583,10 @@ describe('loadMedia', () => {
   it.each([
     ['attachment; filename="Q3 results.pdf"', 'Q3 results.pdf'],
     ['attachment; filename=deck.pdf', 'deck.pdf'],
+    // Not quoted, as a name with spaces has to be.
+    ['attachment; filename=Q3 board results.pdf ; size=8', 'Q3 board results.pdf'],
+    [`attachment; filename*=UTF-8''Q3 board%20results.pdf ; size=8`, 'Q3 board results.pdf'],
+    ['attachment; filename= ; size=8', 'get'],
     ['attachment; filename="say \\"hi\\".pdf"', 'say "hi".pdf'],
     [`attachment; filename="Lodz.pdf"; filename*=UTF-8''%C5%81%C3%B3d%C5%BA.pdf`, 'Łódź.pdf'],
     [`attachment; filename*=utf-8'en'Q3%20results.pdf`, 'Q3 results.pdf'],

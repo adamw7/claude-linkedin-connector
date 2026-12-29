@@ -52,6 +52,9 @@ export function decodeHtmlEntities(text: string): string {
   return decoded.toWellFormed();
 }
 
+/** What a page holds but doesn't show: comments, scripts and style sheets. One that is never closed goes on to the end, as in browsers. */
+const NOT_SHOWN = /<!--.*?(?:-->|$)|<(script|style)(?=[\s/>]).*?(?:<\/\1[^<>]*>|$)/gis;
+
 /**
  * What the body of a failed request says, for the user. Proxies and gateways answer with a web page: its title sums it up, or
  * else its text does, but not its markup. Empty when it says nothing.
@@ -59,7 +62,8 @@ export function decodeHtmlEntities(text: string): string {
 export function errorText(body: string): string {
   if (!/^\s*<[a-z!?]/i.test(body)) return body.trim();
   const words = (markup: string) => decodeHtmlEntities(markup.replace(/<[^<>]*>?/g, ' ')).replace(/\s+/g, ' ').trim();
-  return words(/<title(?:\s[^<>]*)?>([^<]*)/i.exec(body)?.[1] ?? '') || words(body);
+  const shown = body.replace(NOT_SHOWN, '');
+  return words(/<title(?:\s[^<>]*)?>([^<]*)/i.exec(shown)?.[1] ?? '') || words(shown);
 }
 
 /** Decodes percent-encoding; undefined when the text isn't valid percent-encoded UTF-8. */
