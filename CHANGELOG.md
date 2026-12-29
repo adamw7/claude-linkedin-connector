@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Claude finds the posts you didn't publish with it, back to your first one: save LinkedIn's data export in your Downloads folder and ask
+  for a post by its words or date, to read, edit or delete it. [How to get the export](docs/usage.md#find-your-older-posts). Local
+  mode only.
 - A video can have captions, as an SRT file in English, and a thumbnail of your own. The question whether to publish names both.
 - Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
   (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API.

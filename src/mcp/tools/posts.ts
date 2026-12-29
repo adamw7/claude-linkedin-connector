@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
+import type { PostHistory } from '../../auth/post-history.js';
 import type { LinkedInSession } from '../../auth/types.js';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import type { LinkedInClient, PollDuration, PostContent } from '../../linkedin/client.js';
-import { foldText } from '../../linkedin/connections.js';
 import { fetchLinkPreview, type LinkPreview } from '../../linkedin/link-preview.js';
 import { formatName, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, maxVideoMegabytes, megabytes, utf8Captions } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
@@ -11,7 +10,7 @@ import { COMPANY_TAG_FORMAT, companyTags, escapePostText, textWarnings, wordChan
 import { isOrganizationUrn, organizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { FetchError } from '../../net/safe-fetch.js';
 import { digest, withNotes } from '../approval.js';
-import { characters, checkPeriod, given, inPeriod, isoDate, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
+import { characters, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
@@ -34,12 +33,6 @@ const COPIES = { image: 1, document: 1, video: 0 } as const;
 const LARGE_VIDEO_MB = 50;
 
 const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 'poll', 'repost'] as const;
-
-/** The day of an ISO 8601 time in this computer's time zone, as YYYY-MM-DD: "this month" is the user's, not UTC's. */
-function localDay(time: string): string {
-  const date = new Date(time);
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
-}
 
 /**
  * LinkedIn's refusals that say nothing about the post a request names: the token (401, which signs the user in again),
@@ -180,7 +173,7 @@ function attachedContent({ images, document, video, article }: PreparedPost): un
   };
 }
 
-/** Previewing, publishing, editing, deleting and finding posts. */
+/** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
   const { mode, history, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, sources, load, upload, uploadVideo, withOrganization } = toolkit;
 
@@ -416,7 +409,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     history && (await update(history).catch(() => undefined));
 
   /** What a post says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or forgotten here nobody could restore it. */
-  const rememberedText = async (urn: string) => (await remember((history) => history.list()))?.find((post) => post.postUrn === urn)?.text;
+  const rememberedText = (urn: string) => remember((history) => history.textOf(urn));
 
   /** Says why LinkedIn may have refused to publish a post, where its own message or the generic advice wouldn't help. */
   const explainRefusal = (
@@ -697,55 +690,4 @@ export function registerPostTools(toolkit: Toolkit): void {
       return { deleted: true, postUrn: urn, text };
     },
   );
-
-  if (history) {
-    tool(
-      'linkedin_list_posts',
-      {
-        title: 'List posts published from Claude',
-        description:
-          "Lists the posts published with linkedin_create_post on this computer, newest first, with their URN and current text. LinkedIn's API doesn't let apps read the member's posts, so posts made elsewhere aren't included. " +
-          'Use it to find a post from an earlier conversation to edit or delete; to edit one, change the text it returns.',
-        // Strict, like linkedin_read_connections: a mistyped filter must not return every post.
-        inputSchema: z.strictObject({
-          query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Ignores case and accents.'),
-          publishedAfter: isoDate.optional().describe("Only posts published on or after this date (YYYY-MM-DD, in the user's time zone)."),
-          publishedBefore: isoDate.optional().describe("Only posts published on or before this date (YYYY-MM-DD, in the user's time zone)."),
-          limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum posts to return.'),
-        }),
-        outputSchema: z.object({
-          posts: z.array(
-            z.object({
-              postUrn: z.string(),
-              url: z.string(),
-              author: z.string(),
-              text: z.string(),
-              visibility: z.string(),
-              attachment: z.string(),
-              publishedAt: z.string(),
-              editedAt: z.string().optional(),
-            }),
-          ),
-          matched: z.number().describe('Remembered posts matching the filters.'),
-          unconfirmed: z.array(
-            z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }),
-          ).optional().describe(
-            "Posts that may or may not be on LinkedIn, as it never answered or the connector was stopped first. Have the user look for them there before publishing one again; a link they copy there can be used to edit or delete it.",
-          ),
-        }),
-        annotations: { readOnlyHint: true, openWorldHint: false },
-      },
-      async (args) => {
-        checkPeriod(args, 'publishedAfter', 'publishedBefore');
-        const words = foldText(args.query ?? '').split(' ');
-        const wanted = (post: { text: string }, time: string) => {
-          const text = foldText(post.text);
-          return words.every((word) => text.includes(word)) && inPeriod(localDay(time), args.publishedAfter, args.publishedBefore);
-        };
-        const matches = (await history.list()).filter((post) => wanted(post, post.publishedAt));
-        const unconfirmed = (await history.unconfirmed()).filter((post) => wanted(post, post.attemptedAt)).map(({ id: _id, ...post }) => post);
-        return { posts: matches.slice(0, args.limit), matched: matches.length, unconfirmed: nonEmpty(unconfirmed) };
-      },
-    );
-  }
 }

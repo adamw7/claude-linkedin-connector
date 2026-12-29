@@ -7,7 +7,8 @@ Code, but the requests work the same in Claude Desktop and Claude on the web.
 - Getting started: [install](#1-install-it), [sign in](#2-sign-in-to-linkedin), [ask Claude](#3-ask-claude)
 - [What to expect when posting](#what-to-expect-when-posting): [approval](#approving-a-post), [text and
   tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use),
-  [changing a post later](#changing-a-post-later), [comments and Pages](#comments-and-pages)
+  [changing a post later](#changing-a-post-later), [finding older posts](#find-your-older-posts), [comments and
+  Pages](#comments-and-pages)
 - [Your connections](#your-connections): [getting the export](#get-your-data-export), [searching it](#search-your-connections)
 
 ## 1. Install it
@@ -84,7 +85,7 @@ More things to try:
 | "Fix the typo in the post you just published." / "Undo that edit." | `linkedin_edit_post` |
 | "Delete that post." | `linkedin_delete_post` |
 | "Which marketing directors do I know?" | `linkedin_read_connections` |
-| "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
+| "What have I posted on LinkedIn this month?" / "Find my old post about remote work." (local mode) | `linkedin_list_posts` |
 | "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'." (local mode, any conversation) | `linkedin_list_posts`, then `linkedin_edit_post` |
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
 | "Reply 'Thanks, see you there!' to <comment link>" / "Fix the typo in that comment." | `linkedin_comment_on_post` / `linkedin_edit_comment` (need extra LinkedIn access) |
@@ -199,9 +200,23 @@ A post takes one kind of attachment:
 - **In local mode, Claude finds your earlier posts from any conversation.** The connector remembers the last 100 it
   published, with their text, so you can name one by its words or date. It also remembers for 30 days which posts LinkedIn
   never confirmed, as after a timeout. Those may be on LinkedIn or not, so look there before you have Claude post one again.
-- **Claude can't read your feed or other past posts**: LinkedIn only lets partner apps. To change a post the connector
-  doesn't remember, as in remote mode, give Claude the URL you got from it when the post was published, or the code from the
+- **Claude can't read your feed or other past posts on LinkedIn**, which only lets partner apps. In local mode, it finds them in
+  [your data export](#find-your-older-posts). Without one, or in remote mode, give Claude the URL you got from it when the post was published, or the code from the
   post's **Embed this post** menu item. A link copied from linkedin.com often won't work.
+
+### Find your older posts
+
+In local mode, Claude also finds posts you didn't publish with the connector, once you have downloaded them from LinkedIn:
+
+1. On LinkedIn, open **Settings → Data privacy →
+   [Get a copy of your data](https://www.linkedin.com/mypreferences/d/download-my-data)** and choose the larger archive. The quick
+   one, with only the connections, has no posts. LinkedIn takes up to a day or so to send it.
+2. Save the zip archive in your Downloads folder. There is no need to unpack it, and it has [your connections](#your-connections) too.
+3. Ask, for example "Which posts did I write about hiring last year?" or "Find my post about the 2.0 release and fix the typo in it."
+
+The export is a snapshot: posts published elsewhere after you requested it are missing, and those you edited or deleted on
+linkedin.com since are in it as they were. As an edit replaces the whole text, check on LinkedIn what a post says now before you
+have Claude change it. What you change or delete with Claude, the connector remembers.
 
 ### Comments and Pages
 

@@ -15,6 +15,7 @@ import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
 import { tempDir } from './helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
+import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
 
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
@@ -298,7 +299,7 @@ describe('tool list', () => {
       linkedin_create_post: ['Publish a LinkedIn post', publishes],
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
-      linkedin_list_posts: ['List posts published from Claude', reads],
+      linkedin_list_posts: ['List your LinkedIn posts', reads],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
       linkedin_edit_comment: ['Edit a LinkedIn comment', changes],
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
@@ -310,7 +311,7 @@ describe('tool list', () => {
     });
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
     expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
-    expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed']);
+    expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
     expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
   });
@@ -2338,6 +2339,105 @@ describe('post history', () => {
     h.linkedin.refuse('POST /rest/posts', 422, 'Duplicate');
     expect((await call(h, 'linkedin_create_post', { text: 'Twice' })).isError).toBe(true);
     expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
+  });
+});
+
+describe('linkedin_list_posts with an export', () => {
+  const [HIRING, RESULTS, PICTURE] = ['urn:li:share:7300000000000000003', 'urn:li:ugcPost:7300000000000000002', 'urn:li:share:7300000000000000001'] as const;
+  /** A connector whose folder has these files, the first the newest. */
+  const withExports = async (exports: Record<string, string | Buffer>) => {
+    const folder = await tempDir('exports');
+    for (const [age, [name, content]] of Object.entries(exports).entries()) {
+      await writeFile(join(folder, name), content);
+      await utimes(join(folder, name), new Date(), new Date(Date.now() - age * 60_000));
+    }
+    const h = await harness({ history: await newHistory(), localFileDirs: [folder] });
+    const list = async (args = {}) => (await call(h, 'linkedin_list_posts', args)).data!;
+    return { h, folder, list, urns: async (args = {}) => (await list(args)).posts.map((post: { postUrn: string }) => post.postUrn) as string[] };
+  };
+  const ARCHIVE = 'Complete_LinkedInDataExport_10-01-2026.zip';
+  const archive = () => zipArchive({ 'Connections.csv': CONNECTIONS_CSV, 'Shares.csv': SHARES_CSV });
+
+  it('finds posts published elsewhere too, newest first, and says how old the export is', async () => {
+    const { h, folder, list } = await withExports({ [ARCHIVE]: archive() });
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: 'From Claude' })).data!;
+    expect(await list()).toEqual({
+      matched: 4,
+      posts: [
+        expect.objectContaining({ postUrn, text: 'From Claude' }),
+        {
+          postUrn: HIRING,
+          url: `https://www.linkedin.com/feed/update/${HIRING}/`,
+          text: 'Hiring in Łódź!\n\nTwo "senior" roles, one team.\nApply by Friday',
+          publishedAt: '2026-03-02T08:30:15.000Z',
+          fromExport: true,
+        },
+        expect.objectContaining({ postUrn: RESULTS, fromExport: true }),
+        expect.objectContaining({ postUrn: PICTURE, text: '' }),
+      ],
+      export: { file: join(folder, ARCHIVE), latestPostAt: '2026-03-02T08:30:15.000Z' },
+    });
+    expect((await list()).posts[0]).not.toHaveProperty('fromExport');
+  });
+
+  it('applies the filters to them', async () => {
+    const { urns } = await withExports({ [ARCHIVE]: archive() });
+    expect(await urns({ query: 'lodz senior' })).toEqual([HIRING]);
+    expect(await urns({ publishedBefore: '2025-12-31' })).toEqual([RESULTS, PICTURE]);
+    expect(await urns({ publishedAfter: '2025-01-01', publishedBefore: '2025-12-31' })).toEqual([RESULTS]);
+    expect(await urns({ limit: 1 })).toEqual([HIRING]);
+  });
+
+  it('has a post without a date last, and in no period', async () => {
+    const { urns } = await withExports({ 'Shares.csv': `Date,ShareLink,ShareCommentary\n,urn:li:share:1,Undated\n2026-01-02 10:00:00,urn:li:share:2,Dated` });
+    expect(await urns()).toEqual(['urn:li:share:2', 'urn:li:share:1']);
+    expect(await urns({ publishedAfter: '2020-01-01' })).toEqual(['urn:li:share:2']);
+  });
+
+  it('keeps an edit made here, which the export does not have, for the next one', async () => {
+    const { h, list } = await withExports({ [ARCHIVE]: archive() });
+    expect((await call(h, 'linkedin_edit_post', { post: RESULTS, text: 'Our Q3 results, corrected' })).data!.previousText).toBeUndefined();
+    expect((await list({ query: 'q3' })).posts).toEqual([
+      expect.objectContaining({ postUrn: RESULTS, text: 'Our Q3 results, corrected', publishedAt: '2025-10-20T14:00:00.000Z', editedAt: expect.any(String), fromExport: true }),
+    ]);
+    expect((await list({ query: 'short' })).matched).toBe(0);
+    // And it can be undone.
+    expect((await call(h, 'linkedin_edit_post', { post: RESULTS, text: 'Again' })).data!.previousText).toBe('Our Q3 results, corrected');
+  });
+
+  it('does not list posts deleted here, nor those it remembers twice', async () => {
+    const { h, urns } = await withExports({ 'Shares.csv': SHARES_CSV.replaceAll('7300000000000000003', '700000000000000001') });
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: 'From Claude' })).data!;
+    expect(postUrn).toBe('urn:li:share:700000000000000001');
+    expect(await urns()).toEqual([postUrn, RESULTS, PICTURE]);
+    await call(h, 'linkedin_delete_post', { post: PICTURE });
+    await call(h, 'linkedin_delete_post', { post: postUrn });
+    expect(await urns()).toEqual([RESULTS]);
+  });
+
+  it('passes over exports without posts, and names those it cannot read', async () => {
+    const { folder, list } = await withExports({
+      'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }),
+      'Complete_LinkedInDataExport_11-01-2026.zip': archive().subarray(0, 500),
+      'Shares.csv': 'Ticker,Shares\nACME,100',
+      [ARCHIVE]: archive(),
+    });
+    expect(await list({ limit: 1 })).toMatchObject({
+      matched: 3,
+      export: { file: join(folder, ARCHIVE) },
+      unreadableExports: [
+        { file: join(folder, 'Complete_LinkedInDataExport_11-01-2026.zip'), reason: 'The archive is damaged or incomplete: it has to be downloaded from LinkedIn again.' },
+        { file: join(folder, 'Shares.csv'), reason: 'This is not a LinkedIn Shares.csv: it has no header row with ShareLink and ShareCommentary.' },
+      ],
+    });
+  });
+
+  it('says where to get an export, and where it looks for one', async () => {
+    const { h, folder, list } = await withExports({ 'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }) });
+    expect(await list()).toEqual({ matched: 0, posts: [] });
+    const { description } = (await offeredTools(h)).linkedin_list_posts!;
+    expect(description).toContain(`if they saved LinkedIn's data export in ${folder}, all others in it.`);
+    expect(description).toContain('https://www.linkedin.com/mypreferences/d/download-my-data');
   });
 });
 

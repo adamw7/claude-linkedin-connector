@@ -59,7 +59,7 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 | `linkedin_create_post` | Publishes text plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost; the text can tag companies | default scopes |
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
-| `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
+| `linkedin_list_posts` | Lists the posts published from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment` | Changes the text of a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
@@ -180,7 +180,8 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
 ## Limitations
 
 - LinkedIn only lets ordinary apps **write**: reading your feed, your past posts or other people's profiles needs
-  partner access. In local mode the connector remembers the posts it published itself.
+  partner access. In local mode the connector remembers the posts it published itself, and finds your others in the
+  [data export](docs/usage.md#find-your-older-posts) you download from LinkedIn.
 - LinkedIn's API doesn't give apps your connections, so the connector reads the
   [data export](docs/usage.md#get-your-data-export) you download from LinkedIn instead.
 - LinkedIn's API can't schedule posts or save drafts: a post goes out as soon as you approve it. To schedule one, paste
@@ -244,7 +245,8 @@ In local mode, the connector keeps two files in `~/.config/claude-linkedin-conne
 `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
 
 - `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it.
-- `posts.json`: the last 100 posts you published, with their text. Delete it to make the connector forget them.
+- `posts.json`: the last 100 posts you published, with their text, and what you last changed or deleted among your other posts.
+  Delete it to make the connector forget them.
 
 ### Remote mode
 

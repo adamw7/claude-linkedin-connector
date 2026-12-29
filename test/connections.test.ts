@@ -14,12 +14,12 @@ import {
   parseConnectedOn,
   parseConnections,
   positionWords,
-  parseCsv,
   searchConnections,
   similarFinder,
   titleWords,
   type Connection,
 } from '../src/linkedin/connections.js';
+import { parseCsv } from '../src/linkedin/data-export.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { tempDir } from './helpers/files.js';
 import { zipArchive } from './helpers/zip.js';
