@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "claude-linkedin-connector",
   "display_name": "LinkedIn Connector",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
   "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments on them, and say how your posts did: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
