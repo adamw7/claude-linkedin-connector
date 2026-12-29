@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Claude can reply to a comment when you give it the comment's link, and change the text of your own comments and replies
+  (`linkedin_edit_comment`). Like commenting, this needs LinkedIn's Community Management API.
 - Remote server: if LinkedIn gives your app refresh tokens, as it does for approved partners, Claude stays connected for up to a year.
   Before, everyone had to reconnect after 60 days. The [log](docs/deployment.md#monitoring) says when a connection was renewed
   (`member_renewed`) and when LinkedIn didn't renew one (`linkedin_refresh_failed`).

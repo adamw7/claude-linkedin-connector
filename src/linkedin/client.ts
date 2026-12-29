@@ -4,6 +4,7 @@ import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
 import { requestIdFrom } from './request-id.js';
 import { retrying } from './retry.js';
+import { encodeKey } from './urn.js';
 import type { ApiVersion } from './versions.js';
 
 export const LINKEDIN_API_BASE = 'https://api.linkedin.com';
@@ -92,6 +93,10 @@ const authHeaders = (token: string): Record<string, string> => ({ Authorization:
 /** A failure told by LinkedIn's answer `response`, with the request's ID, which LinkedIn's support asks for. */
 const failed = (response: Response, message: string, details: LinkedInApiError['details'] = {}) =>
   new LinkedInApiError(response.status, message, { ...details, requestId: requestIdFrom(response.headers) });
+
+/** Where a comment is, by its number; LinkedIn wants the actor only when it is a Page. */
+const commentPath = (target: string, commentId: string, organization: string | undefined): string =>
+  `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${organization ? `?actor=${encodeURIComponent(organization)}` : ''}`;
 
 /** Thin client for the LinkedIn REST endpoints the connector uses. */
 export class LinkedInClient {
@@ -232,22 +237,34 @@ export class LinkedInClient {
     return (await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`)).json.status;
   }
 
-  /** Comments on a post (or replies to a comment) and returns the comment ID if LinkedIn provides one. */
-  async createComment(target: string, actor: string, text: string): Promise<string | undefined> {
-    const response = await this.call('POST', `/rest/socialActions/${encodeURIComponent(target)}/comments`, {
-      body: { actor, object: target, message: { text } },
+  /**
+   * Comments on a post, or replies to `parentComment` (`urn:li:comment:(…)`) on it, and returns the new comment's URN, or just its
+   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs.
+   */
+  async createComment(target: string, actor: string, text: string, parentComment?: string): Promise<string | undefined> {
+    const response = await this.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
+      body: { actor, object: target, message: { text }, parentComment },
     });
-    return response.headers.get('x-restli-id') ?? undefined;
+    // The comment is there, whatever becomes of the rest of the answer.
+    const { commentUrn } = (parseJson(await response.text().catch(() => '')) ?? {}) as { commentUrn?: unknown };
+    return typeof commentUrn === 'string' ? commentUrn : (response.headers.get('x-restli-id') ?? undefined);
+  }
+
+  /** Replaces a comment's text (Rest.li partial update); as for {@link deleteComment}, `organization` is the Page that wrote it. */
+  async updateCommentText(target: string, commentId: string, text: string, organization?: string): Promise<void> {
+    await this.call('POST', commentPath(target, commentId, organization), {
+      body: { patch: { message: { $set: { text } } } },
+      restliMethod: 'PARTIAL_UPDATE',
+    });
   }
 
   async createReaction(target: string, actor: string, reactionType: ReactionType): Promise<void> {
     await this.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
 
-  /** Takes back a comment, by its number; LinkedIn wants the actor only when it is a Page. */
+  /** Takes back a comment, by its number; `organization` is the Page that wrote it, if one did. */
   async deleteComment(target: string, commentId: string, organization?: string): Promise<void> {
-    const actor = organization ? `?actor=${encodeURIComponent(organization)}` : '';
-    await this.call('DELETE', `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${actor}`);
+    await this.call('DELETE', commentPath(target, commentId, organization));
   }
 
   async deleteReaction(target: string, actor: string): Promise<void> {
@@ -274,9 +291,13 @@ export class LinkedInClient {
     return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
   }
 
+  private send(method: string, path: string, options: CallOptions): Promise<Response> {
+    return this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
+  }
+
   /** Runs a request whose answer's body is not needed. */
   private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    const response = await this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
+    const response = await this.send(method, path, options);
     await response.body?.cancel();
     return response;
   }

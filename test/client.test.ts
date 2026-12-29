@@ -135,7 +135,7 @@ describe('LinkedInClient', () => {
 
   it('sends comments and reactions in the documented shapes', async () => {
     const id = await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice');
-    expect(id).toMatch(/^urn:li:comment:/);
+    expect(id).toBe('urn:li:comment:(urn:li:activity:1,1)');
     expect(linkedin.find('POST', '/rest/socialActions/urn%3Ali%3Ashare%3A1/comments')[0]!.json).toEqual({
       actor: 'urn:li:person:abc123',
       object: 'urn:li:share:1',
@@ -187,6 +187,7 @@ describe('LinkedInClient', () => {
       ['editing a post', (c) => c.updatePostText('urn:li:share:1', 'Hi')],
       ['deleting a post', (c) => c.deletePost('urn:li:share:1')],
       ['commenting', (c) => c.createComment('urn:li:share:1', 'urn:li:person:1', 'Hi')],
+      ['editing a comment', (c) => c.updateCommentText('urn:li:share:1', '1', 'Hi')],
       ['deleting a comment', (c) => c.deleteComment('urn:li:share:1', '1')],
       ['reacting', (c) => c.createReaction('urn:li:share:1', 'urn:li:person:1', 'LIKE')],
       ['taking back a reaction', (c) => c.deleteReaction('urn:li:share:1', 'urn:li:person:1')],
@@ -559,6 +560,15 @@ describe('LinkedInClient', () => {
       }
     },
   );
+
+  it('returns the number of a comment when LinkedIn says no more, or its answer breaks off', async () => {
+    const broken = () => new ReadableStream({ pull: (controller) => controller.error(new TypeError('terminated')) });
+    for (const body of [null, 'OK', '[]', '{"commentUrn":7}', broken()]) {
+      linkedin.on('POST /', () => new Response(body, { status: 201, headers: { 'x-restli-id': '42' } }));
+      expect(await client.createComment('urn:li:share:1', 'urn:li:person:abc123', 'Nice')).toBe('42');
+      linkedin.reset();
+    }
+  });
 
   it('returns no comment ID when LinkedIn sends none', async () => {
     linkedin.on('/', ({ url }) => (url.pathname.endsWith('/comments') ? new Response(null, { status: 201 }) : undefined));

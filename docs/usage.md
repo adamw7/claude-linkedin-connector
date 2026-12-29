@@ -87,6 +87,7 @@ More things to try:
 | "What have I posted on LinkedIn this month?" (local mode) | `linkedin_list_posts` |
 | "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'." (local mode, any conversation) | `linkedin_list_posts`, then `linkedin_edit_post` |
 | "Comment 'Congratulations!' on <post URL>" / "Like <post URL>" | `linkedin_comment_on_post` / `linkedin_react_to_post` (need extra LinkedIn access) |
+| "Reply 'Thanks, see you there!' to <comment link>" / "Fix the typo in that comment." | `linkedin_comment_on_post` / `linkedin_edit_comment` (need extra LinkedIn access) |
 | "Delete that comment." / "Take back my like on <post URL>" | `linkedin_delete_comment` / `linkedin_remove_reaction` (need extra LinkedIn access) |
 | "Sign me out of LinkedIn." | `linkedin_logout` |
 
@@ -204,8 +205,10 @@ A post takes one kind of attachment:
 
 Both have to be [turned on](../README.md#tools) and need extra access from LinkedIn.
 
-- **Comments can only be written on posts**: Claude can't reply to a comment, react to one or edit one. Given a link to a
-  comment, it says so instead of acting on the post the comment is on. It can delete your own comments.
+- **To reply to a comment**, give Claude its link: **Copy link to comment** in the comment's menu on linkedin.com. LinkedIn has one
+  level of replies, so a reply to a reply goes under the comment that one answers.
+- **Claude can change and delete your own comments**, but not react to a comment, nor read any: LinkedIn only lets partner apps.
+  Asked to react to a comment, it says so instead of reacting to the post the comment is on.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. Name the Page by the address of its admin
   view, `linkedin.com/company/<ID>/admin/`: its public address usually has a name instead of the number LinkedIn needs. A
   Page's posts are always public.

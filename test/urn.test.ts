@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { isOrganizationUrn, organizationUrn, parseCommentId, parsePostReference, parseWholePost, personUrn, postUrl } from '../src/linkedin/urn.js';
+import { commentUrl, encodeKey, isOrganizationUrn, organizationUrn, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, personUrn, postUrl } from '../src/linkedin/urn.js';
 
 describe('parsePostReference', () => {
   it.each([
@@ -129,6 +129,39 @@ describe('URN helpers', () => {
         ),
       );
     }
+  });
+
+  it('finds the comment a reply goes under, with its thread, in what creating it returned or in a link', () => {
+    const post = 'https://www.linkedin.com/feed/update/urn:li:activity:9';
+    for (const comment of [
+      ' urn:li:comment:(urn:li:activity:9,7123) ',
+      'urn:li:comment:(activity:9,7123)',
+      `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&dashCommentUrn=x`,
+      `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29`,
+      // LinkedIn has one level of replies, so a reply to a reply goes under the comment that one answers.
+      `${post}?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29`,
+      `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29&commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
+      `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29&dashReplyUrn=urn%3Ali%3Afsd_comment%3A%285%2Curn%3Ali%3Aactivity%3A9%29`,
+    ]) {
+      expect(parseCommentThread(comment), comment).toEqual({ urn: 'urn:li:comment:(urn:li:activity:9,7123)', id: '7123', thread: 'urn:li:activity:9' });
+    }
+    expect(parseCommentThread('urn:li:comment:(ugcPost:9,7123)')).toEqual({ urn: 'urn:li:comment:(urn:li:ugcPost:9,7123)', id: '7123', thread: 'urn:li:ugcPost:9' });
+    expect(parseCommentThread('urn:li:comment:(urn:li:share:9,7123)').thread).toBe('urn:li:share:9');
+    for (const comment of ['', '7123', 'my comment', 'urn:li:share:9', 'urn:li:comment:(urn:li:activity:9)', 'urn:li:comment:(urn:li:person:9,7123)', `${post}/`]) {
+      expect(() => parseCommentThread(comment), comment).toThrow(
+        new UserInputError(
+          `Could not tell which comment "${comment}" is. To reply to a comment, pass the whole commentId linkedin_comment_on_post returned (urn:li:comment:(…)), ` +
+            'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
+        ),
+      );
+    }
+  });
+
+  it('links to a comment as LinkedIn does', () => {
+    const link = 'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29';
+    const comment = parseCommentThread(link);
+    expect(commentUrl(comment)).toBe(link);
+    expect(encodeKey(comment.urn)).toBe('urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A9%2C7123%29');
   });
 
   it('takes a link to a comment or a reply for the post it is on only when asked to', () => {

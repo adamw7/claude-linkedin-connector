@@ -60,8 +60,9 @@ folder, and Claude [finds it there](docs/usage.md#get-your-data-export).
 | `linkedin_edit_post` | Replaces the text of a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_delete_post` | Deletes a post you authored (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer, with their text, so later conversations can edit or delete them; also those LinkedIn never confirmed | no sign-in; local mode only |
-| `linkedin_comment_on_post` | Comments on a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post` | Like, celebrate, support, love, insightful or funny | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_edit_comment` | Changes the text of a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_delete_comment` | Deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_remove_reaction` | Takes back your reaction to a post | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
@@ -186,7 +187,7 @@ Compose with automatic HTTPS, Kubernetes, how sign-in works, logs, rate limits a
   Claude's text into LinkedIn's own post editor and use its clock icon.
 - Only a post's text can be edited, and a post has one kind of attachment: a link preview, images, a document, a
   video, a poll or a repost. A poll can't be changed once published.
-- Comments can only be written on posts: Claude can't reply to a comment, react to one or edit one.
+- Claude can't read comments or react to one. To reply to one, give Claude its link.
 - Claude can't pass on images, documents or videos attached in the chat: give a file on your computer (local mode)
   or a link.
 - Images, documents, videos and polls have [size and format limits](docs/usage.md#attachments). In remote mode, media sent as

@@ -91,6 +91,11 @@ export class FakeLinkedIn {
     });
   }
 
+  /** Answers as usual again, after {@link on} or {@link refuse}. */
+  reset(): void {
+    this.overrides = [];
+  }
+
   /** Turns down requests, named as for {@link on}, with `message` as the reason. */
   refuse(which: string, status: number, message: string): void {
     this.on(which, () => json(status, { message }));
@@ -184,7 +189,11 @@ export class FakeLinkedIn {
       return json(200, { status: this.assetStatus });
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments$/.test(path) && method === 'POST') {
-      return new Response(null, { status: 201, headers: { 'x-restli-id': `urn:li:comment:(urn:li:activity:1,${++this.counter})` } });
+      const id = `${++this.counter}`;
+      return json(201, { id, commentUrn: `urn:li:comment:(urn:li:activity:1,${id})` }, { 'x-restli-id': id });
+    }
+    if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'POST' && headers.get('x-restli-method') === 'PARTIAL_UPDATE') {
+      return json(200, {});
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });

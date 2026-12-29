@@ -470,7 +470,7 @@ async function main() {
 
     if (options.comments) {
       let commentId;
-      await step('Commenting on and reacting to a test post', async () => {
+      await step('Commenting on a test post, replying to and editing the comment, and reacting', async () => {
         check(first, 'there is no post to comment on');
         const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
         const comment = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT });
@@ -483,6 +483,12 @@ async function main() {
             ? `Check on ${first.url} that the comment reads exactly: ${COMMENT}  If it shows backslashes, comments must not be escaped.`
             : 'Add --keep to check on LinkedIn that the comment shows no backslashes.',
         );
+        check(commentId?.startsWith('urn:li:comment:('), 'LinkedIn did not return the URN of the comment, which replying to it needs', commentId);
+        const reply = await connector.call('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply (please ignore).' });
+        check(!reply.isError, 'replying with linkedin_comment_on_post failed', reply.text);
+        note(`Reply ${reply.structuredContent.commentId} to ${reply.structuredContent.repliedTo}`);
+        const edited = await connector.call('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
+        check(!edited.isError, 'linkedin_edit_comment failed', edited.text);
         const reaction = await connector.call('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         check(!reaction.isError, 'linkedin_react_to_post failed', reaction.text);
       });

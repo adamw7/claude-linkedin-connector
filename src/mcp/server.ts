@@ -14,7 +14,7 @@ export type { ConnectorOptions, ToolCallEvent } from './toolkit.js';
 function instructions(mode: Mode, engagement: boolean, history: boolean, folders: string | undefined, askApproval: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on or react to posts, or take that back.' : '.'),
+      (engagement ? ', and comment on or react to posts, reply to comments, or change or take that back.' : '.'),
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
         "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."

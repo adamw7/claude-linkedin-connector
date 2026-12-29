@@ -576,11 +576,11 @@ export function registerPostTools(toolkit: Toolkit): void {
   const onOwnPost = async (
     { connect, approve }: Call,
     post: string,
-    verb: string,
+    verb: 'edit' | 'delete',
     question: (urn: string) => string | Promise<string>,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
-    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? '; linkedin_delete_comment deletes the user\'s own' : ''}.`);
+    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
     await approve(await question(urn));
     try {
