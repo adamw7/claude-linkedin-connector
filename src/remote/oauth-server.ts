@@ -4,13 +4,13 @@ import type { RemoteConfig } from '../config.js';
 import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
-import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp } from '../linkedin/oauth.js';
+import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
 import { COMMENTS, PAGES, refusedScope } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
-import { linkedInRequestId } from '../errors.js';
+import { linkedInRequestId, LinkedInOAuthError, refusesCredentials } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
 import { HOMEPAGE } from '../version.js';
-import { AUTH_METHODS, redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
+import { AUTH_METHODS, GRANT_TYPES, redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
 import { pathOf, silentLogger, type Logger } from './logger.js';
 import { sendConsentPage, sendErrorPage } from './pages.js';
@@ -40,15 +40,35 @@ interface AuthorizationRequest {
 type Step<T> = T & { req: AuthorizationRequest; exp: number };
 type ConsentPayload = Step<{ csrf: string }>;
 type PendingPayload = Step<{ ls: string }>;
-type CodePayload = Step<{ li: LinkedInGrant; jti: string }>;
+type CodePayload = Step<{ li: LinkedInGrant; rt?: Renewal; jti: string }>;
+
+/** What LinkedIn renews a grant with, which only apps it approved for that get. */
+interface Renewal {
+  /** LinkedIn refresh token. */
+  t: string;
+  /** Its expiry, epoch milliseconds. Renewing doesn't put it off. */
+  exp?: number;
+}
 
 interface AccessTokenPayload {
-  /** Tells it from others; tokens issued by earlier versions have none. */
+  /** The connection it belongs to, which all tokens renewed from the same sign-in share; tokens issued by earlier versions have none. */
   jti?: string;
   cid: string;
   res: string;
   li: LinkedInGrant;
   iat: number;
+  exp: number;
+}
+
+interface RefreshTokenPayload {
+  /** The connection it belongs to, as in its access tokens. */
+  jti: string;
+  /** Tells it from the ones it replaced. */
+  id: string;
+  cid: string;
+  res: string;
+  li: Omit<LinkedInGrant, 'at' | 'exp'>;
+  rt: Renewal;
   exp: number;
 }
 
@@ -59,6 +79,12 @@ const CONSENT_TTL_S = 10 * 60;
 const CODE_TTL_S = 5 * 60;
 /** LinkedIn tokens last 60 days; never outlive them (or that). */
 const MAX_TOKEN_TTL_S = 60 * 24 * 60 * 60;
+/** LinkedIn refresh tokens last a year from the sign-in. */
+const MAX_REFRESH_TTL_S = 365 * 24 * 60 * 60;
+/** How long a refresh token that was replaced still works, for a client that never got the answer with the new one. */
+const REPLACED_GRACE_S = 60;
+/** Far more than are replaced while one of them is of use to a thief; the oldest are forgotten beyond this. */
+const MAX_REPLACED = 10_000;
 
 export interface OAuthServerOptions {
   config: RemoteConfig;
@@ -94,6 +120,16 @@ function sameResource(a: string, b: string): boolean {
   const left = normalize(a);
   return left !== undefined && left === normalize(b);
 }
+
+const renewalFrom = ({ refreshToken, refreshTokenExpiresAt }: LinkedInTokens): Renewal | undefined =>
+  refreshToken === undefined ? undefined : { t: refreshToken, exp: refreshTokenExpiresAt };
+
+/**
+ * Whether LinkedIn says that a refresh token is no good any more, with a 400 and an OAuth error (without one, the code is the
+ * status). Anything else may pass: a failure for now, or the app's own credentials refused, which its operator can correct.
+ */
+const refusesRenewal = (error: unknown): boolean =>
+  error instanceof LinkedInOAuthError && error.status === 400 && error.error !== 'http_400' && !refusesCredentials(error.error);
 
 /** The form a request sends, empty when it sends none. */
 const formOf = (req: Request): Record<string, unknown> => req.body ?? {};
@@ -159,9 +195,22 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     return true;
   };
 
+  /** When each refresh token was replaced by a new one. */
+  const replaced = new Map<string, number>();
+  const markReplaced = (id: string) => {
+    if (replaced.has(id)) return;
+    replaced.set(id, nowSeconds());
+    if (replaced.size > MAX_REPLACED) replaced.delete(replaced.keys().next().value!);
+  };
+
   const revocations = new Revocations(nowSeconds);
   /** What tells an access token from others: LinkedIn may give the same token of its own again when someone reconnects. */
   const identity = ({ jti, cid, iat, li }: AccessTokenPayload) => [jti, cid, iat, li.at] as const;
+
+  /** Stands for all tokens of a connection, those renewed since included. */
+  const connection = ({ jti, cid }: { jti: string; cid: string }) => ['connection', jti, cid] as const;
+  const endConnection = (tokens: { jti: string; cid: string }) => revocations.add(connection(tokens), nowSeconds() + MAX_REFRESH_TTL_S);
+  const ended = ({ jti, cid }: { jti?: string; cid: string }) => jti !== undefined && revocations.has(connection({ jti, cid }));
 
   const setCookie = (res: Response, name: string, value: string, sameSite: 'strict' | 'lax') =>
     res.cookie(cookieName(name), value, { httpOnly: true, secure: secureCookies, sameSite, path: '/', maxAge: CONSENT_TTL_S * 1000 });
@@ -176,7 +225,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   ];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */
-  const memberAllowed = (grant: LinkedInGrant): boolean => {
+  const memberAllowed = (grant: Pick<LinkedInGrant, 'sub' | 'email'>): boolean => {
     if (config.allowedMembers.includes('*')) return true;
     const identities = [grant.sub, grant.email].filter((id): id is string => !!id).map((id) => id.toLowerCase());
     return identities.some((id) => config.allowedMembers.includes(id));
@@ -321,9 +370,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const code = str(query.code);
     if (!code) return back({ error: 'server_error', error_description: 'LinkedIn did not return an authorization code.' });
     let grant: LinkedInGrant;
+    let renewal: Renewal | undefined;
     try {
       const tokens = await exchangeAuthorizationCode(linkedInApp, code, callbackUrl);
       grant = { at: tokens.accessToken, sc: tokens.scopes, exp: tokens.expiresAt };
+      renewal = renewalFrom(tokens);
     } catch (error) {
       logger('warn', 'linkedin_token_exchange_failed', { clientId: request.cid, requestId, error, linkedinRequestId: linkedInRequestId(error) });
       return back({ error: 'server_error', error_description: `LinkedIn sign-in failed: ${describeNetworkFailure(error) ?? (error as Error).message}` });
@@ -348,16 +399,43 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       return back({ error: 'access_denied', error_description: `This LinkedIn account is not allowed to use this connector.${add}` });
     }
     logger('info', 'member_authorized', { member: grant.sub, clientId: request.cid, requestId, scopes: grant.sc });
-    const codePayload: CodePayload = { req: request, li: grant, jti: randomToken(16), exp: nowSeconds() + CODE_TTL_S };
+    const codePayload: CodePayload = { req: request, li: grant, rt: renewal, jti: randomToken(16), exp: nowSeconds() + CODE_TTL_S };
     back({ code: sealer.seal('code', codePayload) });
   });
 
+  /** Answers with an access token for `li`, and with a refresh token when LinkedIn gave one to renew it with. */
+  const issue = (res: Response, li: LinkedInGrant, rt: Renewal | undefined, bound: { jti: string; cid: string; res: string }) => {
+    const issuedAt = nowSeconds();
+    /** In seconds, `max` from now at most, also when LinkedIn doesn't say. */
+    const expiry = (linkedIn: number | undefined, max: number) => Math.min(linkedIn === undefined ? Infinity : Math.floor(linkedIn / 1000), issuedAt + max);
+    const expiresAt = expiry(li.exp, MAX_TOKEN_TTL_S);
+    if (expiresAt <= issuedAt) return false;
+    const { at: _at, exp: _exp, ...member } = li;
+    const refresh = rt && ({ ...bound, id: randomToken(16), li: member, rt, exp: expiry(rt.exp, MAX_REFRESH_TTL_S) } satisfies RefreshTokenPayload);
+    res.set(NO_STORE).json({
+      access_token: sealer.seal('access', { ...bound, li, iat: issuedAt, exp: expiresAt } satisfies AccessTokenPayload),
+      token_type: 'Bearer',
+      expires_in: expiresAt - issuedAt,
+      refresh_token: refresh && sealer.seal('refresh', refresh),
+    });
+    return true;
+  };
+
   router.post('/token', formBody, async (req, res) => {
     const body = formOf(req);
-    if (body.grant_type !== 'authorization_code') return turnDown(req, res, 'unsupported_grant_type', 'Only the authorization_code grant is supported.');
+    const grantType = body.grant_type;
+    if (grantType !== 'authorization_code' && grantType !== 'refresh_token') {
+      return turnDown(req, res, 'unsupported_grant_type', 'Only the authorization_code and refresh_token grants are supported.');
+    }
     const client = await authenticated(req, res);
     if (!client) return;
     const refuse = (error: string, description: string) => turnDown(req, res, error, description, client.clientId);
+    /** Whether the client asks for a token for something else than what it is allowed to use, `allowed`. */
+    const otherResource = (allowed: string) => {
+      const requested = str(body.resource);
+      return requested !== undefined && !sameResource(requested, allowed);
+    };
+    if (grantType === 'refresh_token') return renew(req, res, client, refuse, otherResource);
     const code = str(body.code);
     const payload = code ? sealer.unseal<CodePayload>('code', code) : undefined;
     if (!payload || payload.exp < nowSeconds() || payload.req.cid !== client.clientId) {
@@ -372,18 +450,54 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     if (!verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !safeEqual(pkceChallenge(verifier), payload.req.cc)) {
       return refuse('invalid_grant', 'PKCE verification failed.');
     }
-    const requestedResource = str(body.resource);
-    if (requestedResource !== undefined && !sameResource(requestedResource, payload.req.res)) {
-      return refuse('invalid_target', `This server only issues tokens for ${payload.req.res}.`);
-    }
+    if (otherResource(payload.req.res)) return refuse('invalid_target', `This server only issues tokens for ${payload.req.res}.`);
     if (!markCodeUsed(payload.jti, payload.exp)) return refuse('invalid_grant', 'The authorization code was already used.');
-    const issuedAt = nowSeconds();
-    const linkedInExpiry = payload.li.exp !== undefined ? Math.floor(payload.li.exp / 1000) : issuedAt + MAX_TOKEN_TTL_S;
-    const expiresAt = Math.min(linkedInExpiry, issuedAt + MAX_TOKEN_TTL_S);
-    if (expiresAt <= issuedAt) return refuse('invalid_grant', 'The LinkedIn authorization has already expired.');
-    const token: AccessTokenPayload = { jti: payload.jti, cid: client.clientId, res: payload.req.res, li: payload.li, iat: issuedAt, exp: expiresAt };
-    res.set(NO_STORE).json({ access_token: sealer.seal('access', token), token_type: 'Bearer', expires_in: expiresAt - issuedAt });
+    const { li, rt, jti } = payload;
+    if (!issue(res, li, rt, { jti, cid: client.clientId, res: payload.req.res })) refuse('invalid_grant', 'The LinkedIn authorization has already expired.');
   });
+
+  /**
+   * Has LinkedIn renew a connection. Each refresh token is replaced by a new one (OAuth 2.1 §4.3.1): when one comes back that was
+   * replaced a while ago, somebody has a copy, and nobody can tell who, so the connection ends for both.
+   */
+  const renew = async (
+    req: Request,
+    res: Response,
+    { clientId }: OAuthClient,
+    refuse: (error: string, description: string) => void,
+    otherResource: (allowed: string) => boolean,
+  ): Promise<void> => {
+    const token = str(formOf(req).refresh_token);
+    const payload = token ? sealer.unseal<RefreshTokenPayload>('refresh', token) : undefined;
+    if (!payload || payload.exp < nowSeconds() || payload.cid !== clientId || ended(payload)) {
+      return refuse('invalid_grant', 'The refresh token is invalid, expired, revoked, or was issued to another client.');
+    }
+    if (otherResource(payload.res)) return refuse('invalid_target', `This server only issues tokens for ${payload.res}.`);
+    const { jti, id, res: resource, li, rt } = payload;
+    if (nowSeconds() - (replaced.get(id) ?? Infinity) > REPLACED_GRACE_S) {
+      endConnection({ jti, cid: clientId });
+      return refuse('invalid_grant', 'The refresh token was already used. This connection has ended: connect again.');
+    }
+    if (!memberAllowed(li)) return refuse('invalid_grant', 'This LinkedIn account is no longer allowed.');
+    const requestId = req.get('x-request-id');
+    let tokens: LinkedInTokens;
+    try {
+      // An answer that names no scopes grants those of the sign-in it renews (RFC 6749 §6), not the ones configured since.
+      tokens = await refreshAccessToken({ ...linkedInApp, scopes: li.sc }, rt.t);
+    } catch (error) {
+      logger('warn', 'linkedin_refresh_failed', { member: li.sub, clientId, requestId, error, linkedinRequestId: linkedInRequestId(error) });
+      if (refusesRenewal(error)) return refuse('invalid_grant', 'LinkedIn no longer renews this connection: connect again.');
+      // The refresh token is still good, so the client mustn't have the user connect again.
+      res.status(503).set(NO_STORE).json({ error: 'temporarily_unavailable', error_description: 'LinkedIn could not renew the connection just now. Try again later.' });
+      return;
+    }
+    const renewed: LinkedInGrant = { ...li, at: tokens.accessToken, sc: tokens.scopes, exp: tokens.expiresAt };
+    // Without a new refresh token, or when it doesn't say until when it is good, what is known of the current one stays true.
+    const renewal: Renewal = { t: tokens.refreshToken ?? rt.t, exp: tokens.refreshTokenExpiresAt ?? rt.exp };
+    if (!issue(res, renewed, renewal, { jti, cid: clientId, res: resource })) return refuse('invalid_grant', 'The LinkedIn authorization has already expired.');
+    markReplaced(id);
+    logger('info', 'member_renewed', { member: li.sub, clientId, requestId });
+  };
 
   // RFC 7009. LinkedIn has no such endpoint of its own for its tokens, which users withdraw in their LinkedIn settings.
   router.post('/revoke', formBody, async (req, res) => {
@@ -392,11 +506,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const { clientId } = client;
     const token = str(formOf(req).token);
     if (!token) return turnDown(req, res, 'invalid_request', 'token is missing.', clientId);
-    const payload = sealer.unseal<AccessTokenPayload>('access', token);
+    const access = sealer.unseal<AccessTokenPayload>('access', token);
+    const payload = access ?? sealer.unseal<RefreshTokenPayload>('refresh', token);
     if (payload && payload.cid !== clientId) return turnDown(req, res, 'invalid_grant', 'The token was issued to another client.', clientId);
     // One that isn't valid needs no revoking, which the client is told is done.
     if (payload) {
-      revocations.add(identity(payload), payload.exp);
+      // Whichever token it sends, the others of the connection go too: it could be renewed otherwise.
+      if (payload.jti !== undefined) endConnection({ jti: payload.jti, cid: clientId });
+      else if (access) revocations.add(identity(access), access.exp);
       logger('info', 'member_disconnected', { member: payload.li.sub, clientId, requestId: req.get('x-request-id') });
     }
     res.status(200).set(NO_STORE).end();
@@ -418,7 +535,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     revocation_endpoint: endpoint('/revoke'),
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
-    grant_types_supported: ['authorization_code'],
+    grant_types_supported: GRANT_TYPES,
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: AUTH_METHODS,
     revocation_endpoint_auth_methods_supported: AUTH_METHODS,
@@ -434,12 +551,13 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       if (!payload) throw invalidToken('Invalid access token');
       // Re-checked on every request, so removing someone from LINKEDIN_ALLOWED_MEMBERS cuts off their tokens too.
       if (!memberAllowed(payload.li)) throw invalidToken('This LinkedIn account is no longer allowed');
-      if (revocations.has(identity(payload))) throw invalidToken('This connection to LinkedIn has ended. Connect again');
+      if (ended(payload) || revocations.has(identity(payload))) throw invalidToken('This connection to LinkedIn has ended. Connect again');
       const { cid: clientId, exp: expiresAt, li: linkedin } = payload;
       return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin } };
     },
   };
 
+  // Not the whole connection: the client may still have LinkedIn renew it, which then says whether it is over.
   const revoke = (token: string) => {
     const payload = sealer.unseal<AccessTokenPayload>('access', token);
     if (payload) revocations.add(identity(payload), payload.exp);

@@ -191,13 +191,15 @@ sign-in itself to LinkedIn:
   Claude, and never stores it. There is no database, so any replica with the same secret can serve any request.
 - Codes require PKCE (S256), expire after 5 minutes and are single-use (tracked per server instance). Access tokens
   are bound to the `/mcp` resource and expire with the LinkedIn token (at most 60 days); Claude then asks you to
-  reconnect. So it does when LinkedIn stops accepting the token earlier, for example because you removed the app's access
-  in your LinkedIn settings: the call that finds out fails, and later requests get `401`.
+  reconnect, unless LinkedIn gives your app refresh tokens, as it does for approved partners. Claude then renews the connection
+  by itself for up to a year from when you connected: the server encrypts LinkedIn's refresh token inside one of its own, which it
+  replaces every time it is used. Claude also asks you to reconnect when LinkedIn stops accepting the token earlier, for example
+  because you removed the app's access in your LinkedIn settings: the call that finds out fails, and later requests get `401`.
 - A client can end a connection at `/revoke` (RFC 7009). The server then refuses the access token, but LinkedIn's own token
   inside it, which the client can't read, stays valid until it expires or you remove the app's access in your LinkedIn settings:
   LinkedIn documents no way for apps to revoke one. Ended connections are remembered in memory, so another replica, or the server
-  after a restart, still accepts the token. To cut someone off for good, take them off `LINKEDIN_ALLOWED_MEMBERS`, or change
-  `SERVER_SECRET` for everyone.
+  after a restart, still accepts the token (or renews it). To cut someone off for good, take them off
+  `LINKEDIN_ALLOWED_MEMBERS`, or change `SERVER_SECRET` for everyone.
 - By default only Claude's callback URLs and localhost redirects may register, and only the accounts in
   `LINKEDIN_ALLOWED_MEMBERS` can finish connecting. The list is checked on every request, so removing someone (and
   restarting) cuts off the tokens they have. Anyone refused is told their member ID, which linkedin.com shows
@@ -210,7 +212,8 @@ disconnects everyone, which is what you want if it leaked. To rotate it without 
 
 1. Set `SERVER_SECRET_PREVIOUS` to the current secret and `SERVER_SECRET` to a new one (`openssl rand -base64 32`)
    on every replica. New tokens and registrations use the new secret; those issued before keep working.
-2. After 60 days, the longest an access token lives, remove `SERVER_SECRET_PREVIOUS`. Clients that registered before
+2. After 60 days, the longest an access token lives, remove `SERVER_SECRET_PREVIOUS`. A connection that Claude renews gets tokens
+   with the new secret by then, if it was used at all. Clients that registered before
    the rotation and not since are then unknown: in Claude, reconnecting such a connector shows "Unknown
    application", and removing and adding the connector again fixes it.
 
@@ -229,6 +232,8 @@ rolling updates are fine. On `SIGTERM` the server stops accepting connections an
   `Retry-After`.
 - **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client has,
   and it expires after 5 minutes.
+- **Which refresh tokens were replaced.** One that comes back more than a minute after it was used ends the connection, as somebody
+  may have copied it, but only on the replica that replaced it.
 - **Which connections were ended** at `/revoke`; see [How sign-in works](#how-sign-in-works).
 
 ## Memory
@@ -257,6 +262,8 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`; its `member` is the ID to add to let them in; without one, see `linkedin_userinfo_failed` |
 | `member_disconnected` | info | A client ended someone's connection at `/revoke` |
+| `member_renewed` | info | LinkedIn renewed someone's connection, without them having to do anything |
+| `linkedin_refresh_failed` | warn | LinkedIn didn't renew a connection: with an `invalid_request` or `invalid_grant` error, Claude asks the member to reconnect; after anything else, such as a network failure or refused app credentials, it can try again |
 | `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token, which expired early or was revoked; Claude asks them to reconnect |
 | `tool_call` | info, warn if it failed | Audit trail: who called which tool, and how it went; see [below](#tool-calls) |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |

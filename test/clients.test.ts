@@ -101,7 +101,7 @@ describe('ClientRegistry', () => {
         client_secret_expires_at: 0,
         redirect_uris: [CLAUDE],
         token_endpoint_auth_method: 'client_secret_basic',
-        grant_types: ['authorization_code'],
+        grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
         client_name: 'Claude',
       });
@@ -145,7 +145,7 @@ describe('ClientRegistry', () => {
         'invalid_client_metadata',
         'Unsupported token_endpoint_auth_method. Use one of: none, client_secret_post, client_secret_basic.',
       ],
-      ['an unsupported grant type', { redirect_uris: [CLAUDE], grant_types: ['client_credentials'] }, 'invalid_client_metadata', 'Only the authorization_code grant is supported.'],
+      ['an unsupported grant type', { redirect_uris: [CLAUDE], grant_types: ['client_credentials'] }, 'invalid_client_metadata', 'grant_types must include authorization_code: nobody can connect without it.'],
       ['an unsupported response type', { redirect_uris: [CLAUDE], response_types: ['token'] }, 'invalid_client_metadata', 'Only the "code" response type is supported.'],
     ])('rejects %s', (_label, metadata, error, error_description) => {
       expect(registry().register(metadata)).toEqual({ status: 400, body: { error, error_description } });

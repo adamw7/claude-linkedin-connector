@@ -43,6 +43,10 @@ export class FakeLinkedIn {
   /** API versions LinkedIn accepts. */
   activeVersions = new Set<string>(['202609', '202610']);
   grantedScope = 'email,openid,profile,w_member_social';
+  /** Whether the app is one of those LinkedIn gives refresh tokens. */
+  givesRefreshTokens = false;
+  /** Refresh tokens LinkedIn takes. */
+  readonly validRefreshTokens = new Set<string>(['li-refresh', 'li-refresh-2']);
   assetStatus = 'AVAILABLE';
   /** How many bytes of a video LinkedIn wants per part. */
   videoPartSize = 4 * 1024 * 1024;
@@ -109,9 +113,10 @@ export class FakeLinkedIn {
       const form = new URLSearchParams(String(request.body));
       if (form.get('client_secret') !== 'test-secret') return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
       if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'li-code') {
-        return json(200, { access_token: 'li-token', expires_in: 5_184_000, scope: this.grantedScope });
+        const refresh = this.givesRefreshTokens ? { refresh_token: 'li-refresh', refresh_token_expires_in: 31_536_000 } : {};
+        return json(200, { access_token: 'li-token', expires_in: 5_184_000, scope: this.grantedScope, ...refresh });
       }
-      if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'li-refresh') {
+      if (form.get('grant_type') === 'refresh_token' && this.validRefreshTokens.has(form.get('refresh_token')!)) {
         this.validTokens.add('li-token-refreshed');
         return json(200, { access_token: 'li-token-refreshed', expires_in: 5_184_000, scope: this.grantedScope, refresh_token: 'li-refresh-2', refresh_token_expires_in: 31_536_000 });
       }
