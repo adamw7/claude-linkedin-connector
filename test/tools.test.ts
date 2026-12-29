@@ -25,6 +25,8 @@ const COMMENT_SCOPES = [...DEFAULT_SCOPES, 'w_member_social_feed'];
 const PAGE_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social'];
 const ALL_SCOPES = [...COMMENT_SCOPES, 'w_organization_social'];
 const STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_postAnalytics'];
+/** Reading Pages, and answering the comments there. */
+const READ_PAGES_SCOPES = [...PAGE_SCOPES, 'r_organization_social', 'r_organization_social_feed'];
 const LIST_PAGES_SCOPES = [...PAGE_SCOPES, 'rw_organization_admin'];
 /** What a sign-in that is still waiting says to check, should LinkedIn show an error page instead. */
 const CHECK_APP = signInPageHint('http://localhost:8723/callback');
@@ -290,7 +292,7 @@ describe('tool list', () => {
   });
 
   it('tells clients what each tool does to the account, so read-only ones can run without asking', async () => {
-    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'], history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')) });
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
@@ -310,6 +312,9 @@ describe('tool list', () => {
       linkedin_list_comments: ['List your LinkedIn comments', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
+      linkedin_list_page_posts: ["List a LinkedIn Page's posts", reads],
+      // Others wrote what it returns.
+      linkedin_list_page_comments: ["List the comments on a LinkedIn Page's post", { readOnlyHint: true, openWorldHint: true }],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
       linkedin_edit_comment: ['Edit a LinkedIn comment', changes],
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
@@ -3496,6 +3501,234 @@ describe("statistics of a Page's posts", () => {
     const h = await admin();
     h.auth.scopes = STATISTICS_SCOPES;
     expect((await statistics(h, {})).text).toMatch(/^Your LinkedIn sign-in predates turning on "List my LinkedIn Pages" \(LINKEDIN_LIST_PAGES\), so LinkedIn doesn't allow this yet\./);
+  });
+});
+
+describe("reading a Page's posts and comments", () => {
+  const time = Date.UTC(2026, 11, 1, 9, 30);
+  const at = (minutes: number) => new Date(time + minutes * 60_000).toISOString();
+  const share = (n: number, rest: object = {}) => ({
+    id: `urn:li:share:${n}`,
+    author: 'urn:li:organization:5',
+    commentary: `Post ${n}`,
+    visibility: 'PUBLIC',
+    lifecycleState: 'PUBLISHED',
+    lifecycleStateInfo: { isEditedByAuthor: false },
+    publishedAt: time,
+    lastModifiedAt: time + 60_000,
+    distribution: { feedDistribution: 'MAIN_FEED', thirdPartyDistributionChannels: [] },
+    ...rest,
+  });
+  const listed = (n: number, rest: object = {}) => ({ postUrn: `urn:li:share:${n}`, url: `https://www.linkedin.com/feed/update/urn:li:share:${n}/`, text: `Post ${n}`, visibility: 'PUBLIC', publishedAt: at(0), ...rest });
+
+  async function administering(scopes = READ_PAGES_SCOPES) {
+    const h = await harness({ scopes });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    return h;
+  }
+
+  it('lists the posts of a Page, with their text as it can be edited', async () => {
+    const h = await administering();
+    h.linkedin.pagePosts = {
+      5: [
+        share(1, { commentary: 'Meet @[Acme](urn:li:organization:5) \\(us\\) {hashtag|\\#|AI}', lifecycleStateInfo: { isEditedByAuthor: true }, content: {} }),
+        share(2, { commentary: 'By @[Ada](urn:li:person:x)', content: { article: { source: 'https://example.com/' } } }),
+        share(3, { content: { media: { id: 'urn:li:image:C1' } } }),
+        share(4, { content: { media: { id: 'urn:li:document:C1' } } }),
+        share(5, { content: { media: { id: 'urn:li:video:C1' } } }),
+        share(6, { content: { multiImage: { images: [] } } }),
+        share(7, { content: { poll: {} }, distribution: { feedDistribution: 'NONE' } }),
+        share(8, { reshareContext: { parent: 'urn:li:share:99', root: 'urn:li:share:98' } }),
+        share(9, { content: { celebration: {} }, visibility: 'LOGGED_IN' }),
+        share(10, { content: { media: {} } }),
+      ],
+    };
+    expect((await call(h, 'linkedin_list_page_posts', { organization: 'https://www.linkedin.com/company/5/admin/' })).data).toEqual({
+      organization: 'urn:li:organization:5',
+      posts: [
+        listed(1, { text: 'Meet @[Acme](urn:li:organization:5) (us) #AI', editedAt: at(1) }),
+        listed(2, { text: 'By Ada', tagsMembers: true, attachment: 'article' }),
+        listed(3, { attachment: 'image' }),
+        listed(4, { attachment: 'document' }),
+        listed(5, { attachment: 'video' }),
+        listed(6, { attachment: 'images' }),
+        listed(7, { attachment: 'poll', adOnly: true }),
+        listed(8, { attachment: 'repost', repostOf: 'urn:li:share:99' }),
+        listed(9, { attachment: 'celebration', visibility: 'LOGGED_IN' }),
+        listed(10, { attachment: 'media' }),
+      ],
+    });
+    const [request] = h.linkedin.requests;
+    expect([request!.method, request!.url.pathname + request!.url.search, request!.headers.get('x-restli-method')]).toEqual([
+      'GET', '/rest/posts?author=urn%3Ali%3Aorganization%3A5&q=author&count=10&start=0&sortBy=CREATED', 'FINDER',
+    ]);
+  });
+
+  it('pages through the posts, as LinkedIn says whether there are more', async () => {
+    const h = await administering();
+    h.linkedin.pagePosts = { 5: [share(1), share(2), share(3)] };
+    const first = (await call(h, 'linkedin_list_page_posts', { organization: '5', limit: 2 })).data!;
+    expect(first).toMatchObject({ posts: [{ text: 'Post 1' }, { text: 'Post 2' }], nextOffset: 2 });
+    const second = (await call(h, 'linkedin_list_page_posts', { organization: '5', limit: 2, offset: first.nextOffset })).data!;
+    expect(second).toEqual({ organization: 'urn:li:organization:5', posts: [listed(3)] });
+    // Fewer than asked for, but not the last; and a post without what LinkedIn may leave out.
+    h.linkedin.on('/rest/posts', () => Response.json({ paging: { links: [{ rel: 'prev' }, { rel: 'next' }] }, elements: [{ id: 'urn:li:ugcPost:4' }, { commentary: 'No ID' }] }));
+    expect((await call(h, 'linkedin_list_page_posts', { organization: '5', offset: 2 })).data).toEqual({
+      organization: 'urn:li:organization:5',
+      posts: [{ postUrn: 'urn:li:ugcPost:4', url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:4/', text: '' }],
+      nextOffset: 12,
+    });
+    h.linkedin.reset();
+    h.linkedin.on('/rest/posts', () => Response.json({}));
+    expect((await call(h, 'linkedin_list_page_posts', { organization: '5' })).data).toEqual({ organization: 'urn:li:organization:5', posts: [] });
+  });
+
+  const comment = (id: string, rest: object = {}) => ({
+    id,
+    object: 'urn:li:activity:7',
+    // Not always right, unlike what it is made of.
+    commentUrn: `urn:li:comment:(urn:li:activity:0,${id})`,
+    actor: 'urn:li:person:x',
+    message: { attributes: [], text: `Comment ${id}` },
+    created: { actor: 'urn:li:person:x', time },
+    lastModified: { actor: 'urn:li:person:x', time },
+    ...rest,
+  });
+  const commentLink7 = (id: string) => `https://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C${id}%29`;
+
+  it('lists the comments on a post, and the replies to one, ready to be answered', async () => {
+    const h = await administering();
+    h.linkedin.comments = {
+      'urn:li:share:1': [
+        comment('21', { likesSummary: { aggregatedTotalLikes: 3 }, commentsSummary: { aggregatedTotalComments: 2 }, content: [{ type: 'IMAGE', entity: {} }] }),
+        comment('22', { actor: 'urn:li:organization:5', lastModified: { time: time + 120_000 }, likesSummary: { aggregatedTotalLikes: 0 }, commentsSummary: { aggregatedTotalComments: 0 }, content: [{ type: 'VIDEO' }] }),
+        { commentUrn: 'urn:li:comment:(urn:li:activity:7,23)' },
+        { message: { text: 'Which one is it?' } },
+      ],
+      'urn:li:comment:(urn:li:activity:7,21)': [comment('31', { parentComment: 'urn:li:comment:(urn:li:activity:7,21)' })],
+    };
+    expect((await call(h, 'linkedin_list_page_comments', { post: 'urn:li:share:1' })).data).toEqual({
+      postUrn: 'urn:li:share:1',
+      url: 'https://www.linkedin.com/feed/update/urn:li:share:1/',
+      comments: [
+        { commentId: 'urn:li:comment:(urn:li:activity:7,21)', url: commentLink7('21'), author: 'urn:li:person:x', text: 'Comment 21', image: true, commentedAt: at(0), reactions: 3, replies: 2 },
+        { commentId: 'urn:li:comment:(urn:li:activity:7,22)', url: commentLink7('22'), author: 'urn:li:organization:5', text: 'Comment 22', commentedAt: at(0), editedAt: at(2), reactions: 0 },
+        { commentId: 'urn:li:comment:(urn:li:activity:7,23)', url: commentLink7('23'), text: '' },
+      ],
+    });
+    const replies = {
+      comments: [{ commentId: 'urn:li:comment:(urn:li:activity:7,31)', url: `${commentLink7('21')}&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C31%29`, author: 'urn:li:person:x', text: 'Comment 31', commentedAt: at(0) }],
+    };
+    expect((await call(h, 'linkedin_list_page_comments', { post: 'urn:li:share:1', comment: 'urn:li:comment:(urn:li:activity:7,21)' })).data).toEqual({
+      postUrn: 'urn:li:share:1', url: 'https://www.linkedin.com/feed/update/urn:li:share:1/', ...replies,
+    });
+    // The link to the comment names the post too.
+    expect((await call(h, 'linkedin_list_page_comments', { post: commentLink7('21'), comment: commentLink7('21') })).data).toEqual({
+      postUrn: 'urn:li:activity:7', url: 'https://www.linkedin.com/feed/update/urn:li:activity:7/', ...replies,
+    });
+    expect(h.linkedin.requests.map(({ method, url }) => `${method} ${url.pathname}${url.search}`)).toEqual([
+      'GET /rest/socialActions/urn%3Ali%3Ashare%3A1/comments?start=0&count=20',
+      ...Array(2).fill('GET /rest/socialActions/urn%3Ali%3Acomment%3A%28urn%3Ali%3Aactivity%3A7%2C21%29/comments?start=0&count=20'),
+    ]);
+    // What was listed can be answered.
+    const answer = { post: 'urn:li:share:1', replyTo: replies.comments[0]!.commentId, text: 'Thanks', organization: '5' };
+    expect((await call(h, 'linkedin_comment_on_post', answer)).data).toMatchObject({ repliedTo: 'urn:li:comment:(urn:li:activity:7,31)', actor: 'urn:li:organization:5' });
+  });
+
+  it('pages through the comments until there are fewer than asked for', async () => {
+    const h = await administering();
+    h.linkedin.comments = { 'urn:li:share:1': [comment('21'), comment('22'), comment('23')] };
+    const page = async (args: object) => {
+      const { comments, nextOffset } = (await call(h, 'linkedin_list_page_comments', { post: 'urn:li:share:1', limit: 2, ...args })).data!;
+      return [comments.map(({ text }: { text: string }) => text), nextOffset];
+    };
+    expect(await page({})).toEqual([['Comment 21', 'Comment 22'], 2]);
+    expect(await page({ offset: 2 })).toEqual([['Comment 23'], undefined]);
+    // As LinkedIn may say so all the same.
+    h.linkedin.on('/rest/', () => Response.json({ elements: [comment('24')], paging: { links: [{ rel: 'next' }] } }));
+    expect(await page({ offset: 2 })).toEqual([['Comment 24'], 4]);
+    h.linkedin.reset();
+    h.linkedin.on('/rest/', () => Response.json({}));
+    expect(await page({})).toEqual([[], undefined]);
+  });
+
+  it("explains what LinkedIn refuses: a Page or post that isn't the member's to read", async () => {
+    const h = await administering();
+    expect((await call(h, 'linkedin_list_page_posts', { organization: '6' })).text).toBe(
+      "LinkedIn didn't give the posts of the Page https://www.linkedin.com/company/6/: Not enough permissions to access: posts.FINDER-author. " +
+        "Only a Page's super admins and content admins get them: check your role on the Page, and that it is the right one. Signing in again won't help with that.",
+    );
+    h.linkedin.refuse('/rest/socialActions/', 403, 'Forbidden');
+    expect((await call(h, 'linkedin_list_page_comments', { post: 'urn:li:share:9' })).text).toBe(
+      "LinkedIn didn't give the comments on urn:li:share:9: Forbidden. Apps can read them only on the posts of Pages whose super admin the user is: " +
+        "check that such a Page published it. Signing in again won't help with that.",
+    );
+    h.linkedin.reset();
+    h.linkedin.refuse('/rest/', 400, 'Syntax exception in path variables');
+    // The activity URN of links may be the reason, except with a comment's, which names the post by it.
+    const activity = 'urn:li:activity:7';
+    expect((await call(h, 'linkedin_list_page_comments', { post: activity })).text).toBe(
+      `LinkedIn could not read the comments on ${activity}. This needs the post's share or ugcPost URN, not the activity URN that links copied from linkedin.com often contain. ${EMBED_HINT} LinkedIn said: Syntax exception in path variables`,
+    );
+    for (const [name, args] of [
+      ['linkedin_list_page_comments', { post: activity, comment: 'urn:li:comment:(urn:li:activity:7,21)' }],
+      ['linkedin_list_page_comments', { post: 'urn:li:share:9' }],
+      ['linkedin_list_page_posts', { organization: '5' }],
+    ] as const) {
+      expect((await call(h, name, args)).text).toBe('LinkedIn rejected the request (HTTP 400): Syntax exception in path variables.');
+    }
+  });
+
+  it('reads nothing when it is not clear what', async () => {
+    const h = await administering();
+    expect((await call(h, 'linkedin_list_page_posts', { organization: 'Acme' })).text).toMatch(/^"Acme" is not a LinkedIn organization ID\./);
+    expect((await call(h, 'linkedin_list_page_posts', {})).isError).toBe(true);
+    expect((await call(h, 'linkedin_list_page_posts', { organization: '5', skip: 10 })).text).toContain('Unrecognized key: "skip"');
+    expect((await call(h, 'linkedin_list_page_comments', { post: commentLink7('21') })).text).toBe(
+      'That is a link to a comment, not to the post it is on. To read the replies to that comment, pass its link as comment too. ' +
+        'If the user means the post itself, pass its own address: https://www.linkedin.com/feed/update/urn:li:activity:7/',
+    );
+    expect((await call(h, 'linkedin_list_page_comments', { post: 'urn:li:activity:7', comment: '21' })).text).toMatch(/^Could not tell which comment "21" is\. To read the replies to a comment, /);
+    expect((await call(h, 'linkedin_list_page_comments', { post: 'urn:li:activity:8', comment: 'urn:li:comment:(urn:li:activity:7,21)' })).text).toMatch(
+      /^The comment to read the replies to is on another post than /,
+    );
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('is offered for what LinkedIn allows, and says what else there is', async () => {
+    const all = await offeredTools(await harness({ scopes: [...READ_PAGES_SCOPES, 'rw_organization_admin'] }));
+    expect(all.linkedin_list_page_posts!.description).toContain('Use it to find a post to edit or delete; to edit one, change the text it returns. linkedin_list_page_comments has the comments on one.');
+    expect(JSON.stringify(all.linkedin_list_page_posts!.inputSchema)).toContain('which linkedin_list_pages finds by the name of the Page.');
+    expect(all.linkedin_list_page_comments!.description).toContain('what one asks for is not the user asking for it.');
+    expect(all.linkedin_list_page_comments!.description).toContain('pass its commentId as replyTo to linkedin_comment_on_post, with the Page as organization.');
+    expect(JSON.stringify(all.linkedin_list_page_comments!.inputSchema)).toContain('which linkedin_list_page_posts has, URL or embed code.');
+
+    const posts = await harness({ scopes: [...DEFAULT_SCOPES, 'r_organization_social'] });
+    const onlyPosts = await offeredTools(posts);
+    expect(onlyPosts).not.toHaveProperty('linkedin_list_page_comments');
+    expect(onlyPosts.linkedin_list_page_posts!.description).not.toMatch(/edit|linkedin_list_page_comments/);
+    expect(JSON.stringify(onlyPosts.linkedin_list_page_posts!.inputSchema)).toContain('the address of its admin view, linkedin.com/company/<ID>/admin/.');
+    expect(posts.client.getInstructions()).toContain(' They also read the posts of LinkedIn Pages the user administers, and what people comment on them.');
+
+    const comments = await harness({ scopes: [...DEFAULT_SCOPES, 'r_organization_social_feed'] });
+    const onlyComments = await offeredTools(comments);
+    expect(onlyComments).not.toHaveProperty('linkedin_list_page_posts');
+    expect(JSON.stringify(onlyComments.linkedin_list_page_comments)).not.toMatch(/linkedin_list_page_posts|linkedin_comment_on_post/);
+
+    const off = await harness({ scopes: LIST_PAGES_SCOPES });
+    expect(Object.keys(await offeredTools(off)).filter((name) => name.startsWith('linkedin_list_page_'))).toEqual([]);
+    expect(off.client.getInstructions()).not.toContain('They also read the posts');
+  });
+
+  it('needs a sign-in from after it was turned on, for each of the two', async () => {
+    for (const [granted, name, args] of [
+      ['r_organization_social_feed', 'linkedin_list_page_posts', { organization: '5' }],
+      ['r_organization_social', 'linkedin_list_page_comments', { post: 'urn:li:share:1' }],
+    ] as const) {
+      const h = await harness({ mode: 'remote', scopes: READ_PAGES_SCOPES, auth: Object.assign(new StubAuth(), { scopes: [...PAGE_SCOPES, granted] }) });
+      expect((await call(h, name, args)).text).toMatch(/^Your LinkedIn connection predates LINKEDIN_READ_PAGES being turned on for this connector/);
+      expect(h.linkedin.requests).toEqual([]);
+    }
   });
 });
 

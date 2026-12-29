@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyTags, edits, escapeLittleText, escapePostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
+import { companyTags, edits, escapeLittleText, escapePostText, plainPostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
 
 describe('edits', () => {
   it('counts the letters to add, remove or replace to get each start of a word', () => {
@@ -189,6 +189,32 @@ describe('company tags', () => {
     expect(textWarnings('Thanks @[Acme](42)', 'comment')).toEqual([
       "Comments can't tag anyone: a tag such as @[Name](…) shows literally, brackets and all. Write just the name.",
     ]);
+  });
+});
+
+describe('plainPostText', () => {
+  const read = (little: string) => plainPostText(little);
+
+  it('gives the text as it was written, ready to be published again', () => {
+    for (const text of [
+      'Plain',
+      'All of \\ | { } @ [ ] ( ) < > # * _ ~',
+      'C# and #AI, #2026goals\n\n**bold** (or not) 🎨',
+      'With @[Acme (UK) *Ltd*](urn:li:organization:42), and an e-mail: ada@example.com',
+    ]) {
+      expect(read(escapePostText(text)), text).toEqual({ text, tagsMembers: false });
+    }
+  });
+
+  it("reads what LinkedIn's own editor and other apps write", () => {
+    expect(read('For {hashtag|\\#|MyTestTag} and {hashtag|#|c\\_d}, {hashtag|＃|日本}')).toEqual({ text: 'For #MyTestTag and #c_d, ＃日本', tagsMembers: false });
+    // Only named: the connector can't tag people.
+    expect(read('Thanks, @[Ada \\(she\\)](urn:li:person:a-B_1)!')).toEqual({ text: 'Thanks, Ada (she)!', tagsMembers: true });
+    expect(read('@[Eddy](urn:li:person:1) of @[Acme](urn:li:organization:2)')).toEqual({ text: 'Eddy of @[Acme](urn:li:organization:2)', tagsMembers: true });
+    // What is no markup stays as it is.
+    for (const text of ['', 'a \\ b', '{hashtag|x}', '@[Ada] (not a tag)', '@[Ada](https://example.com)', '50% {off}']) {
+      expect(read(text), text).toEqual({ text, tagsMembers: false });
+    }
   });
 });
 

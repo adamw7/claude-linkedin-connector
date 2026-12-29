@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   sign in again. It needs LinkedIn's Community Management API.
 - Claude can also say how the posts of a LinkedIn Page did in the past 12 months, if you are its super admin. Turn on **List my LinkedIn
   Pages**, as below.
+- Claude can read the posts of LinkedIn Pages you administer, whoever published them, and what people comment on them, so you can have it
+  find a post, sum up the comments or answer them. Turn on **Read my LinkedIn Pages** (`--read-pages`, or `LINKEDIN_READ_PAGES=true`) and
+  sign in again. It needs the Community Management API too. [What it can read](docs/usage.md#comments-and-pages).
 - You can name the LinkedIn Page to post as, instead of looking up its ID. Turn on **List my LinkedIn Pages** (`--list-pages`, or
   `LINKEDIN_LIST_PAGES=true`) and sign in again. It is a setting of its own because LinkedIn's permission for it also covers changing
   your Pages, which the connector never does. It needs the Community Management API too.

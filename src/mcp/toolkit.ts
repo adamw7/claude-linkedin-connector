@@ -4,7 +4,7 @@ import type { PostHistory } from '../auth/post-history.js';
 import { UserInputError } from '../errors.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
-import { COMMENTS, type Feature, LIST_PAGES, PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, type Feature, LIST_PAGES, PAGES, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { createActors } from './actors.js';
 import { strictWithOrganization } from './inputs.js';
 import { type ConnectorOptions, localFolderPaths, localFolders, settingName as nameSetting } from './options.js';
@@ -28,6 +28,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const memberEngagement = scopes.has(COMMENTS.scope);
   const statistics = scopes.has(STATISTICS.scope);
   const listsPages = scopes.has(LIST_PAGES.scope);
+  const readsPages = scopes.has(READ_PAGES.scope);
+  const readsPageComments = scopes.has(READ_PAGE_COMMENTS.scope);
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
   const mediaSources =
@@ -79,6 +81,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     memberEngagement,
     statistics,
     listsPages,
+    readsPages,
+    readsPageComments,
     now,
     localFileDirs,
     mediaSources,

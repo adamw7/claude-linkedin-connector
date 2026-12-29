@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserInputError } from '../errors.js';
 import { textWarnings } from '../linkedin/text.js';
+import { type CommentThread, commentUrl, parsePostReference, postUrl } from '../linkedin/urn.js';
 
 /** The most characters LinkedIn allows in a post. */
 export const MAX_POST_CHARACTERS = 3000;
@@ -52,6 +53,16 @@ export const strictWithOrganization = <T extends z.ZodRawShape, Field extends z.
     : z.strictObject(shape, {
         error: (issue) => (issue.code === 'unrecognized_keys' && issue.keys.includes('organization') ? off : undefined),
       })) as unknown as z.ZodObject<T & { organization: Field }>;
+
+/** Refuses a comment that is on another post than the one given as `post`; `purpose` is what it was named for. */
+export function checkSamePost(post: string, comment: CommentThread, purpose: string): void {
+  const named = parsePostReference(post);
+  const kind = (urn: string) => urn.slice(0, urn.lastIndexOf(':'));
+  // Only of the same kind can two URNs be told to be of different posts: a post and its activity have numbers of their own.
+  if (kind(named) === kind(comment.thread) && named !== comment.thread) {
+    throw new UserInputError(`The comment to ${purpose} is on another post than ${postUrl(named)}: ${commentUrl(comment)}. Check with the user which one they mean.`);
+  }
+}
 
 /** A list for a result that leaves it out when there is nothing in it. */
 export const nonEmpty = <T>(items: T[]): T[] | undefined => (items.length > 0 ? items : undefined);

@@ -104,6 +104,38 @@ export interface PageRole {
   role: string;
 }
 
+/** What a post has besides its text, as linkedin_create_post calls it; LinkedIn has others too, such as a celebration. */
+export type PostAttachment = 'article' | 'image' | 'images' | 'document' | 'video' | 'poll' | 'repost';
+
+/** A post of a Page, as far as LinkedIn tells; times are in milliseconds. */
+export interface PagePost {
+  urn: string;
+  /** In LinkedIn's little text format. */
+  commentary: string;
+  visibility?: string;
+  publishedAt?: number;
+  /** When it was last changed, if its author has edited it. */
+  editedAt?: number;
+  attachment?: string;
+  repostOf?: string;
+  /** Whether it is only shown as an ad, and not among the Page's posts. */
+  adOnly: boolean;
+}
+
+/** A comment on a post of a Page, or a reply, as far as LinkedIn tells; times are in milliseconds. */
+export interface PageComment {
+  /** `urn:li:comment:(urn:li:activity:1,2)`. */
+  urn: string;
+  /** The member or Page who wrote it. */
+  actor?: string;
+  text: string;
+  createdAt?: number;
+  editedAt?: number;
+  reactions?: number;
+  replies?: number;
+  hasImage: boolean;
+}
+
 export interface LinkedInClientOptions {
   accessToken: string;
   version: ApiVersion;
@@ -158,6 +190,18 @@ function dateRange({ from, until }: Period): string {
 /** An answer that may be one part of several, which its links then say. */
 type Paged = { paging?: { links?: Array<{ rel?: string }> } };
 const hasNext = ({ paging }: Paged): boolean => paging?.links?.some(({ rel }) => rel === 'next') ?? false;
+
+/** The kinds of media a post's content names only by their URN. */
+const MEDIA: Record<string, PostAttachment> = { image: 'image', document: 'document', video: 'video' };
+
+/** What a post's `content` is; LinkedIn's own name for what the connector doesn't publish. */
+function attachmentOf(content: Record<string, unknown> = {}): string | undefined {
+  const [kind] = Object.keys(content);
+  if (kind === 'multiImage') return 'images';
+  if (kind !== 'media') return kind;
+  const id = (content.media as { id?: unknown } | undefined)?.id;
+  return (typeof id === 'string' && MEDIA[id.split(':')[2]!]) || kind;
+}
 
 type LinkedInDate = { day?: number; month?: number; year?: number };
 /** A day from LinkedIn's API as YYYY-MM-DD; undefined for anything else. */
@@ -444,6 +488,74 @@ export class LinkedInClient {
       if (!hasNext(json)) break;
     }
     return roles;
+  }
+
+  /** `count` posts of a Page from the one at `start` on, newest first, and whether there are more. LinkedIn may give fewer even then. */
+  async getPagePosts(organization: string, start: number, count: number): Promise<{ posts: PagePost[]; more: boolean }> {
+    type Element = {
+      id?: string;
+      commentary?: string;
+      visibility?: string;
+      publishedAt?: number;
+      lastModifiedAt?: number;
+      lifecycleStateInfo?: { isEditedByAuthor?: boolean };
+      content?: Record<string, unknown>;
+      reshareContext?: { parent?: string };
+      distribution?: { feedDistribution?: string };
+    };
+    const query = `author=${encodeURIComponent(organization)}&q=author&count=${count}&start=${start}&sortBy=CREATED`;
+    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/posts?${query}`, { restliMethod: 'FINDER' });
+    const posts = (json.elements ?? []).flatMap(({ id, commentary = '', visibility, publishedAt, lastModifiedAt, lifecycleStateInfo, content, reshareContext, distribution }) =>
+      id === undefined
+        ? []
+        : [{
+            urn: id,
+            commentary,
+            visibility,
+            publishedAt,
+            editedAt: lifecycleStateInfo?.isEditedByAuthor ? lastModifiedAt : undefined,
+            attachment: reshareContext?.parent === undefined ? attachmentOf(content) : 'repost',
+            repostOf: reshareContext?.parent,
+            adOnly: distribution?.feedDistribution === 'NONE',
+          }],
+    );
+    return { posts, more: hasNext(json) };
+  }
+
+  /** `count` comments from the one at `start` on, on a post of a Page or, by its URN, under a comment on one, and whether there may be more. */
+  async getComments(target: string, start: number, count: number): Promise<{ comments: PageComment[]; more: boolean }> {
+    type Element = {
+      id?: string;
+      object?: string;
+      commentUrn?: string;
+      actor?: string;
+      message?: { text?: string };
+      created?: { time?: number };
+      lastModified?: { time?: number };
+      likesSummary?: { aggregatedTotalLikes?: number };
+      commentsSummary?: { aggregatedTotalComments?: number };
+      content?: Array<{ type?: string }>;
+    };
+    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/socialActions/${encodeKey(target)}/comments?start=${start}&count=${count}`);
+    const elements = json.elements ?? [];
+    const comments = elements.flatMap(({ id, object, commentUrn, actor, message, created, lastModified, likesSummary, commentsSummary, content }) => {
+      // LinkedIn documents this as the one that is always right.
+      const urn = id !== undefined && object !== undefined ? `urn:li:comment:(${object},${id})` : commentUrn;
+      if (urn === undefined) return [];
+      const [createdAt, changedAt] = [created?.time, lastModified?.time];
+      return [{
+        urn,
+        actor,
+        text: message?.text ?? '',
+        createdAt,
+        editedAt: createdAt !== undefined && changedAt !== undefined && changedAt > createdAt ? changedAt : undefined,
+        reactions: likesSummary?.aggregatedTotalLikes,
+        replies: commentsSummary?.aggregatedTotalComments,
+        hasImage: content?.some(({ type }) => type === 'IMAGE') ?? false,
+      }];
+    });
+    // The end is where there are fewer than asked for, as LinkedIn doesn't always say so.
+    return { comments, more: hasNext(json) || elements.length >= count };
   }
 
   /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */

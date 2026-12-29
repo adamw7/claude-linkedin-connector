@@ -30,6 +30,8 @@ Options:
   --statistics  also read the statistics of your posts (needs the Community Management API)
   --list-pages  also list the Pages you have a role on, and read the statistics of those you are super admin of
                (needs the Community Management API)
+  --read-pages <id>  also read the posts of the Page with this organization ID, and the comments on them (needs the
+               Community Management API, and that you are the Page's super admin)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
@@ -53,6 +55,7 @@ try {
       upload: { type: 'boolean', default: false },
       statistics: { type: 'boolean', default: false },
       'list-pages': { type: 'boolean', default: false },
+      'read-pages': { type: 'string' },
       publish: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: false },
       page: { type: 'string' },
@@ -113,6 +116,7 @@ if (options.comments) connectorEnv.LINKEDIN_COMMENTS = 'true';
 if (options.page) connectorEnv.LINKEDIN_PAGES = 'true';
 if (options.statistics) connectorEnv.LINKEDIN_STATISTICS = 'true';
 if (options['list-pages']) connectorEnv.LINKEDIN_LIST_PAGES = 'true';
+if (options['read-pages']) connectorEnv.LINKEDIN_READ_PAGES = 'true';
 
 // ------------------------------------------------------------------ results
 
@@ -392,6 +396,25 @@ async function main() {
       });
     }
 
+    if (options['read-pages']) {
+      await step(`LinkedIn gives the posts of the Page ${options['read-pages']}, and the comments on them`, async () => {
+        const list = await connector.call('linkedin_list_page_posts', { organization: options['read-pages'], limit: 5 });
+        check(!list.isError, 'linkedin_list_page_posts failed', list.text);
+        const { posts, nextOffset } = list.structuredContent;
+        note(`${posts.length} posts${nextOffset === undefined ? '' : ', and more'}: ${posts.map(({ text, attachment = 'text' }) => `${attachment} ${JSON.stringify(text.slice(0, 40))}`).join(', ')}`);
+        for (const { postUrn } of posts) {
+          const comments = await connector.call('linkedin_list_page_comments', { post: postUrn });
+          check(!comments.isError, `linkedin_list_page_comments failed for ${postUrn}`, comments.text);
+          note(`${postUrn}: ${comments.structuredContent.comments.length} comments`);
+          const answered = comments.structuredContent.comments.find(({ replies }) => replies);
+          if (!answered) continue;
+          const replies = await connector.call('linkedin_list_page_comments', { post: postUrn, comment: answered.commentId });
+          check(!replies.isError, `linkedin_list_page_comments failed for the replies to ${answered.commentId}`, replies.text);
+          note(`${answered.commentId}: ${replies.structuredContent.comments.length} of ${answered.replies} replies`);
+        }
+      });
+    }
+
     // -------------------------------------------------------------- invisible writes
 
     if (options.upload) {
@@ -566,6 +589,19 @@ async function main() {
         check(!statistics.isError, `linkedin_get_post_statistics failed for ${post.postUrn}`, statistics.text);
         note(`Its statistics: ${JSON.stringify(statistics.structuredContent.statistics)}`);
       });
+      if (options.comments && options['read-pages']) {
+        await step('Reading back a comment on that post, to see whether LinkedIn takes the escaping of posts there too', async () => {
+          const post = created.at(-1);
+          const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
+          const comment = await connector.call('linkedin_comment_on_post', { post: post.postUrn, text: COMMENT, organization: options.page });
+          check(!comment.isError, 'linkedin_comment_on_post failed as the Page', comment.text);
+          const list = await connector.call('linkedin_list_page_comments', { post: post.postUrn });
+          check(!list.isError, 'linkedin_list_page_comments failed', list.text);
+          const read = list.structuredContent.comments.find(({ commentId }) => commentId === comment.structuredContent.commentId);
+          check(read, 'the comment is not among those on the post', list.structuredContent);
+          check(read.text === COMMENT, 'LinkedIn gives the comment back differently: if it has backslashes, comments must not be escaped', read.text);
+        });
+      }
     }
   } finally {
     if (created.length > 0 && !options.keep) {

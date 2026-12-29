@@ -79,6 +79,7 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Search your connections | "Which marketing directors do I know?", "Who did I connect with this year?" or "How many of my connections work at each company? Top 10." |
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
+| Read a Page's posts and comments ² | "What did people comment on Acme's last post?" or "Which of Acme's posts mention the 2.0 release?" |
 | See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" or "How did Acme's posts do last week?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
@@ -209,7 +210,11 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 - **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 100 it made or
   changed, which it can also undo or post again, and your others in the larger [data export](#find-your-older-posts). If the export
   only says which post a comment is on, Claude needs the comment's link to change it.
-- **It can't read others' comments**, which LinkedIn only lets partner apps.
+- **It can't read others' comments on your own posts**, which LinkedIn only lets partner apps, but it can on a Page's.
+- **To answer the comments on a Page's posts**, turn on **Read my LinkedIn Pages** and ask, for example, "What did people comment
+  on Acme's last post?" Claude gets the text and date of each comment, but not the name of who wrote it, which LinkedIn doesn't
+  tell: its link shows it. The Page has to be one you're super admin of. Anyone can write a comment, so before you approve what
+  Claude makes of one, check that it is what you want.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the number in the address of its admin view, `linkedin.com/company/<ID>/admin/`, or that address:
   the public one usually has a name instead. A Page's posts are always public.

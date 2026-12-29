@@ -871,12 +871,13 @@ describe('authorization endpoint', () => {
     };
     const basics = ['See your name, email address and profile photo', 'Publish posts on your behalf, and edit or delete them'];
     expect(await consent(DEFAULT_SCOPES)).toEqual(basics);
-    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin'])).toEqual([
+    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
       'Post, comment and react as LinkedIn Pages you administer',
       'See how your posts did',
       'See which LinkedIn Pages you have a role on, and how the posts of those you administer did',
+      'Read the posts of LinkedIn Pages you administer, and the comments on them',
     ]);
   });
 

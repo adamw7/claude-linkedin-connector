@@ -143,12 +143,12 @@ describe('URN helpers', () => {
       `${post}?replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29&commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29`,
       `${post}?dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287123%2Curn%3Ali%3Aactivity%3A9%29&dashReplyUrn=urn%3Ali%3Afsd_comment%3A%285%2Curn%3Ali%3Aactivity%3A9%29`,
     ]) {
-      expect(parseCommentThread(comment), comment).toEqual({ urn: 'urn:li:comment:(urn:li:activity:9,7123)', id: '7123', thread: 'urn:li:activity:9' });
+      expect(parseCommentThread(comment, 'reply to'), comment).toEqual({ urn: 'urn:li:comment:(urn:li:activity:9,7123)', id: '7123', thread: 'urn:li:activity:9' });
     }
-    expect(parseCommentThread('urn:li:comment:(ugcPost:9,7123)')).toEqual({ urn: 'urn:li:comment:(urn:li:ugcPost:9,7123)', id: '7123', thread: 'urn:li:ugcPost:9' });
-    expect(parseCommentThread('urn:li:comment:(urn:li:share:9,7123)').thread).toBe('urn:li:share:9');
+    expect(parseCommentThread('urn:li:comment:(ugcPost:9,7123)', 'reply to')).toEqual({ urn: 'urn:li:comment:(urn:li:ugcPost:9,7123)', id: '7123', thread: 'urn:li:ugcPost:9' });
+    expect(parseCommentThread('urn:li:comment:(urn:li:share:9,7123)', 'reply to').thread).toBe('urn:li:share:9');
     for (const comment of ['', '7123', 'my comment', 'urn:li:share:9', 'urn:li:comment:(urn:li:activity:9)', 'urn:li:comment:(urn:li:person:9,7123)', `${post}/`]) {
-      expect(() => parseCommentThread(comment), comment).toThrow(
+      expect(() => parseCommentThread(comment, 'reply to'), comment).toThrow(
         new UserInputError(
           `Could not tell which comment "${comment}" is. To reply to a comment, pass its whole commentId, urn:li:comment:(…), ` +
             'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
@@ -192,7 +192,7 @@ describe('URN helpers', () => {
 
   it('links to a comment as LinkedIn does', () => {
     const link = 'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C7123%29';
-    const comment = parseCommentThread(link);
+    const comment = parseCommentThread(link, 'reply to');
     expect(commentUrl(comment)).toBe(link);
     const reply = `${link}&replyUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C5%29`;
     expect(commentUrl(parseComment(reply, 'react to'))).toBe(reply);

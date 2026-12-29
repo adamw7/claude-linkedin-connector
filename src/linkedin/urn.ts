@@ -132,12 +132,12 @@ const unknownComment = (input: string, purpose: string) =>
 /**
  * The comment a reply goes under, from what commenting returned or a link to the comment. LinkedIn has one level of replies, so
  * for a link to a reply it is the comment that one answers, which `commentUrn` holds. The number alone won't do: replying takes
- * the thread's URN too, which can't be told from the post's.
+ * the thread's URN too, which can't be told from the post's. `purpose` is what the comment is needed for.
  */
-export function parseCommentThread(input: string): CommentThread {
+export function parseCommentThread(input: string, purpose: string): CommentThread {
   const text = decodePercent(input.trim()) ?? input.trim();
   const comment = commentIn(parameter(text, 'commentUrn', 'dashCommentUrn') ?? text);
-  if (!comment) throw unknownComment(input, 'reply to');
+  if (!comment) throw unknownComment(input, purpose);
   return comment;
 }
 

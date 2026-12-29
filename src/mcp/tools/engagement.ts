@@ -6,7 +6,7 @@ import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
 import { type CommentThread, commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
-import { given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
+import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
 
@@ -31,16 +31,6 @@ function whichComment(args: { post?: string; comment: string }): { commentId: st
     throw new UserInputError(`Comment ${commentId} can be on any post. Pass the URN or URL of the post it is on as post, or a link to the comment as comment.`);
   }
   return { commentId, post };
-}
-
-/** Refuses a comment that is on another post than the one given as `post`; `purpose` is what it was named for. */
-function checkSamePost(post: string, comment: CommentThread, purpose: string): void {
-  const named = parsePostReference(post);
-  const kind = (urn: string) => urn.slice(0, urn.lastIndexOf(':'));
-  // Only of the same kind can two URNs be told to be of different posts: a post and its activity have numbers of their own.
-  if (kind(named) === kind(comment.thread) && named !== comment.thread) {
-    throw new UserInputError(`The comment to ${purpose} is on another post than ${postUrl(named)}: ${commentUrl(comment)}. Check with the user which one they mean.`);
-  }
 }
 
 /** The address of a comment that was named with `comment`, which may be a link to it; else that of the post it is on. */
@@ -136,7 +126,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const replyTo = given(args.replyTo);
-      const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo);
+      const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo, 'reply to');
       if (parent) checkSamePost(args.post, parent, 'reply to');
       const { client, target, actor, as, act } = await engage(
         call,
@@ -155,7 +145,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       );
       if (commentId !== undefined) {
         await remember((history) => {
-          const url = commentId.startsWith('urn:') ? commentUrl(parseCommentThread(commentId)) : postUrl(target);
+          const url = commentId.startsWith('urn:') ? commentUrl(parseComment(commentId, 'link to')) : postUrl(target);
           return history.commented({ id: parseCommentId(commentId), postUrn: target, url, actor, text: args.text });
         });
       }

@@ -45,6 +45,26 @@ export function companyTags(text: string): Array<{ name: string; organization: s
   return Array.from(text.matchAll(COMPANY_TAG), (match) => ({ name: match[1]!, organization: `urn:li:organization:${match[2]}` }));
 }
 
+/** What little text has besides words: an escaped character, a hashtag in the form LinkedIn writes it in, or the tag of a company or member. */
+const LITTLE_MARKUP = /\\([\\|{}@[\]()<>#*_~])|\{hashtag\|\\?([#＃])\|((?:[^\\}]|\\.)*)\}|@\[((?:[^\\\]]|\\.)*)\]\((urn:li:[^)\s]+)\)/gsu;
+const unescape = (text: string) => text.replace(/\\(.)/gsu, '$1');
+
+/**
+ * The text of a post as LinkedIn's API gives it, in the form the tools take one: the reverse of {@link escapePostText}. `tagsMembers` when it
+ * tags people, who are then only named: the connector can't tag them, so publishing the text again would lose that.
+ */
+export function plainPostText(little: string): { text: string; tagsMembers: boolean } {
+  let tagsMembers = false;
+  const text = little.replace(LITTLE_MARKUP, (_markup, escaped?: string, sign?: string, tag?: string, name?: string, urn?: string) => {
+    if (escaped !== undefined) return escaped;
+    if (sign !== undefined) return sign + unescape(tag!);
+    if (urn!.startsWith('urn:li:organization:')) return `@[${unescape(name!)}](${urn})`;
+    tagsMembers = true;
+    return unescape(name!);
+  });
+  return { text, tagsMembers };
+}
+
 function startsHashtag(text: string, index: number): boolean {
   HASH_IN_WORD.lastIndex = index;
   if (HASH_IN_WORD.test(text)) return false;
