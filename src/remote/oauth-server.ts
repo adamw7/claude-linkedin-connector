@@ -4,7 +4,7 @@ import type { RemoteConfig } from '../config.js';
 import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
-import { buildAuthorizationUrl, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
+import { buildAuthorizationUrl, exchangeAuthorizationCode, EXPIRY_MARGIN_MS, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
 import { COMMENTS, LIST_PAGES, PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { linkedInRequestId, LinkedInOAuthError, refusesCredentials } from '../errors.js';
@@ -411,7 +411,9 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const issuedAt = nowSeconds();
     /** In seconds, `max` from now at most, also when LinkedIn doesn't say. */
     const expiry = (linkedIn: number | undefined, max: number) => Math.min(linkedIn === undefined ? Infinity : Math.floor(linkedIn / 1000), issuedAt + max);
-    const expiresAt = expiry(li.exp, MAX_TOKEN_TTL_S);
+    // As soon as LinkedIn's token counts as expired: in its last minute, tools would have the user reconnect, while the client
+    // could still have it renewed.
+    const expiresAt = expiry(li.exp === undefined ? undefined : li.exp - EXPIRY_MARGIN_MS, MAX_TOKEN_TTL_S);
     if (expiresAt <= issuedAt) return false;
     const { at: _at, exp: _exp, ...member } = li;
     const refresh = rt && ({ ...bound, id: randomToken(16), li: member, rt, exp: expiry(rt.exp, MAX_REFRESH_TTL_S) } satisfies RefreshTokenPayload);

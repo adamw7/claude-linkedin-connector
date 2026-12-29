@@ -7,9 +7,12 @@ import { retrying } from './retry.js';
 
 export const LINKEDIN_OAUTH_BASE = 'https://www.linkedin.com';
 
-/** Whether a token is expired at `now`, or so close to it (a minute) that it counts as expired. */
+/** How long before its end a token counts as expired. */
+export const EXPIRY_MARGIN_MS = 60_000;
+
+/** Whether a token is expired at `now`, or so close to it that it counts as expired. */
 export function isExpired(expiresAt: number | undefined, now: number): boolean {
-  return expiresAt !== undefined && expiresAt - 60_000 <= now;
+  return expiresAt !== undefined && expiresAt - EXPIRY_MARGIN_MS <= now;
 }
 
 export interface LinkedInOAuthApp {

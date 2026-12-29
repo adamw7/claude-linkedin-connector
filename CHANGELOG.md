@@ -43,6 +43,10 @@ All notable changes to this project are documented here. The format follows
   you are signed in, as you are. Before, it said that the sign-in had failed.
 - When a proxy or gateway answers instead of LinkedIn with a web page that has no title, the error message gives only the text people
   would see on that page. Before, it could be full of the page's style sheets and scripts.
+- The preview card of a link has the page's own title, description and image also when a script on the page holds a template for others.
+  Before, the card could be published with a title such as "{{title}}".
+- Remote server: in the last minute before a connection's 60 days are over, Claude renews it, or asks you to reconnect, as it does after
+  that. Before, its calls failed with the advice to disconnect the connector and connect it again, even if it could be renewed.
 
 ## [0.7.0] - 2026-12-28
 
