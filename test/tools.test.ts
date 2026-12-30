@@ -17,6 +17,7 @@ import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
 import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
+import { HEIC, WEBP } from './helpers/images.js';
 import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
 import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
@@ -243,9 +244,11 @@ const PAGES: Record<string, string> = {
   '/bot-check': '<html><head><title>Client Challenge</title></head></html>',
   '/broken-card': '<title>Broken</title><meta property="og:image" content="/gone.png">',
   '/webp-card': '<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>',
+  '/avif-card': '<html><head><title>Newest</title><meta property="og:image" content="/card.avif"></head></html>',
 };
 const FILES: Record<string, string | Buffer> = {
-  '/card.webp': Buffer.from('RIFF\x24\0\0\0WEBPVP8 '),
+  '/card.webp': WEBP,
+  '/card.avif': Buffer.from('\0\0\0\x1cftypavif\0\0\0\0'),
   '/card.png': PNG,
   '/talk.pdf': PDF,
   '/Connections.csv': CONNECTIONS_CSV,
@@ -346,7 +349,7 @@ describe('tool list', () => {
     // A remote server has no files of the user's, so there the export can be a link.
     expect((await offeredTools(await harness({ mode: 'remote' }))).linkedin_read_connections!.annotations).toEqual(opensLinks);
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
-    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
+    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'opening', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
     expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
@@ -1946,8 +1949,11 @@ describe('linkedin_preview_post', () => {
     ]);
 
     const webp = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/webp-card` } });
-    expect(webp.data!.linkPreview).toEqual({ url: `${web.url}/webp-card`, title: 'Modern', thumbnail: false });
-    expect(webp.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
+    expect(webp.data).toMatchObject({ linkPreview: { url: `${web.url}/webp-card`, title: 'Modern', thumbnail: true, imageUrl: `${web.url}/card.webp` }, warnings: [] });
+
+    const avif = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/avif-card` } });
+    expect(avif.data!.linkPreview).toEqual({ url: `${web.url}/avif-card`, title: 'Newest', thumbnail: false });
+    expect(avif.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
 
     // The page has an image, so the format isn't what's wrong with it.
     const broken = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/broken-card` } });
@@ -1994,7 +2000,7 @@ describe('linkedin_preview_post', () => {
     const url = `${web.url}/article`;
     expect((await call(h, 'linkedin_preview_post', { text: `Read ${url}`, article: { url } })).data!.warnings).toEqual([]);
     // A post with images can't have a card as well.
-    const images = [photo()];
+    const images = [{ ...photo(), altText: 'A pixel' }];
     expect((await call(h, 'linkedin_preview_post', { text: 'More on https://example.com', images })).data!.warnings).toEqual([]);
   });
 
@@ -2040,7 +2046,7 @@ describe('linkedin_preview_post', () => {
     const h = await harness();
     const images = await call(h, 'linkedin_preview_post', {
       text: 'Album',
-      images: [photo(), { source: dataUri('image/png', PNG) }],
+      images: [{ ...photo(), altText: 'A pixel' }, { source: dataUri('image/png', PNG), altText: 'Another' }],
     });
     expect(images.data).toMatchObject({ attachment: 'images', images: 2, warnings: [] });
     const document = await call(h, 'linkedin_preview_post', { text: 'Slides', document: { source: `${web.url}/talk.pdf` } });
@@ -2109,7 +2115,7 @@ describe('linkedin_preview_post', () => {
       png.writeUInt32BE(width, 16);
       png.writeUInt32BE(height, 20);
       await writeFile(join(files, name), png);
-      return { source: name };
+      return { source: name, altText: 'Noise' };
     };
     const [huge, limit, fine] = [await sized('huge.png', 9000, 6000), await sized('limit.png', 36_152_320, 1), await sized('fine.png', 36_152_319, 1)];
     const h = await harness();
@@ -2120,6 +2126,58 @@ describe('linkedin_preview_post', () => {
     expect(await warnings({ images: [fine] })).toEqual([]);
     const article = { url: 'https://example.com/', title: 'T', description: 'D', thumbnail: huge.source };
     expect(await warnings({ article })).toEqual([`The link preview's image has 54 megapixels. ${advice}`]);
+  });
+
+  it('shows Claude the images, and asks for what they are described as', async () => {
+    const h = await harness();
+    const preview = async (images: object[]) => {
+      const result = await h.client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Look', images } });
+      const [answer, ...pictures] = result.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      return { warnings: JSON.parse(answer!.text!).warnings, pictures };
+    };
+    const picture = (data: Buffer, mimeType = 'image/png') => ({ type: 'image', data: data.toString('base64'), mimeType });
+    const one = await preview([photo()]);
+    expect(one.pictures).toEqual([{ type: 'text', text: 'The image:' }, picture(PNG)]);
+    expect(one.warnings).toEqual([
+      "The image has no altText, which tells people who can't see it what it shows. Write one from the picture, in the language of the post.",
+    ]);
+    const described = { ...photo(), altText: 'A pixel' };
+    const { warnings, pictures } = await preview([photo(), described, { source: dataUri('image/heic', HEIC), altText: ' ' }, photo()]);
+    expect(warnings).toEqual([
+      "Images 1, 3 and 4 have no altText, which tells people who can't see them what they show. Write one from the picture, in the language of the post.",
+    ]);
+    expect(pictures.filter(({ type }) => type === 'text').map(({ text }) => text)).toEqual(['Image 1:', 'Image 2:', 'Image 3:', 'Image 4:']);
+    expect(pictures[5]).toMatchObject({ type: 'image', mimeType: 'image/jpeg' });
+    expect((await preview([described, photo()])).warnings).toEqual([expect.stringMatching(/^Image 2 has no altText, which tells people who can't see them/)]);
+    // Clients take only so much in one answer.
+    expect((await preview(Array.from({ length: 12 }, () => described))).pictures).toHaveLength(20);
+    // A post without images has nothing to show.
+    expect((await h.client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Hi' } })).content).toHaveLength(1);
+  });
+
+  it('shows small copies of large images, and leaves out what it cannot make one of', async () => {
+    const h = await harness();
+    // Large as files, though not in pixels.
+    const padded = (data: Buffer) => Buffer.concat([data, Buffer.alloc(60_001 - data.length)]);
+    const shown = async (...images: Array<[type: string, data: Buffer]>) => {
+      const args = { text: 'Look', images: images.map(([type, data]) => ({ source: dataUri(type, data), altText: 'Noise' })) };
+      const { content, isError } = await h.client.callTool({ name: 'linkedin_preview_post', arguments: args });
+      expect(isError).toBeFalsy();
+      return (content as Array<{ type: string; text?: string; mimeType?: string }>).slice(1).map(({ type, text, mimeType }) => (type === 'text' ? text : mimeType));
+    };
+    const gif = Buffer.from('GIF89a\x01\0\x01\0\0\0\0;', 'latin1');
+    const damaged = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(70_000)]);
+    expect(await shown(['image/png', padded(PNG)], ['image/gif', gif], ['image/gif', padded(gif)], ['image/jpeg', damaged], ['image/png', PNG])).toEqual([
+      'Image 1:', 'image/jpeg', 'Image 2:', 'image/gif', 'Image 5:', 'image/png',
+    ]);
+  });
+
+  it('says what readers see before they choose to see more', async () => {
+    const h = await harness();
+    const openingOf = async (text: string) => (await call(h, 'linkedin_preview_post', { text })).data!.opening;
+    expect(await openingOf('One\nTwo\nThree')).toBeUndefined();
+    expect(await openingOf('One\n\nTwo\n\nThree')).toBe('One\n\nTwo');
+    expect(await openingOf(`We build @[Acme](urn:li:organization:12). ${'word '.repeat(100)}`)).toBe(`We build Acme. ${'word '.repeat(37).trim()}`);
   });
 
   it('is what Claude is told to check posts with', async () => {

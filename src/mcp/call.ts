@@ -1,3 +1,4 @@
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { LinkedInSession } from '../auth/types.js';
 import type { LinkedInClient } from '../linkedin/client.js';
 import type { Feature } from '../linkedin/scopes.js';
@@ -20,6 +21,8 @@ export interface Call {
   approve: Approve;
   /** The code with which Claude can call `tool` with `args` once the user approved it; undefined when none is needed. */
   confirmation: (tool: string, args: unknown, content: () => unknown) => string | undefined;
+  /** Adds pictures, or whatever else doesn't fit in the structured result, to the answer after that. */
+  show: (content: CallToolResult['content']) => void;
   /**
    * Waits until media of up to `bytes` may be held in memory (at once in local mode, where nobody else's are), until
    * the call ends. Returns a function to hand them over to once they are loaded.

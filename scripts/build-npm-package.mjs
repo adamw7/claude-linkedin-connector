@@ -5,6 +5,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { addImageWorker, CODEC_PACKAGES } from './image-worker.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OUT = join(ROOT, 'npm-package');
@@ -13,7 +14,7 @@ const LICENSES = 'THIRD-PARTY-LICENSES.txt';
 
 /** The licenses of the bundled packages, which ask for their text to go wherever their code goes. */
 async function thirdPartyLicenses(inputs) {
-  const folders = new Set(inputs.map((path) => /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/.exec(path)?.[0]).filter(Boolean));
+  const folders = new Set([...inputs.map((path) => /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/.exec(path)?.[0]).filter(Boolean), ...CODEC_PACKAGES]);
   const licenses = [];
   for (const folder of [...folders].sort()) {
     const { name, version, license } = JSON.parse(await readFile(join(ROOT, folder, 'package.json'), 'utf8'));
@@ -57,6 +58,7 @@ const { metafile } = await build({
   plugins: [unmappedDependencies],
   metafile: true,
 });
+await addImageWorker(ROOT, join(OUT, 'dist'), 'js', { sourcemap: true, plugins: [unmappedDependencies] });
 
 for (const file of COPIED) {
   await mkdir(dirname(join(OUT, file)), { recursive: true });

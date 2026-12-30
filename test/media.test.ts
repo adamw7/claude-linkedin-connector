@@ -6,6 +6,7 @@ import { UserInputError } from '../src/errors.js';
 import { formatName, imagePixels, loadMedia, maxMediaBytes, readSource, sniffCaptions, sniffDocument, sniffImage, utf8Captions } from '../src/linkedin/media.js';
 import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri as asDataUri, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
+import { HEIC, WEBP } from './helpers/images.js';
 
 const DENIED_HINT =
   'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
@@ -246,9 +247,9 @@ describe('loadMedia', () => {
   });
 
   it.each([
-    ['photo.heic', Buffer.from('\0\0\0\x18ftypheic\0\0\0\0mif1heic'), 'image', 'is a HEIC image, not a JPEG, PNG or GIF image. Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).'],
-    ['photo.avif', Buffer.from('\0\0\0\x1cftypavif\0\0\0\0'), 'image', 'is an AVIF image, not a JPEG'],
-    ['photo.webp', Buffer.from('RIFF\x24\0\0\0WEBPVP8 '), 'image', 'is a WebP image, not a JPEG'],
+    ['photo.avif', Buffer.from('\0\0\0\x1cftypavif\0\0\0\0'), 'image', 'is an AVIF image, not a JPEG, PNG or GIF image. Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).'],
+    ['photo.heic', HEIC, 'video', 'is a HEIC image, not an MP4 video. Attach it under images instead.'],
+    ['photo.webp', WEBP, 'document', 'is a WebP image, not a PDF, DOC, DOCX, PPT or PPTX document. Attach it under images instead.'],
     ['scan.tif', Buffer.from('II*\0\x08\0\0\0'), 'image', 'is a TIFF image, not a JPEG'],
     ['scan.tiff', Buffer.from('MM\0*\0\0\0\x08'), 'image', 'is a TIFF image, not a JPEG'],
     ['old.bmp', Buffer.from('BM\x0a\0\0\0\0\0\0\0'), 'image', 'is a BMP image, not a JPEG'],
@@ -285,14 +286,14 @@ describe('loadMedia', () => {
   it('keeps the file name of a long path in errors, and the media type of a long data: URI', async () => {
     const deep = join(dir, 'a-folder-with-a-rather-long-name', 'and-another-folder-inside-it-that-is-long-too');
     await mkdir(deep, { recursive: true });
-    const heic = Buffer.from('\0\0\0\x18ftypheic\0\0\0\0mif1heic');
-    const path = join(deep, 'IMG_0001 😀.HEIC');
-    await writeFile(path, heic);
-    await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${path.slice(-77)}" is a HEIC image`);
+    const avif = Buffer.from('\0\0\0\x18ftypavif\0\0\0\0mif1avif');
+    const path = join(deep, 'IMG_0001 😀.AVIF');
+    await writeFile(path, avif);
+    await expect(loadMedia(path, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${path.slice(-77)}" is an AVIF image`);
     // The cut falls in the middle of the emoji.
-    const emoji = join(deep, `${'x'.repeat(40)}😀${'y'.repeat(71)}.heic`);
-    await writeFile(emoji, heic);
-    await expect(loadMedia(emoji, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${'y'.repeat(71)}.heic" is a HEIC image`);
+    const emoji = join(deep, `${'x'.repeat(40)}😀${'y'.repeat(71)}.avif`);
+    await writeFile(emoji, avif);
+    await expect(loadMedia(emoji, 'image', { localFileDirs: [dir] })).rejects.toThrow(`"...${'y'.repeat(71)}.avif" is an AVIF image`);
     const dataUri = `data:text/plain;base64,${Buffer.from('x'.repeat(100)).toString('base64')}`;
     await expect(loadMedia(dataUri, 'image', {})).rejects.toThrow(`"${dataUri.slice(0, 77)}..." is not a JPEG`);
   });

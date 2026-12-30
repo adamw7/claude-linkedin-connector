@@ -141,7 +141,7 @@ async function main() {
   const stray = files.filter((path) => !path.startsWith('dist/') && !expected.includes(path));
   check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, the skill, README, changelog and licenses', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
-  const unmapped = files.filter((path) => path.endsWith('.js') && !files.includes(`${path}.map`));
+  const unmapped = files.filter((path) => path.endsWith('.js') && !path.endsWith('/libheif.js') && !files.includes(`${path}.map`));
   check(unmapped.length === 0, 'compiled files without a source map', unmapped);
 
   console.log(`Installs ${pack.filename}`);

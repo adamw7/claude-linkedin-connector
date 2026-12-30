@@ -45,6 +45,20 @@ export function companyTags(text: string): Array<{ name: string; organization: s
   return Array.from(text.matchAll(COMPANY_TAG), (match) => ({ name: match[1]!, organization: `urn:li:organization:${match[2]}` }));
 }
 
+/** How much of a post LinkedIn shows before "…more": about three lines, or as many characters as fit on them. That isn't documented, and depends on the screen. */
+const OPENING_LINES = 3;
+const OPENING_CHARACTERS = 200;
+
+/** The start of a post's text, which is all that readers see of it until they choose "…more"; undefined when that is all of it. */
+export function opening(text: string): string | undefined {
+  const shown = text.replace(COMPANY_TAG, '$1').replaceAll('\r\n', '\n').trimEnd();
+  const lines = shown.split('\n').slice(0, OPENING_LINES).join('\n');
+  const characters = [...lines];
+  // Not in the middle of a word, except in one that goes on and on, as in Chinese.
+  const start = characters.length <= OPENING_CHARACTERS ? lines : characters.slice(0, OPENING_CHARACTERS).join('').replace(/(?<=\S.*)\s+\S{0,30}$/su, '');
+  return start.length < shown.length ? start.trimEnd() : undefined;
+}
+
 /** What little text has besides words: an escaped character, a hashtag in the form LinkedIn writes it in, or the tag of a company or member. */
 const LITTLE_MARKUP = /\\([\\|{}@[\]()<>#*_~])|\{hashtag\|\\?([#＃])\|((?:[^\\}]|\\.)*)\}|@\[((?:[^\\\]]|\\.)*)\]\((urn:li:[^)\s]+)\)/gsu;
 const unescape = (text: string) => text.replace(/\\(.)/gsu, '$1');

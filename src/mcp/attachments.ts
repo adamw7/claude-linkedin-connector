@@ -49,6 +49,14 @@ function pixelWarning({ data }: LoadedMedia, name: string): string[] {
   return [`${name} has ${Math.round(pixels / 1e6)} megapixels. LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.`];
 }
 
+/** Asks for what the images that have none are described as to people who can't see them. */
+function altTextWarning(images: Array<{ altText?: string }>): string[] {
+  const without = images.flatMap(({ altText }, index) => (altText ? [] : [index + 1]));
+  if (without.length === 0) return [];
+  const which = images.length === 1 ? 'The image has' : without.length === 1 ? `Image ${without[0]} has` : `Images ${without.slice(0, -1).join(', ')} and ${without.at(-1)} have`;
+  return [`${which} no altText, which tells people who can't see ${images.length === 1 ? 'it what it shows' : 'them what they show'}. Write one from the picture, in the language of the post.`];
+}
+
 /** What a message about one of a post's images calls it. */
 export const imageName = (index: number, count: number) => (count === 1 ? 'The image' : `Image ${index + 1}`);
 
@@ -148,6 +156,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       });
       loaded(images.map(({ media }) => media.data), COPIES.image);
       images.forEach(({ media }, index) => warnings.push(...pixelWarning(media, imageName(index, images.length))));
+      warnings.push(...altTextWarning(images));
       return { attachment: images.length === 1 ? 'image' : 'images', images, warnings };
     }
     if (args.document) {

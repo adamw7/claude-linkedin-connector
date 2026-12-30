@@ -3,12 +3,13 @@ import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import type { LinkedInClient } from '../../linkedin/client.js';
 import { megabytes } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
+import { companyTags, escapePostText, opening, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { attachedContent, ATTACHMENTS, createAttachments, hasLink, NO_CARD } from '../attachments.js';
 import { describeChanges } from '../changes.js';
 import { characters, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
+import { picturesOf } from '../pictures.js';
 import { postInput, TAGGING } from '../post-input.js';
 import { describeAttachment, descriptions } from '../post-question.js';
 import { activityMixUp, duplicateOf, explainRefusal } from '../post-refusals.js';
@@ -24,7 +25,7 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { history, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
+  const { mode, history, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
   const input = postInput(toolkit);
 
@@ -33,7 +34,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     {
       title: 'Preview a LinkedIn post',
       description:
-        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, and warns about text LinkedIn would show literally, such as Markdown. ' +
+        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, shows you its images, so that you can describe them in altText, and warns about text LinkedIn would show literally, such as Markdown. ' +
         'Takes the same arguments as linkedin_create_post. ' +
         (askApproval
           ? 'Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings.'
@@ -41,6 +42,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       inputSchema: input,
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
+        opening: z.string().optional().describe(
+          'About what readers see of the text before they choose "…more", when it is longer: it has to make them want to. Suggest a better one if it doesn\'t.',
+        ),
         visibility: z.string(),
         allowReposts: z.boolean().optional().describe('Only when others will not be able to repost it.'),
         attachment: z.enum(ATTACHMENTS),
@@ -71,8 +75,10 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
       const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));
       const tags = companyTags(args.text);
+      if (images) call.show(await picturesOf(images.map(({ media }) => media), mode === 'remote', call, now));
       return {
         characters: characters(args.text),
+        opening: opening(args.text),
         visibility: args.visibility,
         allowReposts: args.allowReposts ? undefined : false,
         attachment,
