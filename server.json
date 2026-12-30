@@ -48,7 +48,7 @@
         },
         {
           "name": "LINKEDIN_LIST_PAGES",
-          "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs, and say how their posts did. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names and statistics. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+          "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs, and say how their posts did and how many follow them. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names and statistics. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
           "format": "boolean",
           "default": "false"
         },

@@ -69,6 +69,10 @@ export class FakeLinkedIn {
   /** The numbers of Pages, by what their addresses call them. */
   pageAddresses: Record<string, string> = {};
   allowsBatches = true;
+  /** The member's posts that have a video. */
+  readonly videoPosts = new Set<string>();
+  /** How many follow Pages, by the Page's number. */
+  followers: Record<string, number> = {};
   /** Posts of Pages that nobody has seen, which LinkedIn has no statistics of. */
   readonly unseenPosts = new Set<string>();
   /** The posts of Pages, by the Page's number, newest first, and the comments on posts and other comments, by their URN; both as LinkedIn has them. */
@@ -268,6 +272,35 @@ export class FakeLinkedIn {
       const date = (time: number) => ({ year: new Date(time).getUTCFullYear(), month: new Date(time).getUTCMonth() + 1, day: new Date(time).getUTCDate() });
       const elements = daysBetween(start!, end!).map((day) => ({ count: metricType.length, metricType, dateRange: { start: date(day), end: date(day + DAY_MS) } }));
       return json(200, { elements, paging });
+    }
+    if (path === '/rest/memberCreatorVideoAnalytics' && method === 'GET') {
+      const [metricType, daily, dateRange] = [url.searchParams.get('queryType')!, url.searchParams.get('aggregation') === 'DAILY', url.searchParams.get('dateRange')];
+      const [, kind, urn] = /^\((share|ugc):(urn:li:(?:share|ugcPost):\d+)\)$/.exec(url.searchParams.get('entity') ?? '') ?? [];
+      if (url.searchParams.get('q') !== 'entity' || urn === undefined) return json(400, { status: 400, message: 'Invalid query parameters passed to request' });
+      if (!this.videoPosts.has(urn)) return json(500, { status: 500, message: `Unsupported video metric type: ${metricType} for non-video post` });
+      if (metricType !== 'VIDEO_PLAY' && (daily || dateRange !== null)) return json(400, { status: 400, message: `Unsupported aggregation for metric type ${metricType}` });
+      const element = { metricType, targetEntity: { [kind!]: urn }, count: metricType === 'VIDEO_WATCH_TIME' ? 90_400 : metricType.length };
+      // As on 2024-05-04 and the day after, in LinkedIn's example.
+      const day = (n: number) => ({ day: n, month: 5, year: 2024 });
+      const elements = daily ? [4, 5].map((n) => ({ ...element, dateRange: { start: day(n), end: day(n + 1) } })) : [element];
+      return json(200, { elements, paging: { count: 10, start: 0, links: [] } });
+    }
+    const followed = /^\/rest\/networkSizes\/(.+)$/.exec(path)?.[1];
+    if (followed && method === 'GET' && url.searchParams.get('edgeType') === 'COMPANY_FOLLOWED_BY_MEMBER') {
+      return json(200, { firstDegreeSize: this.followers[decodeURIComponent(followed).split(':')[3]!] });
+    }
+    if (path === '/rest/organizationalEntityFollowerStatistics' && method === 'GET') {
+      const organizationalEntity = url.searchParams.get('organizationalEntity')!;
+      if (!this.pageRoles.some(([id, role]) => role === 'ADMINISTRATOR' && organizationalEntity === `urn:li:organization:${id}`)) {
+        return json(403, { status: 403, message: 'Not an administrator' });
+      }
+      const [, start, end] = /^\(timeRange:\(start:(\d+),end:(\d+)\),timeGranularityType:DAY\)$/.exec(url.searchParams.get('timeIntervals')!)!;
+      const elements = daysBetween(Number(start), Number(end)).map((day, index) => ({
+        organizationalEntity,
+        timeRange: { start: day, end: day + DAY_MS },
+        followerGains: { organicFollowerGain: index + 1, paidFollowerGain: 2 },
+      }));
+      return json(200, { elements, paging: { count: 10, start: 0 } });
     }
     if (path === '/rest/organizationalEntityShareStatistics' && method === 'GET') {
       const organizationalEntity = url.searchParams.get('organizationalEntity')!;

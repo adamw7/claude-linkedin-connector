@@ -243,7 +243,7 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_CLIENT_SECRET` | | LinkedIn app Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
 | `LINKEDIN_COMMENTS` | `false` | `true` to comment on and react to posts (adds the `w_member_social_feed` scope) |
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`) |
-| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name and see how their posts did (adds `rw_organization_admin`) |
+| `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name and see how their posts did and how many follow them (adds `rw_organization_admin`) |
 | `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`) |
 | `LINKEDIN_READ_PAGES` | `false` | `true` to read the posts of Pages you administer, and the comments on them (adds `r_organization_social` and `r_organization_social_feed`) |
 | `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The five settings above, which need the Community Management API, add to it |

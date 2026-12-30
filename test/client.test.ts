@@ -334,7 +334,7 @@ describe('LinkedInClient', () => {
     });
 
     it.each([500, 502, 503, 504])('is sent again after HTTP %i', async (status) => {
-      const { flakyClient, bodies } = flaky(() => Response.json({}, { status }));
+      const { flakyClient, bodies } = flaky(() => Response.json({ message: 'Failed: Unsupported state' }, { status }));
       await flakyClient.getUserInfo();
       expect(bodies).toHaveLength(2);
     });
@@ -348,6 +348,7 @@ describe('LinkedInClient', () => {
     it.each<[string, () => Response]>([
       ['LinkedIn refuses it', () => Response.json({ message: 'Bad' }, { status: 400 })],
       ['the rate limit is reached', () => Response.json({ message: 'Slow down' }, { status: 429 })],
+      ['LinkedIn will never take it, although it answers with a 500', () => Response.json({ message: 'Unsupported video metric type: VIDEO_PLAY for non-video post' }, { status: 500 })],
       ['LinkedIn asks for a long wait', unavailable({ 'Retry-After': '6' })],
       ['there is no such server', broken('ENOTFOUND')],
       ['the server refuses the connection', broken('ECONNREFUSED')],

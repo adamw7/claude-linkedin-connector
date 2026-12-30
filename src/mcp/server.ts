@@ -9,6 +9,7 @@ import { registerCompanyTools } from './tools/companies.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerDraftTools } from './tools/drafts.js';
 import { registerEngagementTools } from './tools/engagement.js';
+import { registerFollowerTools } from './tools/followers.js';
 import { registerCommentListTool } from './tools/list-comments.js';
 import { registerPageTools } from './tools/pages.js';
 import { registerPageReadingTools } from './tools/page-posts.js';
@@ -60,11 +61,11 @@ function instructions(mode: Mode, engagement: boolean, reading: string, history:
 const readingOf = (scopes: string[]): string =>
   scopes.includes(READ_PAGES.scope) ? ' They also read the posts of LinkedIn Pages the user administers, and what people comment on them.' : '';
 
-/** Says whose posts there are statistics of, if any. */
+/** Says whose posts there are statistics of, if any, and the followers of whom. */
 function statisticsOf(scopes: string[]): string {
   const [own, pages] = [scopes.includes(STATISTICS.scope), scopes.includes(LIST_PAGES.scope)];
-  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of' : ''}.`;
-  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did.' : '';
+  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of, and how many follow those Pages' : ''}.`;
+  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow those Pages.' : '';
 }
 
 /** Builds the MCP server exposing the LinkedIn tools. */
@@ -85,6 +86,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   registerCommentListTool(toolkit);
   registerCompanyTools(toolkit);
   registerStatisticsTools(toolkit);
+  registerFollowerTools(toolkit);
   registerEngagementTools(toolkit);
   registerPageTools(toolkit);
   registerPageReadingTools(toolkit);

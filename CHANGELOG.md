@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude can say how often the video of one of your posts was played, by how many people and for how long, or compare those of several posts. This comes
+  with **Post statistics**.
+- Claude can say how many follow a LinkedIn Page you are super admin of, and how many new followers it got in a period or on each day, by themselves and
+  through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
+
 ### Changed
 
 - What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
