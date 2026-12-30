@@ -398,11 +398,11 @@ export class LinkedInClient {
 
   /**
    * Comments on a post, or replies to `parentComment` (`urn:li:comment:(…)`) on it, and returns the new comment's URN, or just its
-   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs.
+   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs. `image` is the URN of one to show with it.
    */
-  async createComment(target: string, actor: string, text: string, parentComment?: string): Promise<string | undefined> {
+  async createComment(target: string, actor: string, text: string, { parentComment, image }: { parentComment?: string; image?: string } = {}): Promise<string | undefined> {
     const response = await this.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
-      body: { actor, object: target, message: { text }, parentComment },
+      body: { actor, object: target, message: { text }, parentComment, ...(image !== undefined && { content: [{ entity: { image } }] }) },
     });
     // The comment is there, whatever becomes of the rest of the answer.
     const { commentUrn } = (parseJson(await response.text().catch(() => '')) ?? {}) as { commentUrn?: unknown };
@@ -415,6 +415,11 @@ export class LinkedInClient {
       body: { patch: { message: { $set: { text } } } },
       restliMethod: 'PARTIAL_UPDATE',
     });
+  }
+
+  /** Lets people comment on a post of `actor`, or no longer, which also deletes the comments it has. */
+  async setCommentsState(target: string, actor: string, commentsState: 'OPEN' | 'CLOSED'): Promise<void> {
+    await this.call('POST', `/rest/socialMetadata/${encodeURIComponent(target)}?actor=${encodeURIComponent(actor)}`, { body: { patch: { $set: { commentsState } } } });
   }
 
   /** Reacts to a post or, by its URN (`urn:li:comment:(…)`), a comment. */

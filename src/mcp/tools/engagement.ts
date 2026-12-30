@@ -1,12 +1,16 @@
 import { z } from 'zod';
-import { UserInputError } from '../../errors.js';
+import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
+import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes } from '../../linkedin/media.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
 import { type CommentThread, commentUrl, findComment, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
+import { checkUploadedFor, contentOf, COPIES } from '../attachments.js';
 import { describeChanges } from '../changes.js';
 import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
+import { placedFile } from '../post-question.js';
+import { activityMixUp } from '../post-refusals.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
 import type { Reaction, Wording } from '../wording/index.js';
@@ -43,7 +47,7 @@ const ownUrl = (comment: string, postUrn: string): string => (/^https?:/i.test(c
 
 /** Comments and reactions, which need the Community Management API. */
 export function registerEngagementTools(toolkit: Toolkit): void {
-  const { organizations, memberEngagement, history, settingName, tool, actorUrn, actorName, actingAs, wordsFor, withOrganization, remember } = toolkit;
+  const { organizations, memberEngagement, history, mediaSources, sources, load, upload, settingName, tool, actorUrn, actorName, actingAs, pageUrn, wordsFor, withOrganization, remember } = toolkit;
 
   if (!memberEngagement && !organizations) return;
 
@@ -123,6 +127,17 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       return known && parseCommentThread(known.url, 'reply to');
     })) ?? comment;
 
+  /** The image to show with a comment, checked and ready to upload. */
+  const commentImage = async (source: string, organization: string | undefined, { signal, reserve }: Call): Promise<LoadedMedia> => {
+    const loaded = await reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
+    const image = await load(source, 'image', signal);
+    loaded([image.data], COPIES.image);
+    checkUploadedFor(organization ? pageUrn(organization) : undefined, [image]);
+    // A post with one only gets a warning, in the preview that a comment doesn't have.
+    if ((imagePixels(image.data) ?? 0) >= MAX_IMAGE_PIXELS) throw new UserInputError('The image has more than 36 megapixels, which LinkedIn may refuse. Use a smaller copy.');
+    return image;
+  };
+
   tool(
     'linkedin_comment_on_post',
     {
@@ -135,6 +150,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
             'Pass a link as post too, unless you have the post\'s own. LinkedIn has one level of replies: a reply to a reply goes under the comment that one answers.',
         ),
         text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`Comment text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
+        image: z.string().optional().describe(`Show this image with the comment: a JPEG, PNG or GIF file, as ${mediaSources}.`),
       }),
       outputSchema: z.object({
         postUrn: z.string(),
@@ -145,12 +161,14 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         warnings: publishedWarnings('linkedin_edit_comment can change it.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      approval: 'Only call this after the user has approved the exact comment text.',
+      approval: 'Only call this after the user has approved the exact comment text and the image, if there is one.',
     },
     async (args, call) => {
       const replyTo = given(args.replyTo);
       const parent = replyTo === undefined ? undefined : await threadOf(parseCommentThread(replyTo, 'reply to'));
       if (parent) checkSamePost(args.post, parent, 'reply to');
+      const source = given(args.image);
+      const image = source === undefined ? undefined : await commentImage(source, args.organization, call);
       const { client, target, actor, words, as, act } = await engage(
         call,
         args,
@@ -158,12 +176,22 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         parent ? undefined : 'To reply to that comment, pass its link as replyTo too.',
       );
       const where = parent ? commentUrl(parent) : postUrl(target);
-      await call.approve(words, withIssues(words, `${parent ? words.reply(as) : words.comment(as)}\n${where}\n\n${args.text}`, args.text));
+      // Before the text, which could otherwise end in words that pass for it.
+      const shown = image ? `${words.withImage(placedFile(words, image))}\n\n` : '';
+      await call.approve(words, withIssues(words, `${parent ? words.reply(as) : words.comment(as)}\n${where}\n\n${shown}${args.text}`, args.text), () => image && contentOf(image));
+      if (image) call.report('Uploading the image');
+      // By itself it waits only as long for LinkedIn to process the image as a call can take.
+      const imageUrn = image && (await actingAs(actor, () => upload(client, 'images', actor, image, Number.POSITIVE_INFINITY)));
+      const what = parent ? 'reply' : 'comment';
       const commentId = await act(() =>
         publishing(
-          () => client.createComment(target, actor, escapeLittleText(args.text), parent?.urn),
-          (reason) => `${reason} The ${parent ? 'reply' : 'comment'} may have been posted anyway: look for it on ${where} before trying again, so it is not posted twice.`,
-        ),
+          () => client.createComment(target, actor, escapeLittleText(args.text), { parentComment: parent?.urn, image: imageUrn }),
+          (reason) => `${reason} The ${what} may have been posted anyway: look for it on ${where} before trying again, so it is not posted twice.`,
+        ).catch((error: unknown) => {
+          // "Unpermitted fields present in REQUEST_BODY: … [/content]", which its documentation has for some comments, without saying which.
+          if (!image || !(error instanceof LinkedInApiError) || !/\/content\b/.test(error.message)) throw error;
+          throw explained(error, `LinkedIn doesn't take an image from apps in this ${what}, so nothing was posted: ${sentence(error.message)} Leave out the image, or have the user add the ${what} on linkedin.com.`);
+        }),
       );
       if (commentId !== undefined) {
         await remember((history) => {
@@ -179,7 +207,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     'linkedin_edit_comment',
     {
       title: 'Edit a LinkedIn comment',
-      description: 'Replaces the text of a comment or reply the signed-in member (or their Page) made on a LinkedIn post.',
+      description: 'Replaces the text of a comment or reply the signed-in member (or their Page) made on a LinkedIn post. An image it has stays.',
       inputSchema: withOrganization({
         ...ownComment,
         text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`The complete new text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
@@ -266,6 +294,39 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       await call.approve(words, `${words.takeBackReaction(what, as)}\n${result.url}`);
       await act(() => client.deleteReaction(urn, result.actor));
       return { removed: true, ...result };
+    },
+  );
+
+  tool(
+    'linkedin_set_commenting',
+    {
+      title: 'Turn comments on a LinkedIn post off or on',
+      description:
+        'Turns comments off on a post the signed-in member (or their Page) published, or on again. Turning them off also deletes all comments the post has, for good; its reactions stay. ' +
+        'To get rid of single comments, or to choose who can comment, the user has to go to linkedin.com instead.',
+      inputSchema: withOrganization({
+        post: z.string().describe('Post URN (urn:li:share:… or urn:li:ugcPost:…) or URL.'),
+        comments: z.enum(['off', 'on']).describe('off: nobody can comment any more, and the comments there are deleted. on: people can comment again.'),
+      }),
+      outputSchema: z.object({ postUrn: z.string(), url: z.string(), comments: z.string(), actor: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      approval: 'Confirm with the user first, and tell them that turning comments off deletes all there are.',
+    },
+    async (args, call) => {
+      const off = args.comments === 'off';
+      const verb = `turn ${args.comments} comments on`;
+      const { client, target, actor, words, as } = await engage(call, args, verb, 'Comments are turned off or on for a whole post.');
+      const url = postUrl(target);
+      await call.approve(words, `${off ? words.commentsOff(as) : words.commentsOn(as)}\n${url}`);
+      const refusal = (detail: string) =>
+        `LinkedIn didn't let you ${verb} ${target}: ${detail} Only whoever published a post can do that: check whose it is${organizations ? ", and pass the Page as organization for a Page's" : ''}. Signing in again won't help with that.`;
+      const change = () =>
+        client.setCommentsState(target, actor, off ? 'CLOSED' : 'OPEN').catch((error: unknown) => {
+          throw (error instanceof LinkedInApiError && activityMixUp(verb, target, error)) || error;
+        });
+      await actingAs(actor, change, refusal);
+      if (off) await remember((history) => history.commentsDeleted(target));
+      return { postUrn: target, url, comments: args.comments, actor };
     },
   );
 }

@@ -32,6 +32,9 @@ export interface Wording {
   reply: (as: string) => string;
   editComment: (id: string, as: string) => string;
   deleteComment: (id: string, as: string) => string;
+  /** Turning comments on a post off deletes those it has, which nobody expects of a switch. */
+  commentsOff: (as: string) => string;
+  commentsOn: (as: string) => string;
   react: (to: 'post' | 'comment', reaction: Reaction, as: string) => string;
   takeBackReaction: (to: 'post' | 'comment', as: string) => string;
 

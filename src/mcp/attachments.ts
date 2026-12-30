@@ -18,7 +18,7 @@ const PARALLEL_IMAGES = 4;
 /** The most a post's images may add up to on a remote server, which holds them in memory for everyone it serves. */
 const MAX_REMOTE_IMAGES_BYTES = 100 * 1024 * 1024;
 /** Node.js copies what it sends, so a file uploaded in one piece takes twice its size in memory. A video goes in small parts. */
-const COPIES = { image: 1, document: 1, video: 0 } as const;
+export const COPIES = { image: 1, document: 1, video: 0 } as const;
 
 /** On the user's own connection, a larger video may take longer to upload than the 60 seconds many MCP clients wait. */
 const LARGE_VIDEO_MB = 50;
@@ -67,10 +67,11 @@ function altTextWarning(images: Array<{ altText?: string }>): string[] {
 /** What a message about one of a post's images calls it. */
 export const imageName = (index: number, count: number) => (count === 1 ? 'The image' : `Image ${index + 1}`);
 
+/** Stands for what is in a file. One that is on LinkedIn already can't change there. */
+export const contentOf = ({ data, uploaded }: LoadedMedia): string => uploaded?.urn ?? digest(data);
+
 /** What a post would have that its arguments only point to, such as the files behind links, which can change until it is published. */
 export function attachedContent({ images, document, video, article }: PreparedPost): unknown {
-  // One that is on LinkedIn already can't change there.
-  const contentOf = ({ data, uploaded }: LoadedMedia) => uploaded?.urn ?? digest(data);
   return {
     images: images?.map(({ media }) => contentOf(media)),
     document: document && [document.title, contentOf(document.media)],
@@ -81,11 +82,10 @@ export function attachedContent({ images, document, video, article }: PreparedPo
 
 /**
  * Refuses files that were uploaded for somebody else to publish than the Page `organization` or, without one, the user: LinkedIn would,
- * once the user has approved the post. Of members, it can only be them, as nobody else's receipts are accepted.
+ * once the user has approved it. Of members, it can only be them, as nobody else's receipts are accepted.
  */
-function checkUploadedFor(organization: string | undefined, { images = [], document, video, article }: PreparedPost): void {
+export function checkUploadedFor(organization: string | undefined, files: LoadedMedia[]): void {
   const pageOf = ({ uploaded }: LoadedMedia) => (uploaded && isOrganizationUrn(uploaded.owner) ? uploaded.owner : undefined);
-  const files = [...images.map(({ media }) => media), document?.media, video?.media, article?.thumbnail].filter((file) => file !== undefined);
   const other = files.find((file) => file.uploaded && pageOf(file) !== organization);
   if (!other) return;
   const whose = (page: string | undefined) => (page === undefined ? 'the user themselves' : `the Page ${pageUrl(page)}`);
@@ -163,7 +163,9 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
   const preparePost = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
     const post = await prepare(args, call);
-    checkUploadedFor(args.organization ? pageUrn(args.organization) : undefined, post);
+    const { images = [], document, video, article } = post;
+    const files = [...images.map(({ media }) => media), document?.media, video?.media, article?.thumbnail].filter((file) => file !== undefined);
+    checkUploadedFor(args.organization ? pageUrn(args.organization) : undefined, files);
     return post;
   };
 

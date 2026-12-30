@@ -673,7 +673,8 @@ describe('authorization endpoint', () => {
     expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
-      'Post, comment and react as LinkedIn Pages you administer',
+      'Turn comments on your posts off, which deletes them, and on again',
+      'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again',
       'See how your posts did',
       'See which LinkedIn Pages you have a role on, how the posts of those you administer did, and how many follow them',
       'Read the posts of LinkedIn Pages you administer, and the comments on them',
@@ -1804,6 +1805,13 @@ describe('the upload page', () => {
     expect((await publish(ofPage)).text).toBe(`"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the user themselves. ${again}`);
     expect(remote.linkedin.posts).toEqual([]);
     expect((await publish(ofPage, { organization: '77' })).data).toMatchObject({ author: 'urn:li:organization:77' });
+    // The same goes for the image of a comment.
+    const comment = (organization?: string) => call('linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Look', image: ofPage, organization });
+    expect((await comment('78')).text).toBe(
+      `"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the Page https://www.linkedin.com/company/78/. ${again}`,
+    );
+    expect((await comment('77')).data).toMatchObject({ actor: 'urn:li:organization:77' });
+    expect(remote.linkedin.find('POST', '/rest/socialActions/').map(({ json }) => (json as Record<string, unknown>).content)).toEqual([[{ entity: { image: ofPage.split('/')[0] } }]]);
   });
 
   it('is a page anyone can open, which runs only its own script', async () => {
@@ -1840,6 +1848,11 @@ describe('the upload page', () => {
     const { tools } = await client.listTools();
     const { description } = tools.find(({ name }) => name === 'linkedin_create_post')!;
     expect(description).toContain('Give each file (source, thumbnail or captions) as an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files).');
+    const link = async (scopes?: string[]) => (await (await signedInClient(await startRemote(scopes && { scopes }))).listTools()).tools.find(({ name }) => name === 'linkedin_get_upload_link')!.description;
+    expect(await link()).toContain('to linkedin_preview_post and linkedin_create_post, in the order the user wants. The files can');
+    for (const scope of ['w_member_social_feed', 'w_organization_social']) {
+      expect(await link([...DEFAULT_SCOPES, scope])).toContain('in the order the user wants, or that of an image as the image of linkedin_comment_on_post. The files can');
+    }
     const connections = tools.find(({ name }) => name === 'linkedin_read_connections')!;
     expect(JSON.stringify(connections.inputSchema)).not.toContain('upload_link');
   });

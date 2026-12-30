@@ -240,6 +240,11 @@ export class PostHistory {
     return this.withComment(comment.id, () => comment);
   }
 
+  /** Remembers that all comments on a post are gone, as LinkedIn deletes them when they are turned off. */
+  commentsDeleted(postUrn: string): Promise<void> {
+    return this.update(({ comments }) => ({ comments: comments.map((comment) => (comment.postUrn === postUrn ? { ...comment, text: undefined } : comment)) }));
+  }
+
   private withComment(id: string, change: (known: RememberedComment | undefined) => RememberedComment): Promise<void> {
     return this.update(({ comments }) => ({
       comments: [change(comments.find((comment) => comment.id === id)), ...comments.filter((comment) => comment.id !== id)].slice(0, MAX_REMEMBERED_POSTS),

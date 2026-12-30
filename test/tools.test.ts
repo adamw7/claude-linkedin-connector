@@ -321,7 +321,7 @@ describe('tool list', () => {
   it('adds engagement tools and Page posting when the app has those scopes', async () => {
     const tools = await offeredTools(await harness({ scopes: ALL_SCOPES }));
     expect(Object.keys(tools)).toEqual(
-      expect.arrayContaining(['linkedin_comment_on_post', 'linkedin_edit_comment', 'linkedin_react_to_post', 'linkedin_delete_comment', 'linkedin_remove_reaction']),
+      expect.arrayContaining(['linkedin_comment_on_post', 'linkedin_edit_comment', 'linkedin_react_to_post', 'linkedin_delete_comment', 'linkedin_remove_reaction', 'linkedin_set_commenting']),
     );
     expect(Object.keys(tools.linkedin_create_post!.inputSchema.properties ?? {})).toContain('organization');
   });
@@ -360,6 +360,7 @@ describe('tool list', () => {
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
       linkedin_delete_comment: ['Delete a LinkedIn comment', changes],
       linkedin_remove_reaction: ['Remove a LinkedIn reaction', changes],
+      linkedin_set_commenting: ['Turn comments on a LinkedIn post off or on', changes],
       linkedin_auth_status: ['LinkedIn sign-in status', reads],
       linkedin_login: ['Sign in to LinkedIn', { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }],
       linkedin_logout: ['Sign out of LinkedIn', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
@@ -379,7 +380,7 @@ describe('tool list', () => {
     expect(h.client.getInstructions()).toContain(
       'get their explicit approval before publishing, editing, commenting on, reacting to or deleting anything.',
     );
-    expect(h.client.getInstructions()).toContain(', and comment on posts, react to posts and comments, reply to comments, or change or take that back.');
+    expect(h.client.getInstructions()).toContain(', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.');
     expect((await offeredTools(h)).linkedin_react_to_post!.description).toBe(
       'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, or to a comment on it, publicly and immediately. ' +
         'Only call this after the user has asked for or approved this reaction to this post or comment.',
@@ -404,11 +405,12 @@ describe('tool list', () => {
       ['linkedin_create_post', ' Only call this after the user has approved the exact text and attachments.'],
       ['linkedin_edit_post', ' Only call this after the user has approved the new text.'],
       ['linkedin_delete_post', ' Confirm with the user first.'],
-      ['linkedin_comment_on_post', ' Only call this after the user has approved the exact comment text.'],
+      ['linkedin_comment_on_post', ' Only call this after the user has approved the exact comment text and the image, if there is one.'],
       ['linkedin_edit_comment', ' Only call this after the user has approved the new text.'],
       ['linkedin_react_to_post', ' Only call this after the user has asked for or approved this reaction to this post or comment.'],
       ['linkedin_delete_comment', ' Confirm with the user first.'],
       ['linkedin_remove_reaction', ' Only call this when the user asks for it.'],
+      ['linkedin_set_commenting', ' Confirm with the user first, and tell them that turning comments off deletes all there are.'],
     ] as const;
     expect(connector.confirmed).toEqual(approved.map(([name]) => name).sort());
     expect(claude.confirmed).toEqual([]);
@@ -484,7 +486,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     // Two refer to another one, instead of repeating a page of text.
     const refer = ['linkedin_preview_post', 'linkedin_save_draft'];
@@ -2857,6 +2859,20 @@ describe('comments in the history', () => {
     expect((await call(h, 'linkedin_delete_comment', { post: postUrn, comment: '1' })).data!.text).toBeUndefined();
   });
 
+  it('are gone once comments on the post are turned off, but not those on others', async () => {
+    const { h, list, texts } = await remembering();
+    for (const [post, text] of [[postUrn, 'First'], ['urn:li:share:10', 'Elsewhere'], [postUrn, 'Second']]) await call(h, 'linkedin_comment_on_post', { post, text });
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'on' });
+    expect(await texts()).toEqual(['Second', 'Elsewhere', 'First']);
+    h.linkedin.refuse('/rest/socialMetadata/', 403, 'Forbidden');
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'off' });
+    expect(await texts()).toEqual(['Second', 'Elsewhere', 'First']);
+    h.linkedin.reset();
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'off' });
+    expect(await texts()).toEqual(['Elsewhere']);
+    expect((await list()).matched).toBe(1);
+  });
+
   it('have the address of a reply, which names the comment it answers too, so that another goes under that one', async () => {
     const { h, list } = await remembering();
     const reply = async (args: object) => (await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Reply', ...args })).data!;
@@ -3159,6 +3175,92 @@ describe('engagement tools', () => {
     expect((await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:9' })).text).toBe(
       'LinkedIn had an internal problem (HTTP 500): Internal error. Try again in a moment.',
     );
+  });
+
+  it('shows an image with a comment or a reply', async () => {
+    const h = await harness({ scopes });
+    const post = 'urn:li:share:9';
+    expect((await call(h, 'linkedin_comment_on_post', { post, text: 'Look', image: 'photo.png' })).data).toMatchObject({ commentId: 'urn:li:comment:(urn:li:activity:1,2)' });
+    expect(writes(h)).toEqual(['POST /rest/images', 'PUT /images/1', 'POST /rest/socialActions/urn:li:share:9/comments']);
+    expect(h.linkedin.find('POST', '/rest/images')[0]!.json).toEqual({ initializeUploadRequest: { owner: 'urn:li:person:abc123' } });
+    expect(Buffer.from(h.linkedin.find('PUT', '/images/')[0]!.body as Uint8Array).equals(PNG)).toBe(true);
+    const sent = () => h.linkedin.find('POST', '/rest/socialActions/').at(-1)!.json;
+    expect(sent()).toEqual({ actor: 'urn:li:person:abc123', object: post, message: { text: 'Look' }, content: [{ entity: { image: 'urn:li:image:D1' } }] });
+    const parentComment = 'urn:li:comment:(urn:li:activity:7,42)';
+    await call(h, 'linkedin_comment_on_post', { post, replyTo: parentComment, text: 'Look', image: dataUri('image/webp', WEBP), organization: '77' });
+    expect(h.linkedin.find('POST', '/rest/images').at(-1)!.json).toEqual({ initializeUploadRequest: { owner: 'urn:li:organization:77' } });
+    expect(sent()).toMatchObject({ actor: 'urn:li:organization:77', parentComment, content: [{ entity: { image: 'urn:li:image:D3' } }] });
+    // Claude sometimes passes "" for an argument it leaves out.
+    await call(h, 'linkedin_comment_on_post', { post, text: 'Look', image: ' ' });
+    expect(sent()).toEqual({ actor: 'urn:li:person:abc123', object: post, message: { text: 'Look' } });
+  });
+
+  it('posts no comment when its image is of no use, or LinkedIn takes none there', async () => {
+    const h = await harness({ scopes });
+    const comment = async (image: string, args: object = {}) => (await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Look', image, ...args })).text;
+    expect(await comment(`${web.url}/talk.pdf`)).toContain('is a PDF, not a JPEG, PNG or GIF image.');
+    const large = Buffer.from(PNG);
+    large.writeUInt32BE(9000, 16);
+    large.writeUInt32BE(6000, 20);
+    expect(await comment(dataUri('image/png', large))).toBe('The image has more than 36 megapixels, which LinkedIn may refuse. Use a smaller copy.');
+    expect(h.linkedin.requests).toEqual([]);
+
+    const unpermitted = 'Unpermitted fields present in REQUEST_BODY: Data Processing Exception while processing fields [/content]';
+    h.linkedin.refuse('/rest/socialActions/', 403, unpermitted);
+    const refusal = (what: string) => `LinkedIn doesn't take an image from apps in this ${what}, so nothing was posted: ${unpermitted}. Leave out the image, or have the user add the ${what} on linkedin.com.`;
+    expect(await comment('photo.png')).toBe(refusal('comment'));
+    expect(await comment('photo.png', { replyTo: 'urn:li:comment:(urn:li:activity:7,42)', organization: '77' })).toBe(refusal('reply'));
+    // Not about the image, or without one.
+    expect(await comment('', {})).toMatch(/^LinkedIn didn't let you comment on urn:li:share:9: Unpermitted/);
+    h.linkedin.reset();
+    h.linkedin.refuse('/rest/socialActions/', 403, 'Forbidden');
+    expect(await comment('photo.png')).toMatch(/^LinkedIn didn't let you comment on urn:li:share:9: Forbidden\./);
+    h.linkedin.reset();
+    h.linkedin.refuse('/rest/images', 403, 'Forbidden');
+    h.linkedin.requests.length = 0;
+    expect(await comment('photo.png', { organization: '77' })).toMatch(/^LinkedIn didn't let you act as the Page/);
+    expect(await comment('photo.png')).toMatch(/^LinkedIn denied permission for this action: Forbidden\./);
+    expect(h.linkedin.find('POST', '/rest/socialActions/')).toEqual([]);
+  });
+
+  it("turns comments on a post off, and on again", async () => {
+    const h = await harness({ scopes });
+    const post = 'https://www.linkedin.com/feed/update/urn:li:ugcPost:9/';
+    expect((await call(h, 'linkedin_set_commenting', { post, comments: 'off' })).data).toEqual({ postUrn: 'urn:li:ugcPost:9', url: post, comments: 'off', actor: 'urn:li:person:abc123' });
+    expect((await call(h, 'linkedin_set_commenting', { post, comments: 'on', organization: '77' })).data).toEqual({ postUrn: 'urn:li:ugcPost:9', url: post, comments: 'on', actor: 'urn:li:organization:77' });
+    expect(h.linkedin.find('POST', '/rest/').map(({ url, json }) => [url.pathname + url.search, json])).toEqual([
+      ['/rest/socialMetadata/urn%3Ali%3AugcPost%3A9?actor=urn%3Ali%3Aperson%3Aabc123', { patch: { $set: { commentsState: 'CLOSED' } } }],
+      ['/rest/socialMetadata/urn%3Ali%3AugcPost%3A9?actor=urn%3Ali%3Aorganization%3A77', { patch: { $set: { commentsState: 'OPEN' } } }],
+    ]);
+  });
+
+  it('never guesses whether comments are to be turned off, nor on what', async () => {
+    const h = await harness({ scopes });
+    const refusal = async (args: object) => (await call(h, 'linkedin_set_commenting', { post: 'urn:li:share:9', ...args })).text;
+    expect(await refusal({})).toContain('Invalid option');
+    expect(await refusal({ comments: 'none' })).toContain('Invalid option');
+    expect(await refusal({ comments: 'off', dryRun: true })).toContain('Unrecognized key: "dryRun"');
+    expect(await refusal({ comments: 'off', post: 'urn:li:comment:(urn:li:activity:7,42)' })).toContain('Comments are turned off or on for a whole post.');
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('says who can turn comments off when LinkedIn refuses', async () => {
+    const refusal = async (h: Harness, args: object) => (await call(h, 'linkedin_set_commenting', { post: 'urn:li:share:9', ...args })).text;
+    const h = await harness({ scopes });
+    h.linkedin.refuse('/rest/socialMetadata/', 403, 'Forbidden');
+    expect(await refusal(h, { comments: 'off' })).toBe(
+      "LinkedIn didn't let you turn off comments on urn:li:share:9: Forbidden. Only whoever published a post can do that: check whose it is, and pass the Page as organization for a Page's. Signing in again won't help with that.",
+    );
+    expect(await refusal(h, { comments: 'on', organization: '77' })).toMatch(/^LinkedIn didn't let you act as the Page https:\/\/www\.linkedin\.com\/company\/77\/: Forbidden\./);
+    expect(await refusal(h, { comments: 'off', post: 'urn:li:activity:9' })).toMatch(/^LinkedIn could not turn off comments on urn:li:activity:9\. This needs the post's share or ugcPost URN/);
+    const own = await harness({ scopes: COMMENT_SCOPES });
+    own.linkedin.refuse('/rest/socialMetadata/', 403, 'Forbidden');
+    expect(await refusal(own, { comments: 'on' })).toBe(
+      "LinkedIn didn't let you turn on comments on urn:li:share:9: Forbidden. Only whoever published a post can do that: check whose it is. Signing in again won't help with that.",
+    );
+    own.linkedin.reset();
+    own.linkedin.refuse('/rest/socialMetadata/', 404, 'Not found');
+    expect(await refusal(own, { comments: 'off' })).toBe('LinkedIn rejected the request (HTTP 404): Not found.');
   });
 
   it('replies to a comment, given a link to it', async () => {
@@ -4971,6 +5073,8 @@ describe('approval in the app', () => {
     await call(h, 'linkedin_react_to_post', { post, reaction: 'insightful' });
     await call(h, 'linkedin_remove_reaction', { post: 'urn:li:activity:1', comment });
     await call(h, 'linkedin_delete_comment', { post, comment: '7', organization: '77' });
+    await call(h, 'linkedin_set_commenting', { post, comments: 'off' });
+    await call(h, 'linkedin_comment_on_post', { post, text: 'Brawo', image: 'photo.png' });
     expect(questions).toEqual([
       `Zastąpić teraz tekst tego posta na LinkedIn?\n${post}\n\nNowy @Ada\n\nUwaga: @Wzmianki nikogo nie oznaczają: „@Imię” pojawia się jako zwykły tekst i nikt nie dostaje powiadomienia. Oznaczać można tylko firmy.`,
       `Usunąć trwale ten post na LinkedIn wraz z komentarzami i reakcjami?\n${post}\n\nNowy @Ada`,
@@ -4980,6 +5084,8 @@ describe('approval in the app', () => {
       `Zareagować teraz na ten post na LinkedIn: 💡? Jako: Ada Lovelace.\n${post}`,
       `Cofnąć reakcję (autor: Ada Lovelace) na ten komentarz na LinkedIn?\n${link}`,
       `Usunąć trwale komentarz 7 (autor: strona https://www.linkedin.com/company/77/) do tego posta na LinkedIn?\n${post}\n\nSuper`,
+      `Wyłączyć teraz komentarze do tego posta na LinkedIn? Jako: Ada Lovelace. To usunie też trwale wszystkie komentarze, które ma.\n${post}`,
+      `Skomentować teraz ten post na LinkedIn? Jako: Ada Lovelace.\n${post}\n\nZ obrazem "photo.png" (PNG, 1 KB), skąd: ${files}.\n\nBrawo`,
     ]);
   });
 
@@ -5058,6 +5164,8 @@ describe('approval in the app', () => {
     ['linkedin_delete_post', { post: 'urn:li:share:42' }, 'Delete this LinkedIn post for good, with its comments and reactions?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'DELETE /rest/posts/urn:li:share:42'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done', 'POST /rest/socialActions/urn:li:share:42/comments'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', replyTo: 'urn:li:comment:(urn:li:activity:7,9)', text: 'Thanks' }, 'Reply to this comment on LinkedIn now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29\n\nThanks', 'POST /rest/socialActions/urn:li:comment:(urn:li:activity:7,9)/comments'],
+    ['linkedin_set_commenting', { post: 'urn:li:share:42', comments: 'off' }, 'Turn off comments on this LinkedIn post now, as Ada Lovelace? This also deletes all comments it has, for good.\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/socialMetadata/urn:li:share:42'],
+    ['linkedin_set_commenting', { post: 'urn:li:share:42', comments: 'on', organization: '7' }, "Turn comments on this LinkedIn post on again now, as the Page https://www.linkedin.com/company/7/? Those that were deleted don't come back.\nhttps://www.linkedin.com/feed/update/urn:li:share:42/", 'POST /rest/socialMetadata/urn:li:share:42'],
     ['linkedin_edit_comment', { post: 'urn:li:share:42', comment: '9', text: 'Well done, all' }, 'Replace the text of comment 9 by Ada Lovelace on this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done, all', 'POST /rest/socialActions/urn:li:share:42/comments/9'],
     ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate', organization: '7' }, 'React to this LinkedIn post with "celebrate" now, as the Page https://www.linkedin.com/company/7/?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/', 'POST /rest/reactions'],
     ['linkedin_react_to_post', { post: 'urn:li:share:42', comment: 'urn:li:comment:(urn:li:activity:7,9)' }, 'React to this comment on LinkedIn with "like" now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29', 'POST /rest/reactions'],
@@ -5467,6 +5575,19 @@ describe('approval in the app', () => {
     expect(await content(h.linkedin.find(method, path)[0]!.body)).toEqual(changed);
   });
 
+  it('counts only for the image of a comment as it was then', async () => {
+    const site = await changing(PNG, OTHER_PNG);
+    const { h, questions } = await asking();
+    expect((await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Look', image: `${site.url}/a.png` })).isError).toBe(false);
+    const asked = `Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWith the image "a.png" (PNG, 1 KB) from ${new URL(site.url).host}.\n\nLook`;
+    expect(questions).toEqual([asked, `${CHANGED}\n\n${asked}`]);
+    expect(Buffer.from(h.linkedin.find('PUT', '/')[0]!.body as Uint8Array)).toEqual(OTHER_PNG);
+    // Nothing is uploaded for a comment that the user doesn't want.
+    const no = await asking({ answer: () => ({ action: 'decline' }) });
+    await call(no.h, 'linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Look', image: 'photo.png' });
+    expect(writes(no.h)).toEqual([]);
+  });
+
   it('is asked for in at most 4,000 characters, all that Claude shows, however much the post has', async () => {
     let requests = 0;
     const site = await serve((_req, res) => void res.end(Buffer.concat([PNG, Buffer.from(`${++requests}`)])));
@@ -5532,6 +5653,8 @@ describe('approval through Claude', () => {
     ['linkedin_delete_post', { post: 'urn:li:share:42' }, 'Delete this LinkedIn post for good, with its comments and reactions?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Well done' }, 'Comment on this LinkedIn post now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done'],
     ['linkedin_comment_on_post', { post: 'urn:li:share:42', replyTo: 'urn:li:comment:(urn:li:activity:7,9)', text: 'Thanks' }, 'Reply to this comment on LinkedIn now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:activity:7/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7%2C9%29\n\nThanks'],
+    ['linkedin_set_commenting', { post: 'urn:li:share:42', comments: 'off' }, 'Turn off comments on this LinkedIn post now, as Ada Lovelace? This also deletes all comments it has, for good.\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
+    ['linkedin_set_commenting', { post: 'urn:li:share:42', comments: 'on', organization: '7' }, "Turn comments on this LinkedIn post on again now, as the Page https://www.linkedin.com/company/7/? Those that were deleted don't come back.\nhttps://www.linkedin.com/feed/update/urn:li:share:42/"],
     ['linkedin_edit_comment', { post: 'urn:li:share:42', comment: '9', text: 'Well done, all' }, 'Replace the text of comment 9 by Ada Lovelace on this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/\n\nWell done, all'],
     ['linkedin_react_to_post', { post: 'urn:li:share:42', reaction: 'celebrate' }, 'React to this LinkedIn post with "celebrate" now, as Ada Lovelace?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],
     ['linkedin_delete_comment', { post: 'urn:li:share:42', comment: '9' }, 'Delete comment 9 by Ada Lovelace on this LinkedIn post for good?\nhttps://www.linkedin.com/feed/update/urn:li:share:42/'],

@@ -259,6 +259,7 @@ export class FakeLinkedIn {
       return json(200, {});
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
+    if (/^\/rest\/socialMetadata\/[^/]+$/.test(path) && method === 'POST' && url.searchParams.has('actor')) return new Response(null, { status: 202 });
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });
     if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/memberCreatorPostAnalytics' && method === 'GET') {

@@ -224,8 +224,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const capabilities = [
     'See your name, email address and profile photo',
     'Publish posts on your behalf, and edit or delete them',
-    ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back'] : []),
-    ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer'] : []),
+    ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back', 'Turn comments on your posts off, which deletes them, and on again'] : []),
+    ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again'] : []),
     ...(scopes.includes(STATISTICS.scope) ? ['See how your posts did'] : []),
     ...(scopes.includes(LIST_PAGES.scope) ? ['See which LinkedIn Pages you have a role on, how the posts of those you administer did, and how many follow them'] : []),
     ...(scopes.includes(READ_PAGES.scope) ? ['Read the posts of LinkedIn Pages you administer, and the comments on them'] : []),

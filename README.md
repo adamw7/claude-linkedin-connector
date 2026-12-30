@@ -5,7 +5,7 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with your
 LinkedIn account: read your profile, search your connections, and publish, repost, edit and delete posts (text, link
 previews, images, PDF/Office carousels, videos, polls). With extra LinkedIn API access it also comments, reacts, posts
-as a LinkedIn Page, reads its posts and comments, and says how your posts did.
+as a LinkedIn Page, reads its posts and comments, and says how your posts did and how many follow the Page.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code; some
 other apps [ask for your approval differently](docs/usage.md#approving-a-post).
@@ -61,11 +61,13 @@ as it takes a while to arrive.
 | `linkedin_edit_post`, `linkedin_delete_post` | Replaces the text of a post you authored, or deletes it (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts` | Lists the posts published from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others, with their text; also those LinkedIn never confirmed | no sign-in; local mode only |
 | `linkedin_list_comments` | The same for the comments you made | no sign-in; local mode only |
-| `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts and more, for one of your posts, several to compare, or all; in all, in a period or day by day. Also for the posts of a LinkedIn Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES` |
-| `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts, video plays and more, for one of your posts, several to compare, or all; in all, in a period or day by day. Also for the posts of a LinkedIn Page you're super admin of, except for videos | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES` |
+| `linkedin_comment_on_post` | Comments on a post, or replies to a comment (by its link), with an image if you like | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment`, `linkedin_delete_comment` | Changes or deletes a comment or reply you made (by its link) | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment (by its link); or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_set_commenting` | Turns comments on your post off, which [deletes those it has](docs/usage.md#comments-and-pages), or on again | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_list_pages` | Lists the Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
+| `linkedin_get_page_followers` | How many follow a Page you're super admin of, and how many are new in a period or day by day | `LINKEDIN_LIST_PAGES` |
 | `linkedin_list_page_posts`, `linkedin_list_page_comments` | Lists the posts of a Page you administer, with their text; the comments on one of them, or the replies to a comment | `LINKEDIN_READ_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode only |
@@ -89,7 +91,7 @@ fails with any of them on. Claude isn't offered the tools of features that are o
 | **Read my LinkedIn Pages** | `--read-pages` | `LINKEDIN_READ_PAGES=true` |
 
 **List my LinkedIn Pages** lets you name a [Page to post as](docs/usage.md#comments-and-pages) instead of giving its ID, and
-ask how its posts did. LinkedIn's permission for it also covers changing your Pages. The connector only reads with it, but
+ask how its posts did and how many follow it. LinkedIn's permission for it also covers changing your Pages. The connector only reads with it, but
 leave it off if you'd rather not grant that.
 
 ## Other ways to install locally

@@ -29,14 +29,15 @@ Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
   --statistics  also read the statistics of your posts (needs the Community Management API)
-  --list-pages  also list the Pages you have a role on, and read the statistics of those you are super admin of
+  --list-pages  also list the Pages you have a role on, and read the statistics and followers of those you are super admin of
                (needs the Community Management API)
   --read-pages <id>  also read the posts of the Page with this organization ID, and the comments on them (needs the
                Community Management API, and that you are the Page's super admin)
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
-  --comments   with --publish: comment on and react to a test post (needs the Community Management API)
+  --comments   with --publish: comment on and react to a test post, and turn its comments off and on (needs the
+               Community Management API)
   --page <id>  with --publish: also post as the Page with this organization ID (needs the Community Management API)
   --video <file>  with --publish: also post this MP4, with captions and a thumbnail
   --repost <post> with --publish: also repost this public post (its URN or embed code)
@@ -377,6 +378,9 @@ async function main() {
           const { days, statistics } = await connector.use('linkedin_get_post_statistics', { organization: own.organization, ...args }, `linkedin_get_post_statistics failed with ${JSON.stringify(args)}`);
           note(`${JSON.stringify(args)}: ${JSON.stringify(days ?? statistics)}`);
         }
+        const { followers, from, to: last, gained, days } = await connector.use('linkedin_get_page_followers', { organization: own.organization, daily: true });
+        check(followers !== undefined, 'LinkedIn did not say how many follow the Page');
+        note(`${followers} followers; from ${from} to ${last}, on ${days.length} days: ${JSON.stringify(gained)}`);
       });
     }
 
@@ -488,9 +492,12 @@ async function main() {
         const started = Date.now();
         const captions = join(work, 'captions.srt');
         writeFileSync(captions, '1\n00:00:00,000 --> 00:00:03,000\nCaptions of the live test\n');
-        const { url } = await share('A video.', { video: { source: clip, title: 'Live test', captions, thumbnail: card } });
+        const { url, postUrn } = await share('A video.', { video: { source: clip, title: 'Live test', captions, thumbnail: card } });
         note(options.keep ? `Check on ${url} that it has a blue thumbnail and captions.` : 'Add --keep to check on LinkedIn that it has a blue thumbnail and captions.');
         note(`Published after ${Math.round((Date.now() - started) / 1000)} s; the connector waits up to 45 s for LinkedIn to process it`);
+        if (!options.statistics) return;
+        const { statistics, missing } = await connector.use('linkedin_get_post_statistics', { post: postUrn, metrics: ['videoPlays', 'videoViewers', 'videoSecondsWatched'] });
+        note(`Its statistics: ${JSON.stringify(statistics)}${missing ? `, without ${JSON.stringify(missing)}` : ''}`);
       });
     }
     if (options.repost) {
@@ -531,6 +538,10 @@ async function main() {
         note(`Reply ${reply.commentId} to ${reply.repliedTo}`);
         const edited = await connector.use('linkedin_edit_comment', { post: first.postUrn, comment: commentId, text: `${COMMENT} Edited.` });
         check(edited.previousText === COMMENT, 'the connector did not remember the comment', edited);
+        await connector.use('linkedin_comment_on_post', { post: first.postUrn, text: 'Test comment with an image (please ignore).', image: card }, 'linkedin_comment_on_post failed with an image');
+        // LinkedIn documents that some comments can't have one, but not which.
+        const pictured = await connector.call('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply with an image (please ignore).', image: card });
+        note(`A reply with an image: ${pictured.structuredContent ? 'posted' : pictured.text}`);
         await connector.use('linkedin_react_to_post', { post: first.postUrn, reaction: 'like' });
         await connector.use('linkedin_react_to_post', { post: first.postUrn, comment: commentId, reaction: 'celebrate' }, 'linkedin_react_to_post failed for a comment');
       });
@@ -540,6 +551,12 @@ async function main() {
           if (!commentId) return note('LinkedIn returned no comment ID, so the comment goes with the post.');
           await connector.use('linkedin_remove_reaction', { post: first.postUrn, comment: commentId }, 'linkedin_remove_reaction failed for a comment');
           await connector.use('linkedin_delete_comment', { post: first.postUrn, comment: commentId });
+        });
+        await step('Turning comments on the test post off, and on again', async () => {
+          await connector.use('linkedin_set_commenting', { post: first.postUrn, comments: 'off' });
+          const refused = await connector.call('linkedin_comment_on_post', { post: first.postUrn, text: 'Test comment (please ignore).' });
+          note(`Commenting then got: ${refused.structuredContent ? 'posted, so LinkedIn may take a while to turn them off' : refused.text}`);
+          await connector.use('linkedin_set_commenting', { post: first.postUrn, comments: 'on' });
         });
       }
     }
