@@ -1,0 +1,233 @@
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { DEFAULT_SCOPES } from '../../src/config.js';
+import { Sealer } from '../../src/remote/crypto.js';
+import { MEMBER } from '../helpers/fake-linkedin.js';
+import { dataUri, MP4, PDF, PNG } from '../helpers/http.js';
+import { HEIC } from '../helpers/images.js';
+import { mp4Lasting } from '../helpers/media.js';
+import { connect } from '../helpers/oauth-client.js';
+import { accessToken, logged, mcp, type Remote, SECRET, signedInClient, startRemote } from '../helpers/remote.js';
+
+describe('the upload page', () => {
+  /** A connected client that calls tools. */
+  async function connected(remote: Remote) {
+    const client = await signedInClient(remote);
+    return async (name: string, args: Record<string, unknown> = {}) => {
+      const { structuredContent, content, isError } = await client.callTool({ name, arguments: args });
+      return { data: structuredContent as Record<string, any> | undefined, text: isError ? (content as Array<{ text: string }>)[0]!.text : undefined };
+    };
+  }
+  /** Sends a file as the page's script does. */
+  const upload = async (link: string, data: Buffer, name = 'photo.png', headers: Record<string, string> = {}) => {
+    const { origin, hash } = new URL(link);
+    const response = await fetch(`${origin}/upload`, { method: 'POST', headers: { 'X-Upload-Ticket': hash.slice(1), 'X-File-Name': encodeURIComponent(name), ...headers }, body: data });
+    return { status: response.status, ...((await response.json()) as { receipt?: string; error?: string }) };
+  };
+  const PAGE_POSTS = { scopes: [...DEFAULT_SCOPES, 'w_organization_social'] };
+  const expired = { status: 403, error: 'This link no longer works. Ask Claude for a new one.' };
+
+  it('gets the user’s own files into a post, without the server keeping anything', async () => {
+    const remote = await startRemote({ askApproval: true });
+    const call = await connected(remote);
+    const { url, expiresInMinutes } = (await call('linkedin_get_upload_link', { count: 2 })).data!;
+    expect(url).toMatch(new RegExp(`^${remote.base}/upload\\?kind=image&count=2#[\\w-]+$`));
+    expect(expiresInMinutes).toBe(30);
+    // Copied, as the server frees the memory of what it has passed on.
+    const uploads: Buffer[] = [];
+    remote.linkedin.on('/images/', ({ body }) => void uploads.push(Buffer.from(body as Uint8Array)));
+    const first = await upload(url, PNG, 'Ferien/ä "1".png');
+    // Another replica, or this one after a restart, takes the next as well.
+    await remote.restart({ askApproval: true });
+    const second = await upload(url, HEIC, 'IMG_1.HEIC');
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(first.receipt).toMatch(/^urn:li:image:D1\/urn:li:person:abc123\/\d+\/image%2Fpng\/Ferien%2F%C3%A4%20%221%22\.png\/[\w-]{43}$/);
+    expect(uploads[0]!.equals(PNG)).toBe(true);
+    // LinkedIn doesn't take a HEIC image.
+    expect(uploads[1]!.subarray(0, 3).toString('hex')).toBe('ffd8ff');
+
+    const args = { text: 'Holidays', images: [{ source: ` ${first.receipt}\n`, altText: 'A beach' }, { source: second.receipt }] };
+    const { data: preview } = await call('linkedin_preview_post', args);
+    expect(preview).toMatchObject({ images: 2, warnings: [expect.stringMatching(/^Image 2 has no altText/)] });
+    const asked = await call('linkedin_create_post', args);
+    expect(asked.text).toMatch(/With 2 images from the connector's upload page: "Ferien\/ä "1"\.png" \(PNG, 1 KB\), "IMG_1\.HEIC" \(JPEG, 1 KB\)\./);
+    const sent = remote.linkedin.requests.length;
+    expect((await call('linkedin_create_post', { ...args, confirmation: preview!.confirmation })).data).toMatchObject({ attachment: 'images' });
+    expect(remote.linkedin.posts[0]!.content).toEqual({ multiImage: { images: [{ id: 'urn:li:image:D1', altText: 'A beach' }, { id: 'urn:li:image:D2' }] } });
+    // Only the post, and whether LinkedIn is done with the images.
+    expect(remote.linkedin.requests.slice(sent).map(({ method, url }) => `${method} ${decodeURIComponent(url.pathname)}`).sort()).toEqual([
+      'GET /rest/images/urn:li:image:D1', 'GET /rest/images/urn:li:image:D2', 'POST /rest/posts',
+    ]);
+    expect(logged(remote, 'file_uploaded')).toEqual([
+      { level: 'info', event: 'file_uploaded', kind: 'image', member: 'abc123', bytes: PNG.length, requestId: expect.any(String) },
+      { level: 'info', event: 'file_uploaded', kind: 'image', member: 'abc123', bytes: HEIC.length, requestId: expect.any(String) },
+    ]);
+    expect(JSON.stringify(remote.logs)).not.toContain(new URL(url).hash.slice(1));
+  });
+
+  it('takes documents and videos too, as large as links may lead to', async () => {
+    const remote = await startRemote();
+    const call = await connected(remote);
+    const linkFor = async (kind: string) => (await call('linkedin_get_upload_link', { kind })).data!.url as string;
+    const document = await upload(await linkFor('document'), PDF, 'Q3 results.pdf');
+    expect((await call('linkedin_create_post', { text: 'Results', document: { source: document.receipt } })).data).toMatchObject({ attachment: 'document' });
+    const video = await upload(await linkFor('video'), MP4, 'demo.mp4');
+    expect((await call('linkedin_preview_post', { text: 'Demo', video: { source: video.receipt } })).data).toMatchObject({ video: { megabytes: 1, captions: false, thumbnail: false } });
+    expect((await call('linkedin_create_post', { text: 'Demo', video: { source: video.receipt } })).data).toMatchObject({ attachment: 'video' });
+    expect(remote.linkedin.posts.map(({ content }) => content)).toEqual([{ media: { id: 'urn:li:document:D1', title: 'Q3 results' } }, { media: { id: video.receipt!.split('/')[0] } }]);
+    const card = await upload(await linkFor('image'), PNG);
+    const captions = 'Captions and a thumbnail have to go to LinkedIn together with the video, which has been uploaded already. Leave them out, or pass a link to the video.';
+    expect((await call('linkedin_create_post', { text: 'Demo', video: { source: video.receipt, thumbnail: dataUri('image/png', PNG) } })).text).toBe(captions);
+    expect((await call('linkedin_create_post', { text: 'Demo', video: { source: dataUri('video/mp4', MP4), thumbnail: card.receipt } })).text).toBe("A video's thumbnail can't come from the upload page. Pass a link to it.");
+    expect((await call('linkedin_create_post', { text: 'Demo', document: { source: card.receipt } })).text).toBe('That is the code of an image ("photo.png"), not of a document.');
+    expect((await call('linkedin_get_upload_link', { kind: 'video', count: 2 })).text).toBe('A post can have only one video. Only images can be several.');
+  });
+
+  it('says why it refuses a file, and lets the user choose another', async () => {
+    const remote = await startRemote();
+    const { url } = (await (await connected(remote))('linkedin_get_upload_link')).data!;
+    expect(await upload(url, PDF, 'slides.pdf')).toEqual({ status: 400, error: expect.stringMatching(/^"slides\.pdf" is a PDF, not a JPEG, PNG or GIF image\./) });
+    expect(await upload(url, Buffer.alloc(0))).toEqual({ status: 400, error: 'This file is empty. Choose another one.' });
+    const large = Buffer.from(PNG);
+    large.writeUInt32BE(9000, 16);
+    large.writeUInt32BE(6000, 20);
+    expect(await upload(url, large)).toEqual({ status: 400, error: 'This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.' });
+    expect(await upload(url, Buffer.alloc(20 * 1024 * 1024 + 1))).toEqual({ status: 400, error: 'This image is larger than 20 MB. Choose a smaller one.' });
+    const videos = (await (await connected(remote))('linkedin_get_upload_link', { kind: 'video' })).data!.url;
+    expect(await upload(videos, mp4Lasting(1), 'IMG_2.MP4')).toEqual({ status: 400, error: '"IMG_2.MP4" lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.' });
+    remote.linkedin.refuse('/rest/images', 429, 'Slow down');
+    expect(await upload(url, PNG)).toEqual({ status: 400, error: expect.stringContaining("LinkedIn's rate limit was reached") });
+    expect(logged(remote, 'upload_failed').map(({ level, error }) => [level, error])).toEqual([
+      ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'LinkedInApiError: HTTP 429'],
+    ]);
+    remote.linkedin.reset();
+    expect((await upload(url, PNG)).status).toBe(200);
+  });
+
+  it('takes files only with a link that was made for this, for half an hour', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const remote = await startRemote();
+    const call = await connected(remote);
+    const { url } = (await call('linkedin_get_upload_link')).data!;
+    for (const ticket of ['', 'made-up', url.split('#')[1]!.slice(0, -4)]) expect(await upload(`${remote.base}/upload#${ticket}`, PNG)).toEqual(expired);
+    // Nor with what else the server has sealed, such as an access token.
+    expect(await upload(`${remote.base}/upload#${await accessToken(remote)}`, PNG)).toEqual(expired);
+    const size = await fetch(`${remote.base}/upload`, { method: 'POST', headers: { 'X-Upload-Ticket': new URL(url).hash.slice(1), 'Content-Encoding': 'gzip' }, body: gzipSync(PNG) });
+    expect(size.status).toBe(411);
+    expect(remote.linkedin.find('PUT', '/')).toEqual([]);
+    vi.setSystemTime(Date.now() + 30 * 60 * 1000 - 1);
+    expect((await upload(url, PNG)).status).toBe(200);
+    vi.setSystemTime(Date.now() + 1);
+    expect(await upload(url, PNG)).toEqual(expired);
+  });
+
+  /** The link linkedin_get_upload_link gives a client with this access token. */
+  const linkWith = async (remote: Remote, bearer: string): Promise<string> => {
+    const answer = await mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_upload_link', arguments: {} });
+    return /"url":"([^"]+)"/.exec((await answer.text()).replaceAll('\\"', '"'))![1]!;
+  };
+
+  it('takes no files any more once the client has ended the connection, but does for others', async () => {
+    const remote = await startRemote();
+    const [{ clientId, bearer }, other] = [await connect(remote), await connect(remote)];
+    // Earlier versions gave tokens no ID of their connection.
+    const sealer = new Sealer(SECRET);
+    const { jti: _jti, ...older } = sealer.unseal<Record<string, unknown>>('access', bearer)!;
+    const otherLink = await linkWith(remote, other.bearer);
+    for (const token of [sealer.seal('access', older), bearer]) {
+      const link = await linkWith(remote, token);
+      expect((await upload(link, PNG)).status).toBe(200);
+      await fetch(`${remote.base}/revoke`, { method: 'POST', body: new URLSearchParams({ client_id: clientId, token }) });
+      const sent = remote.linkedin.requests.length;
+      expect(await upload(link, PNG)).toEqual(expired);
+      expect(remote.linkedin.requests).toHaveLength(sent);
+      expect((await upload(otherLink, PNG)).status).toBe(200);
+    }
+  });
+
+  it('takes no files from someone who is no longer allowed, by member ID or email', async () => {
+    const remote = await startRemote();
+    const link = await linkWith(remote, await accessToken(remote));
+    for (const [allowed, status] of [['abc123', 200], ['ada@example.com', 200], ['someone-else', 403]] as const) {
+      await remote.restart({ allowedMembers: [allowed] });
+      expect([allowed, (await upload(link, PNG)).status]).toEqual([allowed, status]);
+    }
+    const sent = remote.linkedin.requests.length;
+    expect(await upload(link, PNG)).toEqual(expired);
+    expect(remote.linkedin.requests).toHaveLength(sent);
+  });
+
+  it('gives receipts that only the same account can use, and nobody can change', async () => {
+    const remote = await startRemote(PAGE_POSTS);
+    remote.linkedin.grantedScope = PAGE_POSTS.scopes.join(',');
+    const call = await connected(remote);
+    const receipt = (await upload((await call('linkedin_get_upload_link')).data!.url, PNG)).receipt!;
+    const publish = (source: string, args: object = {}) => call('linkedin_create_post', { text: 'Hi', images: [{ source }], ...args });
+    const refused = (source: string) =>
+      `"${source}" is not a code the connector's upload page gave this account, or not all of one. Have the user copy it again there, or get them a new link with linkedin_get_upload_link.`;
+    for (const changed of [receipt.replace('photo', 'other'), receipt.slice(0, -1), 'urn:li:image:D1']) expect((await publish(changed)).text).toBe(refused(changed));
+    remote.linkedin.on('/v2/userinfo', () => Response.json({ ...MEMBER, sub: 'grace', name: 'Grace Hopper' }));
+    expect((await (await connected(remote))('linkedin_create_post', { text: 'Hi', images: [{ source: receipt }] })).text).toBe(refused(receipt));
+    remote.linkedin.reset();
+    const again = 'Have the user upload it again, with a link for the right one from linkedin_get_upload_link.';
+    expect((await publish(receipt, { organization: '77' })).text).toBe(
+      `"photo.png" was uploaded for the user themselves to publish, and LinkedIn doesn't take it from the Page https://www.linkedin.com/company/77/. ${again}`,
+    );
+    const ofPage = (await upload((await call('linkedin_get_upload_link', { organization: '77' })).data!.url, PNG)).receipt!;
+    expect((remote.linkedin.requests.findLast(({ url }) => url.pathname === '/rest/images')!.json as Record<string, any>).initializeUploadRequest).toEqual({ owner: 'urn:li:organization:77' });
+    expect((await publish(ofPage)).text).toBe(`"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the user themselves. ${again}`);
+    expect(remote.linkedin.posts).toEqual([]);
+    expect((await publish(ofPage, { organization: '77' })).data).toMatchObject({ author: 'urn:li:organization:77' });
+    // The same goes for the image of a comment.
+    const comment = (organization?: string) => call('linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Look', image: ofPage, organization });
+    expect((await comment('78')).text).toBe(
+      `"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the Page https://www.linkedin.com/company/78/. ${again}`,
+    );
+    expect((await comment('77')).data).toMatchObject({ actor: 'urn:li:organization:77' });
+    expect(remote.linkedin.find('POST', '/rest/socialActions/').map(({ json }) => (json as Record<string, unknown>).content)).toEqual([[{ entity: { image: ofPage.split('/')[0] } }]]);
+  });
+
+  it('is a page anyone can open, which runs only its own script', async () => {
+    const remote = await startRemote();
+    const open = async (query: string) => {
+      const response = await fetch(`${remote.base}/upload${query}`);
+      return { response, html: await response.text() };
+    };
+    const { response, html } = await open('?kind=image&count=3');
+    const nonce = /<script nonce="([^"]+)">/.exec(html)![1]!;
+    expect(response.headers.get('content-security-policy')).toBe(
+      `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'`,
+    );
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(html).toContain('<h1>Upload images for your LinkedIn post</h1>');
+    expect(html).toContain('accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Choose images" multiple>');
+    expect((await open('?kind=image&count=3')).html).not.toContain(nonce);
+    const one = (await open('?kind=document&count=3')).html;
+    expect(one).toContain('<h1>Upload a document for your LinkedIn post</h1>');
+    expect(one).not.toContain(' multiple>');
+    // A link that was damaged still leads somewhere.
+    expect((await open('?kind=%22%3E%3Cscript%3E&count=x')).html).toContain('<h1>Upload an image for your LinkedIn post</h1>');
+  });
+
+  it('is limited per address like the sign-in', async () => {
+    const remote = await startRemote({ oauthRateLimit: 1 });
+    expect((await fetch(`${remote.base}/upload`)).status).toBe(200);
+    expect((await fetch(`${remote.base}/upload`)).status).toBe(429);
+  });
+
+  it('is what Claude is told to use for files attached to the chat', async () => {
+    const client = await signedInClient(await startRemote());
+    expect(client.getInstructions()).toContain('Give the user a page to upload it on with linkedin_get_upload_link, or ask for a link to the file itself.');
+    const { tools } = await client.listTools();
+    const { description } = tools.find(({ name }) => name === 'linkedin_create_post')!;
+    expect(description).toContain('Give each file (source, thumbnail or captions) as an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files).');
+    const link = async (scopes?: string[]) => (await (await signedInClient(await startRemote(scopes && { scopes }))).listTools()).tools.find(({ name }) => name === 'linkedin_get_upload_link')!.description;
+    expect(await link()).toContain('to linkedin_preview_post and linkedin_create_post, in the order the user wants. The files can');
+    for (const scope of ['w_member_social_feed', 'w_organization_social']) {
+      expect(await link([...DEFAULT_SCOPES, scope])).toContain('in the order the user wants, or that of an image as the image of linkedin_comment_on_post. The files can');
+    }
+    const connections = tools.find(({ name }) => name === 'linkedin_read_connections')!;
+    expect(JSON.stringify(connections.inputSchema)).not.toContain('upload_link');
+  });
+});

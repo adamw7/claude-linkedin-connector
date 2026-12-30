@@ -147,7 +147,7 @@ A new scope also needs all of these:
 - A tool added, renamed or removed also changes the lists in these tests. `npm run check` doesn't run the benchmarks,
   so theirs fail only on CI:
   - `test/tools/tools.test.ts`, `describe('tool list')`: names, and the title and annotations of every tool
-  - `test/remote.test.ts`: names in remote mode
+  - `test/remote/tool-calls.test.ts`: names in remote mode
   - `bench/tools.bench.ts` and `bench/remote.bench.ts`: number of tools with default scopes
 
 ## 5. Docs and packaging
