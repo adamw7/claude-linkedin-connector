@@ -14,7 +14,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 | `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter |
 | `npx vitest run test/text.test.ts` | Runs one test file |
 | `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
-| `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow) |
+| `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow); fails below a score of 92% |
 | `npm run bench` | [Benchmarks](#benchmarks), about a minute |
 | `npm run build` | Compiles `src/` to `dist/` |
 | `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
@@ -40,6 +40,10 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 
 Tests run against an in-memory fake of LinkedIn, including an end-to-end OAuth flow driven by the official MCP client SDK.
 CI reports coverage on every push and pull request; the `Mutation tests` workflow runs nightly and on demand.
+
+**The mutation score** has to be 92% at least (`thresholds.break` in `stryker.config.json`), or the workflow fails. It tests only what changed since the
+night before, and on Sundays everything, for an hour and a half, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
+everything at once, run it by hand with `full`.
 
 **The npm package** is what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with all dependencies bundled, their
 licenses, and a `package.json` that lists none, so that `npx` fetches one package rather than 76. The dependencies stay under
