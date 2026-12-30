@@ -234,10 +234,15 @@ describe('command line', () => {
     expect(login.status).toBe(1);
     expect(login.stderr).toBe(`[claude-linkedin-connector] ${CREDENTIALS_HINT}\n`);
 
+    // As JSON, like all the server logs, and without a stack trace.
     const http = cli(['http']);
     expect(http.status).toBe(1);
-    expect(http.stderr).toContain('Missing required environment variables: LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, PUBLIC_URL.');
-    expect(http.stderr).not.toContain('    at '); // no stack trace
+    expect(JSON.parse(http.stderr)).toEqual({
+      time: expect.any(String),
+      level: 'error',
+      event: 'start_failed',
+      message: expect.stringMatching(/^Missing required environment variables: LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, PUBLIC_URL\.\n/),
+    });
   });
 });
 

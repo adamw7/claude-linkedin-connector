@@ -11,6 +11,14 @@ import { MIN_TLS_VERSION } from './tls.js';
 /** The URL is malformed, unreachable, too large, or points somewhere it may not. */
 export class FetchError extends Error {
   override readonly name = 'FetchError';
+
+  /** `code` tells the log why, as the message quotes the URL: "HTTP 403", or a network error's code such as "ENOTFOUND". */
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -168,7 +176,7 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
   }
   if (status < 200 || status >= 300) {
     response.destroy();
-    throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}${statusMeaning(status)}`);
+    throw new FetchError(`Fetching ${url.toString()} failed with HTTP ${status}${statusMeaning(status)}`, `HTTP ${status}`);
   }
   const tooLarge = () => new FetchError(`${url.toString()} is larger than ${maxBytes / 1024 / 1024} MB.`);
   if (!truncate && Number(headers['content-length']) > maxBytes) {
@@ -213,9 +221,9 @@ async function requestOnce(url: URL, options: SafeFetchOptions, deadline: number
   if (!allowPrivate && isIP(hostname) && isBlockedAddress(hostname)) {
     throw new FetchError(`Refusing to fetch from ${url.host}: it is a private or reserved address.`);
   }
-  const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`);
+  const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`, 'ETIMEDOUT');
   const asFetchError = (error: Error) =>
-    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, url)}`);
+    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, url)}`, (error as NodeJS.ErrnoException).code);
   const { signal } = options;
   signal?.throwIfAborted();
   const proxyEnv = proxySettings();

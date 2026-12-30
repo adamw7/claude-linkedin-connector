@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
+import { connect as connectTo } from 'node:net';
+import { text } from 'node:stream/consumers';
 import { gzipSync } from 'node:zlib';
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, loadRemoteConfig, type RemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
+import { FetchError } from '../src/net/safe-fetch.js';
 import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
@@ -211,7 +214,7 @@ describe('remote connector end to end', () => {
       expect.objectContaining({ level: 'info', event: 'tool_call', tool: 'linkedin_create_post', ok: true, member: 'abc123' }),
     );
     expect(remote.logs).toContainEqual(
-      expect.objectContaining({ level: 'warn', event: 'tool_call', tool: 'linkedin_create_post', ok: false, member: 'abc123', error: 'FetchError' }),
+      expect.objectContaining({ level: 'warn', event: 'tool_call', tool: 'linkedin_create_post', ok: false, member: 'abc123', error: 'FetchError: ECONNREFUSED' }),
     );
     expect(remote.logs).toContainEqual(
       expect.objectContaining({ event: 'tool_call', tool: 'linkedin_create_post', ok: false, error: 'UnconfirmedError: LinkedInApiError: HTTP 504', linkedinRequestId: 'li-504' }),
@@ -354,6 +357,17 @@ describe('remote connector discovery', () => {
     expect(await getWithHost(`${remote.base}/`, '10.0.0.7:3000')).toBe(403);
     expect(await getWithHost(`${remote.base}/.well-known/oauth-authorization-server`, 'evil.example')).toBe(403);
     expect(await getWithHost(`${remote.base}/`, 'linkedin-mcp.example.com')).toBe(200);
+    // The operator sees which name to allow, or to have the proxy pass on.
+    const refused = (host: string) => ({ level: 'warn', event: 'host_refused', host, requestId: expect.any(String) });
+    expect(logged(remote, 'host_refused')).toEqual([refused('10.0.0.7:3000'), refused('evil.example')]);
+    expect(await getWithHost(`${remote.base}/`, 'x'.repeat(300))).toBe(403);
+    expect(logged(remote, 'host_refused')[2]).toEqual(refused('x'.repeat(255)));
+    // HTTP/1.0 has requests without one.
+    const socket = connectTo(Number(new URL(remote.base).port), '127.0.0.1');
+    socket.end('GET / HTTP/1.0\r\n\r\n');
+    expect(await text(socket)).toMatch(/^HTTP\/1\.1 403 /);
+    expect(logged(remote, 'host_refused')[3]).toEqual({ ...refused(''), host: undefined });
+    expect(logged(remote, 'unhandled_error')).toEqual([]);
   });
 
   it('on a loopback address, answers only to local names and its public one, so a website cannot reach it by DNS rebinding', async () => {
@@ -642,6 +656,21 @@ describe('authorization endpoint', () => {
     expect(JSON.stringify(remote.logs)).not.toMatch(/evil\.example|made-up/);
   });
 
+  it("logs why a client's metadata document couldn't be fetched, which the client isn't told", async () => {
+    const remote = await startRemote({}, async () => {
+      throw new FetchError("Fetching https://client.example/doc.json failed: there is no site at client.example, or it can't be looked up now.", 'ENOTFOUND');
+    });
+    // The document is needed to open the consent page and to authenticate at /token.
+    const opened = await fetch(authorizeUrl(remote, { client_id: 'https://client.example/doc.json' }));
+    expect(await opened.text()).toContain('<h1>Unknown application</h1>');
+    expect((await token(remote, { grant_type: 'authorization_code', client_id: 'https://client.example/other.json' })).body.error).toBe('invalid_client');
+    const failure = { level: 'warn', event: 'client_metadata_failed', requestId: expect.any(String), error: 'FetchError: ENOTFOUND' };
+    expect(logged(remote, 'client_metadata_failed')).toEqual([{ ...failure, requestId: opened.headers.get('x-request-id') }, failure]);
+    expect(refusals(remote)).toHaveLength(2);
+    // Anyone can send an address.
+    expect(JSON.stringify(remote.logs)).not.toContain('client.example');
+  });
+
   it('shows an error page for a request without client_id or redirect_uri', async () => {
     const remote = await startRemote();
     const clientId = await registerClient(remote);
@@ -884,6 +913,21 @@ describe('authorization endpoint', () => {
       linkedInQuery: { error: 'user_cancelled_login', error_description: 'The user &quot;cancelled&quot; LinkedIn login' },
     });
     expect(described.searchParams.get('error_description')).toBe('The user "cancelled" LinkedIn login');
+    for (const error of ['server_error', 'x'.repeat(64), 'x'.repeat(65), 'a private note']) {
+      const failed = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: { error, error_description: 'Something private' } });
+      expect(failed.searchParams.get('error_description')).toBe('Something private');
+    }
+    // Only a cancelled one is nothing to look into. What doesn't look like a code isn't logged, nor is the description.
+    const failure = (level: string, error: string) => ({ level, event: 'linkedin_sign_in_failed', clientId, requestId: expect.any(String), error });
+    expect(logged(remote, 'linkedin_sign_in_failed')).toEqual([
+      failure('info', 'user_cancelled_authorize'),
+      failure('info', 'user_cancelled_login'),
+      failure('warn', 'server_error'),
+      failure('warn', 'x'.repeat(64)),
+      failure('warn', 'unknown'),
+      failure('warn', 'unknown'),
+    ]);
+    expect(JSON.stringify(remote.logs)).not.toContain('private');
     remote.linkedin.on('/oauth/v2/accessToken', () =>
       Response.json({ error: 'invalid_grant', error_description: 'Unable to retrieve access token' }, { status: 400, headers: { 'x-li-uuid': 'li-400' } }),
     );
@@ -922,7 +966,8 @@ describe('authorization endpoint', () => {
 
   it('tells the client when LinkedIn sends back neither a code nor an error', async () => {
     const remote = await startRemote();
-    const params = { client_id: await registerClient(remote), state: 'abc' };
+    const clientId = await registerClient(remote);
+    const params = { client_id: clientId, state: 'abc' };
     const back = await approve(new Browser(), authorizeUrl(remote, params), { linkedInQuery: {} });
     expect(Object.fromEntries(back.searchParams)).toEqual({
       error: 'server_error',
@@ -930,6 +975,9 @@ describe('authorization endpoint', () => {
       state: 'abc',
       iss: remote.base,
     });
+    expect(logged(remote, 'linkedin_sign_in_failed')).toEqual([
+      { level: 'warn', event: 'linkedin_sign_in_failed', clientId, requestId: expect.any(String), error: 'missing_code' },
+    ]);
   });
 
   it('tells the client, and the operator, when the LinkedIn app lacks the product for a scope', async () => {
@@ -1095,6 +1143,9 @@ describe('rate limiting', () => {
     expect(await limited.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32600 } });
     // Unauthenticated requests are challenged, not counted against anyone.
     expect((await fetch(remote.mcpUrl, { method: 'POST' })).status).toBe(401);
+    // The log says whose request was refused: the address is Claude's, whoever uses it.
+    const requests = () => logged(remote, 'http_request').filter(({ path }) => path === '/mcp').map(({ status, member }) => ({ status, member }));
+    await expect.poll(requests).toEqual([{ status: 200, member: 'abc123' }, { status: 429, member: 'abc123' }, { status: 401, member: undefined }]);
   });
 
   it("limits each connection on its own when LinkedIn didn't say who the member is", async () => {

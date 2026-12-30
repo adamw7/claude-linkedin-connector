@@ -267,7 +267,7 @@ describe('safeFetch', () => {
     [503, ': the site has a problem. Try again later.'],
   ])('reports HTTP %i and what it means', async (status, meaning) => {
     await expect(safeFetch(`${server.url}/status/${status}`, open)).rejects.toThrow(
-      new FetchError(`Fetching ${server.url}/status/${status} failed with HTTP ${status}${meaning}`),
+      new FetchError(`Fetching ${server.url}/status/${status} failed with HTTP ${status}${meaning}`, `HTTP ${status}`),
     );
   });
 
@@ -338,13 +338,13 @@ describe('safeFetch from a site that compresses although asked not to', () => {
   });
 
   it.each([
-    ['gzip', page],
-    ['gzip', gzipSync(page).subarray(0, 30)],
-    ['br', page],
-    ['zstd', page],
-  ])('says so when it cannot be unpacked (%s)', async (encoding, body) => {
+    ['gzip', page, 'Z_DATA_ERROR'],
+    ['gzip', gzipSync(page).subarray(0, 30), 'Z_BUF_ERROR'],
+    ['br', page, 'ERR__ERROR_FORMAT_RESERVED'],
+    ['zstd', page, 'ZSTD_error_prefix_unknown'],
+  ])('says so when it cannot be unpacked (%s)', async (encoding, body, code) => {
     await expect(get(encoding, body)).rejects.toThrow(
-      new FetchError(`Fetching ${site.url}/ failed: the site sent it compressed, and it could not be unpacked. Save the file and use that instead.`),
+      new FetchError(`Fetching ${site.url}/ failed: the site sent it compressed, and it could not be unpacked. Save the file and use that instead.`, code),
     );
   });
 
@@ -353,7 +353,7 @@ describe('safeFetch from a site that compresses although asked not to', () => {
       res.writeHead(200, { 'Content-Encoding': 'gzip' });
       res.write(gzipSync(page).subarray(0, 30), () => res.destroy());
     });
-    await expect(safeFetch(broken.url, open)).rejects.toThrow(new FetchError(`Fetching ${broken.url}/ failed: aborted`));
+    await expect(safeFetch(broken.url, open)).rejects.toThrow(new FetchError(`Fetching ${broken.url}/ failed: aborted`, 'ECONNRESET'));
   });
 });
 
@@ -386,7 +386,7 @@ describe('safeFetch through a proxy', () => {
     useProxy();
     expect((await safeFetch('http://site.example/a', { maxBytes: 1_000 })).data.toString()).toBe('through the proxy');
     await expect(safeFetch('https://site.example/b', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError("Fetching https://site.example/b failed: the proxy didn't let the connector through (HTTP 403)."),
+      new FetchError("Fetching https://site.example/b failed: the proxy didn't let the connector through (HTTP 403).", 'ERR_PROXY_TUNNEL'),
     );
     expect(proxied).toEqual(['GET http://site.example/a', 'CONNECT site.example:443']);
   });
@@ -408,6 +408,7 @@ describe('safeFetch through a proxy', () => {
     await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
       new FetchError(
         "Fetching http://site.example/ failed: there is no site at site.example, or this computer can't look it up, which the connector needs even with a proxy. Check the link for typos.",
+        'ENOTFOUND',
       ),
     );
     expect(proxied).toEqual([]);
@@ -428,7 +429,7 @@ describe('safeFetch through a proxy', () => {
   it('names a proxy that cannot be found', async () => {
     useProxy({}, 'http://proxy.invalid:8080');
     await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError("Fetching http://site.example/ failed: the proxy proxy.invalid can't be found. Check HTTPS_PROXY and HTTP_PROXY."),
+      new FetchError("Fetching http://site.example/ failed: the proxy proxy.invalid can't be found. Check HTTPS_PROXY and HTTP_PROXY.", 'ENOTFOUND'),
     );
   });
 
@@ -522,7 +523,7 @@ describe('safeFetch name resolution', () => {
     vi.restoreAllMocks();
     fakeTransport(() => ({ status: 200, body: 'ok' }), []);
     await expect(safeFetch('https://missing.example/a.png', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError('Fetching https://missing.example/a.png failed: there is no site at missing.example, or it can\'t be looked up now. Check the link for typos.'),
+      new FetchError('Fetching https://missing.example/a.png failed: there is no site at missing.example, or it can\'t be looked up now. Check the link for typos.', code),
     );
   });
 });
@@ -543,7 +544,7 @@ describe('safeFetch deadline', () => {
       ['public.example', 'cdn.example'],
     );
     await expect(safeFetch('https://public.example/link', { maxBytes: 1_000, timeoutMs: 1_000 })).rejects.toThrow(
-      new FetchError('Timed out fetching https://cdn.example/a.png.'),
+      new FetchError('Timed out fetching https://cdn.example/a.png.', 'ETIMEDOUT'),
     );
     expect(requests.map((request) => request.url.hostname)).toEqual(['public.example']);
   });

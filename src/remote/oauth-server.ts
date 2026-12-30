@@ -78,6 +78,9 @@ interface RefreshTokenPayload {
 /** Request bodies above this are rejected on the OAuth endpoints, which anyone can call before signing in. */
 export const MAX_OAUTH_BODY = '64kb';
 
+/** LinkedIn's error codes for a sign-in the user called off, which nobody has to look into. */
+const CANCELLED = new Set(['user_cancelled_login', 'user_cancelled_authorize']);
+
 const CONSENT_TTL_S = 10 * 60;
 const CODE_TTL_S = 5 * 60;
 /** LinkedIn tokens last 60 days; never outlive them (or that). */
@@ -181,6 +184,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
    */
   const refused = (req: Request, error: string, reason?: string, clientId?: string) =>
     logger('warn', 'oauth_refused', { path: pathOf(req), error, reason, clientId, requestId: req.get('x-request-id') });
+  /** The client with this ID; undefined if there is none that may connect. */
+  const clientFor = (req: Request, clientId: string) =>
+    // Without this, a server that can't reach the document would only say that it doesn't know the client.
+    clients.resolve(clientId, (error) => logger('warn', 'client_metadata_failed', { requestId: req.get('x-request-id'), error: errorKind(error) }));
   const nowSeconds = () => Math.floor(now() / 1000);
   const issuer = config.publicUrl.origin;
   const endpoint = (path: string) => new URL(path, config.publicUrl).href;
@@ -263,7 +270,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       return void turnDown(req, res, 'invalid_request', 'client_id does not match the Authorization header.');
     }
     const clientId = basic?.id ?? bodyClientId;
-    const client = clientId ? await clients.resolve(clientId) : undefined;
+    const client = clientId ? await clientFor(req, clientId) : undefined;
     if (client && clients.authenticate(client, basic?.secret ?? str(body.client_secret))) return client;
     return void turnDown(req, res, 'invalid_client', 'Client authentication failed.');
   };
@@ -280,7 +287,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       refused(req, 'invalid_request', 'client_id or redirect_uri is missing.');
       return sendErrorPage(res, 'Invalid request', 'The authorization request is missing client_id or redirect_uri.');
     }
-    const client = await clients.resolve(clientId);
+    const client = await clientFor(req, clientId);
     if (!clientAccepts(client, redirectUri)) {
       if (client) refused(req, 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
       else refused(req, 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
@@ -330,7 +337,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       return sendErrorPage(res, 'This page has expired', 'Go back to Claude and start connecting LinkedIn again.');
     }
     const request = payload.req;
-    if (!clientAccepts(await clients.resolve(request.cid), request.ru)) {
+    if (!clientAccepts(await clientFor(req, request.cid), request.ru)) {
       refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
       return sendErrorPage(res, 'Unknown application', 'This application is no longer allowed to connect.');
     }
@@ -360,7 +367,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const description = decodeHtmlEntities(str(query.error_description) ?? 'LinkedIn sign-in was cancelled.');
       // The app lacks a product for a scope this server asks for: only its operator can fix that.
       const denied = refusedScope(error, description, scopes);
-      if (!denied) return back({ error: 'access_denied', error_description: description });
+      if (!denied) {
+        // Only what looks like a code: this comes by way of the browser, where the user can change it.
+        const code = /^\w{1,64}$/.test(error) ? error : 'unknown';
+        logger(CANCELLED.has(error) ? 'info' : 'warn', 'linkedin_sign_in_failed', { clientId: request.cid, requestId, error: code });
+        return back({ error: 'access_denied', error_description: description });
+      }
       logger('warn', 'linkedin_scope_not_authorized', { scope: denied.scope, clientId: request.cid, requestId });
       const product = denied.product ? `the ${denied.product} product` : `the product that grants ${denied.scope}`;
       const off = denied.feature ? ` or turn off ${denied.feature.variable}` : '';
@@ -370,7 +382,10 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       });
     }
     const code = str(query.code);
-    if (!code) return back({ error: 'server_error', error_description: 'LinkedIn did not return an authorization code.' });
+    if (!code) {
+      logger('warn', 'linkedin_sign_in_failed', { clientId: request.cid, requestId, error: 'missing_code' });
+      return back({ error: 'server_error', error_description: 'LinkedIn did not return an authorization code.' });
+    }
     let grant: LinkedInGrant;
     let renewal: Renewal | undefined;
     try {
