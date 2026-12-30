@@ -263,12 +263,17 @@ describe('ClientRegistry', () => {
     });
 
     it('treats fetch failures as an unknown client', async () => {
+      const down = new Error('network down');
       const reg = registry([CLAUDE], {
         fetchDocument: async () => {
-          throw new Error('network down');
+          throw down;
         },
       });
-      expect(await reg.resolve(DOC_URL)).toBeUndefined();
+      const failures: unknown[] = [];
+      expect(await reg.resolve(DOC_URL, (error) => failures.push(error))).toBeUndefined();
+      // Told once, not again while the failure is remembered.
+      expect(await reg.resolve(DOC_URL, (error) => failures.push(error))).toBeUndefined();
+      expect(failures).toEqual([down]);
     });
 
     it('keeps at most 500 documents cached, dropping the oldest', async () => {

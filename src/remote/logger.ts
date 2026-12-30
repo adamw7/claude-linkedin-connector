@@ -52,9 +52,14 @@ export const requestId: RequestHandler = (req, res, next) => {
 /**
  * Logs each request once it is over, including those whose client left before the answer was complete
  * (`aborted`), e.g. as a tool call took longer than it waits. Only the path is logged: OAuth query strings
- * carry codes and state, and bodies carry tokens and post text.
+ * carry codes and state, and bodies carry tokens and post text. `memberOf` says who sent a request, once it is over: Claude's
+ * all come from the same few addresses, so the client IP doesn't.
  */
-export function requestLogger(logger: Logger, now: () => number = performance.now.bind(performance)): RequestHandler {
+export function requestLogger(
+  logger: Logger,
+  memberOf: (req: Request) => string | undefined = () => undefined,
+  now: () => number = performance.now.bind(performance),
+): RequestHandler {
   return (req, res, next) => {
     const start = now();
     // Read now: once the client is gone, so is its address.
@@ -72,6 +77,7 @@ export function requestLogger(logger: Logger, now: () => number = performance.no
         aborted: res.writableFinished ? undefined : true,
         durationMs: Math.round(now() - start),
         ip,
+        member: memberOf(req),
         requestId: req.get('x-request-id'),
       });
     });

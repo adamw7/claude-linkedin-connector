@@ -146,9 +146,21 @@ async function runHttp(): Promise<void> {
   ]);
   const logger = jsonLogger();
   const warn = (message: string) => logger('warn', 'warning', { message });
-  const config = loadRemoteConfig(process.env, warn);
-  const version = new ApiVersion(config.apiVersion, undefined, warn);
-  const { app, mcpUrl, close } = createRemoteApp({ config, version, logger });
+  const create = () => {
+    const config = loadRemoteConfig(process.env, warn);
+    const version = new ApiVersion(config.apiVersion, undefined, warn);
+    return { config, ...createRemoteApp({ config, version, logger }) };
+  };
+  let remote: ReturnType<typeof create>;
+  try {
+    remote = create();
+  } catch (error) {
+    // Of all lines, a collector that takes only JSON mustn't lose the one that says why there is no server.
+    const { message } = error as Error;
+    logger('error', 'start_failed', { message });
+    process.exit(1);
+  }
+  const { config, app, mcpUrl, close } = remote;
   const server = app.listen(config.port, config.host, (error?: Error) => {
     if (error) {
       logger('error', 'listen_failed', { error });

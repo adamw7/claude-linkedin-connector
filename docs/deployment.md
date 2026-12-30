@@ -260,9 +260,10 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 
 | Event | Level | Meaning |
 |---|---|---|
-| `listening` / `listen_failed` | info / error | Started, with the MCP URL and the LinkedIn redirect URL to register; or the port couldn't be opened |
+| `listening` / `start_failed`, `listen_failed` | info / error | Started, with the MCP URL and the LinkedIn redirect URL to register; or a setting is missing or wrong (`message`), or the port couldn't be opened |
 | `warning` | warn | Something to look at, e.g. LinkedIn retired the configured API version and the server switched to the closest one it still has |
-| `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
+| `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, the `member` if signed in, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took longer than it waits (without a status if the answer hadn't begun) |
+| `host_refused` | warn | A request answered with `403` because its `Host` header, `host`, is not in `ALLOWED_HOSTS`. If that is every request, your proxy sends a name of its own instead of the one it was asked for |
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`: add the `member` ID to let them in, or without one, see `linkedin_userinfo_failed` |
 | `member_disconnected` | info | A client ended someone's connection at `/revoke` |
 | `member_renewed` | info | LinkedIn renewed someone's connection |
@@ -271,6 +272,8 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `file_uploaded` / `upload_failed` | info / warn | Someone uploaded a file on the [upload page](#the-upload-page), or it was refused: its kind and size, the member and, if it failed, the kind of failure |
 | `tool_call` | info, warn if it failed | Audit trail: who called which tool, and how it went; see [below](#tool-calls) |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
+| `client_metadata_failed` | warn | The server couldn't fetch the document that describes the app someone connects, so it refused the app as unknown: the HTTP status, or the network error's code, e.g. `FetchError: ENOTFOUND` when it can't reach the internet |
+| `linkedin_sign_in_failed` | warn, info if the user cancelled | LinkedIn sent someone back without signing them in: its error code, e.g. `user_cancelled_login`, or `missing_code` if it gave none |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |
 | `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in (the error has its HTTP status or the network failure), so unless `LINKEDIN_ALLOWED_MEMBERS` is `*` they are refused, even if they are on the list |
 | `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: add the product or turn the feature off |
@@ -285,7 +288,8 @@ A `tool_call` entry has the tool, member, client, duration and request ID, and
 - for what was published, changed or deleted, how the user approved it (`approval`): `app` if the connector asked them,
   `claude` if Claude says that they did, none if `LINKEDIN_ASK_APPROVAL` is off;
 - for a failure, its kind with LinkedIn's HTTP status and error code (`error`), e.g.
-  `LinkedInApiError: HTTP 403 ACCESS_DENIED`, after `UserInputError: ` when the connector explained it to the user.
+  `LinkedInApiError: HTTP 403 ACCESS_DENIED`, after `UserInputError: ` when the connector explained it to the user. For a link
+  that couldn't be fetched, the site's HTTP status or the network error's code, e.g. `FetchError: HTTP 404`.
 
 It never has the arguments, nor the error message, which can quote them.
 
@@ -301,5 +305,6 @@ when you report the failure to LinkedIn's support.
 
 - Any `error`, a `503` on `/mcp` among them: large uploads that waited too long for memory.
 - A rise in failed `tool_call`s, which often means LinkedIn changed something or the app lost a product.
-- `429` responses.
+- `429` responses. On `/mcp`, `member` says whose requests they were.
+- `host_refused` right after a deployment.
 - `member_not_allowed`: someone not on the list trying to connect.

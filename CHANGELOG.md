@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
+- Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
+  someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
+  was refused. `http_request` names the `member`, so you can tell who reached the rate limit. For a link that couldn't be fetched, `tool_call` has the HTTP
+  status or the network error's code.
 
 ### Fixed
 
@@ -27,6 +31,8 @@ All notable changes to this project are documented here. The format follows
   you of a protected PDF, as LinkedIn can't process one that takes a password to open.
 - The question whether to publish a PowerPoint file with a Word file in it no longer calls it a Word file.
 - When you have to sign in before something is published, the question whether to publish it follows right away. Sometimes Claude had to try again first.
+- Remote server: when a setting is missing or wrong, the log says so in JSON too, as `start_failed`. Before, that one line was plain text, which log collectors
+  can drop.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
 
 ## [0.8.0] - 2026-12-30

@@ -144,7 +144,8 @@ describe("LinkedIn's ID for a request that failed", () => {
 
 describe('errorKind', () => {
   it("names a failure without its message, which can quote the tool's arguments", () => {
-    expect(errorKind(new FetchError('Fetching https://cdn.example/a.png?X-Amz-Signature=abc failed with HTTP 403.'))).toBe('FetchError');
+    expect(errorKind(new FetchError('Refusing to fetch from 10.0.0.1: it is a private or reserved address.'))).toBe('FetchError');
+    expect(errorKind(new FetchError('Fetching https://cdn.example/a.png?X-Amz-Signature=abc failed with HTTP 403.', 'HTTP 403'))).toBe('FetchError: HTTP 403');
     expect(errorKind(new UserInputError('Could not find a LinkedIn post in "my draft".'))).toBe('UserInputError');
     expect(errorKind(new NotAuthenticatedError('Sign in first.'))).toBe('NotAuthenticatedError');
     expect(errorKind(new DOMException('timed out', 'TimeoutError'))).toBe('TimeoutError');

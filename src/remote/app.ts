@@ -146,14 +146,25 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
       `TRUST_PROXY must be true, false, the number of proxies in front, or their subnets such as "loopback, 10.0.0.0/8", got "${config.trustProxy}".`,
     );
   }
-  app.use(requestId, requestLogger(logger));
+  app.use(requestId, requestLogger(logger, ({ auth }) => grantFromAuthInfo(auth)?.sub));
   // Ahead of the Host check: load balancers and orchestrators probe the container's own address.
   app.get('/healthz', (_req, res) => void res.json({ status: 'ok' }));
   // A loopback bind is usually reached through a tunnel, so accept the public hostname too.
   const allowedHosts =
     config.allowedHosts ??
     (LOOPBACK_BINDS.has(config.host) ? [config.publicUrl.hostname, ...LOOPBACK_HOSTNAMES] : undefined);
-  if (allowedHosts) app.use(hostHeaderValidation(allowedHosts));
+  if (allowedHosts) {
+    const checkHost = hostHeaderValidation(allowedHosts);
+    app.use((req, res, next) => {
+      let accepted = false;
+      checkHost(req, res, () => {
+        accepted = true;
+        next();
+      });
+      // A proxy that sends a name of its own has every request refused. No name is longer than 255 characters.
+      if (!accepted) logger('warn', 'host_refused', { host: req.headers.host?.slice(0, 255), requestId: req.get('x-request-id') });
+    });
+  }
 
   const metadataOptions = {
     oauthMetadata: oauth.metadata,

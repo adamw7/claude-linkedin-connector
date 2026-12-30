@@ -79,8 +79,8 @@ export function describeError(error: unknown, mode: Mode): string {
 }
 
 /**
- * Names a failure for the remote audit log: its kind, with LinkedIn's status and error code or the network error's
- * code. Never its message, which can quote the tool's arguments, such as an image URL with a signed query string.
+ * Names a failure for the remote server's log: its kind, with the HTTP status and LinkedIn's error code, or the network
+ * error's code. Never its message, which can quote the tool's arguments, such as an image URL with a signed query string.
  */
 export function errorKind(error: unknown): string {
   if (error instanceof LinkedInApiError) {
@@ -88,6 +88,7 @@ export function errorKind(error: unknown): string {
     return `${error.name}: HTTP ${error.status}${code ? ` ${code}` : ''}${serviceErrorCode === undefined ? '' : ` (service error ${serviceErrorCode})`}`;
   }
   if (error instanceof LinkedInOAuthError) return `${error.name}: ${error.error}`;
+  if (error instanceof FetchError && error.code !== undefined) return `${error.name}: ${error.code}`;
   // Also LinkedIn's refusals that the connector explains to the user, which would otherwise pass for a mistake of theirs.
   if (error instanceof UnconfirmedError || (error instanceof UserInputError && error.cause !== undefined)) return `${error.name}: ${errorKind(error.cause)}`;
   if (isFetchFailure(error)) {

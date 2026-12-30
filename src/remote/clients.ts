@@ -142,8 +142,9 @@ export class ClientRegistry {
     };
   }
 
-  async resolve(clientId: string): Promise<OAuthClient | undefined> {
-    if (clientId.startsWith('https://')) return this.resolveMetadataDocument(clientId);
+  /** The client with this ID; undefined if there is none that may connect. `onFetchFailed` is told why its document couldn't be fetched. */
+  async resolve(clientId: string, onFetchFailed: (error: unknown) => void = () => {}): Promise<OAuthClient | undefined> {
+    if (clientId.startsWith('https://')) return this.resolveMetadataDocument(clientId, onFetchFailed);
     const payload = this.sealer.verify<RegisteredClientPayload>('client', clientId);
     if (!payload || payload.v !== 1 || !Array.isArray(payload.r) || !AUTH_METHODS.includes(payload.m)) return undefined;
     // Re-apply the policy so tightening it also cuts off existing registrations.
@@ -162,16 +163,16 @@ export class ClientRegistry {
     return secret !== undefined && this.sealer.macMatches('client-secret', client.clientId, secret);
   }
 
-  private async resolveMetadataDocument(clientId: string): Promise<OAuthClient | undefined> {
+  private async resolveMetadataDocument(clientId: string, onFetchFailed: (error: unknown) => void): Promise<OAuthClient | undefined> {
     const cached = this.metadataCache.get(clientId);
     if (cached && cached.expiresAt > this.now()) return cached.client;
-    const client = await this.fetchMetadataDocument(clientId);
+    const client = await this.fetchMetadataDocument(clientId, onFetchFailed);
     if (this.metadataCache.size >= METADATA_CACHE_LIMIT) this.metadataCache.delete(this.metadataCache.keys().next().value!);
     this.metadataCache.set(clientId, { client, expiresAt: this.now() + (client ? METADATA_CACHE_MS : 30_000) });
     return client;
   }
 
-  private async fetchMetadataDocument(clientId: string): Promise<OAuthClient | undefined> {
+  private async fetchMetadataDocument(clientId: string, onFetchFailed: (error: unknown) => void): Promise<OAuthClient | undefined> {
     const url = URL.parse(clientId);
     if (!url || url.protocol !== 'https:' || url.pathname === '/' || url.hash || url.username || url.password) return undefined;
     const fetchDocument =
@@ -187,7 +188,11 @@ export class ClientRegistry {
         return response.data.toString('utf8');
       });
     // A document that can't be fetched or parsed, or isn't an object, has no matching client_id.
-    const document = parseJson(await fetchDocument(clientId).catch(() => '')) as Record<string, unknown> | null | undefined;
+    const text = await fetchDocument(clientId).catch((error: unknown) => {
+      onFetchFailed(error);
+      return '';
+    });
+    const document = parseJson(text) as Record<string, unknown> | null | undefined;
     if (document?.client_id !== clientId || !Array.isArray(document.redirect_uris)) return undefined;
     const redirectUris = document.redirect_uris.filter((uri): uri is string => typeof uri === 'string' && this.policy.allows(uri));
     if (redirectUris.length === 0) return undefined;
