@@ -36,6 +36,8 @@ export interface LocalConfig extends CommonConfig {
   keychain: boolean;
   /** Posts published through the connector, next to the token file. */
   postHistoryFile: string;
+  /** Posts saved for later, in the same folder. */
+  draftsFile: string;
   /** Whether to look once a day whether a newer version is out, and where to remember that. */
   checkUpdates: boolean;
   updateFile: string;
@@ -215,6 +217,7 @@ export function loadLocalConfig(env: Env = process.env, cwd: string = process.cw
     tokenFile,
     keychain: flag(env, 'LINKEDIN_KEYCHAIN', true),
     postHistoryFile: join(dirname(tokenFile), 'posts.json'),
+    draftsFile: join(dirname(tokenFile), 'drafts.json'),
     checkUpdates: flag(env, 'LINKEDIN_CHECK_UPDATES', true),
     updateFile: join(dirname(tokenFile), 'update.json'),
     accessToken: value(env, 'LINKEDIN_ACCESS_TOKEN'),

@@ -23,7 +23,7 @@ export const OPENS_LINKS = { readOnlyHint: false, destructiveHint: false, idempo
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
-  const { mode, auth, history, askApproval = true, now = Date.now } = options;
+  const { mode, auth, history, drafts, askApproval = true, now = Date.now } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const listsPages = scopes.has(LIST_PAGES.scope);
@@ -73,6 +73,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mode,
     auth,
     history,
+    drafts,
+    /** Whether linkedin_find_company is there, for tags. */
+    findsCompanies: history !== undefined || listsPages,
     askApproval,
     organizations,
     memberEngagement: scopes.has(COMMENTS.scope),

@@ -61,6 +61,8 @@ export class FakeLinkedIn {
   /** The member's roles on Pages, by the Page's number; the names of the Pages, and whether the app may look up several at once. */
   pageRoles: Array<[id: string, role: string]> = [];
   pageNames: Record<string, string> = {};
+  /** The numbers of Pages, by what their addresses call them. */
+  pageAddresses: Record<string, string> = {};
   allowsBatches = true;
   /** Posts of Pages that nobody has seen, which LinkedIn has no statistics of. */
   readonly unseenPosts = new Set<string>();
@@ -287,6 +289,10 @@ export class FakeLinkedIn {
         .map(([id, role]) => ({ role, organization: `urn:li:organization:${id}`, roleAssignee: `urn:li:person:${MEMBER.sub}`, state: 'APPROVED' }));
       const links = start + count < this.pageRoles.length ? [{ type: 'application/json', rel: 'next', href: '/rest/organizationAcls' }] : [];
       return json(200, { elements, paging: { count, start, links } });
+    }
+    if (path === '/rest/organizations' && method === 'GET' && url.searchParams.get('q') === 'vanityName') {
+      const id = this.pageAddresses[url.searchParams.get('vanityName')!];
+      return json(200, { elements: id === undefined ? [] : [{ id: Number(id), vanityName: url.searchParams.get('vanityName'), localizedName: this.pageNames[id] }] });
     }
     const page = /^\/rest\/organizations\/(\d+)$/.exec(path)?.[1];
     if (page && method === 'GET') {

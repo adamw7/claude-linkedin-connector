@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { rename } from 'node:fs/promises';
-import { readJsonFile, withFileLock, writePrivateJsonFile } from './json-file.js';
+import { companyTags } from '../linkedin/text.js';
+import { readJsonFile, setAside, withFileLock, writePrivateJsonFile } from './json-file.js';
 
 /** A post published through the connector. */
 export interface PublishedPost {
@@ -53,6 +53,16 @@ export interface RememberedComment {
   editedAt?: string;
 }
 
+/** A company that was tagged in a post from here. */
+export interface TaggedCompany {
+  /** As the tag has it, which LinkedIn takes only if it is exactly the Page's. */
+  name: string;
+  /** The URN of its Page. */
+  organization: string;
+  /** ISO 8601, the last time. */
+  taggedAt: string;
+}
+
 type NamedComment = Pick<RememberedComment, 'id' | 'postUrn' | 'url' | 'actor'>;
 
 /** Older posts are forgotten beyond this many, and so are changes to others, and comments. */
@@ -66,6 +76,7 @@ interface Remembered {
   unconfirmed: UnconfirmedPost[];
   changes: PostChange[];
   comments: RememberedComment[];
+  companies: TaggedCompany[];
 }
 
 /** The posts there is room for. What the edited ones among the others say is kept as a change. */
@@ -78,10 +89,18 @@ function trimmed(posts: PublishedPost[], changes: PostChange[]): Pick<Remembered
 const withChanges = (changes: PostChange[], latest: PostChange[]): PostChange[] =>
   [...latest, ...changes.filter(({ postUrn }) => !latest.some((change) => change.postUrn === postUrn))].slice(0, MAX_REMEMBERED_POSTS);
 
+/** `companies` with those `text` tags, the last tagged first. One tagged by another name before gets the new one. */
+function withCompanies(companies: TaggedCompany[], text: string, taggedAt: string): TaggedCompany[] {
+  const latestFirst = [...companyTags(text).map((tag) => ({ ...tag, taggedAt })), ...companies].toSorted((a, b) => b.taggedAt.localeCompare(a.taggedAt));
+  const organizations = latestFirst.map(({ organization }) => organization);
+  return latestFirst.filter(({ organization }, index) => organizations.indexOf(organization) === index).slice(0, MAX_REMEMBERED_POSTS);
+}
+
 /** Recognizes a `T` in what the file holds by the text it has in each of `keys`. */
 const having = <T>(...keys: Array<keyof T>) => (value: unknown): value is T => keys.every((key) => typeof (value as T | null | undefined)?.[key] === 'string');
 const isPublishedPost = having<PublishedPost>('postUrn', 'text', 'publishedAt');
 const isUnconfirmedPost = having<UnconfirmedPost>('id', 'text', 'attemptedAt');
+const isTaggedCompany = having<TaggedCompany>('name', 'organization', 'taggedAt');
 const isPostChange = (value: unknown): value is PostChange =>
   having<PostChange>('postUrn', 'changedAt')(value) && (value.text === undefined || typeof value.text === 'string');
 const isRememberedComment = (value: unknown): value is RememberedComment =>
@@ -124,9 +143,16 @@ export class PostHistory {
     return (await this.read())?.comments ?? [];
   }
 
+  /** The companies tagged in posts from here, the last tagged first. */
+  async companies(): Promise<TaggedCompany[]> {
+    const { posts = [], companies = [] } = (await this.read()) ?? {};
+    // Posts from before the companies were remembered have them too.
+    return posts.reduce((known, { text, publishedAt, editedAt = publishedAt }) => withCompanies(known, text, editedAt), companies);
+  }
+
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<Remembered | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown } | undefined;
+    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown; companies?: unknown } | undefined;
     if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
     const readable = <T>(items: unknown, isItem: (item: unknown) => item is T): T[] => (Array.isArray(items) ? items.filter(isItem) : []);
     return {
@@ -134,6 +160,7 @@ export class PostHistory {
       unconfirmed: readable(data.unconfirmed, isUnconfirmedPost),
       changes: readable(data.changes, isPostChange),
       comments: readable(data.comments, isRememberedComment),
+      companies: readable(data.companies, isTaggedCompany),
     };
   }
 
@@ -175,18 +202,20 @@ export class PostHistory {
 
   /** Earlier attempts at the same post are settled too: LinkedIn refuses to publish the same text twice. */
   add(post: Omit<PublishedPost, 'publishedAt' | 'editedAt'>): Promise<void> {
-    return this.update(({ posts, unconfirmed, changes }) => ({
+    return this.update(({ posts, unconfirmed, changes, companies }) => ({
+      companies: withCompanies(companies, post.text, this.timestamp()),
       ...trimmed([{ ...post, publishedAt: this.timestamp() }, ...posts.filter((known) => known.postUrn !== post.postUrn)], changes),
       unconfirmed: unconfirmed.filter(({ author, text }) => author !== post.author || text !== post.text),
     }));
   }
 
   edited(postUrn: string, text: string): Promise<void> {
-    return this.update(({ posts, changes }) =>
-      posts.some((post) => post.postUrn === postUrn)
+    return this.update(({ posts, changes, companies }) => ({
+      companies: withCompanies(companies, text, this.timestamp()),
+      ...(posts.some((post) => post.postUrn === postUrn)
         ? { posts: posts.map((post) => (post.postUrn === postUrn ? { ...post, text, editedAt: this.timestamp() } : post)) }
-        : { changes: withChanges(changes, [{ postUrn, text, changedAt: this.timestamp() }]) },
-    );
+        : { changes: withChanges(changes, [{ postUrn, text, changedAt: this.timestamp() }]) }),
+    }));
   }
 
   deleted(postUrn: string): Promise<void> {
@@ -225,20 +254,16 @@ export class PostHistory {
   private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [] };
-      // Keep a file that is damaged, or from a newer version, instead of overwriting the posts it holds.
-      if (!known) {
-        await rename(this.path, `${this.path}.unreadable-${this.now()}`).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
-        });
-      }
-      const { posts, unconfirmed, changes, comments } = { ...before, ...change(before) };
+      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [], companies: [] };
+      if (!known) await setAside(this.path, this.now());
+      const { posts, unconfirmed, changes, comments, companies } = { ...before, ...change(before) };
       await writePrivateJsonFile(this.path, {
         version: 1,
         posts,
         ...(unconfirmed.length > 0 && { unconfirmed }),
         ...(changes.length > 0 && { changes }),
         ...(comments.length > 0 && { comments }),
+        ...(companies.length > 0 && { companies }),
       });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));

@@ -7,6 +7,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_TOKEN_HINT, otherComputerHint, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
+import { Drafts } from '../src/auth/drafts.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
 import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
@@ -164,7 +165,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; drafts?: Drafts; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const events: ToolCallEvent[] = [];
@@ -182,6 +183,7 @@ async function harness(
     allowPrivateNetwork: true,
     localFileDirs: options.localFileDirs ?? [files],
     history: options.history,
+    drafts: options.drafts,
     sleep: options.clock?.sleep ?? (async () => {}),
     now: options.clock?.now,
     // What the tools do once the user has approved it; "approval in the app" and "approval through Claude" are about that.
@@ -323,7 +325,7 @@ describe('tool list', () => {
   });
 
   it('tells clients what each tool does to the account, so read-only ones can run without asking', async () => {
-    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
@@ -339,8 +341,12 @@ describe('tool list', () => {
       linkedin_create_post: ['Publish a LinkedIn post', publishes],
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
+      linkedin_save_draft: ['Save a draft of a LinkedIn post', { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }],
+      linkedin_list_drafts: ['List your LinkedIn drafts', reads],
+      linkedin_delete_draft: ['Delete a LinkedIn draft', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
       linkedin_list_posts: ['List your LinkedIn posts', reads],
       linkedin_list_comments: ['List your LinkedIn comments', reads],
+      linkedin_find_company: ['Find a company to tag', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
       linkedin_list_page_posts: ["List a LinkedIn Page's posts", reads],
@@ -458,7 +464,7 @@ describe('tool list', () => {
 
   it('describes every tool and every argument, as that is all Claude knows about them', async () => {
     const scopes = [...ALL_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'];
-    const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     interface Schema {
       description?: string;
       properties?: Record<string, Schema>;
@@ -473,7 +479,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(23);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
   });
@@ -2200,6 +2206,163 @@ describe('linkedin_preview_post', () => {
     const h = await harness({ scopes: PAGE_SCOPES });
     const result = await call(h, 'linkedin_preview_post', { text: 'News', organization: 'acme' });
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('"acme" is not a LinkedIn organization ID') });
+  });
+});
+
+describe('drafts', () => {
+  const NOON = Date.parse('2026-12-30T12:00:00Z');
+  const drafting = async (options: Parameters<typeof harness>[0] = {}) => {
+    const clock = new FakeClock();
+    clock.time = NOON;
+    const drafts = new Drafts(join(await tempDir('drafts'), 'drafts.json'), clock.now);
+    return { ...(await harness({ drafts, clock, ...options })), drafts, clock };
+  };
+  /** What a draft has of a post besides what the test gives it. */
+  const DEFAULTS = { visibility: 'PUBLIC', allowReposts: true };
+
+  it('are kept with everything a post has, by the day they are for', async () => {
+    const h = await drafting();
+    const images = [{ source: 'photo.png', altText: 'A pixel' }];
+    const later = (await call(h, 'linkedin_save_draft', { text: 'Later', day: '2027-01-05', visibility: 'CONNECTIONS', images })).data!;
+    expect(later).toEqual({ draft: expect.stringMatching(/^[0-9a-f]{6}$/), day: '2027-01-05' });
+    h.clock.time += 1000;
+    const some = (await call(h, 'linkedin_save_draft', { text: 'Some day, with **bold**' })).data!;
+    expect(some.warnings).toEqual(['The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.']);
+    h.clock.time += 1000;
+    const today = (await call(h, 'linkedin_save_draft', { text: 'Today', day: '2026-12-30' })).data!;
+    h.clock.time += 1000;
+    const missed = (await call(h, 'linkedin_save_draft', { text: 'Missed', day: '2026-12-01' })).data!;
+    expect((await call(h, 'linkedin_list_drafts')).data).toEqual({
+      today: '2026-12-30',
+      drafts: [
+        { draft: missed.draft, day: '2026-12-01', due: true, post: { ...DEFAULTS, text: 'Missed' }, createdAt: '2026-12-30T12:00:03.000Z' },
+        { draft: today.draft, day: '2026-12-30', due: true, post: { ...DEFAULTS, text: 'Today' }, createdAt: '2026-12-30T12:00:02.000Z' },
+        { draft: later.draft, day: '2027-01-05', post: { ...DEFAULTS, text: 'Later', visibility: 'CONNECTIONS', images }, createdAt: '2026-12-30T12:00:00.000Z' },
+        { draft: some.draft, post: { ...DEFAULTS, text: 'Some day, with **bold**' }, createdAt: '2026-12-30T12:00:01.000Z' },
+      ],
+    });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { due: true }))).toEqual({ texts: ['Missed', 'Today'], others: 2 });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { query: 'day some' }))).toEqual({ texts: ['Some day, with **bold**'], others: 3 });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { query: 'nothing' }))).toEqual({ texts: [], others: 4 });
+    // Nothing of this is LinkedIn's business.
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  const namesOf = ({ data }: { data?: Record<string, any> }) => ({ texts: data!.drafts.map(({ post }: { post: { text: string } }) => post.text), others: data!.others });
+
+  it("are due by the user's day, not UTC's", async () => {
+    const h = await drafting();
+    await call(h, 'linkedin_save_draft', { text: 'New year', day: '2027-01-01' });
+    // Tests run in Warsaw, an hour ahead.
+    h.clock.time = Date.parse('2026-12-31T22:59:59Z');
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { due: true })).texts).toEqual([]);
+    h.clock.time += 1000;
+    expect((await call(h, 'linkedin_list_drafts', { due: true })).data).toMatchObject({ today: '2027-01-01', drafts: [{ due: true, post: { text: 'New year' } }] });
+  });
+
+  it('are replaced and deleted by their ID', async () => {
+    const h = await drafting();
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'First', day: '2027-01-05' })).data!;
+    h.clock.time += 60_000;
+    expect((await call(h, 'linkedin_save_draft', { draft, text: 'Second' })).data).toEqual({ draft });
+    expect(await h.drafts.list()).toEqual([{ id: draft, post: { ...DEFAULTS, text: 'Second' }, createdAt: '2026-12-30T12:00:00.000Z', changedAt: '2026-12-30T12:01:00.000Z' }]);
+    expect((await call(h, 'linkedin_delete_draft', { draft })).data).toEqual({ deleted: true, post: { ...DEFAULTS, text: 'Second' } });
+    expect((await call(h, 'linkedin_list_drafts')).data).toEqual({ today: '2026-12-30', drafts: [] });
+    const gone = `There is no draft "${draft}": it may have been published or deleted. linkedin_list_drafts has those there are.`;
+    expect(await call(h, 'linkedin_delete_draft', { draft })).toEqual(failsWith(gone));
+    expect(await call(h, 'linkedin_save_draft', { draft, text: 'Third' })).toEqual(failsWith(gone));
+  });
+
+  it('go once they are published, and stay when that fails', async () => {
+    const h = await drafting();
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'Out now', day: '2026-12-30' })).data!;
+    const { post } = (await call(h, 'linkedin_list_drafts')).data!.drafts[0];
+    expect((await call(h, 'linkedin_preview_post', { ...post, draft })).isError).toBe(false);
+    h.linkedin.refuse('/rest/posts', 422, 'Not now');
+    expect((await call(h, 'linkedin_create_post', { ...post, draft })).isError).toBe(true);
+    expect(await h.drafts.list()).toHaveLength(1);
+    h.linkedin.reset();
+    expect((await call(h, 'linkedin_create_post', { ...post, draft })).data).toMatchObject({ postUrn: expect.any(String) });
+    expect(h.linkedin.posts.at(-1)).toMatchObject({ commentary: 'Out now' });
+    expect(await h.drafts.list()).toEqual([]);
+    // One deleted meanwhile doesn't keep a post from being published.
+    expect((await call(h, 'linkedin_create_post', { text: 'Again', draft })).isError).toBe(false);
+  });
+
+  it('take only what a post can have', async () => {
+    const h = await drafting();
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', images: [photo()], document: { source: 'a.pdf' } })).text).toBe('A post can have only one of: article, images, document, video, poll or repost.');
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', date: '2026-12-31' })).text).toContain('Unrecognized key: "date"');
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', day: 'tomorrow' })).text).toContain('"tomorrow" is not a date. Write it as YYYY-MM-DD');
+    expect(await h.drafts.list()).toEqual([]);
+  });
+
+  it('are offered in local mode, where Claude knows of them when a post is to go out later', async () => {
+    const h = await drafting();
+    expect(h.client.getInstructions()).toContain(
+      'tell them so before they approve it, and offer to keep it on this computer with linkedin_save_draft, for them to publish when they come back for it, or ' +
+        "the final text to paste into LinkedIn's own post editor, where the clock icon schedules it.",
+    );
+    const tools = await offeredTools(h);
+    expect(tools.linkedin_create_post!.description).toContain("as the signed-in member. It can't be scheduled: linkedin_save_draft keeps it for later. Optionally attach ONE of:");
+    expect(tools.linkedin_create_post!.inputSchema.properties).toHaveProperty('draft');
+    const without = await offeredTools(await harness());
+    expect(without).not.toHaveProperty('linkedin_save_draft');
+    expect(without.linkedin_create_post!.inputSchema.properties).not.toHaveProperty('draft');
+  });
+});
+
+describe('linkedin_find_company', () => {
+  const acme = { name: 'Acme Ltd', organization: 'urn:li:organization:12', url: 'https://www.linkedin.com/company/12/', tag: '@[Acme Ltd](urn:li:organization:12)' };
+  const globex = { name: 'Globex', organization: 'urn:li:organization:34', url: 'https://www.linkedin.com/company/34/', tag: '@[Globex](urn:li:organization:34)' };
+  const ASK =
+    'Ask the user for the exact name of its LinkedIn Page and its ID: the number after currentCompany in the address of the search that opens when they click the number of employees on the Page.';
+
+  it('finds the companies tagged before, by their name', async () => {
+    const h = await harness({ history: await newHistory() });
+    expect((await call(h, 'linkedin_find_company')).data).toEqual({ companies: [] });
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: `With ${acme.tag}` })).data!;
+    const found = async (args: Record<string, unknown> = {}) => (await call(h, 'linkedin_find_company', args)).data!.companies;
+    expect(await found({ company: 'acme' })).toEqual([{ ...acme, lastTaggedAt: expect.any(String) }]);
+    // The post no longer has it, but the user may tag it again.
+    await call(h, 'linkedin_edit_post', { post: postUrn, text: `With ${globex.tag}` });
+    expect(await found()).toEqual([{ ...globex, lastTaggedAt: expect.any(String) }, { ...acme, lastTaggedAt: expect.any(String) }]);
+    expect(await found({ company: 'https://www.linkedin.com/company/12/admin/' })).toMatchObject([acme]);
+    const requests = h.linkedin.requests.length;
+    expect(await call(h, 'linkedin_find_company', { company: 'Initech' })).toEqual(failsWith(`No company like "Initech" was tagged from this computer yet. ${ASK}`));
+    expect(await call(h, 'linkedin_find_company', { company: 'linkedin.com/company/initech' })).toEqual(
+      failsWith(`Looking up a Page by its address needs "List my LinkedIn Pages" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API). ${ASK}`),
+    );
+    expect(h.linkedin.requests).toHaveLength(requests);
+  });
+
+  it('looks any other up by the address of its Page', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES, history: await newHistory() });
+    h.linkedin.pageAddresses = { acme: '12' };
+    h.linkedin.pageNames = { 12: 'Acme Ltd', 34: 'Globex' };
+    expect((await call(h, 'linkedin_find_company', { company: 'https://www.linkedin.com/company/acme/about/?viewAsMember=true' })).data).toEqual({ companies: [acme] });
+    expect(h.linkedin.requests.at(-1)!.url.search).toBe('?q=vanityName&vanityName=acme');
+    expect((await call(h, 'linkedin_find_company', { company: 'www.linkedin.com/company/34' })).data).toEqual({ companies: [globex] });
+    for (const address of ['nobody', '56']) {
+      expect(await call(h, 'linkedin_find_company', { company: `linkedin.com/company/${address}` })).toEqual(
+        failsWith(`LinkedIn has no Page at linkedin.com/company/${address}, or doesn't tell its name. Check the address. ${ASK}`),
+      );
+    }
+    expect((await call(h, 'linkedin_find_company', { company: 'Acme' })).text).toBe(
+      `No company like "Acme" was tagged from this computer yet. ${ASK} Or ask for the address of its Page, such as linkedin.com/company/acme, and pass that.`,
+    );
+  });
+
+  it('is there wherever it can find anything, and then the first thing to try for a tag', async () => {
+    const remote = await harness({ mode: 'remote', scopes: LIST_PAGES_SCOPES });
+    const description = "Finds the exact name and the ID of a company's LinkedIn Page, which tagging it in a post takes: any, by the address of its Page, such as linkedin.com/company/acme. Use it before you ask the user for them. Returns the tag to put in the text of the post.";
+    expect((await offeredTools(remote)).linkedin_find_company!.description).toBe(description);
+    expect((await call(remote, 'linkedin_find_company', { company: 'Acme' })).text).toMatch(/^"Acme" is not the address of a Page\. Ask/);
+    const text = async (h: Harness) => (await offeredTools(h)).linkedin_create_post!.inputSchema.properties!.text as { description: string };
+    expect((await text(remote)).description).toContain('never guess the name or the ID: look with linkedin_find_company, then ask the user. People');
+    const neither = await harness();
+    expect(await offeredTools(neither)).not.toHaveProperty('linkedin_find_company');
+    expect((await text(neither)).description).toContain('never guess the name or the ID: ask the user. People');
   });
 });
 

@@ -10,7 +10,7 @@ import { attachedContent, ATTACHMENTS, createAttachments, hasLink, NO_CARD } fro
 import { describeChanges } from '../changes.js';
 import { characters, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { picturesOf } from '../pictures.js';
-import { postInput, TAGGING } from '../post-input.js';
+import { postInput, tagging } from '../post-input.js';
 import { describeAttachment, descriptions } from '../post-question.js';
 import { activityMixUp, duplicateOf, explainRefusal } from '../post-refusals.js';
 import { mayBePublished, publishing } from '../publishing.js';
@@ -25,9 +25,12 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
+  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
-  const input = postInput(toolkit);
+  const post = postInput(toolkit);
+  const input = drafts
+    ? post.extend({ draft: z.string().optional().describe('The ID of the draft from linkedin_list_drafts that this publishes, which is then deleted.') })
+    : post;
 
   tool(
     'linkedin_preview_post',
@@ -113,7 +116,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       description:
         'Publishes a post to LinkedIn immediately, as the signed-in member' +
         (organizations ? ' or a LinkedIn Page they administer' : '') +
-        ". It can't be scheduled or saved as a draft. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
+        `. It can't be scheduled${drafts ? ': linkedin_save_draft keeps it for later' : ' or saved as a draft'}. ` +
+        "Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
         `Check it with linkedin_preview_post first${askApproval ? ', unless it is only text without links or company tags' : ''}.`,
       inputSchema: input,
       outputSchema: z.object({
@@ -176,6 +180,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       });
       const url = postUrl(postUrn);
       await remember((history) => history.add({ postUrn, url, ...details }));
+      // Published all the same if the draft can't be deleted, or is gone already.
+      if ('draft' in args && typeof args.draft === 'string') await drafts?.delete(args.draft).catch(() => {});
       return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text, 'post') };
     },
   );
@@ -235,7 +241,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
-        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown). Keep the company tags the post has, or the edit removes them. ${TAGGING}`),
+        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown). Keep the company tags the post has, or the edit removes them. ${tagging(toolkit)}`),
       }),
       outputSchema: z.object({
         updated: z.boolean(),

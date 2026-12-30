@@ -572,6 +572,13 @@ export class LinkedInClient {
     return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
   }
 
+  /** The number and name of the Page whose address has this name of its own, whatever the member's role; undefined when there is none. */
+  async findPage(vanityName: string): Promise<{ id: string; name?: string } | undefined> {
+    const { json } = await this.callForJson<{ elements?: Array<{ id?: number; localizedName?: string }> }>('GET', `/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`);
+    const [page] = json.elements ?? [];
+    return page?.id === undefined ? undefined : { id: String(page.id), name: page.localizedName };
+  }
+
   /**
    * Like {@link call}, for reads and for registering uploads, whose answer is a JSON object. It is read before the
    * request counts as done: a connection that breaks off halfway through the answer is as good a reason to ask again.

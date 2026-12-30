@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { Drafts } from './auth/drafts.js';
 import { systemKeychain } from './auth/keychain.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
@@ -106,6 +107,7 @@ function runStdio(): void {
         apiBaseUrl: config.apiBaseUrl,
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
+        drafts: new Drafts(config.draftsFile),
         updateNotice: () => updates?.notice,
         askApproval: config.askApproval,
         confirmationKey,

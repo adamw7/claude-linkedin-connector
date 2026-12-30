@@ -46,6 +46,13 @@ export async function writePrivateJsonFile(path: string, value: unknown): Promis
   await chmod(path, 0o600).catch(() => {});
 }
 
+/** Keeps a file that is damaged, or from a newer version, under another name, instead of overwriting what it holds. */
+export async function setAside(path: string, now: number): Promise<void> {
+  await rename(path, `${path}.unreadable-${now}`).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
 /** Reading and writing one small file takes milliseconds: a lock this old was left by a process that died holding it. */
 const STALE_LOCK_MS = 5_000;
 const LOCK_RETRY_MS = 20;

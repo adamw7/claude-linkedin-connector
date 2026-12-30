@@ -70,6 +70,13 @@ export function attachedContent({ images, document, video, article }: PreparedPo
   };
 }
 
+/** Refuses more than LinkedIn lets a post have. */
+export function checkOneAttachment({ article, images, document, video, poll, repost }: Pick<PostArguments, 'article' | 'images' | 'document' | 'video' | 'poll' | 'repost'>): void {
+  if ([article, images, document, video, poll, repost].filter((value) => value !== undefined).length > 1) {
+    throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
+  }
+}
+
 /** Loading what is attached to a post, and uploading it. */
 export function createAttachments({ mode, sources, load, pageUrn, upload, uploadVideo }: Toolkit) {
   /** Puts together the preview card of a link from what is given and what its page says, for {@link preparePost}. */
@@ -131,9 +138,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
   const preparePost = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
     const { signal, reserve } = call;
-    if ([args.article, args.images, args.document, args.video, args.poll, args.repost].filter((value) => value !== undefined).length > 1) {
-      throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
-    }
+    checkOneAttachment(args);
     if (args.organization) {
       pageUrn(args.organization);
       if (args.visibility === 'CONNECTIONS') {

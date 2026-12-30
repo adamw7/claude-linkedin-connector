@@ -40,6 +40,9 @@ export function escapePostText(text: string): string {
   return result + escapeLittleText(text.slice(end));
 }
 
+/** The tag of a company, as {@link escapePostText} takes it. */
+export const companyTag = (name: string, organization: string): string => `@[${name}](${organization})`;
+
 /** The companies a post's text tags. */
 export function companyTags(text: string): Array<{ name: string; organization: string }> {
   return Array.from(text.matchAll(COMPANY_TAG), (match) => ({ name: match[1]!, organization: `urn:li:organization:${match[2]}` }));

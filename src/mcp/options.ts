@@ -1,3 +1,4 @@
+import type { Drafts } from '../auth/drafts.js';
 import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import type { Feature } from '../linkedin/scopes.js';
@@ -21,6 +22,8 @@ export interface ConnectorOptions {
   localFileDirs?: string[];
   /** Local mode: remembers published posts, so later conversations can find them to edit or delete. */
   history?: PostHistory;
+  /** Local mode: posts the user saved for later. */
+  drafts?: Drafts;
   /** Local mode: what to tell the user about a newer version of the connector, if there is one. */
   updateNotice?: () => string | undefined;
   sleep?: (ms: number) => Promise<void>;
