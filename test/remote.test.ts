@@ -1,14 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { gzipSync } from 'node:zlib';
-import {
-  Client,
-  StreamableHTTPClientTransport,
-  UnauthorizedError,
-  type OAuthClientProvider,
-  type StoredOAuthClientInformation,
-  type StoredOAuthTokens,
-} from '@modelcontextprotocol/client';
+import { Client, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, loadRemoteConfig, type RemoteConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
@@ -16,15 +9,14 @@ import { ApiVersion } from '../src/linkedin/versions.js';
 import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
-import { callbackUrl, dataUri, MP4, PDF, PNG, serve, startServer } from './helpers/http.js';
+import { dataUri, MP4, PDF, PNG, serve, startServer } from './helpers/http.js';
 import { HEIC } from './helpers/images.js';
+import { approve, authorizeUrl, Browser, connect, consentForm, destination, jsonOf, obtainCode, pkce, postJson, REDIRECT, register, registerClient, type RemoteServer, token } from './helpers/oauth-client.js';
+import { oauthProvider } from './helpers/oauth-provider.js';
 
-interface Remote {
-  base: string;
-  mcpUrl: URL;
+interface Remote extends RemoteServer {
   linkedin: FakeLinkedIn;
   logs: Array<Record<string, unknown>>;
-  scopes: string[];
   /** Replaces the app behind the same URL with one using changed settings, like a redeploy. */
   restart: (changes: Partial<RemoteConfig>) => Promise<void>;
 }
@@ -89,88 +81,6 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
   };
 }
 
-/** Plays the user's browser: keeps cookies and never follows redirects automatically. */
-class Browser {
-  readonly cookies = new Map<string, string>();
-
-  async get(url: string): Promise<Response> {
-    return this.send(url, { method: 'GET' });
-  }
-
-  async post(url: string, form: Record<string, string>, origin?: string): Promise<Response> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (origin) headers.Origin = origin;
-    return this.send(url, { method: 'POST', headers, body: new URLSearchParams(form).toString() });
-  }
-
-  private async send(url: string, init: RequestInit): Promise<Response> {
-    const headers = new Headers(init.headers);
-    if (this.cookies.size > 0) headers.set('Cookie', [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '));
-    const response = await fetch(url, { ...init, headers, redirect: 'manual' });
-    for (const cookie of response.headers.getSetCookie()) {
-      const [pair = '', ...attributes] = cookie.split(';');
-      const index = pair.indexOf('=');
-      const name = pair.slice(0, index).trim();
-      const value = pair.slice(index + 1).trim();
-      if (!value || attributes.some((attribute) => /expires=Thu, 01 Jan 1970/i.test(attribute))) this.cookies.delete(name);
-      else this.cookies.set(name, value);
-    }
-    return response;
-  }
-}
-
-/**
- * The Origin a browser sends when a form on `page` is submitted to `action`: the Fetch spec
- * replaces it with "null" for POST navigations when the page's referrer policy forbids it.
- */
-function formOrigin(page: Response, action: string): string {
-  const pageOrigin = new URL(page.url).origin;
-  switch (page.headers.get('referrer-policy')) {
-    case 'no-referrer':
-      return 'null';
-    case 'same-origin':
-      return new URL(action).origin === pageOrigin ? pageOrigin : 'null';
-    default:
-      return pageOrigin;
-  }
-}
-
-function hiddenField(html: string, name: string): string {
-  const match = new RegExp(`name="${name}" value="([^"]*)"`).exec(html);
-  if (!match) throw new Error(`No ${name} field in consent page`);
-  return match[1]!;
-}
-
-/** Approves the consent screen and plays LinkedIn's redirect back. Returns where the client is finally sent. */
-async function approve(
-  browser: Browser,
-  authorizationUrl: string,
-  options: { decision?: string; linkedInQuery?: Record<string, string>; scope?: string } = {},
-): Promise<URL> {
-  const consentPage = await browser.get(authorizationUrl);
-  expect(consentPage.status).toBe(200);
-  const html = await consentPage.text();
-  const action = new URL('/authorize', authorizationUrl).href;
-  const decided = await browser.post(
-    action,
-    { consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: options.decision ?? 'approve' },
-    formOrigin(consentPage, action),
-  );
-  expect(decided.status).toBe(302);
-  const next = destination(decided);
-  if (next.origin !== OAUTH_BASE) return next;
-  expect(next.pathname).toBe('/oauth/v2/authorization');
-  expect(next.searchParams.get('client_id')).toBe('test-client');
-  expect(next.searchParams.get('scope')).toBe(options.scope ?? 'openid profile email w_member_social');
-  expect(next.searchParams.get('redirect_uri')).toBe(new URL('/oauth/callback', authorizationUrl).href);
-  const back = await browser.get(callbackUrl(next.href, options.linkedInQuery ?? { code: 'li-code' }));
-  expect(back.status).toBe(302);
-  return destination(back);
-}
-
-/** Where `response` redirects to. */
-const destination = (response: Response) => new URL(response.headers.get('location')!);
-
 /** Submits the consent page's form, from a page of `origin`. */
 const submit = (remote: Remote, browser: Browser, form: Record<string, string>, origin = remote.base) =>
   browser.post(`${remote.base}/authorize`, form, origin);
@@ -179,55 +89,13 @@ const submit = (remote: Remote, browser: Browser, form: Record<string, string>, 
 const approvedCallback = (remote: Remote, decided: Response) =>
   `${remote.base}/oauth/callback?code=li-code&state=${destination(decided).searchParams.get('state')}`;
 
-const postJson = (url: string | URL, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) =>
-  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
-
 /** What an MCP client says it takes back. */
 const MCP_ACCEPT = 'application/json, text/event-stream';
-
-/** The JSON a server answered with, and the status. */
-const jsonOf = async (response: Response) => ({ status: response.status, body: (await response.json()) as Record<string, any> });
 
 /** What /mcp says about a request it turns down. */
 const rpcError = (message: string, code = -32600) => ({ jsonrpc: '2.0', error: { code, message }, id: null });
 
 const basic = (credentials: string) => `Basic ${Buffer.from(credentials).toString('base64')}`;
-
-function pkce() {
-  const verifier = randomBytes(32).toString('base64url');
-  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
-}
-
-const register = async (remote: Remote, metadata: Record<string, unknown>) => jsonOf(await postJson(`${remote.base}/register`, metadata));
-
-const REDIRECT = 'http://localhost:7777/callback';
-
-/** Registers a public client and returns its ID. */
-async function registerClient(remote: Remote, metadata: Record<string, unknown> = {}): Promise<string> {
-  return (await register(remote, { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', ...metadata })).body.client_id;
-}
-
-/** Where a client sends the user to connect; `params` has its ID, and what differs from a request that is fine. */
-function authorizeUrl(remote: Remote, params: Record<string, string | undefined>): string {
-  const url = new URL('/authorize', remote.base);
-  const fine = { response_type: 'code', redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256' };
-  for (const [key, value] of Object.entries({ ...fine, ...params })) if (value !== undefined) url.searchParams.set(key, value);
-  return url.href;
-}
-
-async function token(remote: Remote, form: Record<string, string>, headers: Record<string, string> = {}) {
-  return jsonOf(await fetch(`${remote.base}/token`, { method: 'POST', headers, body: new URLSearchParams(form) }));
-}
-
-/** Registers a public client and runs the browser part of the flow; returns the code, and the form that exchanges it for a token. */
-async function obtainCode(remote: Remote, extra: Record<string, string> = {}) {
-  const clientId = await registerClient(remote, { client_name: 'Test' });
-  const { verifier, challenge } = pkce();
-  const params = { client_id: clientId, code_challenge: challenge, state: 'client-state', resource: remote.mcpUrl.href, ...extra };
-  const landing = await approve(new Browser(), authorizeUrl(remote, params), { scope: remote.scopes.join(' ') });
-  const code = landing.searchParams.get('code')!;
-  return { clientId, verifier, code, landing, form: { grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier } };
-}
 
 /** Registers a public client and opens the consent page in `browser`; returns the page and its form, ready to approve. */
 async function openConsent(remote: Remote, browser: Browser, params: Record<string, string> = {}, metadata: Record<string, unknown> = {}) {
@@ -235,19 +103,21 @@ async function openConsent(remote: Remote, browser: Browser, params: Record<stri
   const page = await browser.get(authorizeUrl(remote, { client_id: clientId, ...params }));
   expect(page.status).toBe(200);
   const html = await page.text();
-  return { clientId, page, html, form: { consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: 'approve' } };
+  return { clientId, page, html, form: consentForm(html) };
 }
 
-/** Runs the whole flow and returns the client's ID, its access token for /mcp and, if LinkedIn gives them, its refresh token. */
-async function connect(remote: Remote) {
-  const { clientId, form } = await obtainCode(remote);
-  const { access_token: bearer, refresh_token: refresh } = (await token(remote, form)).body as Record<string, string>;
-  return { clientId, bearer: bearer!, refresh: refresh! };
-}
 const accessToken = async (remote: Remote): Promise<string> => (await connect(remote)).bearer;
 
 const signedInTransport = async (remote: Remote) =>
   new StreamableHTTPClientTransport(remote.mcpUrl, { requestInit: { headers: { Authorization: `Bearer ${await accessToken(remote)}` } } });
+
+/** An MCP client that is signed in, until the test ends. */
+async function signedInClient(remote: Remote): Promise<Client> {
+  const client = new Client({ name: 'e2e', version: '1.0.0' });
+  onTestFinished(() => client.close());
+  await client.connect(await signedInTransport(remote));
+  return client;
+}
 
 /** A GET with a chosen Host header, which fetch() won't send. */
 function getWithHost(url: string, host: string): Promise<number> {
@@ -268,45 +138,6 @@ function mcp(remote: Remote, bearer: string, method: string, params?: Record<str
 const ping = (remote: Remote, bearer: string) => mcp(remote, bearer, 'ping');
 const profile = (remote: Remote, bearer: string) => mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {} });
 
-class TestOAuthProvider implements OAuthClientProvider {
-  clientInfo: StoredOAuthClientInformation | undefined;
-  saved: StoredOAuthTokens | undefined;
-  verifier = '';
-  authorizationUrl: URL | undefined;
-  readonly redirectUrl = REDIRECT;
-
-  get clientMetadata() {
-    return {
-      client_name: 'Claude (test)',
-      redirect_uris: [REDIRECT],
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-      token_endpoint_auth_method: 'none',
-    };
-  }
-  clientInformation() {
-    return this.clientInfo;
-  }
-  saveClientInformation(info: StoredOAuthClientInformation) {
-    this.clientInfo = info;
-  }
-  tokens() {
-    return this.saved;
-  }
-  saveTokens(tokens: StoredOAuthTokens) {
-    this.saved = tokens;
-  }
-  redirectToAuthorization(url: URL) {
-    this.authorizationUrl = url;
-  }
-  saveCodeVerifier(verifier: string) {
-    this.verifier = verifier;
-  }
-  codeVerifier() {
-    return this.verifier;
-  }
-}
-
 const logged = (remote: Remote, event: string) => remote.logs.filter((entry) => entry.event === event);
 
 /** What the server logged about the OAuth requests it refused, without the fields all of them have. */
@@ -317,12 +148,12 @@ function refusals(remote: Remote): Array<Record<string, unknown>> {
 describe('remote connector end to end', () => {
   it('lets an MCP client discover, register, authorize and post', async () => {
     const remote = await startRemote();
-    const provider = new TestOAuthProvider();
+    const { provider, saved } = oauthProvider(REDIRECT, 'Claude (test)');
 
     const first = new Client({ name: 'e2e', version: '1.0.0' });
     await expect(first.connect(new StreamableHTTPClientTransport(remote.mcpUrl, { authProvider: provider }))).rejects.toThrow(UnauthorizedError);
-    expect(provider.clientInfo?.client_id).toBeDefined();
-    const authorizationUrl = provider.authorizationUrl!;
+    expect(saved.client?.client_id).toBeDefined();
+    const authorizationUrl = saved.authorizationUrl!;
     expect(authorizationUrl.searchParams.get('resource')).toBe(remote.mcpUrl.href);
     expect(authorizationUrl.searchParams.get('code_challenge_method')).toBe('S256');
 
@@ -331,8 +162,8 @@ describe('remote connector end to end', () => {
     expect(landing.searchParams.get('iss')).toBe(remote.base);
     const transport = new StreamableHTTPClientTransport(remote.mcpUrl, { authProvider: provider });
     await transport.finishAuth(landing.searchParams);
-    expect(provider.saved?.token_type).toBe('Bearer');
-    expect(provider.saved?.access_token).not.toContain('li-token');
+    expect(saved.tokens?.token_type).toBe('Bearer');
+    expect(saved.tokens?.access_token).not.toContain('li-token');
 
     const client = new Client({ name: 'e2e', version: '1.0.0' });
     await client.connect(transport);
@@ -391,7 +222,7 @@ describe('remote connector end to end', () => {
     expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'http_request', method: 'POST', path: '/mcp', requestId: call.requestId }));
     // Neither tokens, codes nor post text reach the logs.
     const everything = JSON.stringify(remote.logs);
-    for (const secret of ['li-token', 'li-code', provider.saved!.access_token, 'Hello from Claude', 'Hello with a picture', 'Hello once more', 'signed-url-secret']) {
+    for (const secret of ['li-token', 'li-code', saved.tokens!.access_token, 'Hello from Claude', 'Hello with a picture', 'Hello once more', 'signed-url-secret']) {
       expect(everything).not.toContain(secret);
     }
   });
@@ -1771,20 +1602,14 @@ describe('approval', () => {
   it('takes a code only from the account it was made for, on every replica', async () => {
     const remote = await startRemote({ askApproval: true });
     const post = { text: 'Launch day' };
-    const connect = async () => {
-      const client = new Client({ name: 'e2e', version: '1.0.0' });
-      onTestFinished(() => client.close());
-      await client.connect(await signedInTransport(remote));
-      return client;
-    };
     const codeFor = async (client: Client) =>
       ((await client.callTool({ name: 'linkedin_preview_post', arguments: post })).structuredContent as { confirmation: string }).confirmation;
     const publish = async (client: Client, confirmation: string) => (await client.callTool({ name: 'linkedin_create_post', arguments: { ...post, confirmation } })).isError !== true;
 
-    const member = await connect();
+    const member = await signedInClient(remote);
     // Someone else who may use this server can't have it make a code for a page to pass on.
     remote.linkedin.on('/v2/userinfo', () => Response.json({ ...MEMBER, sub: 'someone-else' }));
-    const code = await codeFor(await connect());
+    const code = await codeFor(await signedInClient(remote));
     expect(await publish(member, code)).toBe(false);
     expect(remote.linkedin.posts).toHaveLength(0);
 
@@ -1832,12 +1657,10 @@ describe('media in memory', () => {
     const preview = async (mediaMemoryBytes: number) => {
       most = 0;
       const remote = await startRemote({ mediaMemoryBytes });
-      const client = new Client({ name: 'e2e', version: '1.0.0' });
-      await client.connect(await signedInTransport(remote));
+      const client = await signedInClient(remote);
       const images = [{ source: `${site.url}/a.png` }];
       const results = await Promise.all([1, 2, 3].map(() => client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Hi', images } })));
       expect(results.map(({ structuredContent }) => structuredContent)).toMatchObject(Array(3).fill({ images: 1 }));
-      await client.close();
       return most;
     };
     expect(await preview(1024 * 1024)).toBe(1);
@@ -1849,9 +1672,7 @@ describe('media in memory', () => {
 describe('the upload page', () => {
   /** A connected client that calls tools. */
   async function connected(remote: Remote) {
-    const client = new Client({ name: 'e2e', version: '1.0.0' });
-    await client.connect(await signedInTransport(remote));
-    onTestFinished(() => client.close());
+    const client = await signedInClient(remote);
     return async (name: string, args: Record<string, unknown> = {}) => {
       const { structuredContent, content, isError } = await client.callTool({ name, arguments: args });
       return { data: structuredContent as Record<string, any> | undefined, text: isError ? (content as Array<{ text: string }>)[0]!.text : undefined };
@@ -2011,9 +1832,7 @@ describe('the upload page', () => {
   });
 
   it('is what Claude is told to use for files attached to the chat', async () => {
-    const client = new Client({ name: 'e2e', version: '1.0.0' });
-    await client.connect(await signedInTransport(await startRemote()));
-    onTestFinished(() => client.close());
+    const client = await signedInClient(await startRemote());
     expect(client.getInstructions()).toContain('Give the user a page to upload it on with linkedin_get_upload_link, or ask for a link to the file itself.');
     const { tools } = await client.listTools();
     const { inputSchema } = tools.find(({ name }) => name === 'linkedin_create_post')!;

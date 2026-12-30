@@ -18,14 +18,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { FakeLinkedIn, MEMBER, overHttp } from '../test/helpers/fake-linkedin.ts';
 import { HEIC } from '../test/helpers/images.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const spec = process.argv[2];
 const work = mkdtempSync(join(tmpdir(), 'package-smoke-'));
-const MEMBER = { sub: 'smoke123', name: 'Ada Lovelace', email: 'ada@example.com', email_verified: true };
 /** 1x1 PNG. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const POST_URN = /^urn:li:share:\d+$/;
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const children = [];
 const clients = [];
@@ -40,52 +41,6 @@ function npm(args, cwd = work) {
   const result = spawnSync('npm', args, { cwd, encoding: 'utf8', env });
   check(result.status === 0, `npm ${args.join(' ')} failed`, result.stderr);
   return result.stdout;
-}
-
-/** LinkedIn's OAuth, REST and upload endpoints, just enough for one sign-in and one post. Records every request. */
-async function startFakeLinkedIn() {
-  const requests = [];
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, base);
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const body = Buffer.concat(chunks);
-    requests.push({ method: req.method, path: decodeURIComponent(url.pathname), headers: req.headers, body });
-    const json = (status, value, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(value));
-    const route = `${req.method} ${url.pathname}`;
-    if (route === 'GET /oauth/v2/authorization') {
-      // The member approves at once.
-      const back = new URL(url.searchParams.get('redirect_uri'));
-      back.searchParams.set('code', 'smoke-code');
-      back.searchParams.set('state', url.searchParams.get('state'));
-      return res.writeHead(302, { Location: back.href }).end();
-    }
-    if (route === 'POST /oauth/v2/accessToken') {
-      const form = new URLSearchParams(body.toString());
-      if (form.get('client_secret') !== 'smoke-secret' || form.get('code') !== 'smoke-code') return json(400, { error: 'invalid_grant' });
-      return json(200, { access_token: 'smoke-token', expires_in: 5_184_000, scope: 'email,openid,profile,w_member_social' });
-    }
-    if (route === 'POST /oauth/v2/introspectToken') return json(200, { active: false });
-    if (req.method === 'PUT' && url.pathname.startsWith('/upload/')) return res.writeHead(201).end();
-    if (req.headers.authorization !== 'Bearer smoke-token') return json(401, { status: 401, message: 'Invalid access token' });
-    if (route === 'GET /v2/userinfo') return json(200, MEMBER);
-    if (route === 'POST /rest/images' && url.searchParams.get('action') === 'initializeUpload') {
-      return json(200, { value: { uploadUrl: `${base}/upload/image`, image: 'urn:li:image:D4Esmoke' } });
-    }
-    if (req.method === 'GET' && url.pathname.startsWith('/rest/images/')) return json(200, { status: 'AVAILABLE' });
-    if (route === 'POST /rest/posts') return res.writeHead(201, { 'x-restli-id': 'urn:li:share:7000000000000000001' }).end();
-    return json(404, { status: 404, message: `No route for ${route}` });
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  return {
-    base,
-    requests,
-    close: () => {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
 }
 
 async function freePort() {
@@ -175,17 +130,22 @@ async function main() {
   const server = JSON.parse(/\{.*\}/.exec(added ?? '{}')[0]);
   check(server.args?.length === 1 && realpathSync(server.args[0]) === realpathSync(join(installed, 'dist', 'index.js')), 'setup registered an unexpected server', server);
 
-  const linkedin = await startFakeLinkedIn();
+  const linkedin = new FakeLinkedIn();
+  const web = createServer(overHttp(linkedin)).listen(0, '127.0.0.1');
+  await once(web, 'listening');
+  const base = `http://127.0.0.1:${web.address().port}`;
   try {
     const folder = join(work, 'files');
     const photo = join(folder, 'photo.png');
     mkdirSync(folder);
     writeFileSync(photo, PNG);
     const local = env({
-      LINKEDIN_CLIENT_ID: 'smoke-client',
-      LINKEDIN_CLIENT_SECRET: 'smoke-secret',
-      LINKEDIN_API_BASE_URL: linkedin.base,
-      LINKEDIN_OAUTH_BASE_URL: linkedin.base,
+      LINKEDIN_CLIENT_ID: linkedin.app.id,
+      LINKEDIN_CLIENT_SECRET: linkedin.app.secret,
+      LINKEDIN_API_BASE_URL: base,
+      LINKEDIN_OAUTH_BASE_URL: base,
+      // One the fake LinkedIn has: an earlier release sends an older one by itself.
+      LINKEDIN_API_VERSION: '202609',
       LINKEDIN_REDIRECT_URI: `http://localhost:${await freePort()}/callback`,
       LINKEDIN_FILE_DIRS: folder,
     });
@@ -209,15 +169,15 @@ async function main() {
     // This client can't show the connector's question, so publishing takes the confirmation that comes with the preview.
     const args = { text: 'Smoke test (npm package)', images: [{ source: photo, altText: 'A pixel' }] };
     const unapproved = await client.callTool({ name: 'linkedin_create_post', arguments: args });
-    check(unapproved.isError && !linkedin.requests.some(({ method, path }) => method === 'POST' && path === '/rest/posts'), 'a post was published without approval', unapproved);
+    check(unapproved.isError && linkedin.posts.length === 0, 'a post was published without approval', unapproved);
     const { confirmation } = (await client.callTool({ name: 'linkedin_preview_post', arguments: args })).structuredContent ?? {};
     const result = await client.callTool({ name: 'linkedin_create_post', arguments: { ...args, confirmation } });
-    check(result.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'linkedin_create_post failed', { result, stderr: stderr() });
-    const upload = linkedin.requests.find((request) => request.method === 'PUT');
+    check(POST_URN.test(result.structuredContent?.postUrn), 'linkedin_create_post failed', { result, stderr: stderr() });
+    const [upload] = linkedin.find('PUT', '/images/');
     check(upload && sha256(upload.body) === sha256(PNG), 'the image was not uploaded byte for byte');
-    const post = JSON.parse(linkedin.requests.find((request) => request.method === 'POST' && request.path === '/rest/posts')?.body ?? '{}');
+    const [post] = linkedin.posts;
     check(
-      post.author === `urn:li:person:${MEMBER.sub}` && post.commentary === 'Smoke test \\(npm package\\)' && post.content?.media?.id === 'urn:li:image:D4Esmoke',
+      post?.author === `urn:li:person:${MEMBER.sub}` && post.commentary === 'Smoke test \\(npm package\\)' && post.content?.media?.id === 'urn:li:image:D1',
       'LinkedIn received an unexpected post',
       post,
     );
@@ -250,10 +210,10 @@ async function main() {
     });
     linkedin.requests.length = 0;
     const first = await signedOut.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'First post' } });
-    check(first.structuredContent?.postUrn === 'urn:li:share:7000000000000000001', 'the first post did not go out after signing in', { first, stderr: signedOut.stderr() });
+    check(POST_URN.test(first.structuredContent?.postUrn), 'the first post did not go out after signing in', { first, stderr: signedOut.stderr() });
     check(questions.length === 1 && questions[0] === 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nFirst post', 'unexpected questions to the user', questions);
-    const count = (path) => linkedin.requests.filter((request) => request.path === path).length;
-    check(count('/oauth/v2/authorization') === 1 && count('/rest/posts') === 1, 'expected one sign-in and one post', linkedin.requests.map(({ method, path }) => `${method} ${path}`));
+    const signIns = linkedin.find('GET', '/oauth/v2/authorization');
+    check(signIns.length === 1 && linkedin.posts.length === 1, 'expected one sign-in and one post', linkedin.requests.map(({ method, url }) => `${method} ${url.pathname}`));
     await signedOut.client.close();
 
     console.log('Starts the remote server, serves OAuth metadata and shuts down on SIGTERM');
@@ -273,7 +233,8 @@ async function main() {
     const code = await exited(server, 15_000);
     check(code === 0 && logs.includes('"event":"shutting_down"'), `exited with ${code} on SIGTERM`, logs);
   } finally {
-    linkedin.close();
+    web.closeAllConnections();
+    web.close();
   }
   console.log(`Smoke test passed for ${pack.name}@${pack.version}`);
 }

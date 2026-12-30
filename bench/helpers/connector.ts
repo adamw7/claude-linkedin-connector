@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,10 +10,10 @@ import { loadLocalConfig, loadRemoteConfig } from '../../src/config.js';
 import { ApiVersion } from '../../src/linkedin/versions.js';
 import { createConnectorServer } from '../../src/mcp/server.js';
 import { createRemoteApp } from '../../src/remote/app.js';
-import { pkceChallenge } from '../../src/remote/crypto.js';
 import { jsonLogger, type Logger } from '../../src/remote/logger.js';
 import { API_BASE, FakeLinkedIn, MEMBER, OAUTH_BASE } from '../../test/helpers/fake-linkedin.js';
 import { startServer } from '../../test/helpers/http.js';
+import type { RemoteServer } from '../../test/helpers/oauth-client.js';
 
 /** The LinkedIn app settings both modes are configured with, pointed at the fake LinkedIn. */
 const APP = {
@@ -90,9 +89,7 @@ export async function startLocal(): Promise<Local> {
   };
 }
 
-export interface Remote {
-  base: string;
-  mcpUrl: URL;
+export interface Remote extends RemoteServer {
   linkedin: FakeLinkedIn;
   /** The events logged at warn or error level: a benchmark that caused any measured something going wrong. */
   problems: string[];
@@ -121,6 +118,7 @@ export async function startRemote(): Promise<Remote> {
   return {
     base: config.publicUrl.origin,
     mcpUrl: remote.mcpUrl,
+    scopes: config.scopes,
     linkedin,
     problems,
     close: async () => {
@@ -128,80 +126,6 @@ export async function startRemote(): Promise<Remote> {
       await server.close();
     },
   };
-}
-
-/** Where the benchmark's OAuth client (a desktop app, say) receives the authorization code. */
-const REDIRECT_URI = 'http://localhost:7777/callback';
-
-function expectStatus(response: Response, status: number, step: string): void {
-  if (response.status !== status) throw new Error(`${step}: expected HTTP ${status}, got ${response.status}`);
-}
-
-function setCookie(response: Response, name: string): string {
-  const cookie = response.headers.getSetCookie().find((header) => header.startsWith(`${name}=`));
-  if (!cookie) throw new Error(`No ${name} cookie was set`);
-  return cookie.slice(0, cookie.indexOf(';'));
-}
-
-function hiddenField(html: string, name: string): string {
-  const match = new RegExp(`name="${name}" value="([^"]*)"`).exec(html);
-  if (!match) throw new Error(`No ${name} field on the consent page`);
-  return match[1]!;
-}
-
-/**
- * Connects an OAuth client to the remote connector as Claude and the member's browser do: registers the client,
- * approves the consent screen, signs in to LinkedIn and redeems the code. Returns the access token for /mcp.
- */
-export async function signIn(remote: Remote): Promise<string> {
-  const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
-  const registration = await fetch(`${remote.base}/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_name: 'Benchmark', redirect_uris: [REDIRECT_URI], token_endpoint_auth_method: 'none' }),
-  });
-  expectStatus(registration, 201, 'Registration');
-  const { client_id: clientId } = (await registration.json()) as { client_id: string };
-
-  const verifier = randomBytes(32).toString('base64url');
-  const authorize = new URL('/authorize', remote.base);
-  authorize.search = new URLSearchParams({
-    response_type: 'code',
-    client_id: clientId,
-    redirect_uri: REDIRECT_URI,
-    code_challenge: pkceChallenge(verifier),
-    code_challenge_method: 'S256',
-    state: 'bench',
-    resource: remote.mcpUrl.href,
-  }).toString();
-  const consentPage = await fetch(authorize);
-  expectStatus(consentPage, 200, 'Consent page');
-  const html = await consentPage.text();
-  const approved = await fetch(`${remote.base}/authorize`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { ...form, Cookie: setCookie(consentPage, 'csrf'), Origin: remote.base },
-    body: new URLSearchParams({ consent: hiddenField(html, 'consent'), csrf: hiddenField(html, 'csrf'), decision: 'approve' }),
-  });
-  expectStatus(approved, 302, 'Consent');
-
-  // LinkedIn signs the member in and sends the browser back with its code.
-  const linkedIn = new URL(approved.headers.get('location')!);
-  const callback = new URL(linkedIn.searchParams.get('redirect_uri')!);
-  callback.searchParams.set('code', 'li-code');
-  callback.searchParams.set('state', linkedIn.searchParams.get('state')!);
-  const back = await fetch(callback, { redirect: 'manual', headers: { Cookie: setCookie(approved, 'auth') } });
-  expectStatus(back, 302, 'LinkedIn callback');
-  const code = new URL(back.headers.get('location')!).searchParams.get('code');
-  if (!code) throw new Error(`The sign-in ended without a code: ${back.headers.get('location')}`);
-
-  const token = await fetch(`${remote.base}/token`, {
-    method: 'POST',
-    headers: form,
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, code_verifier: verifier, redirect_uri: REDIRECT_URI }),
-  });
-  expectStatus(token, 200, 'Token');
-  return ((await token.json()) as { access_token: string }).access_token;
 }
 
 /** An MCP client connected to the remote connector with this access token, as Claude connects to a custom connector. */

@@ -18,6 +18,8 @@ import { describe, expect, it } from 'vitest';
 // ArchUnitTS registers `toPassAsync` on Vitest's global expect, hence `globals: true` in vitest.config.ts.
 
 const notImporting = (pattern: RegExp) => (file: FileInfo) => !pattern.test(file.content);
+/** Checks each file of src/; `reason` is what one that fails is told. */
+const everyFile = (check: (file: FileInfo) => boolean, reason: string) => expect(projectFiles().inFolder('src/**').should().adhereTo(check, reason)).toPassAsync();
 
 // ArchUnitTS reports every file as depending on itself, so a target pattern must leave out the source file.
 const srcExcept = (file: string) => new RegExp(`^src/(?!${file.replaceAll('.', '\\.')}$)`);
@@ -63,34 +65,25 @@ describe('architecture', () => {
   });
 
   it('uses Express only in src/remote', async () => {
-    const rule = projectFiles()
-      .inFolder('src/**')
-      .should()
-      .adhereTo(
-        (file) => file.path.includes('src/remote/') || notImporting(/from '(express|@modelcontextprotocol\/express)'/)(file),
-        'only src/remote may import express',
-      );
-    await expect(rule).toPassAsync();
+    await everyFile(
+      (file) => file.path.includes('src/remote/') || notImporting(/from '(express|@modelcontextprotocol\/express)'/)(file),
+      'only src/remote may import express',
+    );
   });
 
   // stdout carries the MCP protocol in stdio mode, so a stray write there corrupts it. Other modules report through
   // an injected Logger or warn callback, which the composition root points at stderr.
   it('writes to the console, stdout and stderr only from the composition root and the JSON logger', async () => {
-    const rule = projectFiles()
-      .inFolder('src/**')
-      .should()
-      .adhereTo(
-        (file) =>
-          file.path.endsWith('src/cli.ts') ||
-          (/src\/(index|remote\/logger)\.ts$/.test(file.path) ? notImporting(/\bconsole\.|process\.stdout\b/)(file) : notImporting(/\bconsole\.|process\.(stdout|stderr)\b/)(file)),
-        'only src/cli.ts may write to the console; src/index.ts and src/remote/logger.ts may write to stderr',
-      );
-    await expect(rule).toPassAsync();
+    await everyFile(
+      (file) =>
+        file.path.endsWith('src/cli.ts') ||
+        (/src\/(index|remote\/logger)\.ts$/.test(file.path) ? notImporting(/\bconsole\.|process\.stdout\b/)(file) : notImporting(/\bconsole\.|process\.(stdout|stderr)\b/)(file)),
+      'only src/cli.ts may write to the console; src/index.ts and src/remote/logger.ts may write to stderr',
+    );
   });
 
   it('prints diagnostics with log() on stderr, never console.error, warn, info, debug or trace', async () => {
-    const rule = projectFiles().inFolder('src/**').should().adhereTo(notImporting(/\bconsole\.(error|warn|info|debug|trace|dir|table)\b/), 'console.log is for command output only');
-    await expect(rule).toPassAsync();
+    await everyFile(notImporting(/\bconsole\.(error|warn|info|debug|trace|dir|table)\b/), 'console.log is for command output only');
   });
 
   it('keeps stdout to the MCP protocol in stdio mode', () => {
@@ -101,21 +94,13 @@ describe('architecture', () => {
   });
 
   it('creates the JSON logger only in the composition root; other modules take a Logger', async () => {
-    const rule = projectFiles()
-      .inFolder('src/**')
-      .should()
-      .adhereTo((file) => /src\/(cli|remote\/logger)\.ts$/.test(file.path) || notImporting(/\bjsonLogger\(/)(file), 'only src/cli.ts may call jsonLogger');
-    await expect(rule).toPassAsync();
+    await everyFile((file) => /src\/(cli|remote\/logger)\.ts$/.test(file.path) || notImporting(/\bjsonLogger\(/)(file), 'only src/cli.ts may call jsonLogger');
   });
 
   it('calls the global fetch only from the LinkedIn clients; other outbound requests go through safeFetch', async () => {
-    const rule = projectFiles()
-      .inFolder('src/**')
-      .should()
-      .adhereTo(
-        (file) => file.path.includes('src/linkedin/') || notImporting(/(?<!typeof )globalThis\.fetch\b|(?<![\w.])fetch\(/)(file),
-        'only src/linkedin may call the global fetch',
-      );
-    await expect(rule).toPassAsync();
+    await everyFile(
+      (file) => file.path.includes('src/linkedin/') || notImporting(/(?<!typeof )globalThis\.fetch\b|(?<![\w.])fetch\(/)(file),
+      'only src/linkedin may call the global fetch',
+    );
   });
 });

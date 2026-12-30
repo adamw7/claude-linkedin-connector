@@ -165,12 +165,14 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const resourceMetadata = buildOAuthProtectedResourceMetadata(metadataOptions);
   app.get('/.well-known/oauth-protected-resource', (_req, res) => void res.set('Access-Control-Allow-Origin', '*').json(resourceMetadata));
 
+  /** Limits requests that come before a sign-in by where they come from; each use counts its own. */
+  const perAddress = () => rateLimit({ limit: config.oauthRateLimit, key: ({ ip }) => (ip === undefined ? undefined : clientNetwork(ip)), reject: tooMany });
   // Ahead of the limit and the body parser, so that browsers let clients read what those refuse too. It answers
   // preflights, which therefore don't count towards the limit.
   app.all(['/token', '/revoke', '/register'], oauthCors);
   app.use(
     OAUTH_PATHS,
-    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
+    perAddress(),
     // OAuth clients don't compress these small bodies. Refusing compressed ones keeps decompression, and its bugs
     // (such as GHSA-27r3-jxmh-p828), out of reach of anyone who hasn't signed in.
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),
@@ -255,10 +257,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const sizedBody = express.json({ limit: MAX_BODY_BYTES });
   const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
   const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
-  app.use(
-    '/upload',
-    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
-  );
+  app.use('/upload', perAddress());
   app.use(uploadRouter({ sealer, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
