@@ -108,6 +108,11 @@ async function listen(redirect: URL, onRequest: RequestListener): Promise<Server
   return servers;
 }
 
+/** Fails, saying what to do, when the browser couldn't come back to `redirectUri` from LinkedIn, as nothing can listen there. */
+export async function checkCallback(redirectUri: string): Promise<void> {
+  for (const server of await listen(validateLoopbackRedirect(redirectUri), () => {})) server.close();
+}
+
 /**
  * Runs LinkedIn's authorization-code flow through the user's browser, with a
  * temporary HTTP listener on the loopback redirect URI to receive the code.

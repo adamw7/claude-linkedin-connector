@@ -48,7 +48,7 @@ function fileOf(path: string): string {
   return existsSync(bundled) ? bundled : createRequire(import.meta.url).resolve(path);
 }
 /** Node.js has it, but its types don't say so. */
-const { compile } = (globalThis as unknown as { WebAssembly: { compile(code: Uint8Array): Promise<WebAssembly.Module> } }).WebAssembly;
+const { compile } = (globalThis as unknown as { WebAssembly: { compile(code: Uint8Array): Promise<object> } }).WebAssembly;
 const compiled = async (path: string) => compile(await readFile(fileOf(path)));
 
 class TooManyPixels extends Error {

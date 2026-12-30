@@ -84,7 +84,7 @@ describe('command line', () => {
   it.each(['help', '--help', '-h'])('prints help for %s', (flag) => {
     const { status, stdout } = cli([flag]);
     expect(status).toBe(0);
-    for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
+    for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status', 'doctor']) expect(stdout).toContain(`  ${command} `);
     // How to start comes before the list, for someone who has only just installed it.
     expect(stdout.split('\nUsage: ')[0]).toContain('run "npx claude-linkedin-connector@latest setup"');
     expect(stdout.split('\nUsage: ')[0]).toContain('\n  https://github.com/adamw7/claude-linkedin-connector#quick-start\n');
@@ -252,6 +252,45 @@ describe('a newer version', () => {
     expect(cli(['status'], APP).stdout).not.toContain('999.0.0');
     remember(VERSION);
     expect(cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' }).stdout).not.toContain('is out');
+  });
+});
+
+describe('doctor command', () => {
+  it('uses the settings of Claude Code, and says what is wrong', async () => {
+    const linkedin = await serve((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/oauth/v2/introspectToken') res.end('{"active":false}');
+      else if (req.url === '/v2/userinfo') res.writeHead(401).end('{"message":"Revoked"}');
+      else res.writeHead(404).end('{}');
+    });
+    const doctor = async (env: Record<string, string> = {}) => {
+      // Not spawnSync, which would keep the stand-in for LinkedIn from answering.
+      const child = start(process.execPath, [ENTRY, 'doctor'], { LINKEDIN_FILE_DIRS: home, ...env });
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+      const [status] = await once(child, 'close');
+      return { status, stdout, lines: stdout.split('\n') };
+    };
+    const without = await doctor();
+    expect(without.status).toBe(1);
+    expect(without.lines[0]).toBe(`claude-linkedin-connector ${VERSION}, Node.js ${process.versions.node}`);
+    expect(without.lines[2]).toMatch(/^✗ Settings: no Client ID and Client Secret/);
+    expect(without.stdout).toMatch(/\n\n1 problem to fix \(✗\)\. If that doesn't help, see \S+#troubleshooting\n$/);
+
+    const env = { ...APP, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${await freePort()}/callback` };
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
+    const signedOut = await doctor();
+    expect(signedOut.lines[2]).toBe('✓ Settings: from "linkedin" in Claude Code, with a Client ID and a Client Secret.');
+    expect(signedOut.stdout).toContain('✓ LinkedIn app: LinkedIn accepts');
+    expect(signedOut.stdout).toMatch(/\n! Sign-in: You are not signed in/);
+    expect(signedOut.stdout).toMatch(/\n\nThe connector works\. What is marked ! is optional\.\n$/);
+    expect(signedOut.status).toBe(0);
+    storeToken();
+    const revoked = await doctor();
+    expect(revoked).toMatchObject({ status: 1, stdout: expect.stringContaining('✗ Sign-in: LinkedIn no longer accepts it') });
+    // Its own come first.
+    expect((await doctor({ ...env, LINKEDIN_CLIENT_ID: 'other' })).stdout).toContain('✓ Settings: from this terminal');
+    for (const { stdout } of [signedOut, revoked]) expect(stdout).not.toContain('test-secret');
   });
 });
 

@@ -14,6 +14,7 @@ import { PostHistory } from './auth/post-history.js';
 import { TokenStore } from './auth/token-store.js';
 import { UpdateCheck } from './auth/updates.js';
 import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
+import { claudeSettings, examine, type Finding } from './doctor.js';
 import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
@@ -38,6 +39,8 @@ Commands:
             accounts, sign out of linkedin.com in the browser first.
   logout    Delete the locally stored LinkedIn token.
   status    Show whether you are signed in to LinkedIn.
+  doctor    Look for what keeps the connector from working, and say how to fix it. Uses the settings of Claude Code or, if
+            you added the connector there by hand, Claude Desktop.
   stdio     Run the MCP server over stdio, as Claude Desktop and Claude Code do. The default, except in a terminal,
             where no command shows this help.
   http      Run the remote MCP server (Streamable HTTP + OAuth). For claude.ai custom connectors.
@@ -70,8 +73,9 @@ function nearest(input: string, candidates: readonly string[]): string | undefin
 function localSetup(browser = true) {
   const config = loadLocalConfig();
   const version = new ApiVersion(config.apiVersion, undefined, log);
-  const store = new TokenStore(config.tokenFile, config.keychain ? systemKeychain() : undefined);
-  return { config, version, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
+  const keychain = config.keychain ? systemKeychain() : undefined;
+  const store = new TokenStore(config.tokenFile, keychain);
+  return { config, version, keychain, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
 }
 
 /** Tells of a newer version, unless the user turned that off. */
@@ -225,6 +229,34 @@ async function runStatus(): Promise<void> {
   }
 }
 
+const MARKS: Record<Finding['result'], string> = { fine: '✓', note: '!', problem: '✗' };
+
+/** Tells the doctor that it runs with the settings of a Claude app, and which. */
+const SETTINGS_FROM = 'LINKEDIN_CONNECTOR_SETTINGS_FROM';
+
+async function runDoctor(): Promise<void> {
+  const { env } = process;
+  // Those of this terminal, if it has any, are meant.
+  const settings = env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN ? undefined : await claudeSettings();
+  if (settings) {
+    // In a process of its own, as Claude starts the connector: Node.js looks at some, such as those for a proxy, only when it starts.
+    const child = spawnSync(process.execPath, [process.argv[1]!, 'doctor'], { stdio: 'inherit', env: { ...env, ...settings.env, [SETTINGS_FROM]: settings.place } });
+    process.exitCode = child.status ?? 1;
+    return;
+  }
+  const { config, version, keychain, auth } = localSetup(false);
+  const updates = updateCheck(config);
+  await updates?.refresh();
+  const findings = await examine({ config, version, keychain, auth, place: env[SETTINGS_FROM] ?? 'this terminal', updateNotice: updates?.notice });
+  console.log(`${NAME} ${VERSION}, Node.js ${process.versions.node}\n`);
+  for (const { result, message } of findings) console.log(`${MARKS[result]} ${message}`);
+  const count = (result: Finding['result']) => findings.filter((finding) => finding.result === result).length;
+  const [problems, notes] = [count('problem'), count('note')];
+  const verdict = problems > 0 ? `${problems} problem${problems === 1 ? '' : 's'} to fix (✗).` : notes > 0 ? 'The connector works. What is marked ! is optional.' : 'All is well.';
+  console.log(`\n${verdict}${problems > 0 ? ` If that doesn't help, see ${HOMEPAGE}#troubleshooting` : ''}`);
+  if (problems > 0) process.exitCode = 1;
+}
+
 /** Runs the setup script, which has its own options. It is a file of its own because in a clone it runs before this is built. */
 function runSetup(args: string[]): void {
   const script = join(import.meta.dirname, '..', 'scripts', 'setup-claude-code.mjs');
@@ -249,6 +281,7 @@ const COMMANDS = new Map<string, Command>([
   ['login', { options: { 'no-browser': { type: 'boolean' } }, run: (values) => runLogin(!values['no-browser']) }],
   ['logout', { run: runLogout }],
   ['status', { run: runStatus }],
+  ['doctor', { run: runDoctor }],
 ]);
 
 async function main(argv: string[]): Promise<void> {
