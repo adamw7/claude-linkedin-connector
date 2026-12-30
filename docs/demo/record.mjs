@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { API_BASE, FakeLinkedIn, OAUTH_BASE } from '../../test/helpers/fake-linkedin.ts';
+import { FakeLinkedIn, overHttp } from '../../test/helpers/fake-linkedin.ts';
 import { zipArchive } from '../../test/helpers/zip.ts';
 
 const HERE = import.meta.dirname;
@@ -41,26 +41,9 @@ function connectionsCsv() {
 }
 writeFileSync(join(downloads, 'Complete_LinkedInDataExport_12-20-2026.zip'), zipArchive({ 'Connections.csv': connectionsCsv() }));
 
-// The fake LinkedIn over HTTP, for the connector running as a process of its own. The member approves sign-ins at once.
 const linkedin = new FakeLinkedIn();
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url, base);
-  if (url.pathname === '/oauth/v2/authorization') {
-    const back = new URL(url.searchParams.get('redirect_uri'));
-    back.searchParams.set('code', 'li-code');
-    back.searchParams.set('state', url.searchParams.get('state'));
-    return res.writeHead(302, { Location: back.href }).end();
-  }
-  const body = Buffer.concat(await Array.fromAsync(req));
-  const text = url.pathname.startsWith('/upload') ? body : body.toString();
-  const origin = url.pathname.startsWith('/upload/') ? 'https://upload.linkedin.test' : url.pathname.startsWith('/oauth/') ? OAUTH_BASE : API_BASE;
-  const answer = await linkedin.fetch(`${origin}${url.pathname.replace(/^\/upload\//, '/')}${url.search}`, {
-    method: req.method,
-    headers: Object.entries(req.headers).filter(([, value]) => typeof value === 'string'),
-    body: body.length > 0 ? text : undefined,
-  });
-  res.writeHead(answer.status, Object.fromEntries(answer.headers)).end((await answer.text()).replaceAll('https://upload.linkedin.test', `${base}/upload`));
-});
+linkedin.app.id = '86abcdefgh1234';
+const server = createServer(overHttp(linkedin));
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -83,8 +66,8 @@ async function recordSetup(env) {
   let printed = '';
   let page;
   const steps = [
-    [/LinkedIn Client ID: $/, () => terminal.stdin.write('86abcdefgh1234\r')],
-    [/as you paste it\): $/, () => terminal.stdin.write('test-secret\r')],
+    [/LinkedIn Client ID: $/, () => terminal.stdin.write(`${linkedin.app.id}\r`)],
+    [/as you paste it\): $/, () => terminal.stdin.write(`${linkedin.app.secret}\r`)],
     [/(http\S+\/oauth\/v2\/authorization\S+)\s/, (link) => fetch(link).then(async (answer) => (page = await answer.text()))],
   ];
   terminal.stdout.on('data', (chunk) => {
@@ -114,7 +97,7 @@ try {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(ROOT, 'dist', 'index.js')],
-    env: { ...env, LINKEDIN_CLIENT_ID: '86abcdefgh1234', LINKEDIN_CLIENT_SECRET: 'test-secret' },
+    env: { ...env, LINKEDIN_CLIENT_ID: linkedin.app.id, LINKEDIN_CLIENT_SECRET: linkedin.app.secret },
     cwd: home,
   });
   const client = new Client({ name: 'demo', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });

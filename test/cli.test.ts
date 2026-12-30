@@ -12,6 +12,7 @@ import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { CREDENTIALS_HINT, STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
 import { VERSION } from '../src/version.js';
+import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';
 import { callbackUrl, freePort, serve, startServer, type TestServer } from './helpers/http.js';
 
 // The CLI is bundled from src/ for the test, so it never runs a stale dist/.
@@ -258,12 +259,9 @@ describe('a newer version', () => {
 
 describe('doctor command', () => {
   it('uses the settings of Claude Code, and says what is wrong', async () => {
-    const linkedin = await serve((req, res) => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/oauth/v2/introspectToken') res.end('{"active":false}');
-      else if (req.url === '/v2/userinfo') res.writeHead(401).end('{"message":"Revoked"}');
-      else res.writeHead(404).end('{}');
-    });
+    const fake = new FakeLinkedIn();
+    fake.refuse('/v2/userinfo', 401, 'Revoked');
+    const linkedin = await serve(overHttp(fake));
     const doctor = async (env: Record<string, string> = {}) => {
       // Not spawnSync, which would keep the stand-in for LinkedIn from answering.
       const child = start(process.execPath, [ENTRY, 'doctor'], { LINKEDIN_FILE_DIRS: home, ...env });
@@ -298,15 +296,7 @@ describe('doctor command', () => {
 describe('login command', () => {
   let linkedin: TestServer;
   beforeAll(async () => {
-    // Plays LinkedIn's token endpoint and userinfo for the whole sign-in.
-    linkedin = await startServer((req, res) => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.method === 'POST' && req.url === '/oauth/v2/accessToken') {
-        res.end(JSON.stringify({ access_token: 'li-token', expires_in: 5_184_000, scope: 'openid,profile,w_member_social' }));
-      } else if (req.url === '/v2/userinfo' && req.headers.authorization === 'Bearer li-token') {
-        res.end(JSON.stringify({ sub: 'abc123', name: 'Ada Lovelace' }));
-      } else res.writeHead(404).end('{}');
-    });
+    linkedin = await startServer(overHttp(new FakeLinkedIn()));
   });
   afterAll(() => linkedin.close());
 

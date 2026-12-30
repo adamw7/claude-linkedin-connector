@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';
 import { callbackUrl, freePort, startServer, type TestServer } from './helpers/http.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/setup-claude-code.mjs', import.meta.url));
@@ -579,20 +579,10 @@ esac
       /** A LinkedIn that knows the app id-123 with the secret WPL_AP1.right. */
       beforeEach(async () => {
         checks = true;
-        linkedin = await startServer(async (req, res) => {
-          const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-          if (req.url === '/v2/userinfo') return json(200, { sub: 'ada', name: 'Ada Lovelace' });
-          const form = new URLSearchParams(await text(req));
-          if (req.url === '/oauth/v2/introspectToken') {
-            if (!checks) return json(503, {});
-            if (form.get('client_id') !== 'id-123') return json(400, { error: 'invalid_client_id', error_description: 'The passed in client_id is invalid' });
-            if (form.get('client_secret') === 'WPL_AP1.right') return json(200, { active: false });
-          }
-          if (form.get('client_id') !== 'id-123' || form.get('client_secret') !== 'WPL_AP1.right') {
-            return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
-          }
-          return json(200, { access_token: 'token', expires_in: 5_184_000, scope: 'openid,profile,email,w_member_social' });
-        });
+        const fake = new FakeLinkedIn();
+        fake.app = { id: 'id-123', secret: 'WPL_AP1.right' };
+        fake.on('/oauth/v2/introspectToken', () => (checks ? undefined : new Response('{}', { status: 503 })));
+        linkedin = await startServer(overHttp(fake));
         const redirectUri = `http://127.0.0.1:${await freePort()}/callback`;
         env = { LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_REDIRECT_URI: redirectUri, LINKEDIN_TOKEN_FILE: join(dir, 'token.json') };
         waiting = `Waiting for LinkedIn to redirect to ${redirectUri} ...\n`;
@@ -600,7 +590,7 @@ esac
       afterEach(() => linkedin.close());
 
       /** Approves access on the sign-in page last linked to, which sends the browser back to the connector. */
-      const approve = (stdout: string) => void fetch(callbackUrl(stdout.match(/http\S+\/oauth\/v2\/authorization\S+/g)!.at(-1)!, { code: 'code' }));
+      const approve = (stdout: string) => void fetch(callbackUrl(stdout.match(/http\S+\/oauth\/v2\/authorization\S+/g)!.at(-1)!, { code: 'li-code' }));
       const ctrlC = (_: string, pid: number) => void process.kill(-pid, 'SIGINT');
       const signIn = (answers: [string, Answer][]) => talk(answers, [], env, { login: true });
 

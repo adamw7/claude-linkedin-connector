@@ -1,6 +1,7 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { callTool, connectRemote, signIn, startRemote, type Remote } from './helpers/connector.js';
+import { connect } from '../test/helpers/oauth-client.js';
+import { callTool, connectRemote, startRemote, type Remote } from './helpers/connector.js';
 import { connectionsCsv } from './helpers/connections.js';
 
 // The remote server over HTTP on loopback, as Claude reaches a custom connector: each MCP request is authenticated by
@@ -16,7 +17,7 @@ let client: Client;
 
 beforeAll(async () => {
   remote = await startRemote();
-  client = await connectRemote(remote, await signIn(remote));
+  client = await connectRemote(remote, (await connect(remote)).bearer);
 });
 
 afterAll(async () => {
@@ -41,11 +42,11 @@ async function forged(): Promise<void> {
 }
 
 test('connects Claude: registration, consent, LinkedIn sign-in and token', { timeout: TIMEOUT }, async ({ bench }) => {
-  const connected = await connectRemote(remote, await signIn(remote));
+  const connected = await connectRemote(remote, (await connect(remote)).bearer);
   expect(await callTool(connected, 'linkedin_auth_status')).toMatchObject({ authenticated: true, source: 'connector', name: 'Ada Lovelace' });
   await connected.close();
 
-  await bench('connect Claude to the connector', forgetRequests, () => signIn(remote)).run();
+  await bench('connect Claude to the connector', forgetRequests, () => connect(remote)).run();
 });
 
 test('serves tool calls over HTTP', { timeout: TIMEOUT }, async ({ bench }) => {

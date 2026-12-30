@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { crc32, deflateSync } from 'node:zlib';
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { oauthProvider } from '../test/helpers/oauth-provider.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ENTRY = join(ROOT, 'dist', 'index.js');
@@ -607,20 +608,7 @@ async function remote() {
           resolve(new URL(req.url, redirectUrl));
         }),
       );
-      const saved = {};
-      const provider = {
-        redirectUrl,
-        clientMetadata: { client_name: 'claude-linkedin-connector live test', redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none' },
-        clientInformation: () => saved.client,
-        saveClientInformation: (client) => (saved.client = client),
-        tokens: () => saved.tokens,
-        saveTokens: (tokens) => (saved.tokens = tokens),
-        redirectToAuthorization: (url) => (saved.authorizationUrl = url),
-        saveCodeVerifier: (verifier) => (saved.verifier = verifier),
-        codeVerifier: () => saved.verifier,
-        saveDiscoveryState: (state) => (saved.discovery = state),
-        discoveryState: () => saved.discovery,
-      };
+      const { provider, saved } = oauthProvider(redirectUrl, 'claude-linkedin-connector live test');
       const mcpUrl = new URL('/mcp', base);
       const refused = await new Client({ name: 'live-test', version: '1.0.0' })
         .connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }))

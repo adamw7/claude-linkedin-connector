@@ -1,3 +1,6 @@
+import type { RequestListener } from 'node:http';
+import { buffer } from 'node:stream/consumers';
+
 /** A recorded request made to the fake LinkedIn. */
 export interface RecordedRequest {
   method: string;
@@ -46,6 +49,8 @@ const daysBetween = (start: number, end: number): number[] => Array.from({ lengt
  */
 export class FakeLinkedIn {
   readonly requests: RecordedRequest[] = [];
+  /** The app that signs members in. */
+  app = { id: 'test-client', secret: 'test-secret' };
   /** Access tokens LinkedIn considers valid. */
   readonly validTokens = new Set<string>(['li-token']);
   /** API versions LinkedIn accepts. */
@@ -134,9 +139,16 @@ export class FakeLinkedIn {
     const { method, url, headers } = request;
     const path = url.pathname;
 
+    if (url.origin === OAUTH_BASE && path === '/oauth/v2/authorization' && method === 'GET') {
+      // The member approves at once.
+      const back = new URL(url.searchParams.get('redirect_uri')!);
+      back.search = new URLSearchParams({ code: 'li-code', state: url.searchParams.get('state')! }).toString();
+      return new Response(null, { status: 302, headers: { location: back.href } });
+    }
+
     if (url.origin === OAUTH_BASE && path === '/oauth/v2/accessToken' && method === 'POST') {
       const form = new URLSearchParams(String(request.body));
-      if (form.get('client_secret') !== 'test-secret') return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
+      if (form.get('client_id') !== this.app.id || form.get('client_secret') !== this.app.secret) return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
       if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'li-code') {
         const refresh = this.givesRefreshTokens ? { refresh_token: 'li-refresh', refresh_token_expires_in: 31_536_000 } : {};
         return json(200, { access_token: 'li-token', expires_in: 5_184_000, scope: this.grantedScope, ...refresh });
@@ -151,8 +163,8 @@ export class FakeLinkedIn {
     if (url.origin === OAUTH_BASE && path === '/oauth/v2/introspectToken' && method === 'POST') {
       // LinkedIn looks at the app before the token.
       const form = new URLSearchParams(String(request.body));
-      if (form.get('client_id') !== 'test-client') return json(400, { error: 'invalid_client_id', error_description: `The passed in client_id is invalid "${form.get('client_id')}"` });
-      if (form.get('client_secret') !== 'test-secret') return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
+      if (form.get('client_id') !== this.app.id) return json(400, { error: 'invalid_client_id', error_description: `The passed in client_id is invalid "${form.get('client_id')}"` });
+      if (form.get('client_secret') !== this.app.secret) return json(401, { error: 'invalid_client', error_description: 'Client authentication failed' });
       return json(200, { active: false });
     }
 
@@ -309,3 +321,13 @@ export class FakeLinkedIn {
     return json(404, { status: 404, message: `No route for ${method} ${path}` });
   }
 }
+
+/** Serves `linkedin` over HTTP, all of its hosts at one address, for a connector that runs as a process of its own. */
+export const overHttp = (linkedin: FakeLinkedIn): RequestListener => async (req, res) => {
+  const origins: Record<string, string> = { oauth: OAUTH_BASE, rest: API_BASE, v2: API_BASE };
+  const origin = origins[req.url!.split('/')[1]!] ?? UPLOAD_BASE;
+  const data = await buffer(req);
+  const body = data.length === 0 ? undefined : origin === UPLOAD_BASE ? data : data.toString();
+  const answer = await linkedin.fetch(origin + req.url, { method: req.method, headers: req.headers as Record<string, string>, body });
+  res.writeHead(answer.status, Object.fromEntries(answer.headers)).end((await answer.text()).replaceAll(UPLOAD_BASE, `http://${req.headers.host}`));
+};
