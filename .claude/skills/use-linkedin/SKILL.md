@@ -34,7 +34,7 @@ long lists of connections. The tools describe their own arguments; this is how t
 | see a trend in that | the same call with `from` and `daily`, not a call for each day |
 | know how a Page's posts did | the same with `organization`, which `linkedin_list_pages` has |
 | improve their profile or CV, or write about their work | `linkedin_read_exported_profile`, with only the `sections` it takes |
-| read or answer the comments on a Page's post | `linkedin_list_page_posts` with `limit` 3, `linkedin_list_page_comments` with its `postUrn`, then `linkedin_comment_on_post` with a `commentId` as `replyTo` and the Page as `organization` |
+| read or answer the comments on a Page's post | `linkedin_list_page_posts` with `limit` 3, `linkedin_list_page_comments` with its `postUrn`, then `linkedin_comment_on_post` with a comment's `url` as `replyTo` and the Page as `organization` |
 | do something as a Page they name | `linkedin_list_pages`, unless you have its ID already, then the tool with its `organization` |
 | know something about their connections | one `linkedin_read_connections`, see below |
 

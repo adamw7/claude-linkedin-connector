@@ -37,6 +37,13 @@ All notable changes to this project are documented here. The format follows
   default; if you set `CONNECTOR_MEMORY`, raise it by 250 MB. If you have a proxy of your own in front, let it pass requests of up to 100 MB to `/upload`, and
   keep the header `X-Upload-Ticket` out of its logs. [About the upload page](docs/deployment.md#the-upload-page).
 
+### Fixed
+
+- When Claude lists a reply it made for you, its link names the comment it answers too, as LinkedIn's own links do. Before, it was written
+  like the link to a comment that is no reply.
+- When Claude answers a reply, such as one it has just made or one on a post of your Page, the answer goes under the comment that the reply
+  is to, as LinkedIn has one level of replies. Before, it could be sent as an answer to the reply itself.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
