@@ -274,7 +274,7 @@ In local mode, the connector keeps these files in `~/.config/claude-linkedin-con
   or `libsecret`); on Windows, your account's data protection encrypts it. A copy of the file, such as one in a backup, is then of no
   use, but programs you run yourself can still ask for the key. Without a keychain, as on many servers, the token isn't encrypted;
   `status` says which it is.
-- `posts.json`: the last 100 posts and the last 100 comments you published, with their text, and what you last changed or
+- `posts.json`: the last 1,000 posts and the last 1,000 comments you published, with their text, and what you last changed or
   deleted among your others, and the companies you tagged. Delete it to make the connector forget them.
 - `drafts.json`: your [drafts](docs/usage.md#drafts), if you saved any.
 - `update.json`: the newest version of the connector, and when that was last looked up.

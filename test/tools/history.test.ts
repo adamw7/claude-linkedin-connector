@@ -12,6 +12,13 @@ import { zipArchive } from '../helpers/zip.js';
 withWebAndFiles();
 
 describe('post history', () => {
+  it('is listed 10 at a time, and 100 at most', async () => {
+    const tools = await offeredTools(await harness({ history: await newHistory() }));
+    for (const [name, what] of [['linkedin_list_posts', 'posts'], ['linkedin_list_comments', 'comments']] as const) {
+      expect(tools[name]!.inputSchema.properties!.limit).toEqual({ type: 'integer', minimum: 1, maximum: 100, default: 10, description: `Maximum ${what} to return.` });
+    }
+  });
+
   let historyFile: string;
   let clock: number;
   const at = (iso: string) => {

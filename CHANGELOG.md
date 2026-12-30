@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Claude finds the last 1,000 posts and the last 1,000 comments it published for you, by their words or date, and can undo changes to them. Before, it was
+  100 of each. Local mode only.
 - What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header

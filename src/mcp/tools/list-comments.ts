@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { MAX_REMEMBERED_POSTS, type RememberedComment } from '../../auth/post-history.js';
+import type { RememberedComment } from '../../auth/post-history.js';
 import { type ExportedComment, findCommentsExports, parseComments } from '../../linkedin/comments.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
-import { checkPeriod, inPeriod, isoDate, localDay } from '../inputs.js';
+import { checkPeriod, inPeriod, isoDate, listLimit, localDay } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
 interface ListedComment extends Omit<ExportedComment, 'id'> {
@@ -50,7 +50,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
         query: z.string().optional().describe('Only comments with all of these words, in any order. Words match from their start, ignoring case and accents.'),
         commentedAfter: isoDate.optional().describe("Only comments made on or after this date (YYYY-MM-DD, in the user's time zone)."),
         commentedBefore: isoDate.optional().describe("Only comments made on or before this date (YYYY-MM-DD, in the user's time zone)."),
-        limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum comments to return.'),
+        limit: listLimit('comments'),
       }),
       outputSchema: z.object({
         comments: z.array(
