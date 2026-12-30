@@ -1,4 +1,4 @@
-import { formatName, type LoadedMedia } from '../linkedin/media.js';
+import { formatName, type LoadedMedia, sizeOf } from '../linkedin/media.js';
 import { postUrl } from '../linkedin/urn.js';
 import { oneLine } from './approval.js';
 import { imageName, type PreparedPost } from './attachments.js';
@@ -33,8 +33,9 @@ function describePlaces(files: LoadedMedia[]): string {
 function describeFile(media: LoadedMedia, longest = NAME_CHARACTERS): string {
   // Whoever serves the file names it.
   const shown = shortened(oneLine(media.filename ?? ''), longest);
-  const kilobytes = Math.max(1, Math.round(media.data.length / 1024));
-  const size = kilobytes < 1024 ? `${kilobytes} KB` : `${(media.data.length / 1024 / 1024).toFixed(1)} MB`;
+  const bytes = sizeOf(media);
+  const kilobytes = Math.max(1, Math.round(bytes / 1024));
+  const size = kilobytes < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${shown && `"${shown}" `}(${formatName(media)}, ${size})`;
 }
 

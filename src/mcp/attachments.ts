@@ -1,9 +1,9 @@
 import { sentence, UserInputError } from '../errors.js';
 import type { LinkedInClient, PostContent } from '../linkedin/client.js';
 import { fetchLinkPreview, type LinkPreview } from '../linkedin/link-preview.js';
-import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes, utf8Captions } from '../linkedin/media.js';
+import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes, sizeOf, utf8Captions } from '../linkedin/media.js';
 import { textWarnings } from '../linkedin/text.js';
-import { parseWholePost } from '../linkedin/urn.js';
+import { isOrganizationUrn, pageUrl, parseWholePost } from '../linkedin/urn.js';
 import { FetchError } from '../net/safe-fetch.js';
 import { digest } from './approval.js';
 import { EMBED_HINT, given } from './inputs.js';
@@ -54,7 +54,7 @@ function altTextWarning(images: Array<{ altText?: string }>): string[] {
   const without = images.flatMap(({ altText }, index) => (altText ? [] : [index + 1]));
   if (without.length === 0) return [];
   const which = images.length === 1 ? 'The image has' : without.length === 1 ? `Image ${without[0]} has` : `Images ${without.slice(0, -1).join(', ')} and ${without.at(-1)} have`;
-  return [`${which} no altText, which tells people who can't see ${images.length === 1 ? 'it what it shows' : 'them what they show'}. Write one from the picture, in the language of the post.`];
+  return [`${which} no altText, which tells people who can't see ${images.length === 1 ? 'it what it shows' : 'them what they show'}. Write one from the picture, or ask the user what it shows if you can't see it, in the language of the post.`];
 }
 
 /** What a message about one of a post's images calls it. */
@@ -62,12 +62,30 @@ export const imageName = (index: number, count: number) => (count === 1 ? 'The i
 
 /** What a post would have that its arguments only point to, such as the files behind links, which can change until it is published. */
 export function attachedContent({ images, document, video, article }: PreparedPost): unknown {
+  // One that is on LinkedIn already can't change there.
+  const contentOf = ({ data, uploaded }: LoadedMedia) => uploaded?.urn ?? digest(data);
   return {
-    images: images?.map(({ media }) => digest(media.data)),
-    document: document && [document.title, digest(document.media.data)],
-    video: video && [video.media, video.captions, video.thumbnail].map((media) => media && digest(media.data)),
-    article: article && [article.title, article.description, article.thumbnail && digest(article.thumbnail.data)],
+    images: images?.map(({ media }) => contentOf(media)),
+    document: document && [document.title, contentOf(document.media)],
+    video: video && [video.media, video.captions, video.thumbnail].map((media) => media && contentOf(media)),
+    article: article && [article.title, article.description, article.thumbnail && contentOf(article.thumbnail)],
   };
+}
+
+/**
+ * Refuses files that were uploaded for somebody else to publish than the Page `organization` or, without one, the user: LinkedIn would,
+ * once the user has approved the post. Of members, it can only be them, as nobody else's receipts are accepted.
+ */
+function checkUploadedFor(organization: string | undefined, { images = [], document, video, article }: PreparedPost): void {
+  const pageOf = ({ uploaded }: LoadedMedia) => (uploaded && isOrganizationUrn(uploaded.owner) ? uploaded.owner : undefined);
+  const files = [...images.map(({ media }) => media), document?.media, video?.media, article?.thumbnail].filter((file) => file !== undefined);
+  const other = files.find((file) => file.uploaded && pageOf(file) !== organization);
+  if (!other) return;
+  const whose = (page: string | undefined) => (page === undefined ? 'the user themselves' : `the Page ${pageUrl(page)}`);
+  throw new UserInputError(
+    `${other.filename === undefined ? 'A file' : `"${other.filename}"`} was uploaded for ${whose(pageOf(other))} to publish, and LinkedIn doesn't take it from ${whose(organization)}. ` +
+      'Have the user upload it again, with a link for the right one from linkedin_get_upload_link.',
+  );
 }
 
 /** Refuses more than LinkedIn lets a post have. */
@@ -137,6 +155,12 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
 
   /** Loads and checks everything a post needs without touching LinkedIn, so bad inputs fail before anything is published. */
   const preparePost = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
+    const post = await prepare(args, call);
+    checkUploadedFor(args.organization ? pageUrn(args.organization) : undefined, post);
+    return post;
+  };
+
+  const prepare = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
     const { signal, reserve } = call;
     checkOneAttachment(args);
     if (args.organization) {
@@ -185,9 +209,13 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       const thumbnail = thumbnailSource ? await load(thumbnailSource, 'image', signal) : undefined;
       if (thumbnail) warnings.push(...pixelWarning(thumbnail, "The video's thumbnail"));
       const media = await load(args.video.source, 'video', signal);
+      if (media.uploaded && (captions || thumbnail)) {
+        throw new UserInputError('Captions and a thumbnail have to go to LinkedIn together with the video, which has been uploaded already. Leave them out, or pass a link to the video.');
+      }
+      if (thumbnail?.uploaded) throw new UserInputError("A video's thumbnail can't come from the upload page. Pass a link to it.");
       // The thumbnail twice, for the copy made to send it.
       loaded([media, captions, thumbnail, thumbnail].flatMap((file) => file?.data ?? []), COPIES.video);
-      const size = megabytes(media.data.length);
+      const size = megabytes(sizeOf(media));
       if (mode === 'local' && size > LARGE_VIDEO_MB) {
         warnings.push(
           `The video has ${size} MB. On a slow connection, uploading it can take longer than Claude waits for, and the post may then not be published: a smaller file is safer.`,

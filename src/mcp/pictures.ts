@@ -29,8 +29,10 @@ export async function picturesOf(images: LoadedMedia[], remote: boolean, { signa
   const longest = images.length > SEVERAL ? LONGEST_OF_SEVERAL : LONGEST;
   const pictures: CallToolResult['content'] = [];
   report('Looking at the images');
-  for (const [index, { data, mimeType }] of images.slice(0, MAX_PICTURES).entries()) {
+  for (const [index, { data, mimeType, uploaded }] of images.slice(0, MAX_PICTURES).entries()) {
     if (now() > until) break;
+    // It is on LinkedIn, and no longer here.
+    if (uploaded) continue;
     const format = FORMATS[mimeType];
     const shown =
       data.length <= MAX_BYTES_AS_IS

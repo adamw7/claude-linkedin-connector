@@ -43,7 +43,12 @@ export interface LoadedMedia {
   filename?: string;
   /** Where it is: the folder of a local file, or the host of the link to it; none for a data: URI. */
   place?: string;
+  /** Set when the file is on LinkedIn already, uploaded for `owner` to publish: `data` is empty then, and it has `size` bytes. */
+  uploaded?: { urn: string; owner: string; size: number };
 }
+
+/** How many bytes a file has, wherever it is. */
+export const sizeOf = ({ data, uploaded }: Pick<LoadedMedia, 'data' | 'uploaded'>): number => uploaded?.size ?? data.length;
 
 export interface MediaSourceOptions {
   /**

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { UserInputError } from '../errors.js';
 import type { AssetKind, LinkedInClient } from '../linkedin/client.js';
-import { type LoadedMedia, megabytes } from '../linkedin/media.js';
+import { type LoadedMedia, megabytes, sizeOf } from '../linkedin/media.js';
 import type { ConnectorOptions } from './options.js';
 import { mapParallel } from './parallel.js';
 import type { Report } from './progress.js';
@@ -20,11 +20,15 @@ const IMAGE_WAIT_MS = 15_000;
 const PARALLEL_VIDEO_PARTS = 4;
 
 /** Uploading what is attached to a post. */
-export function createUploads({ sleep = delay, now = Date.now }: ConnectorOptions) {
+export function createUploads({ sleep = delay, now = Date.now }: Pick<ConnectorOptions, 'sleep' | 'now'>) {
   /** Uploads an image or document, then waits a while (until `deadline` at the latest) for LinkedIn to process it. */
   const upload = async (client: LinkedInClient, kind: AssetKind, owner: string, media: LoadedMedia, deadline: number): Promise<string> => {
-    const { uploadUrl, urn } = await client.initializeUpload(kind, owner);
-    await client.upload(uploadUrl, media.data);
+    const send = async () => {
+      const { uploadUrl, urn } = await client.initializeUpload(kind, owner);
+      await client.upload(uploadUrl, media.data);
+      return urn;
+    };
+    const urn = media.uploaded?.urn ?? (await send());
     await processed(client, kind, urn, kind === 'images' ? Math.min(deadline, now() + IMAGE_WAIT_MS) : deadline);
     return urn;
   };
@@ -40,8 +44,12 @@ export function createUploads({ sleep = delay, now = Date.now }: ConnectorOption
     deadline: number,
     report: Report,
   ): Promise<{ urn: string; ready: boolean }> => {
+    if (media.uploaded) {
+      report('Waiting for LinkedIn to process the video');
+      return { urn: media.uploaded.urn, ready: await processed(client, 'videos', media.uploaded.urn, deadline) };
+    }
     let uploaded = 0;
-    const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(media.data.length)} MB`);
+    const uploading = () => report(`Uploading the video: ${megabytes(uploaded)} of ${megabytes(sizeOf(media))} MB`);
     uploading();
     const video = await client.initializeVideoUpload(owner, media.data.length, { captions: captions !== undefined, thumbnail: thumbnail !== undefined });
     const partIds = await mapParallel(video.parts, PARALLEL_VIDEO_PARTS, async ({ uploadUrl, firstByte, lastByte }) => {

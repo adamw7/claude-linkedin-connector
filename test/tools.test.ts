@@ -2154,12 +2154,12 @@ describe('linkedin_preview_post', () => {
     const one = await preview([photo()]);
     expect(one.pictures).toEqual([{ type: 'text', text: 'The image:' }, picture(PNG)]);
     expect(one.warnings).toEqual([
-      "The image has no altText, which tells people who can't see it what it shows. Write one from the picture, in the language of the post.",
+      "The image has no altText, which tells people who can't see it what it shows. Write one from the picture, or ask the user what it shows if you can't see it, in the language of the post.",
     ]);
     const described = { ...photo(), altText: 'A pixel' };
     const { warnings, pictures } = await preview([photo(), described, { source: dataUri('image/heic', HEIC), altText: ' ' }, photo()]);
     expect(warnings).toEqual([
-      "Images 1, 3 and 4 have no altText, which tells people who can't see them what they show. Write one from the picture, in the language of the post.",
+      "Images 1, 3 and 4 have no altText, which tells people who can't see them what they show. Write one from the picture, or ask the user what it shows if you can't see it, in the language of the post.",
     ]);
     expect(pictures.filter(({ type }) => type === 'text').map(({ text }) => text)).toEqual(['Image 1:', 'Image 2:', 'Image 3:', 'Image 4:']);
     expect(pictures[5]).toMatchObject({ type: 'image', mimeType: 'image/jpeg' });

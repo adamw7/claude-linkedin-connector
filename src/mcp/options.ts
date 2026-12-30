@@ -7,6 +7,7 @@ import type { Approval } from './approval.js';
 import type { Mode } from './errors.js';
 import type { MediaBudget } from './media-budget.js';
 import type { StatisticsCache } from './statistics-cache.js';
+import type { UploadPage } from './upload-page.js';
 
 export interface ConnectorOptions {
   mode: Mode;
@@ -41,6 +42,8 @@ export interface ConnectorOptions {
   confirmationKey: string;
   /** Remote mode: shared by all calls, limits how much media they hold in memory together. */
   mediaBudget?: MediaBudget;
+  /** Remote mode: where the user uploads files of their own. */
+  uploadPage?: UploadPage;
   /** Remote mode: shared by all calls, as each has a server of its own; keeps the statistics LinkedIn gave for a while. */
   statisticsCache?: StatisticsCache;
   /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */

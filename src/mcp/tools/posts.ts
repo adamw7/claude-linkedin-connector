@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import type { LinkedInClient } from '../../linkedin/client.js';
-import { megabytes } from '../../linkedin/media.js';
+import { megabytes, sizeOf } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { companyTags, escapePostText, opening, textWarnings } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
@@ -88,7 +88,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         images: images?.length,
         document: document && { title: document.title },
         video: video && {
-          megabytes: megabytes(video.media.data.length),
+          megabytes: megabytes(sizeOf(video.media)),
           title: video.title,
           captions: video.captions !== undefined,
           thumbnail: video.thumbnail !== undefined,
