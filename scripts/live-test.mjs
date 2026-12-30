@@ -92,7 +92,10 @@ const FUTURE_VERSION = `${new Date().getUTCFullYear() + 2}01`;
 const MAX_VERSION_AGE = 9;
 const INVALID_TOKEN = 'live-test-invalid-token';
 const work = mkdtempSync(join(tmpdir(), 'linkedin-live-'));
-/** The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours. */
+/**
+ * The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours.
+ * @type {Record<string, any>}
+ */
 const connectorEnv = {
   ...process.env,
   LINKEDIN_TOKEN_FILE: join(work, 'token.json'),
@@ -145,7 +148,7 @@ async function step(name, run) {
 function explain(error) {
   if (error instanceof TypeError && error.message === 'fetch failed' && error.cause) {
     const reasons = [];
-    for (let cause = error.cause; cause && reasons.length < 5; cause = cause.cause) {
+    for (let cause = /** @type {any} */ (error.cause); cause && reasons.length < 5; cause = cause.cause) {
       reasons.push([typeof cause.code === 'string' ? cause.code : undefined, cause.message].filter(Boolean).join(' '));
     }
     return `Could not reach LinkedIn: ${reasons.join(' <- ')}`;
@@ -168,6 +171,7 @@ async function connect(env) {
   const transport = new StdioClientTransport({ command: process.execPath, args: [ENTRY], env, stderr: 'ignore' });
   const client = new Client({ name: 'live-test', version: '1.0.0' });
   await client.connect(transport);
+  /** @returns {Promise<{ structuredContent?: any, text: string, isError?: boolean }>} */
   const call = async (name, args = {}) => {
     const result = await client.callTool({ name, arguments: args }, { timeout: 120_000 });
     const text = (result.content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
@@ -176,7 +180,10 @@ async function connect(env) {
   return {
     close: () => client.close(),
     call,
-    /** Calls a tool that has to work, and returns its structured result; `failure` is what to report otherwise. */
+    /**
+     * Calls a tool that has to work, and returns its structured result; `failure` is what to report otherwise.
+     * @returns {Promise<any>}
+     */
     async use(name, args, failure = `${name} failed`) {
       const result = await call(name, args);
       check(!result.isError, failure, result.text);
@@ -402,10 +409,12 @@ async function main() {
     // -------------------------------------------------------------- invisible writes
 
     if (options.upload) {
-      for (const [kind, label, data] of [
+      /** @type {Array<[kind: 'images' | 'documents', label: string, data: Buffer]>} */
+      const uploads = [
         ['images', 'an image', png(1200, 627, [10, 102, 194])],
         ['documents', 'a document', pdf(['claude-linkedin-connector', 'live test, page 2'])],
-      ]) {
+      ];
+      for (const [kind, label, data] of uploads) {
         await step(`Uploading ${label} without posting it, and waiting for LinkedIn to process it`, async () => {
           const client = new LinkedInClient({ accessToken: token, version: new ApiVersion(), apiBaseUrl: apiBase });
           const { uploadUrl, urn } = await client.initializeUpload(kind, memberUrn);
@@ -418,7 +427,7 @@ async function main() {
               error instanceof LinkedInApiError ? `lookup refused (HTTP ${error.status} ${error.message})` : `lookup failed (${error.message})`,
             );
             if (seen.at(-1) !== status) seen.push(status);
-            if (!['WAITING_UPLOAD', 'PROCESSING'].includes(status) || Date.now() - started > 120_000) break;
+            if (!['WAITING_UPLOAD', 'PROCESSING'].includes(status ?? '') || Date.now() - started > 120_000) break;
             await sleep(2_000);
           }
           note(`Status: ${seen.join(' → ')}, after ${Math.round((Date.now() - started) / 1000)} s`);
@@ -617,12 +626,12 @@ async function remote() {
       for (let i = 0; i < 100 && !logs.includes('"event":"listening"'); i++) await sleep(100);
       check(logs.includes('"event":"listening"'), 'the server did not start', logs.slice(-500));
       // Claude's side: a redirect URI for the authorization code, here on loopback.
-      await new Promise((resolve) => callback.listen(0, '127.0.0.1', resolve));
-      const redirectUrl = `http://127.0.0.1:${callback.address().port}/callback`;
+      await new Promise((resolve) => callback.listen(0, '127.0.0.1', () => resolve(undefined)));
+      const redirectUrl = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (callback.address()).port}/callback`;
       const landed = new Promise((resolve) =>
         callback.on('request', (req, res) => {
           res.end('The live test has the result: go back to the terminal.');
-          resolve(new URL(req.url, redirectUrl));
+          resolve(new URL(req.url ?? '', redirectUrl));
         }),
       );
       const { provider, saved } = oauthProvider(redirectUrl, 'claude-linkedin-connector live test');
@@ -631,6 +640,7 @@ async function remote() {
         .connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }))
         .then(() => undefined, (error) => error);
       check(refused instanceof UnauthorizedError, 'the server let the client in without a sign-in', refused?.message);
+      if (!saved.authorizationUrl) throw new Failure('the server named no address to sign in at');
       console.log(`\nApprove in your browser (${base}/oauth/callback must be among your app's redirect URLs):\n  ${saved.authorizationUrl}\n`);
       await openBrowser(saved.authorizationUrl.href);
       // Unref'd: once the browser is back, the script mustn't wait out the 5 minutes before exiting.
@@ -642,10 +652,10 @@ async function remote() {
       const client = new Client({ name: 'live-test', version: '1.0.0' });
       await client.connect(transport);
       try {
-        const status = (await client.callTool({ name: 'linkedin_auth_status', arguments: {} })).structuredContent;
+        const status = /** @type {any} */ (await client.callTool({ name: 'linkedin_auth_status', arguments: {} })).structuredContent;
         check(status?.authenticated === true && status.source === 'connector', 'linkedin_auth_status', status);
         const profile = await client.callTool({ name: 'linkedin_get_profile', arguments: {} });
-        check(!profile.isError, 'linkedin_get_profile failed', profile.content?.[0]?.text);
+        check(!profile.isError, 'linkedin_get_profile failed', JSON.stringify(profile.content));
         // Only a verified email may match LINKEDIN_ALLOWED_MEMBERS.
         note(`${status.name ?? '(no name)'}; email ${status.email ? 'verified, so the allowlist can name it' : 'not verified: list the member ID instead'}`);
       } finally {

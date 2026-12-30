@@ -11,7 +11,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter |
+| `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter. The typecheck covers `scripts/` too, against the types of `dist/`: build first if `src/` has changed |
 | `npx vitest run test/text.test.ts` | Runs one test file |
 | `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
 | `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow); fails below a score of 92% |
@@ -44,6 +44,9 @@ CI reports coverage on every push and pull request; the `Mutation tests` workflo
 **The mutation score** has to be 92% at least (`thresholds.break` in `stryker.config.json`), or the workflow fails. It tests only what changed since the
 night before, and on Sundays everything, for an hour and a half, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
 everything at once, run it by hand with `full`.
+
+**The CLI** runs in two ways in the tests: in a process of its own (`test/cli.test.ts`), as users have it, and in the test's own by `test/helpers/cli.ts`,
+where the coverage and the mutation tests see what it does. The same goes for the thread that converts images (`test/image-worker.test.ts`).
 
 **The npm package** is what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with all dependencies bundled, their
 licenses, and a `package.json` that lists none, so that `npx` fetches one package rather than 76. The dependencies stay under

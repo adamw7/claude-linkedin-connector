@@ -43,10 +43,16 @@ function npm(args, cwd = work) {
   return result.stdout;
 }
 
+/**
+ * The structured result of a tool call, with nothing in it when that failed.
+ * @type {(result: { structuredContent?: any }) => Record<string, any>}
+ */
+const structured = ({ structuredContent }) => structuredContent ?? {};
+
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const { port } = server.address();
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
   server.close();
   return port;
 }
@@ -111,7 +117,7 @@ async function main() {
   const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...extra });
   const version = await run(bin, ['--version'], env());
   check(version.status === 0 && version.stdout.trim() === pack.version, `--version does not print ${pack.version}`, version);
-  for (const map of readdirSync(join(installed, 'dist'), { recursive: true }).filter((path) => path.endsWith('.map'))) {
+  for (const map of readdirSync(join(installed, 'dist'), { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.map'))) {
     const { sources, sourcesContent = [] } = JSON.parse(readFileSync(join(installed, 'dist', map), 'utf8'));
     const missing = sources.filter((source, index) => source.includes('/src/') && !source.includes('node_modules') && !sourcesContent[index]);
     check(missing.length === 0, `dist/${map} does not carry its sources`, missing);
@@ -127,13 +133,13 @@ async function main() {
   check(setup.status === 0, 'setup failed', setup);
   if (!spec) check(existsSync(join(work, 'home', '.claude', 'skills', 'use-linkedin', 'SKILL.md')), 'setup did not save the skill', setup);
   const added = readFileSync(join(work, 'claude.log'), 'utf8').split('\n').find((line) => line.startsWith('mcp add-json linkedin '));
-  const server = JSON.parse(/\{.*\}/.exec(added ?? '{}')[0]);
+  const server = JSON.parse(/\{.*\}/.exec(added ?? '')?.[0] ?? '{}');
   check(server.args?.length === 1 && realpathSync(server.args[0]) === realpathSync(join(installed, 'dist', 'index.js')), 'setup registered an unexpected server', server);
 
   const linkedin = new FakeLinkedIn();
   const web = createServer(overHttp(linkedin)).listen(0, '127.0.0.1');
   await once(web, 'listening');
-  const base = `http://127.0.0.1:${web.address().port}`;
+  const base = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (web.address()).port}`;
   try {
     const folder = join(work, 'files');
     const photo = join(folder, 'photo.png');
@@ -170,9 +176,9 @@ async function main() {
     const args = { text: 'Smoke test (npm package)', images: [{ source: photo, altText: 'A pixel' }] };
     const unapproved = await client.callTool({ name: 'linkedin_create_post', arguments: args });
     check(unapproved.isError && linkedin.posts.length === 0, 'a post was published without approval', unapproved);
-    const { confirmation } = (await client.callTool({ name: 'linkedin_preview_post', arguments: args })).structuredContent ?? {};
-    const result = await client.callTool({ name: 'linkedin_create_post', arguments: { ...args, confirmation } });
-    check(POST_URN.test(result.structuredContent?.postUrn), 'linkedin_create_post failed', { result, stderr: stderr() });
+    const preview = await client.callTool({ name: 'linkedin_preview_post', arguments: args });
+    const result = await client.callTool({ name: 'linkedin_create_post', arguments: { ...args, confirmation: structured(preview).confirmation } });
+    check(POST_URN.test(structured(result).postUrn), 'linkedin_create_post failed', { result, stderr: stderr() });
     const [upload] = linkedin.find('PUT', '/images/');
     check(upload && sha256(upload.body) === sha256(PNG), 'the image was not uploaded byte for byte');
     const [post] = linkedin.posts;
@@ -187,7 +193,7 @@ async function main() {
       console.log('Converts a photo with the codecs in the package, and has the doctor look at it all');
       writeFileSync(join(folder, 'IMG_1.HEIC'), HEIC);
       const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'A photo', images: [{ source: 'IMG_1.HEIC' }] } });
-      check(content.some(({ type, mimeType }) => type === 'image' && mimeType === 'image/jpeg'), 'the HEIC photo was not converted', content);
+      check(content.some((item) => item.type === 'image' && item.mimeType === 'image/jpeg'), 'the HEIC photo was not converted', content);
       const doctor = await run(bin, ['doctor'], local);
       check(doctor.status === 0 && doctor.stdout.includes('✓ LinkedIn app') && doctor.stdout.includes('✓ Sign-in: Signed in as Ada Lovelace'), 'the doctor found a problem', doctor);
     }
@@ -210,7 +216,7 @@ async function main() {
     });
     linkedin.requests.length = 0;
     const first = await signedOut.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'First post' } });
-    check(POST_URN.test(first.structuredContent?.postUrn), 'the first post did not go out after signing in', { first, stderr: signedOut.stderr() });
+    check(POST_URN.test(structured(first).postUrn), 'the first post did not go out after signing in', { first, stderr: signedOut.stderr() });
     check(questions.length === 1 && questions[0] === 'Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nFirst post', 'unexpected questions to the user', questions);
     const signIns = linkedin.find('GET', '/oauth/v2/authorization');
     check(signIns.length === 1 && linkedin.posts.length === 1, 'expected one sign-in and one post', linkedin.requests.map(({ method, url }) => `${method} ${url.pathname}`));
@@ -225,7 +231,7 @@ async function main() {
     server.stderr.on('data', (chunk) => (logs += chunk));
     for (let i = 0; i < 100 && !logs.includes('"event":"listening"'); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     check(logs.includes('"event":"listening"'), 'the remote server did not start', logs);
-    const metadata = await (await fetch(`${publicUrl}/.well-known/oauth-authorization-server`)).json();
+    const metadata = /** @type {{ issuer?: string }} */ (await (await fetch(`${publicUrl}/.well-known/oauth-authorization-server`)).json());
     check(metadata.issuer === publicUrl, 'unexpected authorization server metadata', metadata);
     const mcp = await fetch(`${publicUrl}/mcp`);
     check(mcp.status === 401, `/mcp answered ${mcp.status} without a token instead of 401`);

@@ -122,6 +122,41 @@ describe('pdfPages', () => {
     expect(pdfPages(Buffer.concat([pdfOf([pagesNode(5)]), again]))).toBeUndefined();
   });
 
+  it('gives up on a file that takes long to look through, although there is little in it to find', () => {
+    const gap = 'x'.repeat(64 * 1024);
+    const after = (text: string) => pdfPages(Buffer.concat([pdfOf([pagesNode(5)]), Buffer.from(text)]));
+    // In no object, which is only clear 64 KB before it and after: 64 MB are looked through for 512 of them.
+    const nowhere = (count: number) => after(`${gap}${'/Pages '.repeat(count)}${gap}`);
+    expect(nowhere(511)).toBe(5);
+    expect(nowhere(512)).toBeUndefined();
+    // Without an end, or without a start.
+    const endless = (count: number) => after(`9 0 obj ${'/Pages '.repeat(count)}${gap}`);
+    expect(endless(900)).toBe(5);
+    expect(endless(1000)).toBeUndefined();
+    const startless = (count: number) => after(`${gap}${'/Pages '.repeat(count)}endobj`);
+    expect(startless(900)).toBe(5);
+    expect(startless(1000)).toBeUndefined();
+    // Groups that say 60 KB about themselves, and have next to nothing in them.
+    const wordy = Buffer.concat([Buffer.from(`<< /Type /ObjStm ${' '.repeat(60 * 1024)}>>\nstream\n`), deflateSync('x')]);
+    const groups = (count: number) => pdfPages(pdfOf([pagesNode(5), ...Array.from({ length: count }, (_, index) => ({ number: 10 + index, object: wordy }))]));
+    expect(groups(1000)).toBe(5);
+    expect(groups(1200)).toBeUndefined();
+  });
+
+  it('gives up on packed objects that megabytes are read for, and that come to nothing', () => {
+    // Deflate's way to say nothing at all takes 5 bytes, as often as one likes, ahead of what `content` packs to.
+    const drawnOut = (times: number, content: string) => Buffer.concat([Buffer.from([0x78, 0x01]), Buffer.alloc(5 * times, Buffer.from([0, 0, 0, 0xff, 0xff])), deflateSync(content).subarray(2)]);
+    // One group of 2 MB, mentioned again and again.
+    const mentioned = (count: number) =>
+      pdfPages(Buffer.concat([pdfOf([pagesNode(5)]), Buffer.from(`9 0 obj << ${'/ObjStm '.repeat(count)}>>\nstream\n`), drawnOut(400_000, 'x'), Buffer.from('endobj')]));
+    expect(mentioned(33)).toBe(5);
+    expect(mentioned(34)).toBeUndefined();
+    // No more is read of one than it may have in it: 4 MB.
+    const group = (times: number) => pdfPages(pdfOf([{ number: 9, object: Buffer.concat([Buffer.from('<< /Type /ObjStm /N 1 /First 4 >>\nstream\n'), drawnOut(times, `2 0 ${pagesNode(7)}`)]) }]));
+    expect(group(800_000)).toBe(7);
+    expect(group(900_000)).toBeUndefined();
+  });
+
   it('takes any number of trees', () => {
     const roots = (first: number) => {
       const tree = '/Type/Pages/Count 7 ';

@@ -320,7 +320,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
     metrics: z.array(z.enum(names)).min(1).optional().describe(
       `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}. Those of videos are of single posts of the user's own` : ''}.`,
     ),
-    refresh: z.boolean().default(false).describe('Ask LinkedIn again for numbers it gave in the past hour, which are otherwise reused. Only when the user wants the very latest.'),
+    refresh: z.boolean().default(false).describe('Ask LinkedIn again for numbers it gave in the past hour. Only when the user wants the very latest.'),
   };
   const missing = z.array(z.object({ metrics: z.array(z.string()), reason: z.string() })).optional();
   // Strict: with a mistyped argument dropped, the numbers would be of all posts, or of another period.
@@ -348,16 +348,16 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
         statistics: z
           .object(counts(true))
           .optional()
-          .describe("Of the post, or of all together; not when posts are compared. Without those LinkedIn gave no number for. LinkedIn calls them best effort: they lag behind, and can differ a little from what linkedin.com shows."),
-        days: z.array(z.object({ date: z.string(), ...counts(false) })).optional().describe(
-          'With daily, the numbers of each day, of which statistics has the sums. Days LinkedIn gave none for are missing.',
+          .describe("Of the post, or of all together; not when posts are compared. LinkedIn's numbers lag behind, and can differ a little from what linkedin.com shows."),
+        days: z.array(z.looseObject({ date: z.string() })).optional().describe(
+          'With daily, the numbers of each day, named as in statistics, which has their sums. Days LinkedIn gave none for are missing.',
         ),
         posts: z
-          .array(z.object({ postUrn: z.string(), url: z.string(), statistics: z.object(counts(false)), missing }))
+          .array(z.object({ postUrn: z.string(), url: z.string(), statistics: z.record(z.string(), z.number().optional()), missing }))
           .optional()
           .describe('The numbers of each post to compare, in the order they were given.'),
         missing: missing.describe('Metrics there are no numbers of, and why. Tell the user; if it is worth trying again, ask for these only.'),
-        countedAt: z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour. refresh asks again.'),
+        countedAt: z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if not just now.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

@@ -19,10 +19,11 @@ import type { Reservation } from './media-budget.js';
 import type { ConnectorOptions } from './options.js';
 import { startProgress } from './progress.js';
 import type { Sessions } from './sessions.js';
+import { brief } from './tool-schema.js';
 
 /** Ends the description of a tool that has the user approve what it does: Claude asking them too would only have them say yes twice. */
 const CONNECTOR_ASKS =
-  "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
+  "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector does that.";
 
 /** What registers the tools on `server`, and runs their calls. */
 export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting }: Sessions) {
@@ -103,8 +104,8 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       options.track?.(call);
       return call;
     };
-    const inputSchema = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
+    const inputSchema = brief(confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema);
     const description = approval === undefined ? config.description : `${config.description} ${askApproval ? CONNECTOR_ASKS : approval}`;
-    server.registerTool(name, { ...config, description, inputSchema }, callback as ToolCallback<typeof inputSchema>);
+    server.registerTool(name, { ...config, description, inputSchema, outputSchema: brief(config.outputSchema) }, callback as ToolCallback<typeof inputSchema>);
   };
 }

@@ -18,7 +18,7 @@ import decodeWebp, { init as initWebpDecoder } from '@jsquash/webp/decode.js';
 export interface ImageJob {
   data: Uint8Array;
   format: 'webp' | 'heic' | 'jpeg' | 'png';
-  /** Refuses images with more pixels, before they fill the memory. */
+  /** Refuses HEIC images with more pixels, before they fill the memory: how many one has only shows here for sure. */
   maxPixels: number;
   /** The most pixels the longer side of a small copy has; without it, the image is converted in full. */
   longest?: number;
@@ -61,18 +61,6 @@ class TooManyPixels extends Error {
   }
 }
 
-/** How large a WebP image says it is; undefined when that can't be found, and then it can't be decoded either. */
-function webpPixels(data: Uint8Array): number | undefined {
-  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  const kind = bytes.toString('latin1', 12, 16);
-  if (bytes.length < 30) return undefined;
-  if (kind === 'VP8X') return (bytes.readUIntLE(24, 3) + 1) * (bytes.readUIntLE(27, 3) + 1);
-  if (kind === 'VP8 ') return (bytes.readUInt16LE(26) & 0x3fff) * (bytes.readUInt16LE(28) & 0x3fff);
-  if (kind !== 'VP8L') return undefined;
-  const size = bytes.readUInt32LE(21);
-  return ((size & 0x3fff) + 1) * (((size >>> 14) & 0x3fff) + 1);
-}
-
 /** The parts of libheif used here, which comes without types. */
 interface HeifImage {
   get_width(): number;
@@ -99,13 +87,11 @@ async function decode({ data, format, maxPixels }: ImageJob): Promise<Decoded> {
   if (format === 'heic') return decodeHeic(data, maxPixels);
   // Of these bytes alone: a small file shares its buffer with others.
   const buffer = Uint8Array.from(data).buffer;
+  // What images.ts has counted the pixels of, as of all but HEIC.
   if (format === 'webp') {
-    const pixels = webpPixels(data) ?? 0;
-    if (pixels > maxPixels) throw new TooManyPixels(pixels);
     await initWebpDecoder(await compiled('@jsquash/webp/codec/dec/webp_dec.wasm'));
     return decodeWebp(buffer);
   }
-  // What images.ts has counted the pixels of.
   if (format === 'png') {
     await initPngDecoder(await compiled('@jsquash/png/codec/pkg/squoosh_png_bg.wasm'));
     return decodePng(buffer);

@@ -11,7 +11,7 @@ Design: `docs/architecture.md`.
 
 ```bash
 npm run check        # typecheck + tests: run before every push (there is no separate linter)
-npm run typecheck    # tsc over src, test and bench
+npm run typecheck    # tsc over src, test and bench, then over scripts (JavaScript, against the types in dist/)
 npm test             # vitest; one file: npx vitest run test/text.test.ts
 npm run build        # tsc -p tsconfig.build.json -> dist/
 npm run test:mutation  # Stryker; slow, fails below a score of 92%; CI runs it incrementally

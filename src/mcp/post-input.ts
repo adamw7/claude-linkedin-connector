@@ -12,9 +12,8 @@ export const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 
 
 /** How Claude can tag a company in the text of a post. */
 export const tagging = ({ findsCompanies }: Pick<Toolkit, 'findsCompanies'>) =>
-  `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
-  `and shows plain text otherwise, so never guess the name or the ID: ${findsCompanies ? 'look with linkedin_find_company, then ask the user' : 'ask the user'}. ` +
-  'People can\'t be tagged: "@Name" shows as plain text.';
+  `To tag a company, write ${COMPANY_TAG_FORMAT}, with the name exactly as its LinkedIn Page has it, or it shows as plain text. ` +
+  `Never guess the name or the ID: ${findsCompanies ? 'look with linkedin_find_company, then ask the user' : 'ask the user'}. People can't be tagged.`;
 
 /**
  * What a post can be made of: the arguments of the tools that publish, preview and keep one. `brief` leaves out what each is for, which is a page

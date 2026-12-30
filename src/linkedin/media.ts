@@ -7,6 +7,7 @@ import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
+import type { ConvertedImages } from './converted-images.js';
 import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
 import { mp4Seconds } from './mp4.js';
 import { pdfPages } from './pdf.js';
@@ -60,6 +61,8 @@ export interface MediaSourceOptions {
    */
   localFileDirs?: string[];
   allowPrivateNetwork?: boolean;
+  /** Keeps the images that were converted, for when the same ones are loaded again. */
+  convertedImages?: ConvertedImages;
   /** Stops a download when aborted. */
   signal?: AbortSignal;
   cwd?: string;
@@ -407,8 +410,10 @@ export async function loadMedia(source: string, kind: MediaKind, options: MediaS
   return checkMedia(await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options), shorten(source), kind, options);
 }
 
+type ConversionOptions = Pick<MediaSourceOptions, 'localFileDirs' | 'convertedImages' | 'signal'>;
+
 /** Verifies that `file`, which messages call `name`, is of a format LinkedIn accepts; images in some others are converted to one. */
-export async function checkMedia(file: SourceFile, name: string, kind: MediaKind, options: Pick<MediaSourceOptions, 'localFileDirs' | 'signal'>): Promise<LoadedMedia> {
+export async function checkMedia(file: SourceFile, name: string, kind: MediaKind, options: ConversionOptions): Promise<LoadedMedia> {
   const mimeType = KINDS[kind].sniff(file.data);
   if (mimeType) {
     checkLength(file.data, name, mimeType);
@@ -459,11 +464,13 @@ async function converted(
   data: Buffer,
   name: string,
   format: ConvertibleFormat,
-  { localFileDirs, signal }: Pick<MediaSourceOptions, 'localFileDirs' | 'signal'>,
+  { localFileDirs, convertedImages, signal }: ConversionOptions,
 ): Promise<Pick<LoadedMedia, 'data' | 'mimeType' | 'convertedFrom'>> {
   const { name: convertedFrom, what } = CONVERTIBLE[format];
-  const maxPixels = localFileDirs === undefined ? MAX_REMOTE_CONVERTED_PIXELS : MAX_CONVERTED_PIXELS;
-  const image = await convertImage(data, format, maxPixels, signal).catch((error: unknown) => {
+  const remote = localFileDirs === undefined;
+  const maxPixels = remote ? MAX_REMOTE_CONVERTED_PIXELS : MAX_CONVERTED_PIXELS;
+  const convert = () => convertImage(data, format, maxPixels, { alone: remote, signal });
+  const image = await (convertedImages ? convertedImages.of(data, convert) : convert()).catch((error: unknown) => {
     signal?.throwIfAborted();
     const why =
       error instanceof TooManyPixelsError

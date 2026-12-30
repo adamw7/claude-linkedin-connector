@@ -20,7 +20,9 @@ All notable changes to this project are documented here. The format follows
 
 - Claude finds the last 1,000 posts and the last 1,000 comments it published for you, by their words or date, and can undo changes to them. Before, it was
   100 of each. Local mode only.
-- What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
+- Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,
+  and in local mode several are converted at once, which makes that about three times as fast.
+- What Claude has to read about the connector's tools is a third shorter, which leaves more room for your conversation.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
   was refused. `http_request` names the `member`, so you can tell who reached the rate limit. For a link that couldn't be fetched, `tool_call` has the HTTP
@@ -35,6 +37,8 @@ All notable changes to this project are documented here. The format follows
 - When you have to sign in before something is published, the question whether to publish it follows right away. Sometimes Claude had to try again first.
 - Remote server: when a setting is missing or wrong, the log says so in JSON too, as `start_failed`. Before, that one line was plain text, which log collectors
   can drop.
+- Claude's app hears from a preview from the start, also while the post's photos and files are loaded. Before, an app that waits a minute for news could
+  give up on one with many photos.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
 - When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
   failed at once.

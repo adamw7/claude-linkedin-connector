@@ -50,10 +50,10 @@ describe('linkedin_find_company', () => {
     expect((await offeredTools(remote)).linkedin_find_company!.description).toBe(description);
     expect((await call(remote, 'linkedin_find_company', { company: 'Acme' })).text).toMatch(/^"Acme" is not the address of a Page\. Ask/);
     const text = async (h: Harness) => (await offeredTools(h)).linkedin_create_post!.inputSchema.properties!.text as { description: string };
-    expect((await text(remote)).description).toContain('never guess the name or the ID: look with linkedin_find_company, then ask the user. People');
+    expect((await text(remote)).description).toContain('Never guess the name or the ID: look with linkedin_find_company, then ask the user. People');
     const neither = await harness();
     expect(await offeredTools(neither)).not.toHaveProperty('linkedin_find_company');
-    expect((await text(neither)).description).toContain('never guess the name or the ID: ask the user. People');
+    expect((await text(neither)).description).toContain('Never guess the name or the ID: ask the user. People');
   });
 });
 
@@ -348,7 +348,7 @@ describe('linkedin_list_pages', () => {
     expect(withPages).not.toHaveProperty('linkedin_list_pages');
     expect(JSON.stringify(withPages.linkedin_create_post!.inputSchema)).not.toContain('linkedin_list_pages');
     const listing = await offeredTools(await harness({ scopes: LIST_PAGES_SCOPES }));
-    expect(JSON.stringify(listing.linkedin_create_post!.inputSchema)).toContain('content admin of the Page. linkedin_list_pages finds it by the name of the Page.');
+    expect(JSON.stringify(listing.linkedin_create_post!.inputSchema)).toContain('content admin. linkedin_list_pages finds it by name.');
     expect(listing.linkedin_list_pages!.description).toBe(
       'Lists the LinkedIn Pages the signed-in member has a role on, with their names. Use it when the user names a Page to act as, and pass its organization on to the tool that posts, comments or reacts.',
     );

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInSession } from '../auth/types.js';
 import { UserInputError } from '../errors.js';
+import { ConvertedImages } from '../linkedin/converted-images.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
 import { COMMENTS, type Feature, LIST_PAGES, PAGES, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
@@ -23,6 +24,9 @@ export type { Call } from './call.js';
  * asking: a page that talks Claude into it could then have what is in the conversation sent to its owner, in the address of a link.
  */
 export const OPENS_LINKS = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const satisfies ToolAnnotations;
+
+/** What the converted images of a post or two may take of the memory of the user's computer. */
+const MAX_CONVERTED_BYTES = 100 * 1024 * 1024;
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
@@ -56,7 +60,11 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     }
   };
 
-  const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
+  const sources = {
+    localFileDirs,
+    allowPrivateNetwork: options.allowPrivateNetwork,
+    convertedImages: options.convertedImages ?? new ConvertedImages(MAX_CONVERTED_BYTES),
+  };
   /** A file the user uploaded on the connector's page, by the receipt they got there. */
   const uploadedFile = (receipt: string, kind: MediaKind): LoadedMedia => {
     const file = uploadPage?.open(receipt.trim());
@@ -81,9 +89,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   };
 
   const organizationField = z.string().optional().describe(
-    "Act as this LinkedIn Page instead of as the member: its organization ID (the number in the address of the Page's admin view, " +
-      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.' +
-      (listsPages ? ' linkedin_list_pages finds it by the name of the Page.' : ''),
+    'Act as this LinkedIn Page instead of as the member: its organization ID, or the address of its admin view, linkedin.com/company/<ID>/admin/. ' +
+      `The user must be its super admin or content admin.${listsPages ? ' linkedin_list_pages finds it by name.' : ''}`,
   );
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.

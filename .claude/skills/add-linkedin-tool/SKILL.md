@@ -93,6 +93,8 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
 to do about it.
 
 **What Claude reads**
+- Keep it short: all tools' descriptions and schemas are in every conversation. `test/tools/tools.test.ts` limits their size; raise that for a new
+  tool, not for more words. Say once, in `instructions()` or the tool others refer to, what goes for several.
 - Anything others can see has an `approval`, which ends its `description`: don't write there too that the user must approve
   it. If it is a new kind of action, also add it to `instructions()` in `src/mcp/server.ts`.
 - Name a setting with `settingName(feature)`, which words it for local and remote mode.
@@ -147,7 +149,7 @@ A new scope also needs all of these:
 - A tool added, renamed or removed also changes the lists in these tests. `npm run check` doesn't run the benchmarks,
   so theirs fail only on CI:
   - `test/tools/tools.test.ts`, `describe('tool list')`: names, and the title and annotations of every tool
-  - `test/remote.test.ts`: names in remote mode
+  - `test/remote/tool-calls.test.ts`: names in remote mode
   - `bench/tools.bench.ts` and `bench/remote.bench.ts`: number of tools with default scopes
 
 ## 5. Docs and packaging

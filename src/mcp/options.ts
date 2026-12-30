@@ -1,6 +1,7 @@
 import type { Drafts } from '../auth/drafts.js';
 import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth } from '../auth/types.js';
+import type { ConvertedImages } from '../linkedin/converted-images.js';
 import type { Feature } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import type { Approval } from './approval.js';
@@ -46,7 +47,9 @@ export interface ConnectorOptions {
   mediaBudget?: MediaBudget;
   /** Remote mode: where the user uploads files of their own. */
   uploadPage?: UploadPage;
-  /** Remote mode: shared by all calls, as each has a server of its own; keeps the statistics LinkedIn gave for a while. */
+  /** Remote mode: shared by all calls, as each has a server of its own; keeps the images that were converted for a while. */
+  convertedImages?: ConvertedImages;
+  /** Remote mode: shared by all calls too; keeps the statistics LinkedIn gave for a while. */
   statisticsCache?: StatisticsCache;
   /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */
   onToolCall?: (event: ToolCallEvent) => void;

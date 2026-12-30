@@ -76,4 +76,4 @@ export const shownLiterally = (text: string, kind: 'post' | 'comment'): { warnin
   return warnings.length > 0 ? { warnings } : {};
 };
 export const publishedWarnings = (fix: string) =>
-  z.array(z.string()).optional().describe(`What LinkedIn shows differently than the user may expect. Tell the user, unless they already know; ${fix}`);
+  z.array(z.string()).optional().describe(`What LinkedIn shows differently than meant. Tell the user, unless they know; ${fix}`);

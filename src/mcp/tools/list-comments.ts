@@ -43,7 +43,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
       title: 'List your LinkedIn comments',
       description:
         "Lists the user's own comments and replies, newest first: those made with linkedin_comment_on_post on this computer and, if they saved LinkedIn's data export in " +
-        `${localFileDirs.join(', ') || 'a folder the connector may read'}, all others in it. LinkedIn's API doesn't let apps read comments, and others' are in neither. ` +
+        `${localFileDirs.length > 0 ? 'one of the folders local files may come from' : 'a folder the connector may read'}, all others in it. Others' comments are in neither. ` +
         `If one is missing and the result has no export, tell the user that they can get one at ${DATA_EXPORT_URL}: the larger archive.`,
       // Strict, like linkedin_list_posts: a mistyped filter must not return every comment.
       inputSchema: z.strictObject({
@@ -62,7 +62,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
             text: z.string(),
             commentedAt: z.string().optional(),
             editedAt: z.string().optional(),
-            fromExport: z.boolean().optional().describe('It is only in the export, so it may have been edited or deleted on linkedin.com since: have the user check before editing it.'),
+            fromExport: z.boolean().optional().describe('It is only in the export, so it may have changed on linkedin.com since: have the user check before editing it.'),
           }),
         ),
         matched: z.number().describe('Comments matching the filters.'),

@@ -42,7 +42,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     {
       title: 'Preview a LinkedIn post',
       description:
-        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, shows you its images, so that you can describe them in altText, and warns about text LinkedIn would show literally, such as Markdown. ' +
+        'Checks a post without publishing it or signing in: loads its images, document or video, builds the link preview card of an article, shows you its images, so that you can describe them in altText, and warns about text LinkedIn would show literally, such as Markdown. ' +
         'Takes the same arguments as linkedin_create_post, which describes them. ' +
         (askApproval
           ? 'Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings.'
@@ -51,7 +51,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
         opening: z.string().optional().describe(
-          'About what readers see of the text before they choose "…more", when it is longer: it has to make them want to. Suggest a better one if it doesn\'t.',
+          'About what readers see of a longer text before they choose "…more". Suggest a better one if it doesn\'t make them want to.',
         ),
         visibility: z.string(),
         allowReposts: z.boolean().optional().describe('Only when others will not be able to repost it.'),
@@ -62,7 +62,7 @@ export function registerPostTools(toolkit: Toolkit): void {
         poll: z.object({ question: z.string(), options: z.array(z.string()), days: z.number() }).optional(),
         repostOf: z.object({ postUrn: z.string(), url: z.string() }).optional().describe("The post it reposts. The connector can't read it: give the user the URL to check."),
         companyTags: z.array(z.object({ name: z.string(), organization: z.string() })).optional().describe(
-          "The companies the text tags. The connector can't look them up: have the user confirm that each name is exactly the Page's, or it shows as plain text, and that the ID is right.",
+          "The companies the text tags: have the user confirm that each name is exactly its Page's, and that the ID is right.",
         ),
         linkPreview: z.object({
           url: z.string(),
@@ -71,7 +71,7 @@ export function registerPostTools(toolkit: Toolkit): void {
           thumbnail: z.boolean(),
           imageUrl: z.string().optional().describe("The page's own preview image, when the card uses it."),
         }).optional().describe('The card LinkedIn will show for an article.'),
-        warnings: z.array(z.string()).describe('What would come out differently than the user may expect. Tell the user before they approve.'),
+        warnings: z.array(z.string()).describe('What would come out differently than meant. Tell the user before they approve.'),
         ...(askApproval && {
           confirmation: z.string().optional().describe('Once the user has approved this post, pass this to linkedin_create_post, with the same arguments.'),
         }),
@@ -79,6 +79,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       annotations: OPENS_LINKS,
     },
     async (args, call) => {
+      call.report('Checking the post');
       const post = await preparePost(args, call);
       const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
       const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));

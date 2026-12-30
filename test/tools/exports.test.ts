@@ -60,7 +60,7 @@ describe('linkedin_read_exported_profile', () => {
     expect((await call(await harness({ localFileDirs: [] }), 'linkedin_read_exported_profile')).text).toBe(
       `No LinkedIn data export with the user's profile was found in any folder: local files are disabled. ${how}`,
     );
-    expect((await offeredTools(none.h)).linkedin_read_exported_profile!.description).toContain(`(the larger archive) and save the zip archive in ${none.folder}.`);
+    expect((await offeredTools(none.h)).linkedin_read_exported_profile!.description).toContain('(the larger archive) and save it in one of the folders local files may come from.');
   });
 
   it('is offered only on the computer that has the export', async () => {

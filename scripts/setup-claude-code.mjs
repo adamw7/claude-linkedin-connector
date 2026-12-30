@@ -136,7 +136,7 @@ function spawnArgs(command, args) {
   return [process.env.ComSpec ?? system32('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { windowsVerbatimArguments: true }];
 }
 
-function run(command, args, { env, quiet = false } = {}) {
+function run(command, args, /** @type {{ env?: NodeJS.ProcessEnv, quiet?: boolean }} */ { env, quiet = false } = {}) {
   const [file, fileArgs, extra] = spawnArgs(command, args);
   const result = spawnSync(file, fileArgs, {
     cwd: PROJECT,
@@ -146,7 +146,7 @@ function run(command, args, { env, quiet = false } = {}) {
     ...extra,
   });
   if (result.error) {
-    if (result.error.code === 'ENOENT') throw new SetupError(`\`${command}\` was not found on your PATH.`);
+    if (/** @type {NodeJS.ErrnoException} */ (result.error).code === 'ENOENT') throw new SetupError(`\`${command}\` was not found on your PATH.`);
     throw result.error;
   }
   return result;
@@ -220,7 +220,7 @@ function copyToClipboard(value) {
         ? [[system32('clip.exe')]]
         : [...(process.env.WAYLAND_DISPLAY ? [['wl-copy']] : []), ['xclip', '-selection', 'clipboard'], ['xsel', '--clipboard', '--input'], ['clip.exe']]; // the last in WSL
   return tools.some(
-    ([command, ...args]) => spawnSync(command, args, { input: value, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3_000, windowsHide: true }).status === 0,
+    ([command, ...args]) => spawnSync(/** @type {string} */ (command), args, { input: value, stdio: ['pipe', 'ignore', 'ignore'], timeout: 3_000, windowsHide: true }).status === 0,
   );
 }
 
@@ -236,7 +236,9 @@ function openPage(url) {
 
 /** The options that "no-" before them turns off again. */
 const SWITCHES = [...Object.keys(FEATURES), 'ask-approval', 'skill'];
+/** @type {(type: 'string' | 'boolean', options: string[]) => import('node:util').ParseArgsOptionsConfig} */
 const typed = (type, options) => Object.fromEntries(options.map((option) => [option, { type }]));
+/** @type {import('node:util').ParseArgsOptionsConfig} */
 const OPTIONS = {
   ...typed('string', ['client-id', 'client-secret', 'scopes', 'redirect-uri', 'file-dirs', 'scope']),
   ...typed('boolean', [...SWITCHES, ...SWITCHES.map((option) => `no-${option}`), 'skip-build', 'no-login']),
@@ -266,6 +268,7 @@ function checkOptionsReachedSetup(env) {
   }
 }
 
+/** @returns {Record<string, any>} */
 function parseOptions() {
   try {
     return parseArgs({ options: OPTIONS }).values;
@@ -336,7 +339,7 @@ function credentialProblem(option, value, clientId) {
  * credentials. With `redirectUri`, the user may not have an app yet, so the first Enter also copies that URL, to add to
  * the app. Only the first, as the clipboard may hold the Client ID by the next.
  */
-async function askCredential(option, { kept, clientId, redirectUri } = {}) {
+async function askCredential(option, /** @type {{ kept?: string, clientId?: string, redirectUri?: string }} */ { kept, clientId, redirectUri } = {}) {
   const secret = option === 'client-secret';
   const name = secret ? 'LinkedIn Client Secret' : 'LinkedIn Client ID';
   const question = `${name}${secret ? ' (stays hidden as you paste it)' : ''}${kept ? ` [Enter keeps ${secret ? 'the current one' : kept}]` : ''}: `;
