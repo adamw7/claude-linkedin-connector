@@ -676,9 +676,9 @@ describe('LinkedInClient', () => {
     const counts = { impressionCount: 80, likeCount: 5, commentCount: 2, shareCount: 1, clickCount: 9 };
     expect(await client.getPageStatistics(page)).toEqual([{ counts: { ...counts, uniqueImpressionsCount: 60 } }]);
     expect(asked()).toBe(path);
-    expect(await client.getPageStatistics(page, { postUrn: 'urn:li:share:7' })).toEqual([{ counts }]);
-    expect(asked()).toBe(`${path}&shares=List(urn%3Ali%3Ashare%3A7)`);
-    expect(await client.getPageStatistics(page, { postUrn: 'urn:li:ugcPost:7' })).toEqual([{ counts }]);
+    expect(await client.getPageStatistics(page, { postUrns: ['urn:li:share:7', 'urn:li:share:8'] })).toEqual([{ postUrn: 'urn:li:share:7', counts }, { postUrn: 'urn:li:share:8', counts }]);
+    expect(asked()).toBe(`${path}&shares=List(urn%3Ali%3Ashare%3A7,urn%3Ali%3Ashare%3A8)`);
+    expect(await client.getPageStatistics(page, { postUrns: ['urn:li:ugcPost:7'] })).toEqual([{ postUrn: 'urn:li:ugcPost:7', counts }]);
     expect(asked()).toBe(`${path}&ugcPosts=List(urn%3Ali%3AugcPost%3A7)`);
     expect(await client.getPageStatistics(page, { period: { from: '2019-03-01', until: '2019-03-03' } })).toEqual(
       ['2019-03-01', '2019-03-02'].map((day) => ({ day, counts: { ...counts, uniqueImpressionsCount: 60 } })),

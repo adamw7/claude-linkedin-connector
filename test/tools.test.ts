@@ -353,7 +353,7 @@ describe('tool list', () => {
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
     expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
-    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'missing']);
+    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'posts', 'missing', 'countedAt']);
   });
 
   it('has Claude ask before anything others see, reactions included', async () => {
@@ -3253,7 +3253,7 @@ describe('linkedin_get_post_statistics', () => {
     // Four at a time: the first four are under way when the limit is reached, and the others are never sent.
     refused.set('IMPRESSION', 429);
     h.linkedin.requests.length = 0;
-    const { data } = await call(h, 'linkedin_get_post_statistics', { metrics });
+    const { data } = await call(h, 'linkedin_get_post_statistics', { metrics, refresh: true });
     expect(asked(h)).toHaveLength(4);
     expect(data).toEqual({
       statistics: { reactions: 8, reposts: 7 },
@@ -3351,6 +3351,115 @@ describe('linkedin_get_post_statistics', () => {
   });
 });
 
+describe('comparing posts', () => {
+  const urns = ['urn:li:share:1', 'urn:li:ugcPost:2', 'urn:li:share:3'];
+  const compare = (h: Harness, args: object = {}) => call(h, 'linkedin_get_post_statistics', { posts: urns, ...args });
+  const found = (postUrn: string, statistics: object, missing?: object[]) => ({ postUrn, url: `https://www.linkedin.com/feed/update/${postUrn}/`, statistics, ...(missing && { missing }) });
+  const asked = (h: Harness) => h.linkedin.requests.map(({ url }) => `${url.searchParams.get('entity') ?? decodeURIComponent(url.search)} ${url.searchParams.get('queryType') ?? ''}`.trim());
+
+  it("gives the numbers of each of the user's posts, of only the few that tell most by default", async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const counts = { impressions: 10, reactions: 8, comments: 7 };
+    expect((await compare(h, { posts: [...urns, `https://www.linkedin.com/feed/update/${urns[0]}/`] })).data).toEqual({ posts: urns.map((urn) => found(urn, counts)) });
+    expect(asked(h).sort()).toEqual(['share', 'ugc', 'share'].flatMap((kind, index) => ['COMMENT', 'IMPRESSION', 'REACTION'].map((metric) => `(${kind}:${urns[index]}) ${metric}`)).sort());
+    const period = { from: '2026-10-01', to: '2026-10-31' };
+    expect((await compare(h, { ...period, metrics: ['saves'] })).data).toEqual({ ...period, posts: urns.map((urn) => found(urn, { saves: 9 })) });
+    expect(h.linkedin.requests.at(-1)!.url.searchParams.get('dateRange')).toBe('(start:(day:1,month:10,year:2026),end:(day:1,month:11,year:2026))');
+  });
+
+  it('asks again only for what is new, for an hour, or for everything when told to', async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-30T12:00:00Z');
+    const h = await harness({ scopes: STATISTICS_SCOPES, clock });
+    const metrics = ['impressions'];
+    expect((await compare(h, { metrics })).data!.countedAt).toBeUndefined();
+    clock.time += 20 * 60_000;
+    const { data } = await compare(h, { metrics: ['impressions', 'reactions'] });
+    expect(data).toMatchObject({ posts: urns.map((urn) => found(urn, { impressions: 10, reactions: 8 })), countedAt: '2026-12-30T12:00:00.000Z' });
+    expect(h.linkedin.requests).toHaveLength(6);
+    // Also by itself, and only for the same period.
+    expect((await call(h, 'linkedin_get_post_statistics', { post: urns[0], metrics })).data!.countedAt).toBe('2026-12-30T12:00:00.000Z');
+    expect((await call(h, 'linkedin_get_post_statistics', { post: urns[0], metrics, from: '2026-12-01' })).data!.countedAt).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(7);
+    expect((await compare(h, { metrics, refresh: true })).data!.countedAt).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(10);
+    clock.time += 60 * 60_000 - 1;
+    await compare(h, { metrics });
+    expect(h.linkedin.requests).toHaveLength(10);
+    clock.time += 1;
+    await compare(h, { metrics });
+    expect(h.linkedin.requests).toHaveLength(13);
+  });
+
+  it('gives nobody the numbers of another account', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const ask = async () => (await call(h, 'linkedin_get_post_statistics', { metrics: ['reactions'] })).data!.countedAt;
+    expect(await ask()).toBeUndefined();
+    expect(await ask()).toBeDefined();
+    h.auth.member = { id: 'grace', name: 'Grace Hopper' };
+    expect(await ask()).toBeUndefined();
+    h.auth.member = ADA;
+    expect(await ask()).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(3);
+  });
+
+  it('gives the others when LinkedIn refuses one, and fails when it refuses all', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    let refused = [urns[1]!];
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => (refused.some((urn) => url.searchParams.get('entity')!.includes(urn)) ? Response.json({ message: 'Not yours' }, { status: 403 }) : undefined));
+    const metrics = ['impressions', 'reactions'];
+    const reason = (urn: string) => `LinkedIn didn't give the statistics of ${urn}: Not yours. It has them only for the signed-in member's own posts, not a Page's or someone else's: check whose post it is. Signing in again won't help with that.`;
+    const counts = { impressions: 10, reactions: 8 };
+    expect((await compare(h, { metrics })).data!.posts).toEqual([found(urns[0]!, counts), found(urns[1]!, {}, [{ metrics, reason: reason(urns[1]!) }]), found(urns[2]!, counts)]);
+    refused = urns;
+    expect((await compare(h, { metrics, refresh: true })).text).toBe(reason(urns[0]!));
+  });
+
+  it('stops asking once the limit of the day is reached', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', () => (h.linkedin.requests.length > 1 ? Response.json({ message: 'Slow down' }, { status: 429 }) : undefined));
+    const { data } = await compare(h, { posts: Array.from({ length: 20 }, (_, n) => `urn:li:share:${n + 1}`), metrics: ['impressions'] });
+    expect(data!.posts).toHaveLength(20);
+    expect(data!.posts[0]).toEqual(found('urn:li:share:1', { impressions: 10 }));
+    expect(data!.posts[19]).toEqual(found('urn:li:share:20', {}, [{ metrics: ['impressions'], reason: expect.stringMatching(/^LinkedIn's rate limit was reached/) }]));
+    expect(h.linkedin.requests.length).toBeLessThan(5);
+  });
+
+  it('takes one request for each kind of post of a Page', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    h.linkedin.unseenPosts.add(urns[2]!);
+    const metrics = ['impressions', 'clicks', 'saves'];
+    const missing = [{ metrics: ['saves'], reason: "LinkedIn doesn't count this for a Page's posts." }];
+    const args = { organization: '5', metrics: metrics.slice(0, 2) };
+    const counts = { impressions: 80, clicks: 9 };
+    expect((await compare(h, args)).data).toEqual({
+      organization: 'urn:li:organization:5',
+      posts: [found(urns[0]!, counts), found(urns[1]!, counts), found(urns[2]!, { impressions: 0, clicks: 0 })],
+    });
+    const which = '?q=organizationalEntity&organizationalEntity=urn:li:organization:5';
+    expect(asked(h)).toEqual([`${which}&shares=List(${urns[0]},${urns[2]})`, `${which}&ugcPosts=List(${urns[1]})`]);
+    // LinkedIn is said to refuse one of the kinds.
+    h.linkedin.on('/rest/organizationalEntityShareStatistics', ({ url }) => (url.searchParams.has('ugcPosts') ? Response.json({ message: 'Bad parameter' }, { status: 400 }) : undefined));
+    const partly = await compare(h, { ...args, refresh: true });
+    expect(partly.data!.posts.map(({ missing }: { missing?: object }) => missing)).toEqual([undefined, [{ metrics: ['impressions', 'clicks'], reason: expect.stringContaining('Bad parameter') }], undefined]);
+    expect((await compare(h, { ...args, posts: ['urn:li:ugcPost:2', 'urn:li:ugcPost:4'], refresh: true })).text).toMatch(/^LinkedIn didn't give the statistics of urn:li:ugcPost:2: Bad parameter\./);
+    const both = await harness({ scopes: [...LIST_PAGES_SCOPES, 'r_member_postAnalytics'] });
+    both.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    expect((await compare(both, { organization: '5', metrics })).data!.posts[0]).toEqual(found(urns[0]!, counts, missing));
+  });
+
+  it('says what cannot be compared, before it asks LinkedIn', async () => {
+    const h = await harness({ scopes: [...STATISTICS_SCOPES, 'rw_organization_admin'] });
+    expect((await compare(h, { post: urns[0] })).text).toBe('Pass either post or posts, not both.');
+    expect((await compare(h, { posts: [urns[0], urns[0]] })).text).toBe('These are all the same post, urn:li:share:1. Pass it as post, or others to compare it with.');
+    expect((await compare(h, { daily: true, from: '2026-10-01', to: '2026-10-02' })).text).toBe('Posts are compared by their sums. Leave out daily, or ask for the days of one post at a time.');
+    expect((await compare(h, { organization: '5', from: '2026-10-01' })).text).toBe("LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out posts for all of the Page's posts.");
+    expect((await compare(h, { posts: [urns[0], 'urn:li:activity:5'] })).text).toMatch(/^LinkedIn has statistics only by a post's share or ugcPost URN/);
+    expect(h.linkedin.requests).toEqual([]);
+  });
+});
+
 describe("statistics of a Page's posts", () => {
   const PAGE_STATISTICS_SCOPES = [...STATISTICS_SCOPES, 'rw_organization_admin'];
   const organization = 'urn:li:organization:5';
@@ -3372,13 +3481,14 @@ describe("statistics of a Page's posts", () => {
       organization,
       statistics: ofPost,
     });
-    expect((await statistics(h, { metrics: ['clicks', 'reactions', 'clicks'] })).data).toEqual({ organization, statistics: { reactions: 5, clicks: 9 } });
-    expect(h.linkedin.requests).toHaveLength(3);
+    // All numbers come in one answer, so a second question about the same posts takes no request.
+    expect((await statistics(h, { metrics: ['clicks', 'reactions', 'clicks'] })).data).toEqual({ organization, statistics: { reactions: 5, clicks: 9 }, countedAt: expect.any(String) });
+    expect(h.linkedin.requests).toHaveLength(2);
     // LinkedIn leaves out a post that nobody has seen.
     h.linkedin.unseenPosts.add('urn:li:share:43');
     expect((await statistics(h, { post: 'urn:li:share:43' })).data!.statistics).toEqual({ impressions: 0, membersReached: 0, reactions: 0, comments: 0, reposts: 0, clicks: 0 });
     h.linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({ elements: [] }));
-    expect((await statistics(h, {})).data).toEqual({ organization, statistics: {} });
+    expect((await statistics(h, { refresh: true })).data).toEqual({ organization, statistics: {} });
   });
 
   it('adds up the days of a period, except for the members reached, who would count more than once', async () => {
@@ -3397,7 +3507,7 @@ describe("statistics of a Page's posts", () => {
         },
       ],
     });
-    expect((await statistics(h, { ...period, daily: true })).data).toEqual({
+    expect((await statistics(h, { ...period, daily: true, refresh: true })).data).toEqual({
       organization,
       ...period,
       statistics: sums,
@@ -3463,17 +3573,17 @@ describe("statistics of a Page's posts", () => {
     const PAGE_DETAILS = " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all.";
     const both = await admin();
     expect(await tool(both)).toEqual({
-      description: expect.stringMatching(new RegExp(`those of Pages they are super admin of\\. .*the metrics that matter\\.${PAGE_DETAILS}$`)),
+      description: expect.stringMatching(new RegExp(`those of Pages they are super admin of\\. .*the metrics that matter\\. To compare posts, pass them all as posts\\.${PAGE_DETAILS}$`)),
       organization:
         "The posts of this LinkedIn Page instead of the user's own: its organization ID, urn:li:organization:<ID> or the address of its admin view, which linkedin_list_pages finds. The user must be its super admin.",
       metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews', 'clicks'],
-      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page.',
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page; to compare the user\'s own posts, to impressions, reactions, comments.',
     });
     expect(both.client.getInstructions()).toContain("They also say how the user's own posts did, and those of LinkedIn Pages they are super admin of.\n");
 
     const pages = await admin([...DEFAULT_SCOPES, 'rw_organization_admin']);
     expect(await tool(pages)).toMatchObject({
-      description: `Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.${PAGE_DETAILS}`,
+      description: `Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one, several to compare or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.${PAGE_DETAILS}`,
       organization: expect.stringMatching(/^The LinkedIn Page: its organization ID, /),
       metrics: Object.keys(LAST_YEAR),
     });
@@ -3485,10 +3595,10 @@ describe("statistics of a Page's posts", () => {
 
     const own = await admin(STATISTICS_SCOPES);
     expect(await tool(own)).toMatchObject({
-      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\.$/),
+      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\. To compare posts, pass them all as posts\.$/),
       organization: undefined,
       metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews'],
-      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts.',
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts; to compare the user\'s own posts, to impressions, reactions, comments.',
     });
     expect((await statistics(own, {})).text).toContain("Statistics of a Page's posts need \"List my LinkedIn Pages\" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API).");
     expect(own.linkedin.requests).toEqual([]);

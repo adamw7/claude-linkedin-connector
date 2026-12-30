@@ -10,6 +10,7 @@ import { strictWithOrganization } from './inputs.js';
 import { type ConnectorOptions, localFolderPaths, localFolders, settingName as nameSetting } from './options.js';
 import { createToolRunner } from './run-tool.js';
 import { createSessions } from './sessions.js';
+import { StatisticsCache } from './statistics-cache.js';
 import { createUploads } from './uploads.js';
 
 export type { Call } from './call.js';
@@ -84,6 +85,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mediaSources,
     exportSources,
     settingName,
+    statisticsCache: options.statisticsCache ?? new StatisticsCache(now),
     signIn: sessions.signIn,
     tool: createToolRunner(server, options, sessions),
     ...actors,

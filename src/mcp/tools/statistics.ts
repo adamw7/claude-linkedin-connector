@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
+import type { LinkedInSession } from '../../auth/types.js';
 import type { LinkedInClient, PageStatistics, Period, PostMetric } from '../../linkedin/client.js';
 import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
 import { LIST_PAGES, STATISTICS } from '../../linkedin/scopes.js';
@@ -7,6 +8,7 @@ import { parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { describeError } from '../errors.js';
 import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
+import { Freshness, type StatisticsCache } from '../statistics-cache.js';
 import type { Toolkit } from '../toolkit.js';
 
 /** What LinkedIn counts for the member's own posts, by the name the tool gives it, with what the user would call it. */
@@ -45,6 +47,8 @@ const DESCRIPTIONS: Partial<Record<Metric, string>> = {
 const OWN_METRICS = Object.keys(METRICS) as OwnMetric[];
 const METRICS_OF_PAGES = Object.keys(PAGE_METRICS) as PageMetric[];
 const DEFAULT_METRICS: OwnMetric[] = ['impressions', 'membersReached', 'reactions', 'comments', 'reposts'];
+/** For several posts, each of which takes the member's own a request for every number. */
+const COMPARED_METRICS: OwnMetric[] = ['impressions', 'reactions', 'comments'];
 const isOwn = (name: Metric): name is OwnMetric => Object.hasOwn(METRICS, name);
 const isOfPages = (name: Metric): name is PageMetric => Object.hasOwn(PAGE_METRICS, name);
 
@@ -56,6 +60,9 @@ const MAX_DAYS = 92;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const PARALLEL_REQUESTS = 4;
+
+/** The most posts compared at once: with the default metrics, that is over half of what LinkedIn allows some apps in a day. */
+const MAX_COMPARED = 20;
 
 const isoDay = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
@@ -93,6 +100,23 @@ class Findings {
   }
 }
 
+/** Whom LinkedIn is asked, which it may have been a while ago. */
+class Source {
+  /** Once LinkedIn's limit is reached, other requests would only be refused too. */
+  limit: unknown;
+
+  constructor(
+    readonly client: LinkedInClient,
+    private readonly session: LinkedInSession,
+    private readonly cache: StatisticsCache,
+    readonly freshness: Freshness,
+  ) {}
+
+  ask<T>(question: readonly unknown[], load: () => Promise<T>): Promise<T> {
+    return this.cache.of(this.session, question, this.freshness, load);
+  }
+}
+
 /** Which posts and which days the numbers are of. */
 interface Question {
   names: Metric[];
@@ -110,30 +134,28 @@ function countable<Known extends Metric>(names: Metric[], isKnown: (name: Metric
 }
 
 /** How the member's own posts did, each metric with a request of its own: one that fails doesn't take the others with it. */
-async function ownStatistics(client: LinkedInClient, { names, postUrn, period, daily }: Question, describe: (error: unknown) => string): Promise<Findings> {
+async function ownStatistics(source: Source, { names, postUrn, period, daily }: Question, describe: (error: unknown) => string): Promise<Findings> {
   const findings = new Findings();
   const own = countable(names, isOwn, "LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.", findings);
   const byDay = (name: Metric): name is OwnMetric => !daily || !(NOT_BY_DAY.has(name) || (name === 'impressions' && postUrn !== undefined));
   const asked = countable(own, byDay, `LinkedIn doesn't count this by day${postUrn === undefined ? '' : ' for a single post'}. Leave out daily to get it for the whole period.`, findings);
-  /** Once LinkedIn's limit is reached, the other requests would only be refused too. */
-  let limit: unknown;
   const failures: Array<{ name: OwnMetric; error: unknown }> = [];
   await mapParallel(asked, PARALLEL_REQUESTS, async (name) => {
     try {
-      if (limit !== undefined) throw limit;
+      if (source.limit !== undefined) throw source.limit;
       const [metric] = METRICS[name];
       if (daily) {
-        for (const { day, count } of await client.getDailyPostStatistic(metric, postUrn, period)) {
+        for (const { day, count } of await source.ask(['days', metric, postUrn, period], () => source.client.getDailyPostStatistic(metric, postUrn, period))) {
           findings.add(name, count);
           findings.addDay(day, name, count);
         }
       } else {
-        const count = await client.getPostStatistic(metric, postUrn, period);
+        const count = await source.ask(['sum', metric, postUrn, period], () => source.client.getPostStatistic(metric, postUrn, period));
         if (count !== undefined) findings.add(name, count);
       }
     } catch (error) {
       if (!concernsOne(error)) throw error;
-      if (error instanceof LinkedInApiError && error.status === 429) limit = error;
+      if (error instanceof LinkedInApiError && error.status === 429) source.limit = error;
       failures.push({ name, error });
     }
   });
@@ -144,12 +166,13 @@ async function ownStatistics(client: LinkedInClient, { names, postUrn, period, d
 }
 
 /** How a Page's posts did. */
-async function pageStatistics(client: LinkedInClient, organization: string, { names, postUrn, period, daily }: Question): Promise<Findings> {
+async function pageStatistics(source: Source, organization: string, { names, postUrn, period, daily }: Question): Promise<Findings> {
   const findings = new Findings();
   const asked = countable(names, isOfPages, "LinkedIn doesn't count this for a Page's posts.", findings);
   // Numbers by day are always of a period.
   const inPeriod = period.from !== undefined || period.until !== undefined;
-  const answers = await client.getPageStatistics(organization, { postUrn, ...(inPeriod && { period }) });
+  const which = { ...(postUrn !== undefined && { postUrns: [postUrn] }), ...(inPeriod && { period }) };
+  const answers = await source.ask(['page', organization, which], () => source.client.getPageStatistics(organization, which));
   if (inPeriod && !daily) {
     findings.lacks(
       asked.filter((name) => name === 'membersReached'),
@@ -167,6 +190,57 @@ async function pageStatistics(client: LinkedInClient, organization: string, { na
   // LinkedIn leaves out a post that nobody has seen.
   if (postUrn !== undefined && answers.length === 0) for (const name of asked) findings.add(name, 0);
   return findings;
+}
+
+/** What is said about each of several posts. */
+interface Compared {
+  postUrn: string;
+  findings: Findings;
+}
+
+/** How each of the member's own posts did. One LinkedIn refuses doesn't take the others with it, unless it refuses all. */
+async function compareOwn(source: Source, postUrns: string[], question: Omit<Question, 'postUrn' | 'daily'>, describe: (postUrn: string) => (error: unknown) => string): Promise<Compared[]> {
+  const failures: unknown[] = [];
+  const compared = await mapParallel(postUrns, 2, async (postUrn) => {
+    const findings = await ownStatistics(source, { ...question, postUrn, daily: false }, describe(postUrn)).catch((error: unknown) => {
+      if (!concernsOne(error)) throw error;
+      failures.push(error);
+      const none = new Findings();
+      none.lacks(question.names, describe(postUrn)(error));
+      return none;
+    });
+    return { postUrn, findings };
+  });
+  if (failures.length === postUrns.length) throw failures[0];
+  return compared;
+}
+
+/** How each of a Page's posts did. LinkedIn takes those of one kind together. */
+async function comparePage(source: Source, organization: string, postUrns: string[], names: Metric[], describe: (postUrn: string) => (error: unknown) => string): Promise<Compared[]> {
+  const compared = new Map(postUrns.map((postUrn) => [postUrn, new Findings()]));
+  const failures: unknown[] = [];
+  const kinds = Object.values(Object.groupBy(postUrns, (postUrn) => postUrn.split(':')[2]!)) as string[][];
+  for (const urns of kinds) {
+    // What can't be counted is the same for each post, and has to be known before LinkedIn is asked.
+    const asked = urns.map((postUrn) => countable(names, isOfPages, "LinkedIn doesn't count this for a Page's posts.", compared.get(postUrn)!))[0]!;
+    try {
+      const answers = await source.ask(['page', organization, { postUrns: urns }], () => source.client.getPageStatistics(organization, { postUrns: urns }));
+      for (const postUrn of urns) {
+        // LinkedIn leaves out a post that nobody has seen.
+        const counts = answers.find((answer) => answer.postUrn === postUrn)?.counts;
+        for (const name of asked) {
+          const count = counts === undefined ? 0 : counts[PAGE_METRICS[name]];
+          if (count !== undefined) compared.get(postUrn)!.add(name, count);
+        }
+      }
+    } catch (error) {
+      if (!concernsOne(error)) throw error;
+      failures.push(error);
+      for (const postUrn of urns) compared.get(postUrn)!.lacks(asked, describe(postUrn)(error));
+    }
+  }
+  if (failures.length === kinds.length) throw failures[0];
+  return [...compared].map(([postUrn, findings]) => ({ postUrn, findings }));
 }
 
 /** Explains LinkedIn's refusal where its own message or the generic advice, which is to sign in again, wouldn't help. `page` says which one the posts are of, if any. */
@@ -195,8 +269,17 @@ function explainRefusal(error: unknown, postUrn: string | undefined, page: strin
   );
 }
 
+/** The URN of a post by which LinkedIn has statistics of it. */
+function statisticsUrn(post: string): string {
+  const postUrn = parseWholePost(post, 'LinkedIn has no statistics of comments.');
+  if (!postUrn.startsWith('urn:li:activity:')) return postUrn;
+  throw new UserInputError(
+    `LinkedIn has statistics only by a post's share or ugcPost URN, not by the activity URN that links copied from linkedin.com often contain (${postUrn}). ${EMBED_HINT}`,
+  );
+}
+
 /** How the member's own posts did, and those of Pages, which need the Community Management API. */
-export function registerStatisticsTools({ mode, statistics, listsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
+export function registerStatisticsTools({ mode, statistics, statisticsCache, listsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
   if (!statistics && !listsPages) return;
 
   // Those that both have come once in the schemas made of them.
@@ -217,11 +300,18 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
     post: z.string().optional().describe(
       `The post: its URN (urn:li:share:… or urn:li:ugcPost:…)${history ? ', which linkedin_list_posts has' : ' as linkedin_create_post returned it'}, or its embed code. Leave it out for all posts together.`,
     ),
+    posts: z.array(z.string()).min(2).max(MAX_COMPARED).optional().describe(
+      `Instead of post: 2 to ${MAX_COMPARED} posts to compare, given like it. One call for all of them; don't make one for each.`,
+    ),
     from: isoDate.optional().describe('Count only from this date on (YYYY-MM-DD). Defaults to the beginning.'),
     to: isoDate.optional().describe('Count only up to this date, included (YYYY-MM-DD). Defaults to today.'),
     daily: z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend. Needs from, at most ${MAX_DAYS} days before to.`),
-    metrics: z.array(z.enum(names)).min(1).optional().describe(`What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}.`),
+    metrics: z.array(z.enum(names)).min(1).optional().describe(
+      `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}` : ''}.`,
+    ),
+    refresh: z.boolean().default(false).describe('Ask LinkedIn again for numbers it gave in the past hour, which are otherwise reused. Only when the user wants the very latest.'),
   };
+  const missing = z.array(z.object({ metrics: z.array(z.string()), reason: z.string() })).optional();
   // Strict: with a mistyped argument dropped, the numbers would be of all posts, or of another period.
   const pagesOff = `Statistics of a Page's posts need ${settingName(LIST_PAGES)} turned on for this connector (Community Management API).`;
   const inputSchema = strictWithOrganization(shape, organization, listsPages ? undefined : pagesOff);
@@ -234,8 +324,8 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
         (statistics
           ? "Says how one of the signed-in member's own posts did, or all of them together: impressions, members reached, reactions, comments and reposts, or other metrics; in all, in a period or by day. " +
             `LinkedIn has these only for the member's own posts${listsPages ? ' and those of Pages they are super admin of' : ", not a Page's or anyone else's"}. ` +
-            'Each metric is a request of its own, of which LinkedIn allows some apps only 100 a day: to compare posts, ask only for the metrics that matter.'
-          : 'Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.') +
+            'Each metric of each post is a request of its own, of which LinkedIn allows some apps only 100 a day: ask only for the metrics that matter. To compare posts, pass them all as posts.'
+          : 'Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one, several to compare or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.') +
         (listsPages ? " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all." : ''),
       inputSchema,
       outputSchema: z.object({
@@ -246,13 +336,17 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
         to: z.string().optional(),
         statistics: z
           .object(counts(true))
-          .describe("Without those LinkedIn gave no number for. LinkedIn calls them best effort: they lag behind, and can differ a little from what linkedin.com shows."),
+          .optional()
+          .describe("Of the post, or of all together; not when posts are compared. Without those LinkedIn gave no number for. LinkedIn calls them best effort: they lag behind, and can differ a little from what linkedin.com shows."),
         days: z.array(z.object({ date: z.string(), ...counts(false) })).optional().describe(
           'With daily, the numbers of each day, of which statistics has the sums. Days LinkedIn gave none for are missing.',
         ),
-        missing: z.array(z.object({ metrics: z.array(z.string()), reason: z.string() })).optional().describe(
-          "Metrics there are no numbers of, and why. Tell the user; if it is worth trying again, ask for these only.",
-        ),
+        posts: z
+          .array(z.object({ postUrn: z.string(), url: z.string(), statistics: z.object(counts(false)), missing }))
+          .optional()
+          .describe('The numbers of each post to compare, in the order they were given.'),
+        missing: missing.describe('Metrics there are no numbers of, and why. Tell the user; if it is worth trying again, ask for these only.'),
+        countedAt: z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour. refresh asks again.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -266,26 +360,39 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
       }
       const [post, page] = [args.post, args.organization].map(given);
       const organization = page === undefined ? undefined : pageUrn(page);
-      const postUrn = post === undefined ? undefined : parseWholePost(post, 'LinkedIn has no statistics of comments.');
-      if (postUrn?.startsWith('urn:li:activity:')) {
-        throw new UserInputError(
-          `LinkedIn has statistics only by a post's share or ugcPost URN, not by the activity URN that links copied from linkedin.com often contain (${postUrn}). ${EMBED_HINT}`,
-        );
+      const postUrn = post === undefined ? undefined : statisticsUrn(post);
+      const postUrns = args.posts && [...new Set(args.posts.map(statisticsUrn))];
+      if (postUrns !== undefined) {
+        if (postUrn !== undefined) throw new UserInputError('Pass either post or posts, not both.');
+        if (postUrns.length === 1) throw new UserInputError(`These are all the same post, ${postUrns[0]}. Pass it as post, or others to compare it with.`);
+        if (daily) throw new UserInputError('Posts are compared by their sums. Leave out daily, or ask for the days of one post at a time.');
       }
       if (organization === undefined && !statistics) {
         throw new UserInputError(`Statistics of your own posts need ${settingName(STATISTICS)} turned on for this connector (Community Management API). Pass "organization" for those of a Page.`);
       }
-      if (organization !== undefined && postUrn !== undefined && (daily || from !== undefined || to !== undefined)) {
-        throw new UserInputError("LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out post for all of the Page's posts.");
+      if (organization !== undefined && (postUrn ?? postUrns) !== undefined && (daily || from !== undefined || to !== undefined)) {
+        throw new UserInputError(`LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out ${postUrns ? 'posts' : 'post'} for all of the Page's posts.`);
       }
-      const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? DEFAULT_METRICS : METRICS_OF_PAGES))];
+      const own = postUrns ? COMPARED_METRICS : DEFAULT_METRICS;
+      const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? own : METRICS_OF_PAGES))];
       const question: Question = { names, postUrn, period: { from, until: to && dayAfter(to) }, daily };
-      const { client } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
-      const explain = (error: unknown) => explainRefusal(error, postUrn, organization && describePage(organization), listsPages);
+      const { client, session } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
+      const source = new Source(client, session, statisticsCache, new Freshness(args.refresh));
+      const explain = (error: unknown, urn = postUrn) => explainRefusal(error, urn, organization && describePage(organization), listsPages);
+      if (postUrns !== undefined) {
+        const describe = (urn: string) => (error: unknown) => describeError(explain(error, urn), mode);
+        const compared = await (
+          organization === undefined ? compareOwn(source, postUrns, question, describe) : comparePage(source, organization, postUrns, names, describe)
+        ).catch((error: unknown) => {
+          throw explain(error, postUrns[0]);
+        });
+        const posts = compared.map(({ postUrn, findings }) => ({ postUrn, url: postUrl(postUrn), statistics: findings.statistics, missing: findings.missing }));
+        return { organization, from, to, posts, countedAt: source.freshness.countedAt };
+      }
       const findings = await (
         organization === undefined
-          ? ownStatistics(client, question, (error) => describeError(explain(error), mode))
-          : pageStatistics(client, organization, question)
+          ? ownStatistics(source, question, (error) => describeError(explain(error), mode))
+          : pageStatistics(source, organization, question)
       ).catch((error: unknown) => {
         throw explain(error);
       });
@@ -298,6 +405,7 @@ export function registerStatisticsTools({ mode, statistics, listsPages, history,
         statistics: findings.statistics,
         days: daily ? findings.days : undefined,
         missing: findings.missing,
+        countedAt: source.freshness.countedAt,
       };
     },
   );

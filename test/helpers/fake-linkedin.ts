@@ -263,9 +263,9 @@ export class FakeLinkedIn {
         return json(403, { status: 403, message: 'Not an administrator' });
       }
       const counts = { clickCount: 9, commentCount: 2, engagement: 0.2, impressionCount: 80, likeCount: 5, shareCount: 1 };
-      const [param, urn] = ['shares', 'ugcPosts'].flatMap((name) => (url.searchParams.has(name) ? [name, /^List\((.+)\)$/.exec(url.searchParams.get(name)!)![1]] : []));
+      const [param, urns] = ['shares', 'ugcPosts'].flatMap((name) => (url.searchParams.has(name) ? [name, /^List\((.+)\)$/.exec(url.searchParams.get(name)!)![1]!.split(',')] as const : [])) as [string?, string[]?];
       if (param) {
-        const elements = this.unseenPosts.has(urn!) ? [] : [{ organizationalEntity, [param.slice(0, -1)]: urn, totalShareStatistics: counts }];
+        const elements = urns!.filter((urn) => !this.unseenPosts.has(urn)).map((urn) => ({ organizationalEntity, [param.slice(0, -1)]: urn, totalShareStatistics: counts }));
         return json(200, { elements, paging: { count: 10, links: [], start: 0 } });
       }
       const [, start, end] = /^\(timeRange:\((?:start:(\d+))?,?(?:end:(\d+))?\),timeGranularityType:DAY\)$/.exec(url.searchParams.get('timeIntervals') ?? '') ?? [];

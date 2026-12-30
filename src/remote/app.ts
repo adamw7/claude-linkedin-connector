@@ -16,6 +16,7 @@ import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
 import { MediaBudget } from '../mcp/media-budget.js';
 import { createConnectorServer } from '../mcp/server.js';
+import { StatisticsCache } from '../mcp/statistics-cache.js';
 import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
@@ -176,6 +177,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   app.use(oauth.router);
 
   const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
+  const statisticsCache = new StatisticsCache();
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
   const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
   /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
@@ -201,6 +203,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         // The same on every replica. Nobody is there to approve anything without a grant, which the verifier always gives.
         confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,
+        statisticsCache,
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
         onToolCall: ({ tool, ok, durationMs, approval, error }) =>
