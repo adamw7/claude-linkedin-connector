@@ -23,25 +23,34 @@ export function isEncryptedPdf(data: Buffer): boolean {
   return placesOf(data, '/Encrypt').some((at) => /^\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/.test(data.toString('latin1', at, at + 64)));
 }
 
-/** The object the place `at` is in, up to the next `end`: its number, what it says and where that ends. */
-function objectAround(data: Buffer, at: number, end: 'endobj' | 'stream'): { number: string; text: string; endsAt: number } | undefined {
+/**
+ * The object the place `at` is in, up to the next `end`: its number, what it says and where that ends; undefined when it is in none.
+ * `read` is how much was looked through for that, which is the most when nothing was found.
+ */
+function objectAround(data: Buffer, at: number, end: 'endobj' | 'stream'): { object?: { number: string; text: string; endsAt: number }; read: number } {
   const from = Math.max(0, at - MAX_OBJECT_BYTES);
   const startsAt = from + data.subarray(from, at).lastIndexOf('obj');
   const length = data.subarray(at, at + MAX_OBJECT_BYTES).indexOf(end);
+  const read = at - Math.max(from, startsAt) + (length < 0 ? MAX_OBJECT_BYTES : length);
   const number = /(\d+)\s+\d+\s+$/.exec(data.toString('latin1', Math.max(0, startsAt - 32), startsAt))?.[1];
-  if (startsAt < from || length < 0 || number === undefined) return undefined;
-  return { number, text: data.toString('latin1', startsAt, at + length), endsAt: at + length };
+  if (startsAt < from || length < 0 || number === undefined) return { read };
+  return { object: { number, text: data.toString('latin1', startsAt, at + length), endsAt: at + length }, read };
 }
 
 /**
  * The objects that a PDF of version 1.5 or later has packed together at `start`, with their numbers; `head` is what the group says about
- * itself. `read` is what that took: all that was unpacked, as the objects needn't have any of it in them.
+ * itself. `read` is what that took: all that was unpacked, as the objects needn't have any of it in them, or what it was unpacked from
+ * where that is more, as megabytes can come to nothing.
  */
 function unpack(data: Buffer, start: number, head: string): { objects: Array<{ number: string; text: string }>; read: number } {
   const [count = 0, first = 0] = [/\/N\s+(\d+)/, /\/First\s+(\d+)/].map((entry) => Number(entry.exec(head)?.[1] ?? 0));
   let content = '';
+  let packed = 0;
   try {
-    content = inflateSync(data.subarray(start), { maxOutputLength: MAX_GROUP_BYTES }).toString('latin1');
+    // Packed, no group that is looked at is larger than unpacked. The types don't know what `info` adds: how much it was unpacked from.
+    const { buffer, engine } = inflateSync(data.subarray(start, start + MAX_GROUP_BYTES), { maxOutputLength: MAX_GROUP_BYTES, info: true }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+    content = buffer.toString('latin1');
+    packed = engine.bytesWritten;
   } catch {
     // Packed in another way, encrypted, damaged or too large.
   }
@@ -52,7 +61,7 @@ function unpack(data: Buffer, start: number, head: string): { objects: Array<{ n
     return { number: index[object * 2]!, text: content.slice(first + Number(index[object * 2 + 1]), next === undefined ? undefined : first + Number(next)) };
   });
   // What couldn't be unpacked may have taken as long as the largest that could.
-  return { objects, read: (content.length || MAX_GROUP_BYTES) + objects.length * PACKED_OBJECT_BYTES };
+  return { objects, read: (Math.max(content.length, packed) || MAX_GROUP_BYTES) + objects.length * PACKED_OBJECT_BYTES };
 }
 
 /** How many pages the tree has that `object` is the root of; undefined when it is something else, such as a branch of one. */
@@ -80,18 +89,17 @@ export function pdfPages(data: Buffer): number | undefined {
   if (places.length > MAX_PLACES) return undefined;
   let read = 0;
   for (const { at, packed } of places.sort((a, b) => a.at - b.at)) {
-    const object = objectAround(data, at, packed ? 'stream' : 'endobj');
-    if (!object) continue;
-    if (packed) {
+    const around = objectAround(data, at, packed ? 'stream' : 'endobj');
+    const { object } = around;
+    // Also when there is none, which takes the longest to tell.
+    read += around.read;
+    if (object && packed) {
       // The line ends after "stream", with one character or two.
       const start = object.endsAt + 'stream'.length;
       const group = unpack(data, start + (data[start] === 0x0d ? 2 : 1), object.text);
       group.objects.forEach(note);
       read += group.read;
-    } else {
-      note(object);
-      read += object.text.length;
-    }
+    } else if (object) note(object);
     if (read > MAX_READ_BYTES) return undefined;
   }
   // Not Math.min(...), which fails with more of them than fit in one call.

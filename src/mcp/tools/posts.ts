@@ -79,6 +79,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       annotations: OPENS_LINKS,
     },
     async (args, call) => {
+      call.report('Checking the post');
       const post = await preparePost(args, call);
       const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
       const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));

@@ -35,6 +35,8 @@ All notable changes to this project are documented here. The format follows
 - When you have to sign in before something is published, the question whether to publish it follows right away. Sometimes Claude had to try again first.
 - Remote server: when a setting is missing or wrong, the log says so in JSON too, as `start_failed`. Before, that one line was plain text, which log collectors
   can drop.
+- Claude's app hears from a preview from the start, also while the post's photos and files are loaded. Before, an app that waits a minute for news could
+  give up on one with many photos.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
 - When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
   failed at once.

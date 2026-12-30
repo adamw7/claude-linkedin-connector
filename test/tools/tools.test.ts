@@ -387,10 +387,10 @@ describe('errors', () => {
 describe('progress', () => {
   afterEach(() => void vi.useRealTimers());
 
-  /** Publishes and returns the progress the client was told of. */
-  async function steps(h: Harness, args: Record<string, unknown>) {
+  /** Publishes, or calls the tool `name`, and returns the progress the client was told of. */
+  async function steps(h: Harness, args: Record<string, unknown>, name = 'linkedin_create_post') {
     const seen: Array<[number, string | undefined]> = [];
-    await h.client.callTool({ name: 'linkedin_create_post', arguments: { text: 'Hi', ...args } }, { onprogress: ({ progress, message }) => seen.push([progress, message]) });
+    await h.client.callTool({ name, arguments: { text: 'Hi', ...args } }, { onprogress: ({ progress, message }) => seen.push([progress, message]) });
     return seen;
   }
 
@@ -412,6 +412,12 @@ describe('progress', () => {
     const document = { source: dataUri('application/pdf', PDF) };
     expect((await steps(await harness(), { images: [photo()] })).map(([, message]) => message)).toEqual(['Checking the post', 'Uploading the images', 'Publishing the post']);
     expect((await steps(await harness(), { document })).map(([, message]) => message)).toEqual(['Checking the post', 'Uploading the document', 'Publishing the post']);
+  });
+
+  it('starts before a preview loads anything, which can take as long as for the post', async () => {
+    const h = await harness();
+    expect(await steps(h, {}, 'linkedin_preview_post')).toEqual([[1, 'Checking the post']]);
+    expect(await steps(h, { images: [photo()] }, 'linkedin_preview_post')).toEqual([[1, 'Checking the post'], [2, 'Looking at the images']]);
   });
 
   it('repeats a step that takes long every 10 seconds, so the client keeps waiting, and stops with the call', async () => {
