@@ -420,13 +420,15 @@ describe('tool list', () => {
     expect(connector.description('linkedin_get_profile')).toBe(claude.description('linkedin_get_profile'));
 
     const unlessText = 'unless it is only text without links or company tags.';
-    expect(connector.description('linkedin_create_post')).toContain(`Returns the post URN and URL. Check it with linkedin_preview_post first, ${unlessText} Only`);
-    expect(claude.description('linkedin_create_post')).toContain('Returns the post URN and URL. Check it with linkedin_preview_post first. Only');
+    expect(connector.description('linkedin_create_post')).toContain(` (its absolute path, or just its name), an http(s) URL or a base64 data: URI. Check it with linkedin_preview_post first, ${unlessText} Only`);
+    expect(claude.description('linkedin_create_post')).toContain(
+      `Returns the post URN and URL. Give each file (source, thumbnail or captions) as a local file in ${files} (its absolute path, or just its name), an http(s) URL or a base64 data: URI. Check it with linkedin_preview_post first. Only`,
+    );
     expect(connector.description('linkedin_preview_post')).toMatch(
-      /Takes the same arguments as linkedin_create_post\. Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings\.$/,
+      /Takes the same arguments as linkedin_create_post, which describes them\. Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings\.$/,
     );
     expect(claude.description('linkedin_preview_post')).toMatch(
-      /Takes the same arguments as linkedin_create_post\. Call it before asking the user to approve a post, and tell them about the preview card and any warnings\.$/,
+      /Takes the same arguments as linkedin_create_post, which describes them\. Call it before asking the user to approve a post, and tell them about the preview card and any warnings\.$/,
     );
 
     expect(connector.instructions.split('\n')).toEqual(expect.arrayContaining([
@@ -483,7 +485,18 @@ describe('tool list', () => {
     const { tools } = await h.client.listTools();
     expect(tools).toHaveLength(23);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
-    expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
+    // Two refer to another one, instead of repeating a page of text.
+    const refer = ['linkedin_preview_post', 'linkedin_save_draft'];
+    expect(tools.filter(({ name }) => !refer.includes(name)).flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
+    const [create, preview, save] = ['linkedin_create_post', ...refer].map((name) => tools.find((tool) => tool.name === name)!);
+    const bare = (schema: unknown) => JSON.parse(JSON.stringify(schema, (key, value: unknown) => (key === 'description' && typeof value === 'string' ? undefined : value))) as Schema;
+    expect(preview!.inputSchema).toEqual(bare(create!.inputSchema));
+    for (const { description } of [preview!, save!]) expect(description).toContain('Takes the same arguments as linkedin_create_post, which describes them. ');
+    const { day, draft, ...post } = save!.inputSchema.properties as Record<string, Schema>;
+    const { draft: published, ...same } = bare(create!.inputSchema).properties!;
+    expect(post).toEqual(same);
+    expect([day!.description, draft!.description]).toEqual([expect.stringMatching(/^The day the user means to publish it/), expect.stringMatching(/^The ID of a draft to replace/)]);
+    expect(published).toEqual({ type: 'string' });
   });
 
   it('tells Claude what to do when the user is signed out, which differs on a remote server', async () => {
@@ -1683,8 +1696,8 @@ describe('video posts', () => {
 
   it('says how large a video may be, less on a remote server', async () => {
     const describedIn = async (h: Harness) => JSON.stringify((await offeredTools(h)).linkedin_create_post!.inputSchema);
-    expect(await describedIn(await harness())).toContain('An MP4 (max 200 MB) as a local file in');
-    expect(await describedIn(await harness({ mode: 'remote' }))).toContain('An MP4 (max 100 MB) as an http(s) URL');
+    expect(await describedIn(await harness())).toContain('An MP4 file (max 200 MB, 3 seconds to 30 minutes).');
+    expect(await describedIn(await harness({ mode: 'remote' }))).toContain('An MP4 file (max 100 MB, 3 seconds to 30 minutes).');
   });
 
   it('publishes nothing when LinkedIn cannot process it', async () => {

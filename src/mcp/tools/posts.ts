@@ -26,14 +26,16 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
+  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
   /** What LinkedIn would show differently than meant, for the user. */
   const issuesOf = (words: Wording, text: string) => textIssues(text, 'post').map((issue) => words.issues[issue]);
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
-  const post = postInput(toolkit);
-  const input = drafts
-    ? post.extend({ draft: z.string().optional().describe('The ID of the draft from linkedin_list_drafts that this publishes, which is then deleted.') })
-    : post;
+  /** The preview takes a draft's ID too, so that Claude can pass the same arguments on. */
+  const inputOf = ({ brief }: { brief: boolean }) => {
+    const post = postInput(toolkit, { brief });
+    const draft = z.string().optional();
+    return drafts ? post.extend({ draft: brief ? draft : draft.describe('The ID of the draft from linkedin_list_drafts that this publishes, which is then deleted.') }) : post;
+  };
 
   tool(
     'linkedin_preview_post',
@@ -41,11 +43,11 @@ export function registerPostTools(toolkit: Toolkit): void {
       title: 'Preview a LinkedIn post',
       description:
         'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, shows you its images, so that you can describe them in altText, and warns about text LinkedIn would show literally, such as Markdown. ' +
-        'Takes the same arguments as linkedin_create_post. ' +
+        'Takes the same arguments as linkedin_create_post, which describes them. ' +
         (askApproval
           ? 'Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings.'
           : 'Call it before asking the user to approve a post, and tell them about the preview card and any warnings.'),
-      inputSchema: input,
+      inputSchema: inputOf({ brief: true }),
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
         opening: z.string().optional().describe(
@@ -121,8 +123,9 @@ export function registerPostTools(toolkit: Toolkit): void {
         (organizations ? ' or a LinkedIn Page they administer' : '') +
         `. It can't be scheduled${drafts ? ': linkedin_save_draft keeps it for later' : ' or saved as a draft'}. ` +
         "Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
+        `Give each file (source, thumbnail or captions) as ${mediaSources}. ` +
         `Check it with linkedin_preview_post first${askApproval ? ', unless it is only text without links or company tags' : ''}.`,
-      inputSchema: input,
+      inputSchema: inputOf({ brief: false }),
       outputSchema: z.object({
         postUrn: z.string(),
         url: z.string(),

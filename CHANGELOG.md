@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
+
 ### Fixed
 
 - Claude tells you before you approve a post, and not after, when LinkedIn won't take its document or video: a PDF of more than 300 pages, a Word,

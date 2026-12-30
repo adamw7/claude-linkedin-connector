@@ -1838,8 +1838,8 @@ describe('the upload page', () => {
     const client = await signedInClient(await startRemote());
     expect(client.getInstructions()).toContain('Give the user a page to upload it on with linkedin_get_upload_link, or ask for a link to the file itself.');
     const { tools } = await client.listTools();
-    const { inputSchema } = tools.find(({ name }) => name === 'linkedin_create_post')!;
-    expect(JSON.stringify(inputSchema)).toContain('an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI');
+    const { description } = tools.find(({ name }) => name === 'linkedin_create_post')!;
+    expect(description).toContain('Give each file (source, thumbnail or captions) as an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files).');
     const connections = tools.find(({ name }) => name === 'linkedin_read_connections')!;
     expect(JSON.stringify(connections.inputSchema)).not.toContain('upload_link');
   });
