@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
 
 - Claude finds the last 1,000 posts and the last 1,000 comments it published for you, by their words or date, and can undo changes to them. Before, it was
   100 of each. Local mode only.
+- Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,
+  and in local mode several are converted at once, which makes that about three times as fast.
 - What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header

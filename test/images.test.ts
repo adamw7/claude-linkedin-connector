@@ -46,6 +46,20 @@ describe('converting images', () => {
     expect((await convertImage(data, format, 64 * 48)).mimeType).toBe('image/jpeg');
   });
 
+  it('tells how large a WebP image is from each way to write one, before it starts to decode it', async () => {
+    const saying = (kind: string, write: (data: Buffer) => void) => {
+      const data = Buffer.alloc(30);
+      data.write(`RIFF????WEBP${kind}`, 'latin1');
+      write(data);
+      return convertImage(data, 'webp', 1);
+    };
+    const refused = (pixels: number) => new TooManyPixelsError(pixels);
+    // With and without see-through or animated parts, and without loss. The bits above the size mean something else.
+    await expect(saying('VP8X', (data) => void (data.writeUIntLE(4999, 24, 3), data.writeUIntLE(69_999, 27, 3)))).rejects.toThrow(refused(5000 * 70_000));
+    await expect(saying('VP8 ', (data) => void (data.writeUInt16LE(5000 | 0x4000, 26), data.writeUInt16LE(3000 | 0x8000, 28)))).rejects.toThrow(refused(5000 * 3000));
+    await expect(saying('VP8L', (data) => void data.writeUInt32LE((4999 | (2999 << 14) | (1 << 28)) >>> 0, 21))).rejects.toThrow(refused(5000 * 3000));
+  });
+
   it.each([
     ['heic', HEIC.subarray(0, 60)],
     ['webp', WEBP.subarray(0, 24)],
@@ -63,9 +77,9 @@ describe('converting images', () => {
 
   it('stops when the call is cancelled, before and during a conversion', async () => {
     const reason = new Error('cancelled');
-    await expect(convertImage(HEIC, 'heic', LIMIT, AbortSignal.abort(reason))).rejects.toBe(reason);
+    await expect(convertImage(HEIC, 'heic', LIMIT, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
     const cancellation = new AbortController();
-    const conversion = convertImage(HEIC, 'heic', LIMIT, cancellation.signal);
+    const conversion = convertImage(HEIC, 'heic', LIMIT, { signal: cancellation.signal });
     setImmediate(() => cancellation.abort(reason));
     await expect(conversion).rejects.toBe(reason);
   });
