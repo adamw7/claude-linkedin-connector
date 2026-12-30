@@ -110,6 +110,11 @@ export interface OAuthServer {
   verifier: OAuthTokenVerifier;
   /** Makes an access token count no longer, so that the client has the user connect again. */
   revoke: (token: string) => void;
+  /**
+   * Whether a connection still counts for what was given out under it, by the `connection` in the `extra` of its access token's
+   * AuthInfo: the client hasn't ended it, and its member is still allowed.
+   */
+  counts: (connection: string, member: Pick<LinkedInGrant, 'sub' | 'email'>) => boolean;
 }
 
 function str(value: unknown): string | undefined {
@@ -221,6 +226,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   /** Stands for all tokens of a connection, those renewed since included. */
   const connection = ({ jti, cid }: { jti: string; cid: string }) => ['connection', jti, cid] as const;
   const endConnection = (tokens: { jti: string; cid: string }) => revocations.add(connection(tokens), nowSeconds() + MAX_REFRESH_TTL_S);
+  /** What /revoke ends by an access token: its connection, or just the token when that was issued by an earlier version. */
+  const endedWith = (payload: AccessTokenPayload) => (payload.jti === undefined ? identity(payload) : connection({ jti: payload.jti, cid: payload.cid }));
   const ended = ({ jti, cid }: { jti?: string; cid: string }) => jti !== undefined && revocations.has(connection({ jti, cid }));
 
   const setCookie = (res: Response, name: string, value: string, sameSite: 'strict' | 'lax') =>
@@ -572,7 +579,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       if (!memberAllowed(payload.li)) throw invalidToken('This LinkedIn account is no longer allowed');
       if (ended(payload) || revocations.has(identity(payload))) throw invalidToken('This connection to LinkedIn has ended. Connect again');
       const { cid: clientId, exp: expiresAt, li: linkedin } = payload;
-      return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin } };
+      return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin, connection: revocations.idOf(endedWith(payload)) } };
     },
   };
 
@@ -582,5 +589,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     if (payload) revocations.add(identity(payload), payload.exp);
   };
 
-  return { router, metadata, verifier, revoke };
+  const counts: OAuthServer['counts'] = (id, member) => memberAllowed(member) && !revocations.hasId(id);
+
+  return { router, metadata, verifier, revoke, counts };
 }

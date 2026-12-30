@@ -34,6 +34,13 @@ All notable changes to this project are documented here. The format follows
 - Remote server: when a setting is missing or wrong, the log says so in JSON too, as `start_failed`. Before, that one line was plain text, which log collectors
   can drop.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
+- When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
+  failed at once.
+
+### Security
+
+- Remote server: a link to the upload page stops working when the connection it was made for is ended, or its member is taken off
+  `LINKEDIN_ALLOWED_MEMBERS`. Before, files could still be uploaded to their LinkedIn account with it, though not published, for up to half an hour.
 
 ## [0.8.0] - 2026-12-30
 

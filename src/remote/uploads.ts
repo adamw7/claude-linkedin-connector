@@ -11,6 +11,7 @@ import { UserInputError } from '../errors.js';
 import type { Sealer } from './crypto.js';
 import { declaredSize } from './large-bodies.js';
 import type { Logger } from './logger.js';
+import type { LinkedInGrant, OAuthServer } from './oauth-server.js';
 import { sendUploadPage } from './pages.js';
 
 /** How long the link works: long enough to look for a photo, and for a second one that was forgotten. */
@@ -27,8 +28,10 @@ interface Ticket {
   owner: string;
   /** The LinkedIn access token. */
   at: string;
-  /** The member, for the log. */
+  /** The connection it was made over, and the member: the link works only as long as both count. */
+  connection: string;
   sub?: string;
+  email?: string;
   /** Epoch milliseconds. */
   exp: number;
 }
@@ -40,18 +43,19 @@ const receiptUse = (account: string) => `upload-receipt ${account}`;
 export interface UploadPageOptions {
   sealer: Sealer;
   publicUrl: URL;
-  /** Stands for the account whose request is served, and the LinkedIn access token of that. */
+  /** Stands for the account whose request is served. */
   account: string;
-  accessToken: string;
-  member?: string;
+  /** Stands for the connection it comes over, and what that has of LinkedIn. */
+  connection: string;
+  grant: LinkedInGrant;
   now?: () => number;
 }
 
 /** Links to the upload page for one account, and the receipts it gives for the files. */
-export function uploadPageFor({ sealer, publicUrl, account, accessToken, member, now = Date.now }: UploadPageOptions): UploadPage {
+export function uploadPageFor({ sealer, publicUrl, account, connection, grant: { at, sub, email }, now = Date.now }: UploadPageOptions): UploadPage {
   return {
     link(kind, owner, count) {
-      const ticket: Ticket = { account, kind, owner, at: accessToken, sub: member, exp: now() + TICKET_TTL_MS };
+      const ticket: Ticket = { account, kind, owner, at, connection, sub, email, exp: now() + TICKET_TTL_MS };
       const url = new URL('/upload', publicUrl);
       url.searchParams.set('kind', kind);
       if (count > 1) url.searchParams.set('count', String(count));
@@ -75,7 +79,7 @@ function receiptFor(sealer: Sealer, { account, owner }: Ticket, urn: string, { d
   return `${claim}/${sealer.mac(receiptUse(account), claim)}`;
 }
 
-export interface UploadRouterOptions {
+export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
   sealer: Sealer;
   version: ApiVersion;
   apiBaseUrl: string;
@@ -92,7 +96,7 @@ const kindOf = (value: unknown): UploadKind | undefined => (typeof value === 'st
  * The page behind the link Claude gives out where files attached to the chat can't be passed on, as on a phone: the user picks them there,
  * and they go straight on to LinkedIn, one request for each. Nothing is published, and nothing is kept here.
  */
-export function uploadRouter({ sealer, version, apiBaseUrl, fetch, mediaBudget, logger, now = Date.now }: UploadRouterOptions): Router {
+export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, mediaBudget, logger, now = Date.now }: UploadRouterOptions): Router {
   const router = Router();
   const { upload, uploadVideo } = createUploads({ now });
 
@@ -126,7 +130,7 @@ export function uploadRouter({ sealer, version, apiBaseUrl, fetch, mediaBudget, 
   router.post('/upload', async (req, res) => {
     const refuse = (status: number, error: string) => void res.status(status).set('Cache-Control', 'no-store').json({ error });
     const ticket = sealer.unseal<Ticket>(TICKET, req.get('x-upload-ticket') ?? '');
-    if (!ticket || ticket.exp <= now()) return refuse(403, 'This link has expired. Ask Claude for a new one.');
+    if (!ticket || ticket.exp <= now() || !counts(ticket.connection, ticket)) return refuse(403, 'This link no longer works. Ask Claude for a new one.');
     const size = declaredSize(req);
     if (size === undefined) return refuse(411, 'Your browser did not say how large the file is. Try another one.');
     if (size === 0) return refuse(400, 'This file is empty. Choose another one.');

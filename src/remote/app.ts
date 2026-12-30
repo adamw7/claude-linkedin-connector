@@ -21,7 +21,7 @@ import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
-import { ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
+import { connectionFromAuthInfo, ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
 import { Sealer } from './crypto.js';
 import { declaredSize, largeBodies, SMALL_BODY_BYTES } from './large-bodies.js';
 import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './logger.js';
@@ -219,7 +219,9 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,
         statisticsCache,
-        ...(grant && { uploadPage: uploadPageFor({ sealer, publicUrl: config.publicUrl, account: accountOf(grant), accessToken: grant.at, member: grant.sub }) }),
+        ...(grant && {
+          uploadPage: uploadPageFor({ sealer, publicUrl: config.publicUrl, account: accountOf(grant), connection: connectionFromAuthInfo(ctx.authInfo!), grant }),
+        }),
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
         onToolCall: ({ tool, ok, durationMs, approval, error }) =>
@@ -269,7 +271,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
   const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
   app.use('/upload', perAddress());
-  app.use(uploadRouter({ sealer, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
+  app.use(uploadRouter({ sealer, counts: oauth.counts, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>
