@@ -819,5 +819,5 @@ First release.
 [0.7.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.3.0...v0.5.0
-[0.3.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.1.0...v0.3.0
-[0.1.0]: https://github.com/adamw7/claude-linkedin-connector/releases/tag/v0.1.0
+[0.3.0]: https://github.com/adamw7/claude-linkedin-connector/compare/983de34f2542bcce351f8f4b14c935bdcb9d756f...v0.3.0
+[0.1.0]: https://github.com/adamw7/claude-linkedin-connector/tree/983de34f2542bcce351f8f4b14c935bdcb9d756f
