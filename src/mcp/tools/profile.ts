@@ -58,9 +58,9 @@ export function registerProfileTools(toolkit: Toolkit): void {
     {
       title: 'Read your exported LinkedIn profile',
       description:
-        "Reads the user's own LinkedIn profile from LinkedIn's data export, as LinkedIn's API gives apps only what linkedin_get_profile returns: headline, summary, positions, education, skills and more. " +
-        "Use it to improve their profile or CV, or to write about their work. The export is a snapshot, and the connector can't change the profile: give the user the text to paste. " +
-        `If they have no export, they can request one at ${DATA_EXPORT_URL} (the larger archive) and save the zip archive in ${localFileDirs.join(', ') || 'a folder the connector may read'}.`,
+        "Reads the user's own LinkedIn profile from LinkedIn's data export: headline, summary, positions, education, skills and more, which linkedin_get_profile doesn't have. " +
+        "Use it to improve their profile or CV, or to write about their work. The connector can't change the profile: give the user the text to paste. " +
+        `If they have no export, they can request one at ${DATA_EXPORT_URL} (the larger archive) and save it in ${localFileDirs.length > 0 ? 'one of the folders local files may come from' : 'a folder the connector may read'}.`,
       inputSchema: z.strictObject({
         sections: z.array(z.enum(PROFILE_SECTIONS)).min(1).default(PROFILE_SECTIONS).describe('What to read. profile has the headline and summary.'),
       }),

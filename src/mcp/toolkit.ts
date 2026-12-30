@@ -89,9 +89,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   };
 
   const organizationField = z.string().optional().describe(
-    "Act as this LinkedIn Page instead of as the member: its organization ID (the number in the address of the Page's admin view, " +
-      'linkedin.com/company/<ID>/admin/), that address, or urn:li:organization:<ID>. The user must be a super admin or content admin of the Page.' +
-      (listsPages ? ' linkedin_list_pages finds it by the name of the Page.' : ''),
+    'Act as this LinkedIn Page instead of as the member: its organization ID, or the address of its admin view, linkedin.com/company/<ID>/admin/. ' +
+      `The user must be its super admin or content admin.${listsPages ? ' linkedin_list_pages finds it by name.' : ''}`,
   );
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.

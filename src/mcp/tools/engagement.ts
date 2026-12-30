@@ -56,7 +56,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
 
   /** The two ways to say which of the user's own comments is meant. */
   const ownComment = {
-    post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment, which names the post too.'),
+    post: z.string().optional().describe('URN or URL of the post the comment is on. Not needed with a link to the comment.'),
     comment: z.string().describe(
       `The commentId linkedin_comment_on_post returned${history ? ', or linkedin_list_comments, which finds those from earlier conversations' : ''}, or a link to the comment.`,
     ),
@@ -95,7 +95,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
   const reactedTo = {
     post: z.string().describe('Post URN or URL.'),
     comment: z.string().optional().describe(
-      'For a reaction to this comment, or reply, on the post instead of to the post itself: a link to it ("Copy link to comment" in its menu on linkedin.com), or its commentId (urn:li:comment:(…)). ' +
+      'The comment or reply on the post that is meant, if not the post itself: a link to it ("Copy link to comment" in its menu on linkedin.com), or its commentId. ' +
         "Pass a link as post too, unless you have the post's own.",
     ),
   };

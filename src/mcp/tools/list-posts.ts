@@ -31,9 +31,9 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
       title: 'List your LinkedIn posts',
       description:
         "Lists the user's own posts, newest first, with their URN and text: those published with linkedin_create_post on this computer and, if they saved LinkedIn's data export in " +
-        `${localFileDirs.join(', ') || 'a folder the connector may read'}, all others in it. LinkedIn's API doesn't let apps read the member's posts. ` +
+        `${localFileDirs.length > 0 ? 'one of the folders local files may come from' : 'a folder the connector may read'}, all others in it. ` +
         'Use it to find an earlier post to edit or delete; to edit one, change the text it returns. ' +
-        `If a post is missing and the result has no export, tell the user that they can get one at ${DATA_EXPORT_URL}: the larger archive, as the quick one with only the connections has no posts.`,
+        `If a post is missing and the result has no export, tell the user that they can get one at ${DATA_EXPORT_URL}: the larger archive.`,
       // Strict, like linkedin_read_connections: a mistyped filter must not return every post.
       inputSchema: z.strictObject({
         query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Words match from their start ("hir" finds hiring, "ai" not said), ignoring case and accents.'),
@@ -53,7 +53,7 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
             publishedAt: z.string().optional(),
             editedAt: z.string().optional(),
             fromExport: z.boolean().optional().describe(
-              "It is only in the export, so it may have been edited or deleted on linkedin.com since. Before editing it, have the user check on LinkedIn that it still says this: an edit replaces the whole text.",
+              "It is only in the export, so it may have changed on linkedin.com since: before editing it, have the user check there that it still says this.",
             ),
           }),
         ),
@@ -61,12 +61,12 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
         unconfirmed: z.array(
           z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }),
         ).optional().describe(
-          "Posts that may or may not be on LinkedIn, as it never answered or the connector was stopped first. Have the user look for them there before publishing one again; a link they copy there can be used to edit or delete it.",
+          "Posts that may or may not be on LinkedIn, as it never answered. Have the user look for them there before publishing one again.",
         ),
         export: z.object({
           file: z.string(),
-          latestPostAt: z.string().optional().describe('When the newest post in it was published. Later ones made elsewhere than with this connector are missing.'),
-        }).optional().describe('The data export the other posts come from, when there is one that has posts.'),
+          latestPostAt: z.string().optional().describe('When its newest post was published: later ones made elsewhere are missing.'),
+        }).optional().describe('The data export the other posts come from.'),
         unreadableExports: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe(
           "Newer files that look like an export but couldn't be read. Tell the user if a post they look for is missing.",
         ),

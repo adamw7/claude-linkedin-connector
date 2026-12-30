@@ -5,7 +5,7 @@ import { Drafts } from '../../src/auth/drafts.js';
 import { ACCESS_TOKEN_HINT } from '../../src/auth/local-auth.js';
 import { PostHistory } from '../../src/auth/post-history.js';
 import { CancelledError, ConfigError } from '../../src/errors.js';
-import { ALL_SCOPES, call, COMMENT_SCOPES, failsWith, files, type Harness, harness, localAuth, newHistory, offeredTools, photo, SIGN_IN_OPEN, StubAuth, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
+import { ALL_SCOPES, call, COMMENT_SCOPES, failsWith, files, type Harness, harness, LIST_PAGES_SCOPES, localAuth, newHistory, offeredTools, photo, READ_PAGES_SCOPES, SIGN_IN_OPEN, STATISTICS_SCOPES, StubAuth, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
 import { FakeLinkedIn } from '../helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG } from '../helpers/http.js';
 
@@ -115,7 +115,7 @@ describe('tool list', () => {
     };
     const [connector, claude] = [await described(true), await described(false)];
     const once =
-      " Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector has them approve exactly this before anything happens.";
+      " Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector does that.";
     const approved = [
       ['linkedin_create_post', ' Only call this after the user has approved the exact text and attachments.'],
       ['linkedin_edit_post', ' Only call this after the user has approved the new text.'],
@@ -182,6 +182,30 @@ describe('tool list', () => {
     expect((await offeredTools(remote)).linkedin_read_connections!.description).toContain(
       'Pass the text of Connections.csv as csv when the user attached or pasted it (an attached zip archive cannot be passed on), or a link to the file.',
     );
+  });
+
+  it('keeps what Claude reads about the tools in every conversation short', async () => {
+    const history = new PostHistory(join(files, 'unused-posts.json'));
+    const drafts = new Drafts(join(files, 'unused-drafts.json'));
+    const localFileDirs = ['/Users/ada/Downloads', '/Users/ada/Desktop', '/Users/ada/Pictures'];
+    const offered = async (scopes?: string[]) => Object.values(await offeredTools(await harness({ scopes, history, drafts, localFileDirs })));
+    const all = await offered([...new Set([...ALL_SCOPES, ...STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES])]);
+    const size = (value: unknown) => JSON.stringify(value).length;
+    // Raise these for a new tool, and not for more words about the ones there are.
+    expect(size(await offered())).toBeLessThan(37_500);
+    expect(size(all)).toBeLessThan(61_500);
+    for (const tool of all) expect(size(tool), tool.name).toBeLessThan(6_500);
+
+    // Without what neither Claude nor its app goes by.
+    expect(JSON.stringify(all)).not.toMatch(/\$schema|9007199254740991/);
+    const { inputSchema, outputSchema } = all.find(({ name }) => name === 'linkedin_read_connections')!;
+    expect(inputSchema.properties!.connectedAfter).toEqual({ type: 'string', format: 'date', description: 'Only connections made on or after this date (YYYY-MM-DD).' });
+    expect(inputSchema.properties!.offset).toEqual({ type: 'integer', minimum: 0, default: 0, description: 'How many to skip: pass nextOffset for the next page.' });
+    expect(JSON.stringify(all.map((tool) => tool.outputSchema))).not.toContain('"additionalProperties":false');
+    expect(outputSchema!.required).toEqual(['total', 'matched', 'offset', 'connections']);
+    // Which arguments there are, and what they may be, still counts.
+    expect(inputSchema.additionalProperties).toBe(false);
+    expect((all.find(({ name }) => name === 'linkedin_create_post')!.inputSchema.properties!.text as { pattern: string }).pattern).toBe('\\S');
   });
 
   it('describes every tool and every argument, as that is all Claude knows about them', async () => {

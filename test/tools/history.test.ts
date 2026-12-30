@@ -394,8 +394,10 @@ describe('linkedin_list_posts with an export', () => {
   it('says where to get an export, and where it looks for one', async () => {
     const { h, folder, list } = await withExports({ 'Basic_LinkedInDataExport_12-01-2026.zip': zipArchive({ 'Connections.csv': CONNECTIONS_CSV }) });
     expect(await list()).toEqual({ matched: 0, posts: [] });
+    // Which those are, the instructions say once for all tools.
+    expect(h.client.getInstructions()).toContain(`one of the folders local files may come from (${folder})`);
     const { description } = (await offeredTools(h)).linkedin_list_posts!;
-    expect(description).toContain(`if they saved LinkedIn's data export in ${folder}, all others in it.`);
+    expect(description).toContain("if they saved LinkedIn's data export in one of the folders local files may come from, all others in it.");
     expect(description).toContain('https://www.linkedin.com/mypreferences/d/download-my-data');
   });
 });
@@ -572,9 +574,9 @@ describe('comments in the history', () => {
       const tools = await offeredTools(h);
       return ['linkedin_edit_comment', 'linkedin_delete_comment'].map((name) => (tools[name]!.inputSchema.properties as Record<string, { description: string }>).comment!.description);
     };
-    const { h, folder } = await remembering();
+    const { h } = await remembering();
     expect(await described(h)).toEqual(Array(2).fill('The commentId linkedin_comment_on_post returned, or linkedin_list_comments, which finds those from earlier conversations, or a link to the comment.'));
-    expect((await offeredTools(h)).linkedin_list_comments!.description).toContain(`if they saved LinkedIn's data export in ${folder}, all others in it.`);
+    expect((await offeredTools(h)).linkedin_list_comments!.description).toContain("if they saved LinkedIn's data export in one of the folders local files may come from, all others in it.");
     const without = await harness({ scopes: ALL_SCOPES });
     expect(await described(without)).toEqual(Array(2).fill('The commentId linkedin_comment_on_post returned, or a link to the comment.'));
     expect(await offeredTools(without)).not.toHaveProperty('linkedin_list_comments');

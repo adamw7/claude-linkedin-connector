@@ -38,21 +38,21 @@ export function registerSignInTools(toolkit: Toolkit): void {
       {
         title: 'Sign in to LinkedIn',
         description:
-          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link because the sign-in isn't finished yet, show the link to the user; once they say they approved access, retry what they asked for. If they closed the page, call this again to reopen it. If they give you the address of a page that couldn't be reached, pass it as address. " +
-          'LinkedIn signs in whoever is signed in to linkedin.com in that browser: to switch accounts, the user must sign out of linkedin.com there first.',
+          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link, show it to the user; once they say they approved access, retry what they asked for. If they closed the page, call this again. If they give you the address of a page that couldn't be reached, pass it as address. " +
+          'To switch accounts, the user must sign out of linkedin.com in that browser first, as LinkedIn signs in whoever is signed in there.',
         inputSchema: z.object({
           force: z.boolean().default(false).describe(
-            'Start a new sign-in even if already signed in, e.g. to switch accounts (after signing out of linkedin.com in the browser) or when LinkedIn rejected the stored token.',
+            'Start a new sign-in even if already signed in: to switch accounts, or when LinkedIn rejected the stored token.',
           ),
           address: z.string().max(4000).optional().describe(
-            "Finishes the sign-in that is waiting: the whole address of the page the user's browser ended on after they approved access, when it couldn't be reached because the browser is on another computer than the connector. Only as the user gives it.",
+            "The whole address of the page the user's browser ended on after they approved access, if it couldn't be reached, which finishes the sign-in. Only as the user gives it.",
           ),
         }),
         outputSchema: z.object({
           alreadySignedIn: z.boolean(),
-          signedIn: z.boolean().describe('Whether the user is signed in now, possibly after finishing the sign-in during this call.'),
+          signedIn: z.boolean().describe('Whether the user is signed in now.'),
           name: z.string().optional(),
-          authorizationUrl: z.string().optional().describe('The sign-in link, while the sign-in is still waiting for the user.'),
+          authorizationUrl: z.string().optional().describe('The sign-in link, while it waits for the user.'),
           expiresInSeconds: z.number().optional(),
           message: z.string(),
         }),

@@ -44,7 +44,7 @@ const formIn = ({ approve, approveHint }: Wording) => ({
 export const confirmationField = z
   .string()
   .optional()
-  .describe('The code this connector gave for exactly this, once the user has approved it. Leave it out if you have none.');
+  .describe('Only if the connector gave you a code for exactly this: that code, once the user has approved it.');
 
 /** The most characters of a question that Claude's apps show. */
 const MAX_QUESTION_CHARACTERS = 4000;

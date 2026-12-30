@@ -97,64 +97,62 @@ export function registerConnectionTools(toolkit: Toolkit): void {
     {
       title: 'Read exported LinkedIn connections',
       description:
-        "Reads the user's 1st-degree connections from the Connections.csv file in LinkedIn's data export (LinkedIn's API does not offer connections). " +
-        `If the user has no export yet, tell them to request one at ${DATA_EXPORT_URL} (choose Connections). ` +
+        "Searches the user's 1st-degree connections in LinkedIn's data export, as LinkedIn's API doesn't offer them. " +
+        `If they have none yet, tell them to request one at ${DATA_EXPORT_URL} (choose Connections). ` +
         (localFileDirs !== undefined
-          ? 'Pass the file (Connections.csv or the zip archive LinkedIn sent), or its text as csv; with neither, the newest export that has them is read from the folders local files may come from. '
+          ? 'Without file or csv, the newest export in the folders local files may come from is read. '
           : 'Pass the text of Connections.csv as csv when the user attached or pasted it (an attached zip archive cannot be passed on), or a link to the file. ') +
-        'Filter with query, company, position and connection dates; text matches the start of words, ignoring case and accents. Results are newest first and paged with limit and offset. ' +
-          'The export is a snapshot: if its latestConnectedOn is not recent, tell the user that newer connections are missing. ' +
-          'Set companyCounts to also see how many matching connections work at each company, e.g. to find where the network is concentrated.',
+        'Filters match the start of words, ignoring case and accents. Results are newest first. ' +
+          'If latestConnectedOn is not recent, tell the user that newer connections are missing. ' +
+          'companyCounts shows where the network is concentrated.',
       // Strict: with a mistyped filter dropped, connections that don't match would be returned as if they did.
       inputSchema: z.strictObject({
         file: z.string().optional().describe(`Connections.csv or LinkedIn's export zip archive, as ${exportSources}.`),
-        csv: z.string().optional().describe('The contents of Connections.csv, when the user pasted or attached the text.'),
+        csv: z.string().optional().describe('The text of Connections.csv, when the user pasted or attached it.'),
         query: filterText.optional().describe(
-          'Text that must start a word in the name, company, position or email ("ann" finds Ann and Annette, not Joanna). For names, each word counts, in any order ("ann smith" finds Ann Marie Smith); other text is searched as a phrase, so pass job titles as position. ' +
+          'A name, in any order of its words ("ann" finds Ann and Annette, not Joanna), or a phrase in the company, position or email; pass job titles as position. ' +
             'If that finds nobody in the whole file, those with every word in any of these fields are found ("engineer at google"). ' +
-            "Pass the address of a profile (linkedin.com/in/…) to see whether that person is a connection. Ignores case, accents and marks in names (\"obrien\" finds O'Brien, \"mueller\" Müller). " +
+            'Or the address of a profile (linkedin.com/in/…), to see whether that person is a connection. ' +
             'Names are found only in the script the member wrote them in: if nobody is, try the others ("Wang Wei", "王伟" and "王偉").',
         ),
         company: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
-          'Only connections whose company has a word starting with this text, or with any of these texts (e.g. ["xyz", "abc"] for everyone at xyz or abc). ' +
-            '"ING" finds ING Bank but not Boeing. Ignores case, accents, punctuation and spaces ("open ai" finds OpenAI), and Inc., Ltd, GmbH and the like, which people often leave out: "Acme Inc." finds Acme too.',
+          'Only connections at this company, or at any of these: "ING" finds ING Bank but not Boeing. ' +
+            'Ignores punctuation and spaces ("open ai" finds OpenAI), and Inc., Ltd, GmbH and the like.',
         ),
         position: z.union([filterText, z.array(filterText).min(1).max(100)]).optional().describe(
-          'Only connections whose position has these words, in any order, or those of any of these texts: "marketing director" finds Director of Marketing. ' +
-            'Words such as "of" don\'t count, and VP and Vice President, Sr and Senior, and Jr and Junior are the same, as are cofounder and co-founder, or frontend and front-end. ' +
-            'Pass other names of the job too (e.g. ["cto", "chief technology officer"]). A plural finds the singular. Words match from their start, ignoring case and accents.',
+          'Only connections with this job, or any of these: "marketing director" finds Director of Marketing. VP, Sr and Jr also find what they are short for; ' +
+            'pass other names of the job too (["cto", "chief technology officer"]).',
         ),
         connectedAfter: isoDate.optional().describe('Only connections made on or after this date (YYYY-MM-DD).'),
         connectedBefore: isoDate.optional().describe('Only connections made on or before this date (YYYY-MM-DD).'),
-        limit: z.number().int().min(0).max(MAX_LISTED).default(50).describe('Maximum connections to return; page with offset for more. 0 returns only the counts.'),
-        offset: z.number().int().min(0).default(0).describe('Number of matching connections to skip, for paging.'),
-        companyCounts: z.number().int().min(1).max(1000).optional().describe('Also return the companies with the most matching connections, up to this many, with their counts.'),
+        limit: z.number().int().min(0).max(MAX_LISTED).default(50).describe('Maximum connections to return. 0 returns only the counts.'),
+        offset: z.number().int().min(0).default(0).describe('How many to skip: pass nextOffset for the next page.'),
+        companyCounts: z.number().int().min(1).max(1000).optional().describe('Also count the matching connections at each company, for up to this many companies.'),
       }),
       outputSchema: z.object({
         file: z.string().optional().describe('The export that was found and read, when no file or csv was passed.'),
         damagedFiles: z.array(z.string()).optional().describe(
-          'Newer exports that are damaged or incomplete, so an older one was read. Tell the user, who can download them from LinkedIn again.',
+          'Newer exports that are damaged, so an older one was read. Tell the user, who can download them from LinkedIn again.',
         ),
         skippedFiles: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe(
-          "Newer files that look like an export but couldn't be read as one, so an older one was read. Tell the user if one of them may be their newest export.",
+          "Newer files that couldn't be read as an export. Tell the user if one of them may be their newest.",
         ),
         total: z.number().describe('Connections in the file.'),
         latestConnectedOn: z.string().optional().describe(
-          'When the newest connection in the whole file was made (YYYY-MM-DD). Anyone the user connected with after the export is missing from it.',
+          'When the newest connection in the whole file was made.',
         ),
         matched: z.number().describe('Connections matching the filters.'),
         undated: z.number().optional().describe(
-          'Connections that match the other filters, but that connectedAfter or connectedBefore left out because the file has no date for them, or none that can be read. ' +
-            'Tell the user how many, as some may belong to the period.',
+          'Connections left out by connectedAfter or connectedBefore because the file has no date for them. Tell the user how many, as some may belong to the period.',
         ),
         offset: z.number(),
         connections: z.array(connectionSchema),
-        nextOffset: z.number().optional().describe('Pass as offset to get the next page, when there are more matches.'),
-        companies: z.array(z.object({ company: z.string(), count: z.number() })).optional().describe('Matching connections per company, most first, when companyCounts is set.'),
+        nextOffset: z.number().optional().describe('There are more matches from here on.'),
+        companies: z.array(z.object({ company: z.string(), count: z.number() })).optional().describe('With companyCounts, most connections first.'),
         didYouMean: z.array(z.object({ searched: z.string(), similar: z.array(z.string()) })).optional().describe(
-          'For a company or query that nobody in the whole file matches: people and companies in it with nearly the same name. Ask the user whether they meant one before saying that they know nobody.',
+          'For a company or query that nobody matches: nearly the same names in the file. Ask the user whether they meant one before saying that they know nobody.',
         ),
-        companiesTotal: z.number().optional().describe('Distinct companies among the matching connections.'),
+        companiesTotal: z.number().optional().describe('How many companies the matching connections are at.'),
         withoutCompany: z.number().optional().describe('Matching connections with no company listed.'),
       }),
       // Only on a remote server may `file` be a link.
