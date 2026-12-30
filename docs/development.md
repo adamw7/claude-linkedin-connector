@@ -121,7 +121,8 @@ LinkedIn still has.
 ## Merging
 
 The `Automerge` workflow squash-merges a pull request once `CI` and `Audit` have passed on its head, and `Setup script` and `Live test`
-when their paths changed. Pull requests from forks, drafts and those labelled `no-automerge` are left to a person.
+when their paths changed. A draft merges once it is marked ready, at once if they have passed by then. Pull requests from forks and those labelled
+`no-automerge` are left to a person.
 
 It merges with the `AUTOMERGE_TOKEN` repository secret if set (a token allowed to merge pull requests and change workflows), else with
 `GITHUB_TOKEN`. That one can't merge changes to `.github/workflows/`, which then wait for a person, and its merges start no workflow, so

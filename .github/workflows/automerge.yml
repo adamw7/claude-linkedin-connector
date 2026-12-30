@@ -1,16 +1,20 @@
 name: Automerge
 
 # Squash-merges a pull request from this repository once every workflow that ran on its head is green. It wakes when
-# any of them finishes and checks them all, so whichever finishes last merges. workflow_run runs main's copy of this
-# file, never the branch's, so a change to it applies from the pull request after the one that makes it.
+# any of them finishes and checks them all, so whichever finishes last merges, and when a draft is marked ready, as its
+# workflows may all have finished before. Both events run main's copy of this file, never the branch's, so a change to it
+# applies from the pull request after the one that makes it. pull_request_target would be unsafe if this checked out the
+# branch or ran anything of it, which it must never do.
 on:
   workflow_run:
     workflows: [CI, Audit, Setup script, Live test]
     types: [completed]
+  pull_request_target:
+    types: [ready_for_review]
 
 concurrency:
   # Per commit and never cancelled: the wakes for one head wait their turn, and the later ones find it merged.
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -21,9 +25,12 @@ jobs:
     name: Merge on green
     # Only a branch of this repository: a fork's author cannot push here, so must not be able to merge here either.
     if: >-
+      (github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -36,7 +43,7 @@ jobs:
         shell: bash
 
     env:
-      SHA: ${{ github.event.workflow_run.head_sha }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
       # Run on every pull request, so the head waits for them.
       REQUIRED: ci.yml audit.yml
       # Run only when their paths change; when they ran on the head, they must pass too.
@@ -61,7 +68,7 @@ jobs:
           number="$(jq -r .number <<<"$pr")"
 
           if [ "$(jq -r .isDraft <<<"$pr")" = true ]; then
-            echo "#$number is a draft; it merges once marked ready and green again."
+            echo "#$number is a draft; it merges once marked ready."
             exit 0
           fi
           if jq -e '.labels | any(.name == "no-automerge")' <<<"$pr" >/dev/null; then
