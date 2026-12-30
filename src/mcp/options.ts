@@ -34,6 +34,8 @@ export interface ConnectorOptions {
    * app, or has Claude do so where the app can't show its question. On by default; otherwise only Claude's instructions say to ask.
    */
   askApproval?: boolean;
+  /** The language to ask the user in, instead of the one of their LinkedIn profile. */
+  language?: string;
   /**
    * Makes the codes that show, where the app can't ask, that Claude was given the question for exactly this. Keep it the same from
    * one call to the next, and known to nobody. On a server for several accounts, each needs its own: else one of them could

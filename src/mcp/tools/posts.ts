@@ -3,10 +3,10 @@ import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import type { LinkedInClient } from '../../linkedin/client.js';
 import { megabytes, sizeOf } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { companyTags, escapePostText, opening, textWarnings } from '../../linkedin/text.js';
+import { companyTags, escapePostText, opening, textIssues } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
-import { attachedContent, ATTACHMENTS, createAttachments, hasLink, NO_CARD } from '../attachments.js';
+import { attachedContent, ATTACHMENTS, createAttachments, hasLink } from '../attachments.js';
 import { describeChanges } from '../changes.js';
 import { characters, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { picturesOf } from '../pictures.js';
@@ -15,6 +15,7 @@ import { describeAttachment, descriptions } from '../post-question.js';
 import { activityMixUp, duplicateOf, explainRefusal } from '../post-refusals.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import { type Call, OPENS_LINKS, type Toolkit } from '../toolkit.js';
+import type { Wording } from '../wording/index.js';
 
 /**
  * Stop waiting for uploads to finish processing this long after the post was asked for, and publish anyway.
@@ -25,7 +26,9 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
+  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
+  /** What LinkedIn would show differently than meant, for the user. */
+  const issuesOf = (words: Wording, text: string) => textIssues(text, 'post').map((issue) => words.issues[issue]);
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
   const post = postInput(toolkit);
   const input = drafts
@@ -143,12 +146,13 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
       const { attachment } = post;
-      const audience = `${args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.'}${args.allowReposts ? '' : ' Nobody can repost it.'}`;
-      const extra = describeAttachment(post);
+      const words = wordsFor(session);
+      const audience = `${args.visibility === 'PUBLIC' ? words.anyoneSees : words.connectionsSee}${args.allowReposts ? '' : ` ${words.noReposts}`}`;
+      const extra = describeAttachment(words, post);
       // What is attached comes before the text, which could otherwise bury it, or end in words that pass for it.
-      const question = `Publish this on LinkedIn now, as ${await actorName(client, author, session)}? ${audience}${extra && `\n\n${extra}`}\n\n${args.text}`;
-      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
-      await call.approve(withNotes(question, notes), () => attachedContent(post));
+      const question = `${words.publish(await actorName(words, client, author, session))} ${audience}${extra && `\n\n${extra}`}\n\n${args.text}`;
+      const notes = [...issuesOf(words, args.text), ...(attachment === 'none' && hasLink(args.text) ? [words.noCard] : []), ...descriptions(words, post)];
+      await call.approve(words, withNotes(words, question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         const { content, stillProcessing, linkPreview } = await uploadAttachment(post, client, author, deadline, report);
@@ -197,13 +201,14 @@ export function registerPostTools(toolkit: Toolkit): void {
     { connect, approve }: Call,
     post: string,
     verb: 'edit' | 'delete',
-    question: (url: string, text: string | undefined) => string,
+    question: (words: Wording, url: string, text: string | undefined) => string,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
     const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
     const text = await remember((history) => history.textOf(urn));
-    await approve(question(postUrl(urn), text));
+    const words = wordsFor(session);
+    await approve(words, question(words, postUrl(urn), text));
     try {
       await operation(client, urn);
     } catch (error) {
@@ -256,8 +261,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
-      const question = (url: string, before: string | undefined) =>
-        withNotes(`Replace the text of this LinkedIn post now?\n${url}\n\n${describeChanges(before, args.text)}${args.text}`, textWarnings(args.text, 'post'));
+      const question = (words: Wording, url: string, before: string | undefined) =>
+        withNotes(words, `${words.editPost}\n${url}\n\n${describeChanges(words, before, args.text)}${args.text}`, issuesOf(words, args.text));
       const { urn, text: previousText } = await onOwnPost(call, args.post, 'edit', question, (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
       await remember((history) => history.edited(urn, args.text));
       return { updated: true, postUrn: urn, url: postUrl(urn), previousText, ...shownLiterally(args.text, 'post') };
@@ -280,7 +285,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
-      const question = (url: string, text = '') => `Delete this LinkedIn post for good, with its comments and reactions?\n${url}${text && `\n\n${text}`}`;
+      const question = (words: Wording, url: string, text = '') => `${words.deletePost}\n${url}${text && `\n\n${text}`}`;
       const { urn, text } = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));
       await remember((history) => history.deleted(urn));
       return { deleted: true, postUrn: urn, text };

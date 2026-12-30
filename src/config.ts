@@ -27,6 +27,8 @@ export interface CommonConfig {
   oauthBaseUrl: string;
   /** Whether to have the user approve what is published, changed or deleted in Claude's app, when it can ask them. */
   askApproval: boolean;
+  /** The language to ask that in, instead of the one the user has LinkedIn in. */
+  language: string | undefined;
 }
 
 export interface LocalConfig extends CommonConfig {
@@ -142,6 +144,7 @@ function common(env: Env): CommonConfig {
     apiBaseUrl: baseUrl(env, 'LINKEDIN_API_BASE_URL', LINKEDIN_API_BASE),
     oauthBaseUrl: baseUrl(env, 'LINKEDIN_OAUTH_BASE_URL', LINKEDIN_OAUTH_BASE),
     askApproval: flag(env, 'LINKEDIN_ASK_APPROVAL', true),
+    language: value(env, 'LINKEDIN_LANGUAGE'),
   };
 }
 

@@ -74,26 +74,24 @@ export class CancelledError extends Error {
  */
 export type NoApproval = 'declined' | 'closed' | 'blank';
 
-/** What the user turns on in the connector's question to say yes. */
-export const APPROVE_LABEL = 'Yes, go ahead';
-
 /** The user was asked whether to go ahead, and didn't say yes. */
 export class DeclinedError extends Error {
   override readonly name = 'DeclinedError';
 
-  constructor(how: NoApproval) {
-    super(NOT_APPROVED[how]);
+  /** `label` is what the user turns on in the connector's question to say yes, as they saw it. */
+  constructor(how: NoApproval, label: string) {
+    super(NOT_APPROVED[how](label));
   }
 }
 
-const NOT_APPROVED: Record<NoApproval, string> = {
-  declined: "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.",
-  closed:
+const NOT_APPROVED: Record<NoApproval, (label: string) => string> = {
+  declined: () => "The user was asked to approve this and didn't, so nothing was done. Ask them what they would like instead before trying again.",
+  closed: () =>
     "The connector's question was closed without an answer, so nothing was done. If the user closed it, ask them what they would like instead before trying again. " +
     "If they never saw it, this app can't show it, as when Claude Code runs in a script (claude -p), and trying again won't help, not even after a yes in the chat. " +
     "Tell them to do this in an app that shows it, or that LINKEDIN_ASK_APPROVAL=false turns the question off: then only Claude can ask them, and in a script nobody does. That is for them to decide: don't change it yourself.",
-  blank:
-    `The connector's question was sent back without a yes to "${APPROVE_LABEL}", so nothing was done. If the user saw it, ask them whether they want this: if so, call the tool again, and have them turn that on before they accept. ` +
+  blank: (label) =>
+    `The connector's question was sent back without a yes to "${label}", so nothing was done. If the user saw it, ask them whether they want this: if so, call the tool again, and have them turn that on before they accept. ` +
     "If they never saw it, this app accepts questions by itself, and trying again won't help, not even after a yes in the chat: tell them to do this in an app, or with settings, that lets them answer.",
 };
 

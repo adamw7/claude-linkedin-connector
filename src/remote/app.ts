@@ -201,6 +201,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         fetch,
         allowPrivateNetwork,
         askApproval: config.askApproval,
+        language: config.language,
         // The same on every replica. Nobody is there to approve anything without a grant, which the verifier always gives.
         confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,

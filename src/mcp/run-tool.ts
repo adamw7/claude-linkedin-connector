@@ -58,9 +58,9 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
       const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
       const by = askedBy(capabilities);
-      const approve: Approve = async (question, content) => {
+      const approve: Approve = async (words, question, content) => {
         if (!confirms) return;
-        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(question, content);
+        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(words, question, content);
         approved = by;
       };
       const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>

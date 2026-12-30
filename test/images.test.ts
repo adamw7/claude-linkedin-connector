@@ -83,9 +83,9 @@ describe('converting images', () => {
 
 describe('loading images LinkedIn does not take', () => {
   it.each([
-    ['HEIC', 'image/heic', HEIC, 'image/jpeg', 'HEIC converted to JPEG'],
-    ['WebP', 'image/webp', WEBP, 'image/jpeg', 'WebP converted to JPEG'],
-    ['WebP', 'image/webp', SEE_THROUGH_WEBP, 'image/png', 'WebP converted to PNG'],
+    ['HEIC', 'image/heic', HEIC, 'image/jpeg', 'JPEG'],
+    ['WebP', 'image/webp', WEBP, 'image/jpeg', 'JPEG'],
+    ['WebP', 'image/webp', SEE_THROUGH_WEBP, 'image/png', 'PNG'],
   ])('converts a %s image', async (from, type, data, mimeType, format) => {
     const media = await loadMedia(dataUri(type, data), 'image', {});
     expect(media).toMatchObject({ mimeType, convertedFrom: from });

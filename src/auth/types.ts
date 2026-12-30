@@ -5,6 +5,8 @@ export interface LinkedInSession {
   memberId?: string;
   name?: string;
   email?: string;
+  /** What the member uses LinkedIn in, such as "de" or "pt_BR". */
+  language?: string;
   scopes: string[];
   /** Epoch milliseconds. */
   expiresAt?: number;
@@ -14,6 +16,8 @@ export interface MemberInfo {
   id: string;
   name?: string;
   email?: string;
+  /** As in the session. */
+  language?: string;
 }
 
 export interface AuthStatus {

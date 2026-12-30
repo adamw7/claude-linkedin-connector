@@ -1,10 +1,12 @@
 import type { LinkedInSession } from '../auth/types.js';
+import { memberInfo } from '../auth/member.js';
 import { explained, LinkedInApiError, NotAuthenticatedError, sentence } from '../errors.js';
 import type { LinkedInClient } from '../linkedin/client.js';
 import { LIST_PAGES } from '../linkedin/scopes.js';
 import { isOrganizationUrn, organizationId, organizationUrn, pageUrl, personUrn } from '../linkedin/urn.js';
 import { oneLine } from './approval.js';
 import type { ConnectorOptions } from './options.js';
+import { en, type Wording } from './wording/index.js';
 
 /**
  * The name of a Page, as far as LinkedIn tells it. Its super admins get it directly; others only in a request for several, which
@@ -28,9 +30,10 @@ export function createActors({ auth, scopes, askApproval = true }: ConnectorOpti
     if (session.memberId) return personUrn(session.memberId);
     try {
       const info = await client.getUserInfo();
-      await auth.rememberMember({ id: info.sub, name: info.name, email: info.email }, session);
+      const member = memberInfo(info);
+      await auth.rememberMember(member, session);
       // For the question to the user, which must read the same when the call comes again with the answer: they'd be asked twice otherwise.
-      session.name = info.name;
+      Object.assign(session, { name: member.name, language: member.language });
       return personUrn(info.sub);
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 403) {
@@ -47,17 +50,17 @@ export function createActors({ auth, scopes, askApproval = true }: ConnectorOpti
   const pageNames = new Map<string, string | undefined>();
 
   /** A Page as the user knows it: by its name, if that was looked up, and by its address, which shows them which one it is. Hardly anyone knows its number. */
-  const describePage = (urn: string): string => {
+  const describePage = (urn: string, words: Wording = en): string => {
     const name = pageNames.get(urn);
-    return `the Page ${name ? `"${oneLine(name)}" (${pageUrl(urn)})` : pageUrl(urn)}`;
+    return words.page(name && oneLine(name), pageUrl(urn));
   };
 
   /** Who `actor` is, for a question to the user. */
-  const actorName = async (client: LinkedInClient, actor: string, { name, scopes }: LinkedInSession): Promise<string> => {
-    if (!isOrganizationUrn(actor)) return name ?? 'you';
+  const actorName = async (words: Wording, client: LinkedInClient, actor: string, { name, scopes }: LinkedInSession): Promise<string> => {
+    if (!isOrganizationUrn(actor)) return name ?? words.you;
     // Not for a question that nobody is asked.
     if (askApproval && listsPages && scopes.includes(LIST_PAGES.scope) && !pageNames.has(actor)) pageNames.set(actor, await pageName(client, actor));
-    return describePage(actor);
+    return describePage(actor, words);
   };
 
   /** The URN of the Page given as `organization`. */

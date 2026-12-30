@@ -5,6 +5,7 @@ import { checkClientId, isExpired, refreshAccessToken, type LinkedInOAuthApp, ty
 import type { ApiVersion } from '../linkedin/versions.js';
 import { HOMEPAGE, NAME } from '../version.js';
 import { LoopbackLogin } from './loopback-login.js';
+import { memberInfo } from './member.js';
 import { sessionStatus } from './status.js';
 import { LockedTokenError, TokenStore, type StoredToken } from './token-store.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from './types.js';
@@ -287,7 +288,7 @@ export class LocalAuth implements LinkedInAuth {
     try {
       const { version, fetch } = this.options;
       const info = await new LinkedInClient({ accessToken: tokens.accessToken, version, apiBaseUrl: this.config.apiBaseUrl, fetch }).getUserInfo();
-      member = { id: info.sub, name: info.name, email: info.email };
+      member = memberInfo(info);
     } catch {
       // Without the openid/profile scopes there is no userinfo; posting will report the problem.
     }
@@ -297,5 +298,5 @@ export class LocalAuth implements LinkedInAuth {
 }
 
 function memberFields(member: MemberInfo | undefined): Partial<LinkedInSession> {
-  return member ? { memberId: member.id, name: member.name, email: member.email } : {};
+  return member ? { memberId: member.id, name: member.name, email: member.email, language: member.language } : {};
 }

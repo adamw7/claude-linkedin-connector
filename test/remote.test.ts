@@ -58,6 +58,7 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
     mediaMemoryBytes: 200 * 1024 * 1024,
     // The tests of approval turn it on.
     askApproval: false,
+    language: undefined,
     ...overrides,
   };
   const logs: Array<Record<string, unknown>> = [];

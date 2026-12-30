@@ -10,6 +10,7 @@ import { EMBED_HINT, given } from './inputs.js';
 import { mapParallel } from './parallel.js';
 import { POLL_DURATIONS, type PostArguments } from './post-input.js';
 import type { Call, Toolkit } from './toolkit.js';
+import { en } from './wording/index.js';
 
 /** How many of a post's images are loaded, and later uploaded, at once. */
 const PARALLEL_IMAGES = 4;
@@ -24,7 +25,6 @@ const LARGE_VIDEO_MB = 50;
 export const ATTACHMENTS = ['none', 'article', 'image', 'images', 'document', 'video', 'poll', 'repost'] as const;
 
 /** For a post without an attachment: LinkedIn's own editor turns a link pasted into the text into the post's article, its API doesn't. */
-export const NO_CARD = 'The text has a link, but LinkedIn shows no preview card for links in the text.';
 export const hasLink = (text: string) => /https?:\/\/\S/i.test(text);
 
 /** A post's attachments, loaded and checked, ready to upload. */
@@ -239,7 +239,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       const card = await prepareCard(args.article, call);
       return { attachment: 'article', article: card.article, warnings: [...warnings, ...card.warnings] };
     }
-    if (hasLink(args.text)) warnings.push(`${NO_CARD} To show one, also pass the link as article.url.`);
+    if (hasLink(args.text)) warnings.push(`${en.noCard} To show one, also pass the link as article.url.`);
     return { attachment: 'none', warnings };
   };
 

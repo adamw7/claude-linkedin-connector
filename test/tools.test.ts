@@ -66,7 +66,7 @@ class StubAuth implements LinkedInAuth {
 
   async getSession(): Promise<LinkedInSession> {
     if (!this.signedIn) throw new NotAuthenticatedError(this.signedOutMessage, this.signedOutDetails);
-    return { accessToken: this.accessToken, scopes: this.scopes, ...(this.member ? { memberId: this.member.id, name: this.member.name } : {}) };
+    return { accessToken: this.accessToken, scopes: this.scopes, ...(this.member ? { memberId: this.member.id, name: this.member.name, language: this.member.language } : {}) };
   }
   async rememberMember(member: MemberInfo): Promise<void> {
     this.member = member;
@@ -165,7 +165,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; drafts?: Drafts; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; drafts?: Drafts; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; language?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const events: ToolCallEvent[] = [];
@@ -189,6 +189,7 @@ async function harness(
     // What the tools do once the user has approved it; "approval in the app" and "approval through Claude" are about that.
     askApproval: options.askApproval ?? false,
     updateNotice: options.updateNotice,
+    language: options.language,
     confirmationKey: options.confirmationKey ?? 'test-key',
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -525,7 +526,7 @@ describe('linkedin_get_profile', () => {
       pictureUrl: 'https://media.licdn.com/ada.jpg',
       locale: 'en_GB',
     });
-    expect(h.auth.member).toEqual({ id: 'abc123', name: 'Ada Lovelace', email: 'ada@example.com' });
+    expect(h.auth.member).toEqual({ id: 'abc123', name: 'Ada Lovelace', email: 'ada@example.com', language: 'en' });
   });
 
   it('passes on a locale LinkedIn writes as a string, and leaves out a missing one', async () => {
@@ -4628,8 +4629,8 @@ describe('approval in the app', () => {
   const YES: Answer = { action: 'accept', content: { approve: true } };
 
   /** A client that can ask its user, whose `answer` it gives; notes the questions. */
-  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, localFileDirs, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }) }: { localFileDirs?: string[]; answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
-    const h = await harness({ scopes: configured, auth, askApproval, modern, localFileDirs, capabilities: { elicitation }, history: await newHistory() });
+  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, localFileDirs, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }), language }: { language?: string;  localFileDirs?: string[]; answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
+    const h = await harness({ scopes: configured, auth, askApproval, modern, localFileDirs, language, capabilities: { elicitation }, history: await newHistory() });
     const questions: string[] = [];
     const forms: unknown[] = [];
     if ('form' in elicitation || Object.keys(elicitation).length === 0) {
@@ -4681,6 +4682,72 @@ describe('approval in the app', () => {
     expect(nameless.questions).toEqual(['Publish this on LinkedIn now, as you? Anyone can see it.\n\nLaunch day']);
   });
 
+  it.each([['2025', false], ['2026', true]])('is asked for once, in the language the user has LinkedIn in (%s protocol)', async (_era, modern) => {
+    const german = (locale: unknown) => Response.json({ sub: 'abc123', name: 'Ada Lovelace', locale });
+    for (const locale of ['de-DE', { country: 'AT', language: 'de' }]) {
+      // Looked up on the way to the question, which has to read the same when the call comes again with the answer.
+      const { h, questions, forms } = await asking({ modern, auth: new StubLocalAuth() });
+      h.linkedin.on('/v2/userinfo', () => german(locale));
+      expect((await call(h, 'linkedin_create_post', { text: 'Launch **day**', allowReposts: false })).isError).toBe(false);
+      expect(questions).toEqual([
+        'Das jetzt auf LinkedIn veröffentlichen? Als: Ada Lovelace. Alle können es sehen. Niemand kann es teilen.\n\nLaunch **day**\n\n' +
+          'Hinweis: Der Text enthält Markdown-Fettschrift (**so**), die LinkedIn mitsamt den Sternchen anzeigt.',
+      ]);
+      expect(forms).toMatchObject([{ properties: { approve: { title: 'Ja, ausführen' } } }]);
+    }
+  });
+
+  it('is asked for in the same language for everything there is to ask', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'pl_PL' } });
+    const { h, questions } = await asking({ auth });
+    const post = 'https://www.linkedin.com/feed/update/urn:li:share:42/';
+    const comment = 'urn:li:comment:(urn:li:activity:1,2)';
+    const link = 'https://www.linkedin.com/feed/update/urn:li:activity:1/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A1%2C2%29';
+    await call(h, 'linkedin_edit_post', { post, text: 'Nowy @Ada' });
+    await call(h, 'linkedin_delete_post', { post });
+    await call(h, 'linkedin_comment_on_post', { post, text: 'Brawo' });
+    await call(h, 'linkedin_comment_on_post', { post: 'urn:li:activity:1', replyTo: comment, text: 'Brawo' });
+    await call(h, 'linkedin_edit_comment', { post, comment: '7', text: 'Super' });
+    await call(h, 'linkedin_react_to_post', { post, reaction: 'insightful' });
+    await call(h, 'linkedin_remove_reaction', { post: 'urn:li:activity:1', comment });
+    await call(h, 'linkedin_delete_comment', { post, comment: '7', organization: '77' });
+    expect(questions).toEqual([
+      `Zastąpić teraz tekst tego posta na LinkedIn?\n${post}\n\nNowy @Ada\n\nUwaga: @Wzmianki nikogo nie oznaczają: „@Imię” pojawia się jako zwykły tekst i nikt nie dostaje powiadomienia. Oznaczać można tylko firmy.`,
+      `Usunąć trwale ten post na LinkedIn wraz z komentarzami i reakcjami?\n${post}\n\nNowy @Ada`,
+      `Skomentować teraz ten post na LinkedIn? Jako: Ada Lovelace.\n${post}\n\nBrawo`,
+      `Odpowiedzieć teraz na ten komentarz na LinkedIn? Jako: Ada Lovelace.\n${link}\n\nBrawo`,
+      `Zastąpić teraz tekst komentarza 7 (autor: Ada Lovelace) do tego posta na LinkedIn?\n${post}\n\nSuper`,
+      `Zareagować teraz na ten post na LinkedIn: 💡? Jako: Ada Lovelace.\n${post}`,
+      `Cofnąć reakcję (autor: Ada Lovelace) na ten komentarz na LinkedIn?\n${link}`,
+      `Usunąć trwale komentarz 7 (autor: strona https://www.linkedin.com/company/77/) do tego posta na LinkedIn?\n${post}\n\nSuper`,
+    ]);
+  });
+
+  it('says in that language what is attached, and what an edit changes', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'fr_FR' } });
+    const { h, questions } = await asking({ auth });
+    await writeFile(join(files, 'plage.heic'), HEIC);
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: 'À la plage', images: [{ source: 'plage.heic', altText: 'Du sable' }] })).data!;
+    await call(h, 'linkedin_edit_post', { post: postUrn, text: 'À la mer' });
+    await call(h, 'linkedin_create_post', { text: 'Sondage', poll: { question: 'Oui ?', options: ['Oui', 'Non'], days: 1 } });
+    await call(h, 'linkedin_create_post', { text: 'Film', video: { source: 'clip.mp4', title: 'Démo', captions: dataUri('text/plain', SRT), thumbnail: 'photo.png' } });
+    expect(questions).toEqual([
+      `Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec l’image "plage.heic" (HEIC converti en JPEG, 1 KB), provenant de ${files}.\n\nÀ la plage\n\n` +
+        'Remarque : L’image est décrite ainsi aux lecteurs d’écran : « Du sable ».',
+      `Remplacer le texte de ce post LinkedIn maintenant ?\nhttps://www.linkedin.com/feed/update/${postUrn}/\n\nModifications du dernier texte publié d’ici : "plage" → "mer".\n\nÀ la mer`,
+      'Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec un sondage de 1 jour : Oui ? (Oui / Non)\n\nSondage',
+      `Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec la vidéo "clip.mp4" (MP4, 1 KB), provenant de ${files}, avec le titre « Démo », et avec ` +
+        `les sous-titres (SRT, 1 KB) et la miniature "photo.png" (PNG, 1 KB), provenant de ${files}.\n\nFilm`,
+    ]);
+  });
+
+  it('is asked for in the language the settings name, whatever LinkedIn is in', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'pl_PL' } });
+    const { h, questions } = await asking({ auth, language: 'nl' });
+    await call(h, 'linkedin_create_post', { text: 'Dag' });
+    expect(questions).toEqual(['Dit nu op LinkedIn plaatsen? Als: Ada Lovelace. Iedereen kan het zien.\n\nDag']);
+  });
+
   it.each([['2025', false], ['2026', true]])('is asked for before anything is published (%s protocol)', async (_era, modern) => {
     const { h, questions, events } = await asking({ modern });
     const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
@@ -4699,7 +4766,7 @@ describe('approval in the app', () => {
       expect(questions).toHaveLength(1);
       expect(writes(h)).toEqual([]);
       expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
-      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel' ? 'closed' : 'declined') });
+      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel' ? 'closed' : 'declined', 'Yes, go ahead') });
     }
   });
 
@@ -4723,7 +4790,7 @@ describe('approval in the app', () => {
       'The connector\'s question was sent back without a yes to "Yes, go ahead", so nothing was done. If the user saw it, ask them whether they want this: if so, call the tool again, and have them turn that on before they accept. ' +
         "If they never saw it, this app accepts questions by itself, and trying again won't help, not even after a yes in the chat: tell them to do this in an app, or with settings, that lets them answer.",
     );
-    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: false, error: new DeclinedError('blank') }]);
+    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: false, error: new DeclinedError('blank', 'Yes, go ahead') }]);
   });
 
   it.each<[string, Record<string, unknown>, string, string]>([

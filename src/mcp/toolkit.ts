@@ -1,6 +1,7 @@
 import type { McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { PostHistory } from '../auth/post-history.js';
+import type { LinkedInSession } from '../auth/types.js';
 import { UserInputError } from '../errors.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
@@ -13,6 +14,7 @@ import { createSessions } from './sessions.js';
 import { StatisticsCache } from './statistics-cache.js';
 import { isReceipt } from './upload-page.js';
 import { createUploads } from './uploads.js';
+import { type Wording, wordingFor } from './wording/index.js';
 
 export type { Call } from './call.js';
 
@@ -42,6 +44,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const settingName = (feature: Feature) => nameSetting(mode, feature);
   const sessions = createSessions(options);
   const actors = createActors(options);
+  /** What to ask the user in: the language they use LinkedIn in, unless the settings name another. Known only once {@link createActors} has told who acts. */
+  const wordsFor = ({ language }: LinkedInSession): Wording => wordingFor(options.language ?? language);
 
   /** Keeps the history up to date. What was published must never be reported as failed because it couldn't be remembered. */
   const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> => {
@@ -108,6 +112,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     settingName,
     updateNotice: options.updateNotice,
     statisticsCache: options.statisticsCache ?? new StatisticsCache(now),
+    wordsFor,
     signIn: sessions.signIn,
     tool: createToolRunner(server, options, sessions),
     ...actors,

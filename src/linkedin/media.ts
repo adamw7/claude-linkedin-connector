@@ -449,8 +449,7 @@ const FORMATS: Record<string, { name: string; file: string }> = {
 };
 
 /** What people call the format of media {@link loadMedia} loaded. */
-export const formatName = ({ mimeType, convertedFrom }: Pick<LoadedMedia, 'mimeType' | 'convertedFrom'>): string =>
-  `${convertedFrom === undefined ? '' : `${convertedFrom} converted to `}${FORMATS[mimeType]!.name}`;
+export const formatName = ({ mimeType }: Pick<LoadedMedia, 'mimeType'>): string => FORMATS[mimeType]!.name;
 
 const CONVERT = 'Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).';
 /** Images that are converted by themselves, given as something else. */

@@ -114,6 +114,7 @@ function runStdio(): void {
         drafts: new Drafts(config.draftsFile),
         updateNotice: () => updates?.notice,
         askApproval: config.askApproval,
+        language: config.language,
         confirmationKey,
         track,
       }),

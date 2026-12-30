@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
-import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
+import { escapeLittleText, textIssues } from '../../linkedin/text.js';
 import { commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
 import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
 import { publishing } from '../publishing.js';
 import type { Call, Toolkit } from '../toolkit.js';
+import type { Reaction, Wording } from '../wording/index.js';
 
 /** The reactions as LinkedIn's UI names them, which the tool takes, and as its API does. */
 const REACTIONS = {
@@ -18,7 +19,7 @@ const REACTIONS = {
   love: 'EMPATHY',
   insightful: 'INTEREST',
   funny: 'ENTERTAINMENT',
-} as const satisfies Record<string, ReactionType>;
+} as const satisfies Record<Reaction, ReactionType>;
 
 /** The most characters LinkedIn allows in a comment. */
 const MAX_COMMENT_CHARACTERS = 1250;
@@ -38,9 +39,12 @@ const ownUrl = (comment: string, postUrn: string): string => (/^https?:/i.test(c
 
 /** Comments and reactions, which need the Community Management API. */
 export function registerEngagementTools(toolkit: Toolkit): void {
-  const { organizations, memberEngagement, history, settingName, tool, actorUrn, actorName, actingAs, withOrganization, remember } = toolkit;
+  const { organizations, memberEngagement, history, settingName, tool, actorUrn, actorName, actingAs, wordsFor, withOrganization, remember } = toolkit;
 
   if (!memberEngagement && !organizations) return;
+
+  /** `question` with what LinkedIn would show differently than meant in `text`. */
+  const withIssues = (words: Wording, question: string, text: string) => withNotes(words, question, textIssues(text, 'comment').map((issue) => words.issues[issue]));
 
   /** The two ways to say which of the user's own comments is meant. */
   const ownComment = {
@@ -54,7 +58,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
   const ownCommentResult = { postUrn: z.string(), url: z.string(), commentId: z.string(), actor: z.string() };
 
   /**
-   * The post to act on, who acts (the member, or the Page given as `organization`; `as` is their name), and `act`, which
+   * The post to act on, who acts (the member, or the Page given as `organization`; `as` is their name), the `words` to ask the user with, and `act`, which
    * runs the action (e.g. "comment on") for them. The sign-in has the action's scope, so a 403 is the post refusing it.
    * `comments` is why the action can't be done to a comment, whose link is then refused; without it, the post it is on is meant.
    */
@@ -75,7 +79,8 @@ export function registerEngagementTools(toolkit: Toolkit): void {
           `LinkedIn didn't let you ${action} ${target}: ${detail} Check on linkedin.com that you can see the post and ${action} it. ` +
           "Your sign-in has the permission for this, so signing in again won't help.",
       );
-    return { client, target, actor, as: await actorName(client, actor, session), act };
+    const words = wordsFor(session);
+    return { client, target, actor, words, as: await actorName(words, client, actor, session), act };
   };
 
   /** What a reaction is to: a post, or a comment on it. */
@@ -94,9 +99,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     const named = given(args.comment);
     const comment = named === undefined ? undefined : parseComment(named, purpose);
     if (comment) checkSamePost(args.post, comment, purpose);
-    const { client, target, actor, as, act } = await engage(call, args, comment ? `${action} a comment on` : action, comment ? undefined : `To ${toThat} that comment, pass its link as comment too.`);
+    const { client, target, actor, words, as, act } = await engage(call, args, comment ? `${action} a comment on` : action, comment ? undefined : `To ${toThat} that comment, pass its link as comment too.`);
     const result = { postUrn: target, url: comment ? commentUrl(comment) : postUrl(target), commentId: comment?.urn, actor };
-    return { client, as, act, result, urn: comment?.urn ?? target, what: comment ? 'comment on LinkedIn' : 'LinkedIn post' };
+    return { client, words, as, act, result, urn: comment?.urn ?? target, what: comment ? ('comment' as const) : ('post' as const) };
   };
   /** Which post or comment it was, in the result. */
   const reactionResult = { postUrn: z.string(), url: z.string(), commentId: z.string().optional(), actor: z.string() };
@@ -132,15 +137,14 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       const replyTo = given(args.replyTo);
       const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo, 'reply to');
       if (parent) checkSamePost(args.post, parent, 'reply to');
-      const { client, target, actor, as, act } = await engage(
+      const { client, target, actor, words, as, act } = await engage(
         call,
         args,
         parent ? 'reply to a comment on' : 'comment on',
         parent ? undefined : 'To reply to that comment, pass its link as replyTo too.',
       );
       const where = parent ? commentUrl(parent) : postUrl(target);
-      const question = parent ? 'Reply to this comment on LinkedIn now' : 'Comment on this LinkedIn post now';
-      await call.approve(withNotes(`${question}, as ${as}?\n${where}\n\n${args.text}`, textWarnings(args.text, 'comment')));
+      await call.approve(words, withIssues(words, `${parent ? words.reply(as) : words.comment(as)}\n${where}\n\n${args.text}`, args.text));
       const commentId = await act(() =>
         publishing(
           () => client.createComment(target, actor, escapeLittleText(args.text), parent?.urn),
@@ -177,10 +181,10 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const { commentId, post } = whichComment(args);
-      const { client, target, actor, as, act } = await engage(call, { ...args, post }, 'edit a comment on');
+      const { client, target, actor, words, as, act } = await engage(call, { ...args, post }, 'edit a comment on');
       const previousText = await rememberedText(commentId);
-      const question = `Replace the text of comment ${commentId} by ${as} on this LinkedIn post now?\n${postUrl(target)}\n\n${describeChanges(previousText, args.text)}${args.text}`;
-      await call.approve(withNotes(question, textWarnings(args.text, 'comment')));
+      const question = `${words.editComment(commentId, as)}\n${postUrl(target)}\n\n${describeChanges(words, previousText, args.text)}${args.text}`;
+      await call.approve(words, withIssues(words, question, args.text));
       await act(() => client.updateCommentText(target, commentId, escapeLittleText(args.text), isOrganizationUrn(actor) ? actor : undefined));
       await remember((history) => history.commentEdited({ id: commentId, postUrn: target, url: ownUrl(args.comment, target), actor, text: args.text }));
       return { updated: true, postUrn: target, url: postUrl(target), commentId, actor, previousText, ...shownLiterally(args.text, 'comment') };
@@ -201,8 +205,8 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has asked for or approved this reaction to this post or comment.',
     },
     async (args, call) => {
-      const { client, as, act, result, urn, what } = await reacting(call, args, 'react to');
-      await call.approve(`React to this ${what} with "${args.reaction}" now, as ${as}?\n${result.url}`);
+      const { client, words, as, act, result, urn, what } = await reacting(call, args, 'react to');
+      await call.approve(words, `${words.react(what, args.reaction, as)}\n${result.url}`);
       await act(() => client.createReaction(urn, result.actor, REACTIONS[args.reaction]));
       return { ...result, reaction: args.reaction };
     },
@@ -224,9 +228,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const { commentId, post } = whichComment(args);
-      const { client, target, actor, as, act } = await engage(call, { ...args, post }, 'delete a comment on');
+      const { client, target, actor, words, as, act } = await engage(call, { ...args, post }, 'delete a comment on');
       const text = await rememberedText(commentId);
-      await call.approve(`Delete comment ${commentId} by ${as} on this LinkedIn post for good?\n${postUrl(target)}${text === undefined ? '' : `\n\n${text}`}`);
+      await call.approve(words, `${words.deleteComment(commentId, as)}\n${postUrl(target)}${text === undefined ? '' : `\n\n${text}`}`);
       await act(() => client.deleteComment(target, commentId, isOrganizationUrn(actor) ? actor : undefined));
       await remember((history) => history.commentDeleted({ id: commentId, postUrn: target, url: ownUrl(args.comment, target), actor }));
       return { deleted: true, postUrn: target, url: postUrl(target), commentId, actor, text };
@@ -244,8 +248,8 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Only call this when the user asks for it.',
     },
     async (args, call) => {
-      const { client, as, act, result, urn, what } = await reacting(call, args, 'take back a reaction to', 'remove a reaction from', 'take back the reaction to');
-      await call.approve(`Take back the reaction by ${as} to this ${what}?\n${result.url}`);
+      const { client, words, as, act, result, urn, what } = await reacting(call, args, 'take back a reaction to', 'remove a reaction from', 'take back the reaction to');
+      await call.approve(words, `${words.takeBackReaction(what, as)}\n${result.url}`);
       await act(() => client.deleteReaction(urn, result.actor));
       return { removed: true, ...result };
     },

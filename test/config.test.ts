@@ -56,6 +56,7 @@ describe('configuration', () => {
     expect(loadLocalConfig({ LINKEDIN_KEYCHAIN: 'false' }).keychain).toBe(false);
     expect(loadLocalConfig({ LINKEDIN_TOKEN_FILE: '/home/ada/token.json' })).toMatchObject({ checkUpdates: true, updateFile: join('/home/ada', 'update.json') });
     expect(loadLocalConfig({ LINKEDIN_CHECK_UPDATES: 'false' }).checkUpdates).toBe(false);
+    expect([loadLocalConfig({}).language, loadLocalConfig({ LINKEDIN_LANGUAGE: ' de ' }).language]).toEqual([undefined, 'de']);
   });
 
   it('has the user approve what is published unless told not to', () => {
