@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
 import {
   companyFinder,
+  connectedDay,
   type Connection,
   countCompanies,
   findConnectionsExports,
@@ -176,7 +177,6 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const findCompanies = companyFinder(all);
       const companies = anyOf(args.company).map((searched) => ({ searched, found: findCompanies(searched) }));
       const positions = anyOf(args.position).map((title) => titleWords(foldText(title)));
-      const dated = (value: string | undefined) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
       const inCompany = (company: string | undefined) => company !== undefined && companies.some(({ found }) => found.has(company));
       const inPosition = (position: string | undefined) => {
         const folded = foldPosition(position ?? '');
@@ -187,11 +187,11 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       const ofAnyDate = ofQuery.filter(
         ({ company, position }) => (companies.length === 0 || inCompany(company)) && (positions.length === 0 || inPosition(position)),
       );
-      const matches = ofAnyDate.filter(({ connectedOn }) => inPeriod(dated(connectedOn), args.connectedAfter, args.connectedBefore));
+      const matches = ofAnyDate.filter((connection) => inPeriod(connectedDay(connection), args.connectedAfter, args.connectedBefore));
       const byDate = args.connectedAfter !== undefined || args.connectedBefore !== undefined;
-      const undated = byDate ? ofAnyDate.filter(({ connectedOn }) => dated(connectedOn) === undefined).length : 0;
+      const undated = byDate ? ofAnyDate.filter((connection) => connectedDay(connection) === undefined).length : 0;
       // Newest first (the sort is stable); the export is usually in this order already, and undated rows go last.
-      const sorted = matches.toSorted((a, b) => (dated(b.connectedOn) ?? '').localeCompare(dated(a.connectedOn) ?? ''));
+      const sorted = matches.toSorted((a, b) => (connectedDay(b) ?? '').localeCompare(connectedDay(a) ?? ''));
       const page = sorted.slice(args.offset, args.offset + args.limit);
       const next = args.offset + page.length;
       const counts = args.companyCounts === undefined ? undefined : countCompanies(matches);
@@ -206,7 +206,7 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       return {
         ...found,
         total: all.length,
-        latestConnectedOn: latest(all.map(({ connectedOn }) => dated(connectedOn))),
+        latestConnectedOn: latest(all.map(connectedDay)),
         matched: matches.length,
         undated: undated > 0 ? undated : undefined,
         offset: args.offset,

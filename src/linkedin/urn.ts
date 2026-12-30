@@ -145,16 +145,22 @@ export function parseCommentThread(input: string, purpose: string): CommentThrea
   return comment;
 }
 
-/** Like {@link parseCommentThread}, for an action on the comment itself: for a link to a reply it is that reply, not the comment it answers. */
-export function parseComment(input: string, purpose: string): CommentThread {
+/** The comment `input` names, which for a link to a reply is that reply, not the comment it answers; undefined when that can't be told, as from its number alone. */
+export function findComment(input: string): CommentThread | undefined {
   const text = decodePercent(input.trim()) ?? input.trim();
   const answered = parameter(text, 'commentUrn', 'dashCommentUrn');
   const reply = parameter(text, 'replyUrn', 'dashReplyUrn');
   // Never the comment it answers instead, should the reply's own not be readable.
   const comment = commentIn(reply ?? answered ?? text);
-  if (!comment) throw unknownComment(input, purpose);
   const parentId = reply && answered && commentIn(answered)?.id;
-  return parentId ? { ...comment, parentId } : comment;
+  return comment && parentId ? { ...comment, parentId } : comment;
+}
+
+/** Like {@link parseCommentThread}, for an action on the comment itself, as {@link findComment} finds it. */
+export function parseComment(input: string, purpose: string): CommentThread {
+  const comment = findComment(input);
+  if (!comment) throw unknownComment(input, purpose);
+  return comment;
 }
 
 /** The address of a comment, as LinkedIn's own "Copy link to comment" writes it. */

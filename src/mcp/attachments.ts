@@ -90,7 +90,7 @@ function checkUploadedFor(organization: string | undefined, { images = [], docum
 
 /** Refuses more than LinkedIn lets a post have. */
 export function checkOneAttachment({ article, images, document, video, poll, repost }: Pick<PostArguments, 'article' | 'images' | 'document' | 'video' | 'poll' | 'repost'>): void {
-  if ([article, images, document, video, poll, repost].filter((value) => value !== undefined).length > 1) {
+  if ([article, images, document, video, poll, given(repost)].filter((value) => value !== undefined).length > 1) {
     throw new UserInputError('A post can have only one of: article, images, document, video, poll or repost.');
   }
 }
@@ -228,8 +228,9 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       if (new Set(options).size < options.length) throw new UserInputError('Two of the poll options are the same.');
       return { attachment: 'poll', poll: { ...args.poll, options }, warnings };
     }
-    if (args.repost !== undefined) {
-      const repostOf = parseWholePost(args.repost, "LinkedIn can't repost comments.");
+    const repost = given(args.repost);
+    if (repost !== undefined) {
+      const repostOf = parseWholePost(repost, "LinkedIn can't repost comments.");
       if (repostOf.startsWith('urn:li:activity:')) {
         warnings.push(`LinkedIn may refuse to repost ${repostOf}, as it needs the post's share or ugcPost URN. ${EMBED_HINT}`);
       }

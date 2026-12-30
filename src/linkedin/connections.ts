@@ -16,6 +16,10 @@ export interface Connection {
   connectedOn?: string;
 }
 
+/** The day a connection was made, as YYYY-MM-DD; undefined when the export has none, or one that isn't a recognizable date. */
+export const connectedDay = ({ connectedOn }: Pick<Connection, 'connectedOn'>): string | undefined =>
+  connectedOn !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(connectedOn) ? connectedOn : undefined;
+
 /** More connections than any export lists, as LinkedIn allows 30,000: a small file can hold millions, which would fill the memory. */
 const MAX_CONNECTIONS = 100_000;
 

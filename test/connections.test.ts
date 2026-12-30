@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   companyFinder,
+  connectedDay,
   countCompanies,
   findConnectionsExports,
   foldField,
@@ -100,6 +101,13 @@ describe('parseConnectedOn', () => {
     for (const date of ['03/04/2026', '15/09/2026', '03-04-2026', '2026-09/15', '15.13.2026', '31.02.2026', '15.09.202', '15 jui 26', '15Sep26', '15 Sep', 'x15 Sep 2026', '15 Sep 2026x', '12026-09-15', '2026-09-155', '']) {
       expect(parseConnectedOn(date), date).toBeUndefined();
     }
+  });
+});
+
+describe('connectedDay', () => {
+  it('is the day, unless the export has none that can be read', () => {
+    expect(connectedDay({ connectedOn: '2026-10-15' })).toBe('2026-10-15');
+    for (const connectedOn of [undefined, 'unknown', '31/12/2019', '2026-10-15 08:30', 'on 2026-10-15']) expect(connectedDay({ connectedOn }), connectedOn).toBeUndefined();
   });
 });
 

@@ -3,7 +3,7 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
-import { type CommentThread, commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { type CommentThread, commentUrl, findComment, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
 import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
@@ -24,10 +24,14 @@ const REACTIONS = {
 /** The most characters LinkedIn allows in a comment. */
 const MAX_COMMENT_CHARACTERS = 1250;
 
-/** The number of one of the user's own comments, and the post it is on, from the two ways to say which one is meant. */
-function whichComment(args: { post?: string; comment: string }): { commentId: string; post: string } {
+/** The number of one of the user's own comments, and the post it is on, from the two ways to say which one is meant; `purpose` is what for. */
+function whichComment(args: { post?: string; comment: string }, purpose: string): { commentId: string; post: string } {
   const commentId = parseCommentId(args.comment);
-  const post = given(args.post) ?? args.comment;
+  const named = given(args.post);
+  const comment = findComment(args.comment);
+  // The user would be asked about a comment on the one post, by the number of one on the other.
+  if (named !== undefined && comment) checkSamePost(named, comment, purpose);
+  const post = named ?? args.comment;
   if (post.trim() === commentId) {
     throw new UserInputError(`Comment ${commentId} can be on any post. Pass the URN or URL of the post it is on as post, or a link to the comment as comment.`);
   }
@@ -190,7 +194,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
-      const { commentId, post } = whichComment(args);
+      const { commentId, post } = whichComment(args, 'edit');
       const { client, target, actor, words, as, act } = await engage(call, { ...args, post }, 'edit a comment on');
       const previousText = await rememberedText(commentId);
       const question = `${words.editComment(commentId, as)}\n${postUrl(target)}\n\n${describeChanges(words, previousText, args.text)}${args.text}`;
@@ -237,7 +241,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
-      const { commentId, post } = whichComment(args);
+      const { commentId, post } = whichComment(args, 'delete');
       const { client, target, actor, words, as, act } = await engage(call, { ...args, post }, 'delete a comment on');
       const text = await rememberedText(commentId);
       await call.approve(words, `${words.deleteComment(commentId, as)}\n${postUrl(target)}${text === undefined ? '' : `\n\n${text}`}`);
