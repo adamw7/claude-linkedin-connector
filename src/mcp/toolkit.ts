@@ -1,6 +1,7 @@
 import type { McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { PostHistory } from '../auth/post-history.js';
+import type { LinkedInSession } from '../auth/types.js';
 import { UserInputError } from '../errors.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
@@ -10,7 +11,10 @@ import { strictWithOrganization } from './inputs.js';
 import { type ConnectorOptions, localFolderPaths, localFolders, settingName as nameSetting } from './options.js';
 import { createToolRunner } from './run-tool.js';
 import { createSessions } from './sessions.js';
+import { StatisticsCache } from './statistics-cache.js';
+import { isReceipt } from './upload-page.js';
 import { createUploads } from './uploads.js';
+import { type Wording, wordingFor } from './wording/index.js';
 
 export type { Call } from './call.js';
 
@@ -22,7 +26,7 @@ export const OPENS_LINKS = { readOnlyHint: false, destructiveHint: false, idempo
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
-  const { mode, auth, history, askApproval = true, now = Date.now } = options;
+  const { mode, auth, history, drafts, uploadPage, askApproval = true, now = Date.now } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
   const listsPages = scopes.has(LIST_PAGES.scope);
@@ -31,13 +35,17 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const mediaSources =
     localFileDirs !== undefined
       ? `a local file in ${folders} (its absolute path, or just its name), an http(s) URL or a base64 data: URI`
-      : 'an http(s) URL or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files)';
+      : `an http(s) URL${uploadPage ? ', a code from the page linkedin_get_upload_link leads to' : ''} or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files)`;
   /** Where a data export may come from. Not a link on the user's computer, where they have the file: reading one can then do without their permission. */
   const exportSources =
-    localFileDirs !== undefined ? `a local file in ${folders} (its absolute path, or just its name) or a base64 data: URI` : mediaSources;
+    localFileDirs !== undefined
+      ? `a local file in ${folders} (its absolute path, or just its name) or a base64 data: URI`
+      : 'an http(s) URL or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files)';
   const settingName = (feature: Feature) => nameSetting(mode, feature);
   const sessions = createSessions(options);
   const actors = createActors(options);
+  /** What to ask the user in: the language they use LinkedIn in, unless the settings name another. Known only once {@link createActors} has told who acts. */
+  const wordsFor = ({ language }: LinkedInSession): Wording => wordingFor(options.language ?? language);
 
   /** Keeps the history up to date. What was published must never be reported as failed because it couldn't be remembered. */
   const remember = async <T>(update: (history: PostHistory) => Promise<T>): Promise<T | undefined> => {
@@ -49,7 +57,21 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   };
 
   const sources = { localFileDirs, allowPrivateNetwork: options.allowPrivateNetwork };
-  const load = (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> => loadMedia(source, kind, { ...sources, signal });
+  /** A file the user uploaded on the connector's page, by the receipt they got there. */
+  const uploadedFile = (receipt: string, kind: MediaKind): LoadedMedia => {
+    const file = uploadPage?.open(receipt.trim());
+    if (!file) {
+      throw new UserInputError(
+        `"${receipt.trim()}" is not a code the connector's upload page gave this account, or not all of one. Have the user copy it again there${uploadPage ? ', or get them a new link with linkedin_get_upload_link' : ''}.`,
+      );
+    }
+    const { urn, owner, size, mimeType, filename } = file;
+    const is = urn.split(':')[2]!;
+    if (is !== kind) throw new UserInputError(`That is the code of ${is === 'image' ? 'an' : 'a'} ${is}${filename === undefined ? '' : ` ("${filename}")`}, not of ${kind === 'image' ? 'an image' : kind === 'captions' ? 'captions, for which a link is needed' : `a ${kind}`}.`);
+    return { data: Buffer.alloc(0), mimeType, filename, place: "the connector's upload page", uploaded: { urn, owner, size } };
+  };
+  const load = async (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> =>
+    isReceipt(source) ? uploadedFile(source, kind) : loadMedia(source, kind, { ...sources, signal });
   /** The content of one of LinkedIn's data exports, or of a file from one. */
   const loadExport = async (source: string, signal: AbortSignal, maxBytes = MAX_EXPORT_BYTES): Promise<Buffer> => {
     if (localFileDirs !== undefined && /^\s*https?:/i.test(source)) {
@@ -72,6 +94,10 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mode,
     auth,
     history,
+    drafts,
+    uploadPage,
+    /** Whether linkedin_find_company is there, for tags. */
+    findsCompanies: history !== undefined || listsPages,
     askApproval,
     organizations,
     memberEngagement: scopes.has(COMMENTS.scope),
@@ -84,6 +110,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mediaSources,
     exportSources,
     settingName,
+    updateNotice: options.updateNotice,
+    statisticsCache: options.statisticsCache ?? new StatisticsCache(now),
+    wordsFor,
     signIn: sessions.signIn,
     tool: createToolRunner(server, options, sessions),
     ...actors,

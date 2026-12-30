@@ -609,6 +609,15 @@ describe('LocalAuth', () => {
     expect(await signIn.store.read()).toMatchObject({ accessToken: 'li-token', member: { id: 'abc123', email: 'ada@example.com' } });
   });
 
+  it('signs in with the address of the page a browser on another computer ended on', async () => {
+    const signIn = auth({ redirectUri: await freeRedirect() });
+    await expect(signIn.finishLogin('http://localhost/?code=li-code')).rejects.toThrow('No LinkedIn sign-in is waiting for this address');
+    const { authorizationUrl, completion } = await signIn.login();
+    expect(await signIn.finishLogin(callbackUrl(authorizationUrl, { code: 'li-code' }))).toBe('Ada Lovelace');
+    expect(await completion).toBe('Ada Lovelace');
+    expect(await signIn.store.read()).toMatchObject({ accessToken: 'li-token', member: { id: 'abc123' } });
+  });
+
   it('opens the sign-in page in the browser and settles when the sign-in finishes', async () => {
     const opened: string[] = [];
     const signIn = auth({ redirectUri: await freeRedirect() }, async (url) => opened.push(url) > 0);

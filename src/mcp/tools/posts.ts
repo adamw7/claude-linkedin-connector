@@ -1,19 +1,21 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import type { LinkedInClient } from '../../linkedin/client.js';
-import { megabytes } from '../../linkedin/media.js';
+import { megabytes, sizeOf } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
-import { companyTags, escapePostText, textWarnings } from '../../linkedin/text.js';
+import { companyTags, escapePostText, opening, textIssues } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
-import { attachedContent, ATTACHMENTS, createAttachments, hasLink, NO_CARD } from '../attachments.js';
+import { attachedContent, ATTACHMENTS, createAttachments, hasLink } from '../attachments.js';
 import { describeChanges } from '../changes.js';
 import { characters, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
-import { postInput, TAGGING } from '../post-input.js';
+import { picturesOf } from '../pictures.js';
+import { postInput, tagging } from '../post-input.js';
 import { describeAttachment, descriptions } from '../post-question.js';
 import { activityMixUp, duplicateOf, explainRefusal } from '../post-refusals.js';
 import { mayBePublished, publishing } from '../publishing.js';
 import { type Call, OPENS_LINKS, type Toolkit } from '../toolkit.js';
+import type { Wording } from '../wording/index.js';
 
 /**
  * Stop waiting for uploads to finish processing this long after the post was asked for, and publish anyway.
@@ -24,16 +26,21 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { history, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, remember } = toolkit;
+  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
+  /** What LinkedIn would show differently than meant, for the user. */
+  const issuesOf = (words: Wording, text: string) => textIssues(text, 'post').map((issue) => words.issues[issue]);
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
-  const input = postInput(toolkit);
+  const post = postInput(toolkit);
+  const input = drafts
+    ? post.extend({ draft: z.string().optional().describe('The ID of the draft from linkedin_list_drafts that this publishes, which is then deleted.') })
+    : post;
 
   tool(
     'linkedin_preview_post',
     {
       title: 'Preview a LinkedIn post',
       description:
-        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, and warns about text LinkedIn would show literally, such as Markdown. ' +
+        'Checks a post without publishing it or signing in: loads and verifies its images, document or video, builds the link preview card LinkedIn will show for an article, shows you its images, so that you can describe them in altText, and warns about text LinkedIn would show literally, such as Markdown. ' +
         'Takes the same arguments as linkedin_create_post. ' +
         (askApproval
           ? 'Call it before linkedin_create_post, unless the post is only text without links or company tags, and tell the user about the preview card and any warnings.'
@@ -41,6 +48,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       inputSchema: input,
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
+        opening: z.string().optional().describe(
+          'About what readers see of the text before they choose "…more", when it is longer: it has to make them want to. Suggest a better one if it doesn\'t.',
+        ),
         visibility: z.string(),
         allowReposts: z.boolean().optional().describe('Only when others will not be able to repost it.'),
         attachment: z.enum(ATTACHMENTS),
@@ -71,15 +81,17 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
       const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));
       const tags = companyTags(args.text);
+      if (images) call.show(await picturesOf(images.map(({ media }) => media), mode === 'remote', call, now));
       return {
         characters: characters(args.text),
+        opening: opening(args.text),
         visibility: args.visibility,
         allowReposts: args.allowReposts ? undefined : false,
         attachment,
         images: images?.length,
         document: document && { title: document.title },
         video: video && {
-          megabytes: megabytes(video.media.data.length),
+          megabytes: megabytes(sizeOf(video.media)),
           title: video.title,
           captions: video.captions !== undefined,
           thumbnail: video.thumbnail !== undefined,
@@ -107,7 +119,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       description:
         'Publishes a post to LinkedIn immediately, as the signed-in member' +
         (organizations ? ' or a LinkedIn Page they administer' : '') +
-        ". It can't be scheduled or saved as a draft. Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
+        `. It can't be scheduled${drafts ? ': linkedin_save_draft keeps it for later' : ' or saved as a draft'}. ` +
+        "Optionally attach ONE of: a link preview (article), images, a document, a video, a poll, or another post to repost. Returns the post URN and URL. " +
         `Check it with linkedin_preview_post first${askApproval ? ', unless it is only text without links or company tags' : ''}.`,
       inputSchema: input,
       outputSchema: z.object({
@@ -133,12 +146,13 @@ export function registerPostTools(toolkit: Toolkit): void {
       const { client, session } = await connect(args.organization ? PAGES : undefined);
       const author = await actorUrn(client, session, args.organization);
       const { attachment } = post;
-      const audience = `${args.visibility === 'PUBLIC' ? 'Anyone can see it.' : 'Only your connections can see it.'}${args.allowReposts ? '' : ' Nobody can repost it.'}`;
-      const extra = describeAttachment(post);
+      const words = wordsFor(session);
+      const audience = `${args.visibility === 'PUBLIC' ? words.anyoneSees : words.connectionsSee}${args.allowReposts ? '' : ` ${words.noReposts}`}`;
+      const extra = describeAttachment(words, post);
       // What is attached comes before the text, which could otherwise bury it, or end in words that pass for it.
-      const question = `Publish this on LinkedIn now, as ${await actorName(client, author, session)}? ${audience}${extra && `\n\n${extra}`}\n\n${args.text}`;
-      const notes = [...textWarnings(args.text, 'post'), ...(attachment === 'none' && hasLink(args.text) ? [NO_CARD] : []), ...descriptions(post)];
-      await call.approve(withNotes(question, notes), () => attachedContent(post));
+      const question = `${words.publish(await actorName(words, client, author, session))} ${audience}${extra && `\n\n${extra}`}\n\n${args.text}`;
+      const notes = [...issuesOf(words, args.text), ...(attachment === 'none' && hasLink(args.text) ? [words.noCard] : []), ...descriptions(words, post)];
+      await call.approve(words, withNotes(words, question, notes), () => attachedContent(post));
       const details = { author, text: args.text, visibility: args.visibility, attachment };
       const { postUrn, linkPreview } = await actingAs(author, async () => {
         const { content, stillProcessing, linkPreview } = await uploadAttachment(post, client, author, deadline, report);
@@ -170,6 +184,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       });
       const url = postUrl(postUrn);
       await remember((history) => history.add({ postUrn, url, ...details }));
+      // Published all the same if the draft can't be deleted, or is gone already.
+      if ('draft' in args && typeof args.draft === 'string') await drafts?.delete(args.draft).catch(() => {});
       return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text, 'post') };
     },
   );
@@ -185,13 +201,14 @@ export function registerPostTools(toolkit: Toolkit): void {
     { connect, approve }: Call,
     post: string,
     verb: 'edit' | 'delete',
-    question: (url: string, text: string | undefined) => string,
+    question: (words: Wording, url: string, text: string | undefined) => string,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
     const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
     const text = await remember((history) => history.textOf(urn));
-    await approve(question(postUrl(urn), text));
+    const words = wordsFor(session);
+    await approve(words, question(words, postUrl(urn), text));
     try {
       await operation(client, urn);
     } catch (error) {
@@ -229,7 +246,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       // Strict, like the tools that publish: a visibility or attachment passed here would be dropped silently.
       inputSchema: z.strictObject({
         post: ownPostField,
-        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown). Keep the company tags the post has, or the edit removes them. ${TAGGING}`),
+        text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(`The complete new post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown). Keep the company tags the post has, or the edit removes them. ${tagging(toolkit)}`),
       }),
       outputSchema: z.object({
         updated: z.boolean(),
@@ -244,8 +261,8 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Only call this after the user has approved the new text.',
     },
     async (args, call) => {
-      const question = (url: string, before: string | undefined) =>
-        withNotes(`Replace the text of this LinkedIn post now?\n${url}\n\n${describeChanges(before, args.text)}${args.text}`, textWarnings(args.text, 'post'));
+      const question = (words: Wording, url: string, before: string | undefined) =>
+        withNotes(words, `${words.editPost}\n${url}\n\n${describeChanges(words, before, args.text)}${args.text}`, issuesOf(words, args.text));
       const { urn, text: previousText } = await onOwnPost(call, args.post, 'edit', question, (client, urn) => client.updatePostText(urn, escapePostText(args.text)));
       await remember((history) => history.edited(urn, args.text));
       return { updated: true, postUrn: urn, url: postUrl(urn), previousText, ...shownLiterally(args.text, 'post') };
@@ -268,7 +285,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       approval: 'Confirm with the user first.',
     },
     async (args, call) => {
-      const question = (url: string, text = '') => `Delete this LinkedIn post for good, with its comments and reactions?\n${url}${text && `\n\n${text}`}`;
+      const question = (words: Wording, url: string, text = '') => `${words.deletePost}\n${url}${text && `\n\n${text}`}`;
       const { urn, text } = await onOwnPost(call, args.post, 'delete', question, (client, urn) => client.deletePost(urn));
       await remember((history) => history.deleted(urn));
       return { deleted: true, postUrn: urn, text };

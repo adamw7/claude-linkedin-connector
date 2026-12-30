@@ -28,6 +28,8 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 - **Keep to the layering** in [`architecture.md`](architecture.md#module-layering); a test fails otherwise.
 - **To add or change a tool** (`linkedin_*`), follow the checklist in
   [`add-linkedin-tool`](../.claude/skills/add-linkedin-tool/SKILL.md), a skill that Claude Code uses by itself.
+- **To word a question to the user**, add it to `Wording` in `src/mcp/wording/types.ts` and to each language next to it: it doesn't compile until all have
+  it. A new language is one more file there and a line in `index.ts`; name it in the README and the usage guide too.
 - **Test the exact requests and messages**, not fragments: the mutation tests show what a loose assertion misses.
 - **Add a line to the [changelog](../CHANGELOG.md)** under `## [Unreleased]` for everything users would notice, saying what
   they can do now rather than which code changed.
@@ -47,6 +49,13 @@ The tests run `src/`, so they can't tell whether that package works. `scripts/sm
 installs it, then runs `setup` with a stand-in for Claude Code and, against a fake LinkedIn, sign-in, posting an image over stdio
 and the remote server. It fails on a file left out of the package, a dependency that doesn't work bundled or a broken `bin`. To
 test a release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
+
+**Images** are converted by `src/linkedin/image-worker.ts`, a thread with WebAssembly codecs. In a bundle, it and the codecs are files of their own, which
+`scripts/image-worker.mjs` puts there. `libheif`, which reads HEIC, is under the LGPL, so it isn't bundled into the rest: anyone can replace its two files.
+
+**The Claude Code plugin** is the npm package too: `scripts/build-npm-package.mjs` gives it a plugin manifest, with the settings of the Claude Desktop
+extension from `mcpb/manifest.json`, and `.claude-plugin/marketplace.json` offers it. To check it, run `claude plugin validate npm-package` after
+`npm run build:npm`. It is as new as the version on npm, not as `main`.
 
 **The keychain** is a stand-in in the tests, except on CI on Windows and macOS, where one test uses the real one. To run it on your
 computer: `TEST_KEYCHAIN=1 npx vitest run test/keychain.test.ts`. On Linux, that takes `secret-tool` and an unlocked keyring.

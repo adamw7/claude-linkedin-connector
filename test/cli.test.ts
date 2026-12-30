@@ -39,7 +39,8 @@ const APP = { LINKEDIN_CLIENT_ID: 'test-client', LINKEDIN_CLIENT_SECRET: 'test-s
 
 /** A clean environment: nothing from the developer's own LinkedIn setup leaks in, nor anything into their keychain. */
 function environment(env: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', ...NO_LINKEDIN, ...env };
+  // On Windows, the home folder is USERPROFILE.
+  return { PATH: process.env.PATH ?? '', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...NO_LINKEDIN, ...env };
 }
 
 const run = (command: string, args: string[], env: Record<string, string> = {}) =>
@@ -84,7 +85,7 @@ describe('command line', () => {
   it.each(['help', '--help', '-h'])('prints help for %s', (flag) => {
     const { status, stdout } = cli([flag]);
     expect(status).toBe(0);
-    for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status']) expect(stdout).toContain(`  ${command} `);
+    for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status', 'doctor']) expect(stdout).toContain(`  ${command} `);
     // How to start comes before the list, for someone who has only just installed it.
     expect(stdout.split('\nUsage: ')[0]).toContain('run "npx claude-linkedin-connector@latest setup"');
     expect(stdout.split('\nUsage: ')[0]).toContain('\n  https://github.com/adamw7/claude-linkedin-connector#quick-start\n');
@@ -239,6 +240,61 @@ describe('command line', () => {
   });
 });
 
+describe('a newer version', () => {
+  const remember = (latest: string) => writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest }));
+
+  it('is told of by status, unless that is turned off', () => {
+    storeToken();
+    remember('999.0.0');
+    const { status, stdout } = cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' });
+    expect(status).toBe(0);
+    // The bundle is in neither an npm folder nor a plugin's, and a .cjs file, like the Claude Desktop extension's.
+    expect(stdout.split('\n')[2]).toMatch(new RegExp(`^Version 999\\.0\\.0 of the LinkedIn connector is out; this is ${VERSION.replaceAll('.', '\\.')}\\. To update, download https://\\S+\\.mcpb and double-click it, then restart Claude\\.`));
+    expect(cli(['status'], APP).stdout).not.toContain('999.0.0');
+    remember(VERSION);
+    expect(cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' }).stdout).not.toContain('is out');
+  });
+});
+
+describe('doctor command', () => {
+  it('uses the settings of Claude Code, and says what is wrong', async () => {
+    const linkedin = await serve((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/oauth/v2/introspectToken') res.end('{"active":false}');
+      else if (req.url === '/v2/userinfo') res.writeHead(401).end('{"message":"Revoked"}');
+      else res.writeHead(404).end('{}');
+    });
+    const doctor = async (env: Record<string, string> = {}) => {
+      // Not spawnSync, which would keep the stand-in for LinkedIn from answering.
+      const child = start(process.execPath, [ENTRY, 'doctor'], { LINKEDIN_FILE_DIRS: home, ...env });
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+      const [status] = await once(child, 'close');
+      return { status, stdout, lines: stdout.split('\n') };
+    };
+    const without = await doctor();
+    expect(without.status).toBe(1);
+    expect(without.lines[0]).toBe(`claude-linkedin-connector ${VERSION}, Node.js ${process.versions.node}`);
+    expect(without.lines[2]).toMatch(/^✗ Settings: no Client ID and Client Secret/);
+    expect(without.stdout).toMatch(/\n\n1 problem to fix \(✗\)\. If that doesn't help, see \S+#troubleshooting\n$/);
+
+    const env = { ...APP, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${await freePort()}/callback` };
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
+    const signedOut = await doctor();
+    expect(signedOut.lines[2]).toBe('✓ Settings: from "linkedin" in Claude Code, with a Client ID and a Client Secret.');
+    expect(signedOut.stdout).toContain('✓ LinkedIn app: LinkedIn accepts');
+    expect(signedOut.stdout).toMatch(/\n! Sign-in: You are not signed in/);
+    expect(signedOut.stdout).toMatch(/\n\nThe connector works\. What is marked ! is optional\.\n$/);
+    expect(signedOut.status).toBe(0);
+    storeToken();
+    const revoked = await doctor();
+    expect(revoked).toMatchObject({ status: 1, stdout: expect.stringContaining('✗ Sign-in: LinkedIn no longer accepts it') });
+    // Its own come first.
+    expect((await doctor({ ...env, LINKEDIN_CLIENT_ID: 'other' })).stdout).toContain('✓ Settings: from this terminal');
+    for (const { stdout } of [signedOut, revoked]) expect(stdout).not.toContain('test-secret');
+  });
+});
+
 describe('login command', () => {
   let linkedin: TestServer;
   beforeAll(async () => {
@@ -278,7 +334,8 @@ describe('login command', () => {
     /** Opens the page LinkedIn sends the browser back to, with what came of asking the user. */
     const redirect = (params: Record<string, string>) => fetch(callbackUrl(login.authorization.href, params));
     // 'close' rather than 'exit', after which there may be output still to come.
-    const login = { redirect, port, output: '', errors: '', exited: once(child, 'close'), authorization: undefined as unknown as URL };
+    const paste = (address: string) => child.stdin.write(`${address}\n`);
+    const login = { redirect, paste, port, output: '', errors: '', exited: once(child, 'close'), authorization: undefined as unknown as URL };
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (login.output += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => (login.errors += chunk));
     // The link and what to check are printed first; the CLI is listening by the time it says it is waiting.
@@ -305,8 +362,8 @@ describe('login command', () => {
     expect(existsSync(browserLog)).toBe(false);
     // The browser may be on another computer, where LinkedIn's redirect to this one would lead nowhere.
     expect(login.output).toContain(
-      `If your browser is on another computer than the connector, for example because you use Claude over SSH, first run "ssh -L ${login.port}:127.0.0.1:${login.port} <server>" there and leave it open. ` +
-        `Otherwise approving access ends on a page at 127.0.0.1:${login.port} that can't be reached, and you stay signed out.\n`,
+      `If your browser is on another computer than the connector, for example because you use Claude over SSH, approving access ends on a page at 127.0.0.1:${login.port} that can't be reached. ` +
+        'That is fine: copy the whole address of that page from the address bar, and paste it here, then press Enter.\n',
     );
     expect(login.output).not.toContain('already signed in with');
     expect(login.errors).toBe('');
@@ -335,6 +392,27 @@ describe('login command', () => {
     expect(cli(['status'], { ...APP, ...env, LINKEDIN_KEYCHAIN: 'false' }).stdout).toMatch(/^Your LinkedIn sign-in can't be read: it is encrypted, and LINKEDIN_KEYCHAIN is false\. /);
     expect(cli(['logout'], env)).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
     expect(readdirSync(keyring)).toEqual([]);
+  });
+
+  it('signs in with the address the browser ended on, pasted by a user whose browser cannot reach this computer', async () => {
+    const login = await startLogin(['--no-browser']);
+    login.paste('');
+    login.paste('https://www.linkedin.com/feed/');
+    await expect.poll(() => login.errors).toBe(
+      `[claude-linkedin-connector] That is not the address this sign-in ends on, which starts with http://127.0.0.1:${login.port}/callback?. ` +
+        "After approving access on LinkedIn's page, copy the whole address of the page that can't be reached from the browser's address bar.\n",
+    );
+    login.paste(callbackUrl(login.authorization.href, { code: 'li-code' }));
+    expect(await login.exited).toEqual([0, null]);
+    expect(login.output).toContain(`Signed in to LinkedIn as Ada Lovelace. Token saved to ${tokenFile}`);
+    expect(JSON.parse(readFileSync(tokenFile, 'utf8'))).toMatchObject({ accessToken: 'li-token' });
+  });
+
+  it('says once why a pasted address did not sign in', async () => {
+    const login = await startLogin(['--no-browser']);
+    login.paste(callbackUrl(login.authorization.href, { error: 'user_cancelled_authorize', error_description: 'The user cancelled the authorization' }));
+    expect(await login.exited).toEqual([1, null]);
+    expect(login.errors).toBe('[claude-linkedin-connector] Error: LinkedIn sign-in was not completed: The user cancelled the authorization\n');
   });
 
   it('exits with the reason, storing nothing, when the user declines', async () => {
@@ -371,7 +449,7 @@ describe('login command', () => {
     await login.redirect({ code: 'li-code' });
     expect(await login.exited).toEqual([0, null]);
     // It opened here, so it isn't on another computer.
-    expect(login.output).not.toContain('ssh -L');
+    expect(login.output).not.toContain('another computer');
   });
 });
 
@@ -409,6 +487,12 @@ describe('stdio command', () => {
       else res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
     });
   const publish = (res: ServerResponse) => res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+
+  it('has Claude tell the user of a newer version', async () => {
+    writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest: '999.0.0' }));
+    expect((await conversation({ LINKEDIN_CHECK_UPDATES: 'true' })).getInstructions()).toContain('Version 999.0.0 of the LinkedIn connector is out');
+    expect((await conversation()).getInstructions()).not.toContain('999.0.0');
+  });
 
   it('serves the LinkedIn tools over stdio', async () => {
     const client = await conversation();

@@ -56,7 +56,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
   function environment(env: Record<string, string>) {
     rmSync(log, { force: true });
     // Nothing goes into the developer's keychain.
-    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_KEYCHAIN: 'false', ...env };
+    return { PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir, FAKE_LOG: log, LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...env };
   }
 
   /** What the last run called, the registrations among it (`adds`) with their settings, and the first one in full. */

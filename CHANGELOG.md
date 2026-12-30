@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Post photos from your phone: with a remote server, Claude gives you a link to a page where you pick images, a document or a video, which go straight to
+  your LinkedIn account, without being published. Before, only files with a link of their own worked. [How it works](docs/usage.md#files-claude-can-use).
+- Claude sees the images of a post before you publish it, so it can describe them to people who can't see them, and tells you when a description is
+  missing. It also knows what readers see of the text before they choose "…more".
+- iPhone photos (HEIC) and WebP images are converted to JPEG or PNG by themselves, also for link previews. Before, you had to do that yourself. The copy
+  doesn't say where a photo was taken.
+- Keep a post as a draft on your computer, with the day you mean to publish it, and ask Claude which are due. Nothing is published by itself. Local mode
+  only. [How drafts work](docs/usage.md#drafts).
+- Ask which of your posts did best: Claude compares up to 20 in one go. It also keeps the numbers for an hour, as LinkedIn allows some apps only 100
+  requests a day.
+- Before anything is published, changed or deleted, the connector asks in the language you have LinkedIn in: German, Spanish, French, Italian, Dutch,
+  Polish or Portuguese, besides English. That starts with your next sign-in, or right away with `LINKEDIN_LANGUAGE`.
+- Tag a company again without looking up its ID: Claude remembers those you tagged. With **List my LinkedIn Pages** turned on, the address of any company's
+  Page is enough.
+- Signing in with a browser on another computer, as over SSH, needs no tunnel any more: paste the address of the page that can't be reached into the
+  chat, or into the terminal after `login`.
+- `npx claude-linkedin-connector@latest doctor` looks for what keeps the connector from working in Claude Code, and says how to fix it.
+- Ready-made requests such as **Draft a post**, **Who do I know at …** and **What's due today?**, in apps that have a menu for them. In Claude Code, type
+  `/mcp__linkedin`.
+- Claude tells you when a new version of the connector is out, and how to get it. For that, the local connector asks npm's registry for the version number once
+  a day; to turn it off, set `LINKEDIN_CHECK_UPDATES=false`, or turn off **Tell me about new versions** in the Claude Desktop extension's settings.
+- The connector is a [Claude Code plugin](README.md#other-ways-to-install-locally) too, which brings the skill and can update itself.
+
+### Changed
+
+- Remote server: give the container 1 GB of memory instead of 768 MB, as converting images takes more for a moment. With [`deploy/`](deploy), that is the new
+  default; if you set `CONNECTOR_MEMORY`, raise it by 250 MB. If you have a proxy of your own in front, let it pass requests of up to 100 MB to `/upload`, and
+  keep the header `X-Upload-Ticket` out of its logs. [About the upload page](docs/deployment.md#the-upload-page).
+
 ### Fixed
 
 - When Claude lists a reply it made for you, its link names the comment it answers too, as LinkedIn's own links do. Before, it was written

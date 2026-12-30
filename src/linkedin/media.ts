@@ -7,6 +7,7 @@ import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
+import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
 import { markedEncoding, straightApostrophes } from './text.js';
 
 export type MediaKind = 'image' | 'document' | 'video' | 'captions';
@@ -36,11 +37,18 @@ export function maxMediaBytes(kind: MediaKind, { localFileDirs }: Pick<MediaSour
 export interface LoadedMedia {
   data: Buffer;
   mimeType: string;
+  /** What it was before it was converted to a format LinkedIn takes. */
+  convertedFrom?: string;
   /** File name from the path, or from the download (its Content-Disposition, else its URL), when there is one. */
   filename?: string;
   /** Where it is: the folder of a local file, or the host of the link to it; none for a data: URI. */
   place?: string;
+  /** Set when the file is on LinkedIn already, uploaded for `owner` to publish: `data` is empty then, and it has `size` bytes. */
+  uploaded?: { urn: string; owner: string; size: number };
 }
+
+/** How many bytes a file has, wherever it is. */
+export const sizeOf = ({ data, uploaded }: Pick<LoadedMedia, 'data' | 'uploaded'>): number => uploaded?.size ?? data.length;
 
 export interface MediaSourceOptions {
   /**
@@ -376,14 +384,55 @@ export async function readSource(source: string, maxBytes: number, noun: string,
  * LinkedIn accepts, so arbitrary files can never be uploaded.
  */
 export async function loadMedia(source: string, kind: MediaKind, options: MediaSourceOptions): Promise<LoadedMedia> {
-  const file = await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options);
-  const { data } = file;
-  const mimeType = KINDS[kind].sniff(data);
-  if (!mimeType) {
-    const actual = identifyUnsupported(data);
-    throw new UserInputError(`"${shorten(source)}" is ${actual ? `${actual.what}, ` : ''}not ${KINDS[kind].expected}.${actual ? ` ${actual.fix}` : ''}`);
+  return checkMedia(await readSource(source, maxMediaBytes(kind, options), KINDS[kind].noun, options), shorten(source), kind, options);
+}
+
+/** Verifies that `file`, which messages call `name`, is of a format LinkedIn accepts; images in some others are converted to one. */
+export async function checkMedia(file: SourceFile, name: string, kind: MediaKind, options: Pick<MediaSourceOptions, 'localFileDirs' | 'signal'>): Promise<LoadedMedia> {
+  const mimeType = KINDS[kind].sniff(file.data);
+  if (mimeType) return { ...file, mimeType };
+  const convertible = kind === 'image' ? convertibleFormat(file.data) : undefined;
+  if (convertible) return { ...file, ...(await converted(file.data, name, convertible, options)) };
+  const actual = identifyUnsupported(file.data);
+  throw new UserInputError(`"${name}" is ${actual ? `${actual.what}, ` : ''}not ${KINDS[kind].expected}.${actual ? ` ${actual.fix}` : ''}`);
+}
+
+/** The most pixels an image may have to be converted: that takes about 30 bytes of memory for each, and a remote server has little to spare. */
+const MAX_CONVERTED_PIXELS = 50_000_000;
+const MAX_REMOTE_CONVERTED_PIXELS = 12_500_000;
+
+const CONVERTIBLE: Record<ConvertibleFormat, { name: string; what: string }> = {
+  heic: { name: 'HEIC', what: 'a HEIC image' },
+  webp: { name: 'WebP', what: 'a WebP image' },
+};
+
+/** The format of an image that LinkedIn doesn't accept, but that can be converted. */
+function convertibleFormat(data: Buffer): ConvertibleFormat | undefined {
+  if (HEIC_BRAND.test(isoBrands(data)[0] ?? '')) return 'heic';
+  return data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : undefined;
+}
+
+async function converted(
+  data: Buffer,
+  name: string,
+  format: ConvertibleFormat,
+  { localFileDirs, signal }: Pick<MediaSourceOptions, 'localFileDirs' | 'signal'>,
+): Promise<Pick<LoadedMedia, 'data' | 'mimeType' | 'convertedFrom'>> {
+  const { name: convertedFrom, what } = CONVERTIBLE[format];
+  const maxPixels = localFileDirs === undefined ? MAX_REMOTE_CONVERTED_PIXELS : MAX_CONVERTED_PIXELS;
+  const image = await convertImage(data, format, maxPixels, signal).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    const why =
+      error instanceof TooManyPixelsError
+        ? `has ${Math.round(error.pixels / 1e6)} megapixels, and the connector converts images of up to ${Math.floor(maxPixels / 1e6)}`
+        : `couldn't be converted (${(error as Error).message})`;
+    throw new UserInputError(`"${name}" is ${what}, which LinkedIn doesn't take. It ${why}. ${CONVERT}`);
+  });
+  const { maxBytes } = KINDS.image;
+  if (image.data.length > maxBytes) {
+    throw new UserInputError(`"${name}" is ${what}, which LinkedIn doesn't take, and is larger than ${maxBytes / MB} MB when converted. Save a smaller copy as JPEG first.`);
   }
-  return { ...file, mimeType };
+  return { ...image, convertedFrom };
 }
 
 /** What people call the formats LinkedIn accepts, and a file in one. */
@@ -400,15 +449,18 @@ const FORMATS: Record<string, { name: string; file: string }> = {
 };
 
 /** What people call the format of media {@link loadMedia} loaded. */
-export const formatName = ({ mimeType }: LoadedMedia): string => FORMATS[mimeType]!.name;
+export const formatName = ({ mimeType }: Pick<LoadedMedia, 'mimeType'>): string => FORMATS[mimeType]!.name;
 
 const CONVERT = 'Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).';
+/** Images that are converted by themselves, given as something else. */
+const ATTACH_IMAGE = `Attach it ${KINDS.image.place} instead.`;
 const CONVERT_VIDEO = 'Convert or export it to MP4 first.';
 const EXPORT_PDF = 'Export it as PDF first.';
 
 /** ISO media files that aren't MP4 videos, by the format they name as their own. */
+const HEIC_BRAND = /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/;
 const OTHER_ISO_FORMATS: Array<{ brand: RegExp; what: string; fix: string }> = [
-  { brand: /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/, what: 'a HEIC image', fix: CONVERT },
+  { brand: HEIC_BRAND, what: 'a HEIC image', fix: ATTACH_IMAGE },
   { brand: /^avi[fs]$/, what: 'an AVIF image', fix: CONVERT },
   { brand: /^qt {2}$/, what: 'a QuickTime (MOV) video', fix: CONVERT_VIDEO },
   { brand: /^3g[p2]/, what: 'a 3GP video', fix: CONVERT_VIDEO },
@@ -436,7 +488,7 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
   if (isoFormat) return isoFormat;
   if (head.startsWith('\x1a\x45\xdf\xa3')) return { what: 'a WebM or MKV video', fix: CONVERT_VIDEO };
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'AVI ') return { what: 'an AVI video', fix: CONVERT_VIDEO };
-  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return { what: 'a WebP image', fix: CONVERT };
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return { what: 'a WebP image', fix: ATTACH_IMAGE };
   if (head.startsWith('II*\0') || head.startsWith('MM\0*')) return { what: 'a TIFF image', fix: CONVERT };
   if (head.startsWith('BM') && data.length >= 6 && data.readUInt32LE(2) === data.length) return { what: 'a BMP image', fix: CONVERT };
   if (/<svg[\s>]/i.test(head)) return { what: 'an SVG image', fix: 'Convert it to PNG first.' };

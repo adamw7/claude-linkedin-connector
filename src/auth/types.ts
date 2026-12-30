@@ -5,6 +5,8 @@ export interface LinkedInSession {
   memberId?: string;
   name?: string;
   email?: string;
+  /** What the member uses LinkedIn in, such as "de" or "pt_BR". */
+  language?: string;
   scopes: string[];
   /** Epoch milliseconds. */
   expiresAt?: number;
@@ -14,6 +16,8 @@ export interface MemberInfo {
   id: string;
   name?: string;
   email?: string;
+  /** As in the session. */
+  language?: string;
 }
 
 export interface AuthStatus {
@@ -58,6 +62,11 @@ export interface LinkedInAuth {
    * mode only). `reopen`: the user asked to sign in, so open the page of one that has been waiting a while again.
    */
   login?(reopen?: boolean): Promise<LoginStart>;
+  /**
+   * Finishes the sign-in that is waiting with the address LinkedIn sent the user's browser to, when that can't reach this computer
+   * (stdio mode only). Resolves with the member's name; rejects when the sign-in failed, or the address isn't its own.
+   */
+  finishLogin?(address: string): Promise<string | undefined>;
   /** Forgets stored credentials (stdio mode only). Returns whether anything was removed. */
   logout?(): Promise<boolean>;
   /**

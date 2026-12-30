@@ -1,4 +1,5 @@
 import { wordChanges } from '../linkedin/text.js';
+import type { Wording } from './wording/index.js';
 
 /** With more changes, or longer ones, the text is as good as new, and a list of them no help in checking it. */
 const MAX_LISTED_CHANGES = 5;
@@ -14,10 +15,10 @@ const quoted = (words: string) => (RIGHT_TO_LEFT.test(words) ? `"\u2068${words}\
  * `before` is only what the connector knows the post or comment to say, as it may have been edited on LinkedIn since. Empty when that
  * is nothing, or too much changes.
  */
-export function describeChanges(before: string | undefined, after: string): string {
+export function describeChanges(words: Wording, before: string | undefined, after: string): string {
   if (before === undefined) return '';
   const changes = wordChanges(before, after);
-  const listed = changes.map(({ removed, added }) => (!removed ? `added ${quoted(added)}` : !added ? `removed ${quoted(removed)}` : `${quoted(removed)} → ${quoted(added)}`)).join(', ');
+  const listed = changes.map(({ removed, added }) => (!removed ? words.added(quoted(added)) : !added ? words.removed(quoted(removed)) : `${quoted(removed)} → ${quoted(added)}`)).join(', ');
   if (changes.length > MAX_LISTED_CHANGES || listed.length > MAX_CHANGES_CHARACTERS) return '';
-  return `Changes to the text last published here: ${listed || (before === after ? 'none' : 'only spaces or line breaks')}.\n\n`;
+  return `${words.changes(listed || (before === after ? words.noChanges : words.onlySpacing))}\n\n`;
 }

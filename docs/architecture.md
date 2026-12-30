@@ -40,8 +40,8 @@ C4Container
   System_Ext(web, "Public web", "Link targets, media URLs")
 
   System_Boundary(local, "Member's computer") {
-    Container(stdio, "Local MCP server", "Node.js 24, stdio", "dist/index.js stdio|login|logout|status|setup; started by Claude Desktop / Claude Code or installed as an .mcpb extension")
-    ContainerDb(tokenFile, "Token and post history", "JSON, mode 0600", "token.json and posts.json in ~/.config/claude-linkedin-connector/")
+    Container(stdio, "Local MCP server", "Node.js 24, stdio", "dist/index.js stdio|login|logout|status|doctor|setup; started by Claude Desktop / Claude Code or installed as an .mcpb extension")
+    ContainerDb(tokenFile, "Token, post history and drafts", "JSON, mode 0600", "token.json, posts.json, drafts.json and update.json in ~/.config/claude-linkedin-connector/")
   }
 
   System_Boundary(server, "Hosting provider") {
@@ -51,7 +51,7 @@ C4Container
   Rel(claude, stdio, "Calls tools", "MCP over stdio")
   Rel(claude, http, "Registers, authorizes, calls tools", "OAuth 2.1 + MCP Streamable HTTP")
   Rel(member, stdio, "Completes sign-in redirect", "http://localhost:8723/callback")
-  Rel(member, http, "Approves consent screen", "HTTPS")
+  Rel(member, http, "Approves consent screen, uploads files", "HTTPS")
   Rel(stdio, tokenFile, "Reads / writes LinkedIn tokens and published posts")
   Rel(stdio, linkedin, "OAuth + REST", "HTTPS")
   Rel(http, linkedin, "OAuth + REST", "HTTPS")
@@ -73,7 +73,7 @@ C4Component
   System_Ext(claude, "Claude", "MCP client")
   System_Ext(linkedin, "LinkedIn", "OAuth + REST API")
   System_Ext(web, "Public web")
-  ContainerDb(tokenFile, "Token and post history", "JSON")
+  ContainerDb(tokenFile, "Token, post history and drafts", "JSON")
 
   Container_Boundary(stdio, "Local MCP server") {
     Component(cli, "CLI / composition root", "src/cli.ts", "Parses the command and wires everything together")
@@ -82,7 +82,9 @@ C4Component
     Component(localAuth, "LocalAuth", "src/auth/local-auth.ts", "Implements LinkedInAuth: session lookup, token refresh, login, logout, status")
     Component(loopback, "LoopbackLogin", "src/auth/loopback-login.ts", "Temporary localhost listener that receives LinkedIn's redirect")
     Component(store, "TokenStore", "src/auth/token-store.ts", "Persists tokens in the per-user config directory, encrypted with a key that the system's keychain has (src/auth/keychain.ts)")
-    Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts and comments published from this computer, posts LinkedIn never confirmed, and changes to others, as LinkedIn doesn't let apps read them")
+    Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts and comments published from this computer, posts LinkedIn never confirmed, and changes to others, as LinkedIn doesn't let apps read them; and the companies they tagged")
+    Component(drafts, "Drafts", "src/auth/drafts.ts", "Posts saved for later")
+    Component(updates, "UpdateCheck", "src/auth/updates.ts", "Looks once a day whether a newer version is on npm")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API version fallback, text escaping, URNs, media, link previews and LinkedIn's data export (Connections.csv, Shares.csv, Comments.csv, the profile's files)")
     Component(safeFetch, "safeFetch", "src/net/safe-fetch.ts", "Outbound fetch that refuses private and loopback addresses, also through a proxy, and unpacks compressed answers")
   }
@@ -92,6 +94,11 @@ C4Component
   Rel(cli, mcp, "Creates")
   Rel(cli, localAuth, "Creates")
   Rel(cli, history, "Creates")
+  Rel(cli, drafts, "Creates")
+  Rel(cli, updates, "Creates")
+  Rel(mcp, drafts, "Saves, lists, deletes")
+  Rel(drafts, tokenFile, "Reads / writes")
+  Rel(updates, safeFetch, "Asks npm's registry")
   Rel(mcp, localAuth, "Gets session / starts login")
   Rel(mcp, client, "Posts, comments, reacts")
   Rel(mcp, history, "Records and lists published posts")
@@ -124,7 +131,8 @@ C4Component
     Component(oauth, "OAuth authorization server", "src/remote/oauth-server.ts", "/register, /authorize, /oauth/callback, /token, /revoke; PKCE, single-use codes, token verifier; ended connections, remembered in memory")
     Component(clients, "ClientRegistry + RedirectPolicy", "src/remote/clients.ts", "Dynamic client registration and client ID metadata documents; redirect URI allow-list")
     Component(crypto, "Sealer", "src/remote/crypto.ts", "Keyed by SERVER_SECRET (and SERVER_SECRET_PREVIOUS while rotating): signs client IDs and consent state; seals codes and access tokens (AES-256-GCM); gives each account the key for its approval codes")
-    Component(pages, "Pages", "src/remote/pages.ts", "Consent and error pages, and the one browsers get at / and /mcp, which says how to add the server to Claude")
+    Component(pages, "Pages", "src/remote/pages.ts", "Consent, upload and error pages, and the one browsers get at / and /mcp, which says how to add the server to Claude")
+    Component(uploads, "Upload page", "src/remote/uploads.ts", "Takes files from the member's browser with the ticket sealed in the link, passes them on to LinkedIn and signs a receipt for each")
     Component(connAuth, "ConnectorAuth", "src/remote/connector-auth.ts", "Implements LinkedInAuth from the verified access token's sealed LinkedIn grant")
     Component(mcp, "Connector MCP server", "src/mcp/", "Same tools as local mode except sign-in and post history, created per request")
     Component(client, "LinkedIn clients", "src/linkedin/*", "REST client, OAuth, API versions, text, URNs, media, link previews, Connections.csv")
@@ -136,6 +144,10 @@ C4Component
   Rel(app, oauth, "Routes OAuth, verifies bearer tokens")
   Rel(app, mcp, "Creates per request")
   Rel(app, connAuth, "Creates from auth info")
+  Rel(member, uploads, "Uploads files", "Browser")
+  Rel(app, uploads, "Routes /upload")
+  Rel(uploads, crypto, "Seals tickets, signs receipts")
+  Rel(uploads, client, "Uploads media")
   Rel(app, logger, "Requests, errors, tool-call audit")
   Rel(app, pages, "Renders")
   Rel(oauth, logger, "Sign-ins, refused requests")
@@ -162,9 +174,10 @@ The code in `src/`, bottom to top; each layer may import only from layers below 
 |---|---|---|
 | Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts` | No project imports |
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
-| LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, link previews, API versions, the data export (`Connections.csv`, `Shares.csv`, `Comments.csv`, the profile's files); the only code allowed to call the global `fetch` |
-| Local auth, config | `auth/`, `config.ts` | Token storage, post history and browser sign-in; environment variables |
-| MCP | `mcp/` | Tools (`server.ts` puts those in `tools/` together, on what `toolkit.ts` gives them: running a call, the signed-in member's client, acting as them or a Page, and uploads, each in a file of its own), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), memory for media (`media-budget.ts`); transport agnostic |
-| Remote | `remote/` | HTTP app, OAuth authorization server, client registration, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
-| Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |
+| LinkedIn | `linkedin/` | REST client, OAuth, text escaping, media, converting images (`images.ts`, in a thread of its own, `image-worker.ts`, with WebAssembly codecs), link previews, API versions, the data export (`Connections.csv`, `Shares.csv`, `Comments.csv`, the profile's files); the only code allowed to call the global `fetch` |
+| Local auth, config | `auth/`, `config.ts` | Token storage, post history, drafts, browser sign-in and the check for a new version; environment variables |
+| MCP | `mcp/` | Tools (`server.ts` puts those in `tools/` together, on what `toolkit.ts` gives them: running a call, the signed-in member's client, acting as them or a Page, and uploads, each in a file of its own), approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask), in the language of their LinkedIn profile, `wording/`), ready-made requests (`prompts.ts`), memory for media (`media-budget.ts`); transport agnostic |
+| Remote | `remote/` | HTTP app, OAuth authorization server, client registration, upload page, logging, rate limits, turns for large requests; the only code allowed to use Express; never uses local token storage |
+| Diagnosis | `doctor.ts` | What `doctor` looks at, on all layers of local mode |
+| Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, `doctor`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |
 | Entry | `index.ts` | What `dist/index.js` starts: loads the CLI, or says which Node.js version it needs when an older one can't; imports nothing statically that could fail there |

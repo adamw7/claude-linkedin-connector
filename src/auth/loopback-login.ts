@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http';
-import { ConfigError, explained, sentence } from '../errors.js';
+import { ConfigError, explained, sentence, UserInputError } from '../errors.js';
 import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
@@ -25,6 +25,8 @@ export interface LoopbackLoginHandle {
 }
 
 interface ActiveLogin extends LoopbackLoginHandle {
+  /** Goes on with what LinkedIn sent the browser back with; undefined when that is about another sign-in. */
+  answer: (params: URLSearchParams) => Promise<Page> | undefined;
   /** Ends the sign-in as timed out, unless the user has approved it: how that ends then shows in a moment. */
   expire: () => void;
 }
@@ -59,7 +61,17 @@ function refusedScopeHelp({ scope, product, feature }: RefusedScope): string {
 /** Ends a page about a failed sign-in: closing the tab isn't all there is to do. */
 const TRY_AGAIN = '<p>To try again, close this tab and ask Claude to connect your LinkedIn account.</p>';
 
-function respond(res: ServerResponse, status: number, title: string, body: string, outcome: PageOutcome = 'problem'): void {
+/** What the browser is shown. */
+interface Page {
+  status: number;
+  title: string;
+  body: string;
+  outcome?: PageOutcome;
+  /** Ends the sign-in, once the page is on its way; none when it goes on waiting. */
+  end?: () => void;
+}
+
+function respond(res: ServerResponse, { status, title, body, outcome = 'problem' }: Page): void {
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' };
   res.writeHead(status, headers).end(page(title, body, outcome));
 }
@@ -96,6 +108,11 @@ async function listen(redirect: URL, onRequest: RequestListener): Promise<Server
   return servers;
 }
 
+/** Fails, saying what to do, when the browser couldn't come back to `redirectUri` from LinkedIn, as nothing can listen there. */
+export async function checkCallback(redirectUri: string): Promise<void> {
+  for (const server of await listen(validateLoopbackRedirect(redirectUri), () => {})) server.close();
+}
+
 /**
  * Runs LinkedIn's authorization-code flow through the user's browser, with a
  * temporary HTTP listener on the loopback redirect URI to receive the code.
@@ -121,6 +138,26 @@ export class LoopbackLogin {
       this.starting = undefined;
     });
     return this.starting;
+  }
+
+  /**
+   * Finishes the sign-in that is waiting with `address`, where LinkedIn sent the user's browser: on another computer, that can't
+   * reach this one. Resolves with the member's name, like the sign-in's completion.
+   */
+  async finish(address: string): Promise<string | undefined> {
+    const { active } = this;
+    if (!active) throw new UserInputError('No LinkedIn sign-in is waiting for this address: it was finished, or took longer than 10 minutes. Start a new one, and use the address that one ends on.');
+    // Browsers leave out http:// in what they show, and people don't always copy all of it: the query is what counts.
+    const params = new URLSearchParams(address.trim().replace(/^[^?]*\?/, '').replace(/#.*$/, ''));
+    const page = await active.answer(params);
+    if (!page?.end) {
+      const { origin, pathname } = new URL(this.options.redirectUri);
+      throw new UserInputError(
+        `That is not the address this sign-in ends on, which starts with ${origin}${pathname}?. After approving access on LinkedIn's page, copy the whole address of the page that can't be reached from the browser's address bar.`,
+      );
+    }
+    page.end();
+    return active.completion;
   }
 
   private async begin(): Promise<LoopbackLoginHandle> {
@@ -157,39 +194,46 @@ export class LoopbackLogin {
       else resolveCompletion(name);
     };
 
-    const onRequest = async (req: IncomingMessage, res: ServerResponse) => {
-      // Not `new URL`: Node accepts request targets such as `//[` that don't parse, and a throw here would crash the server.
-      const url = URL.parse(req.url ?? '/', redirect.href);
-      if (!url || url.pathname !== redirect.pathname) return void res.writeHead(404, { Connection: 'close' }).end();
-      if (finished || url.searchParams.get('state') !== state) {
-        return respond(res, 400, 'Sign-in link expired', '<h1>This sign-in link has expired</h1><p>Start the LinkedIn sign-in again from Claude.</p>');
-      }
-      if (!exchange) {
-        const error = url.searchParams.get('error');
-        if (error) {
-          // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
-          const description = decodeHtmlEntities(url.searchParams.get('error_description') ?? error);
-          const refused = refusedScope(error, description, this.options.app.scopes);
-          const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
-          respond(res, 400, 'Sign-in cancelled', `<h1>LinkedIn sign-in was not completed</h1><p>${messageHtml(message)}</p>${refused ? '' : TRY_AGAIN}`);
-          return finish(new Error(`LinkedIn sign-in was not completed: ${message}`));
-        }
-        const code = url.searchParams.get('code');
-        if (!code) return respond(res, 400, 'Missing code', `<h1>LinkedIn did not return an authorization code</h1>${TRY_AGAIN}`);
-        exchange = exchangeAuthorizationCode(this.options.app, code, this.options.redirectUri).then((tokens) => this.options.onTokens(tokens));
-      }
+    const exchanged = async (code: Promise<string | undefined>): Promise<Page> => {
       try {
-        const name = await exchange;
+        const name = await code;
         const who = name ? ` as <strong>${escapeHtml(name)}</strong>` : '';
-        respond(res, 200, 'Connected to LinkedIn', `<h1>Connected to LinkedIn${who}</h1><p>You can close this tab and return to Claude.</p>`, 'success');
-        finish(undefined, name);
+        const body = `<h1>Connected to LinkedIn${who}</h1><p>You can close this tab and return to Claude.</p>`;
+        return { status: 200, title: 'Connected to LinkedIn', body, outcome: 'success', end: () => finish(undefined, name) };
       } catch (cause) {
         // A network failure's own message is just "fetch failed".
         const unreachable = describeNetworkFailure(cause);
         const error = unreachable ? explained(cause, unreachable) : cause instanceof Error ? cause : new Error(String(cause));
-        respond(res, 500, 'Sign-in failed', `<h1>LinkedIn sign-in failed</h1><p>${messageHtml(error.message)}</p>${TRY_AGAIN}`);
-        finish(error);
+        return { status: 500, title: 'Sign-in failed', body: `<h1>LinkedIn sign-in failed</h1><p>${messageHtml(error.message)}</p>${TRY_AGAIN}`, end: () => finish(error) };
       }
+    };
+
+    const answer = async (params: URLSearchParams): Promise<Page> => {
+      if (exchange) return exchanged(exchange);
+      const error = params.get('error');
+      if (error) {
+        // LinkedIn HTML-escapes quotes in descriptions: Scope &quot;w_member_social_feed&quot; is not authorized.
+        const description = decodeHtmlEntities(params.get('error_description') ?? error);
+        const refused = refusedScope(error, description, this.options.app.scopes);
+        const message = refused ? `${sentence(description)} ${refusedScopeHelp(refused)}` : description;
+        const body = `<h1>LinkedIn sign-in was not completed</h1><p>${messageHtml(message)}</p>${refused ? '' : TRY_AGAIN}`;
+        return { status: 400, title: 'Sign-in cancelled', body, end: () => finish(new Error(`LinkedIn sign-in was not completed: ${message}`)) };
+      }
+      const code = params.get('code');
+      if (!code) return { status: 400, title: 'Missing code', body: `<h1>LinkedIn did not return an authorization code</h1>${TRY_AGAIN}` };
+      exchange = exchangeAuthorizationCode(this.options.app, code, this.options.redirectUri).then((tokens) => this.options.onTokens(tokens));
+      return exchanged(exchange);
+    };
+    const answerOwn = (params: URLSearchParams) => (finished || params.get('state') !== state ? undefined : answer(params));
+
+    const onRequest = async (req: IncomingMessage, res: ServerResponse) => {
+      // Not `new URL`: Node accepts request targets such as `//[` that don't parse, and a throw here would crash the server.
+      const url = URL.parse(req.url ?? '/', redirect.href);
+      if (!url || url.pathname !== redirect.pathname) return void res.writeHead(404, { Connection: 'close' }).end();
+      const expired: Page = { status: 400, title: 'Sign-in link expired', body: '<h1>This sign-in link has expired</h1><p>Start the LinkedIn sign-in again from Claude.</p>' };
+      const page = (await answerOwn(url.searchParams)) ?? expired;
+      respond(res, page);
+      page.end?.();
     };
 
     servers = await listen(redirect, (req, res) => void onRequest(req, res));
@@ -205,6 +249,7 @@ export class LoopbackLogin {
       completion,
       expiresAt: Date.now() + timeoutMs,
       expire,
+      answer: answerOwn,
     };
     this.active = flow;
     this.lastError = undefined;

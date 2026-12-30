@@ -73,6 +73,12 @@
         {
           "name": "LINKEDIN_FILE_DIRS",
           "description": "Comma-separated folders Claude may read images, documents, videos and Connections.csv from, instead of Downloads, Desktop and Pictures: list those too to keep them. Leave empty for the defaults."
+        },
+        {
+          "name": "LINKEDIN_CHECK_UPDATES",
+          "description": "Look once a day whether a newer version of the connector is out, and have Claude tell you. Only npm's registry is asked for the version number, and told nothing about you.",
+          "format": "boolean",
+          "default": "true"
         }
       ]
     }

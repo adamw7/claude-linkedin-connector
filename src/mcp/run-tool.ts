@@ -58,9 +58,9 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
       const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
       const by = askedBy(capabilities);
-      const approve: Approve = async (question, content) => {
+      const approve: Approve = async (words, question, content) => {
         if (!confirms) return;
-        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(question, content);
+        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(words, question, content);
         approved = by;
       };
       const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
@@ -71,11 +71,13 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
         if (reservation) reservations.push(reservation);
         return (media, copies) => reservation?.hold(media, copies);
       };
+      const shown: CallToolResult['content'] = [];
+      const show: Call['show'] = (content) => void shown.push(...content);
       try {
-        const structured = (await handler(args, { connect, signal, report: progress.report, approve, confirmation: confirmationFor, reserve })) as Record<string, unknown>;
+        const structured = (await handler(args, { connect, signal, report: progress.report, approve, confirmation: confirmationFor, show, reserve })) as Record<string, unknown>;
         finished();
         // Not indented: Claude pays for every space, a quarter of a long list of connections.
-        return { content: [{ type: 'text', text: JSON.stringify(structured) }], structuredContent: structured };
+        return { content: [{ type: 'text', text: JSON.stringify(structured) }, ...shown], structuredContent: structured };
       } catch (error) {
         if (error instanceof ApprovalNeeded) return error.result;
         finished(error);

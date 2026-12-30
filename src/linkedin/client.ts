@@ -450,25 +450,28 @@ export class LinkedInClient {
   }
 
   /**
-   * What was counted for a Page's posts in the past 12 months, as LinkedIn keeps no more, for its super admins only: of one of
-   * its posts, of all without `postUrn`, or of all on each day of a `period`, with that `day`. LinkedIn leaves out a post
-   * that nobody has seen.
+   * What was counted for a Page's posts in the past 12 months, as LinkedIn keeps no more, for its super admins only: of each of
+   * `postUrns`, which have to be of one kind, of all together without them, or of all on each day of a `period`, with that `day`.
+   * LinkedIn leaves out a post that nobody has seen.
    */
-  async getPageStatistics(organization: string, { postUrn, period }: { postUrn?: string; period?: Period } = {}): Promise<Array<{ day?: string; counts: PageStatistics }>> {
-    type Element = { timeRange?: { start?: number }; totalShareStatistics?: Record<string, unknown> };
+  async getPageStatistics(
+    organization: string,
+    { postUrns = [], period }: { postUrns?: string[]; period?: Period } = {},
+  ): Promise<Array<{ postUrn?: string; day?: string; counts: PageStatistics }>> {
+    type Element = { share?: string; ugcPost?: string; timeRange?: { start?: number }; totalShareStatistics?: Record<string, unknown> };
     const query = [`q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`];
     // The brackets LinkedIn documents for the latter, ugcPosts[0]=…, it refuses together with the protocol version sent with every request.
-    if (postUrn !== undefined) query.push(`${postUrn.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${encodeURIComponent(postUrn)})`);
+    if (postUrns.length > 0) query.push(`${postUrns[0]!.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${postUrns.map(encodeURIComponent).join(',')})`);
     if (period !== undefined) {
       const bounds = [['start', period.from], ['end', period.until]].flatMap(([name, day]) => (day === undefined ? [] : [`${name}:${Date.parse(day)}`]));
       query.push(`timeIntervals=(timeRange:(${bounds.join(',')}),timeGranularityType:DAY)`);
     }
     const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityShareStatistics?${query.join('&')}`);
-    return (json.elements ?? []).map(({ timeRange, totalShareStatistics: given = {} }) => {
+    return (json.elements ?? []).map(({ share, ugcPost = share, timeRange, totalShareStatistics: given = {} }) => {
       // LinkedIn's own example of days spells one name differently.
       const numbers: Record<string, unknown> = { uniqueImpressionsCount: given.uniqueImpressionsCounts, ...given };
       const counts = Object.fromEntries(PAGE_COUNTS.flatMap((name) => (typeof numbers[name] === 'number' ? [[name, numbers[name]]] : [])));
-      return { ...(timeRange?.start !== undefined && { day: new Date(timeRange.start).toISOString().slice(0, 10) }), counts };
+      return { ...(ugcPost !== undefined && { postUrn: ugcPost }), ...(timeRange?.start !== undefined && { day: new Date(timeRange.start).toISOString().slice(0, 10) }), counts };
     });
   }
 
@@ -567,6 +570,13 @@ export class LinkedInClient {
   async getPageNames(ids: string[]): Promise<Record<string, string | undefined>> {
     const { json } = await this.callForJson<{ results?: Record<string, { localizedName?: string }> }>('GET', `/rest/organizationsLookup?ids=List(${ids.join(',')})`);
     return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
+  }
+
+  /** The number and name of the Page whose address has this name of its own, whatever the member's role; undefined when there is none. */
+  async findPage(vanityName: string): Promise<{ id: string; name?: string } | undefined> {
+    const { json } = await this.callForJson<{ elements?: Array<{ id?: number; localizedName?: string }> }>('GET', `/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`);
+    const [page] = json.elements ?? [];
+    return page?.id === undefined ? undefined : { id: String(page.id), name: page.localizedName };
   }
 
   /**

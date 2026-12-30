@@ -7,6 +7,9 @@ import type { Report } from './progress.js';
 /** How long a tool call waits for the user to finish signing in in the browser: MCP clients often give up on a call after 60 seconds. */
 const SIGN_IN_WAIT_MS = 45_000;
 
+/** Where the user pastes the address of the page their browser can't reach, and what Claude does with it. */
+export const PASTE_TO_CLAUDE = 'paste it here in the chat: Claude finishes the sign-in with it (linkedin_login with that address)';
+
 export interface SignInOutcome {
   signedIn: boolean;
   name?: string;
@@ -49,7 +52,7 @@ export async function startSignIn(
   const link = start.browserOpened
     ? `The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for ${valid}): ${start.authorizationUrl}`
     : `Open this link to sign in to LinkedIn and approve access (valid for ${valid}): ${start.authorizationUrl}`;
-  const message = [link, signInPageHint(start.redirectUri), ...(start.browserOpened ? [] : [otherComputerHint(start.redirectUri)])].join(' ');
+  const message = [link, signInPageHint(start.redirectUri), ...(start.browserOpened ? [] : [otherComputerHint(start.redirectUri, PASTE_TO_CLAUDE)])].join(' ');
   return { signedIn: false, authorizationUrl: start.authorizationUrl, expiresInSeconds: start.expiresInSeconds, message };
 }
 

@@ -34,6 +34,10 @@ export function organizationUrn(idOrUrn: string, find = FIND_PAGE): string {
   return `urn:li:organization:${id}`;
 }
 
+/** What a Page's address calls it, its number or a name of its own such as "acme" in linkedin.com/company/acme/about; undefined for other text. */
+export const companyAddress = (text: string): string | undefined =>
+  decodePercent(/linkedin\.com\/(?:company|school|showcase)\/([^/?#\s]+)/i.exec(text)?.[1] ?? '') || undefined;
+
 /** The number in a Page's URN. */
 export const organizationId = (urn: string): string => urn.slice(urn.lastIndexOf(':') + 1);
 

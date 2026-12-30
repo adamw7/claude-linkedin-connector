@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { howToUpdate } from '../src/auth/updates.js';
 import { VERSION } from '../src/version.js';
 
 const json = (path: string) => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
@@ -45,6 +46,14 @@ describe('release metadata', () => {
       };
     });
     expect(json('server.json').packages[0].environmentVariables).toEqual(settings);
+  });
+
+  it('is offered as a Claude Code plugin, which is the npm package, by the name the update notice has', () => {
+    const { name, plugins } = json('.claude-plugin/marketplace.json');
+    expect(plugins).toMatchObject([{ source: { source: 'npm', package: json('package.json').name } }]);
+    expect(howToUpdate('/plugins/cache/x/index.js')).toContain(`${plugins[0].name}@${name}`);
+    const build = readFileSync(new URL('../scripts/build-npm-package.mjs', import.meta.url), 'utf8');
+    expect(build).toContain(`name: '${plugins[0].name}',`);
   });
 
   it('has a changelog entry for the current version', () => {

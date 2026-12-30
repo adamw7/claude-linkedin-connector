@@ -16,6 +16,7 @@ import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
 import { MediaBudget } from '../mcp/media-budget.js';
 import { createConnectorServer } from '../mcp/server.js';
+import { StatisticsCache } from '../mcp/statistics-cache.js';
 import { clientNetwork } from '../net/address.js';
 import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
@@ -27,6 +28,7 @@ import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './l
 import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
 import { rateLimit } from './rate-limit.js';
+import { uploadPageFor, uploadRouter } from './uploads.js';
 
 export interface RemoteAppOptions {
   config: RemoteConfig;
@@ -176,6 +178,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   app.use(oauth.router);
 
   const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
+  const statisticsCache = new StatisticsCache();
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
   const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
   /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
@@ -198,9 +201,12 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         fetch,
         allowPrivateNetwork,
         askApproval: config.askApproval,
+        language: config.language,
         // The same on every replica. Nobody is there to approve anything without a grant, which the verifier always gives.
         confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,
+        statisticsCache,
+        ...(grant && { uploadPage: uploadPageFor({ sealer, publicUrl: config.publicUrl, account: accountOf(grant), accessToken: grant.at, member: grant.sub }) }),
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor
         // the error message, which can quote them.
         onToolCall: ({ tool, ok, durationMs, approval, error }) =>
@@ -249,6 +255,11 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const sizedBody = express.json({ limit: MAX_BODY_BYTES });
   const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
   const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
+  app.use(
+    '/upload',
+    rateLimit({ limit: config.oauthRateLimit, key: (req) => (req.ip === undefined ? undefined : clientNetwork(req.ip)), reject: tooMany }),
+  );
+  app.use(uploadRouter({ sealer, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>

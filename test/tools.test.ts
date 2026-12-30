@@ -7,16 +7,19 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS_TOKEN_HINT, otherComputerHint, SIGN_IN_HINT, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../src/auth/local-auth.js';
+import { Drafts } from '../src/auth/drafts.js';
 import { PostHistory } from '../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../src/auth/types.js';
 import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
+import { PASTE_TO_CLAUDE } from '../src/mcp/sign-in.js';
 import { commentLink, COMMENTS_CSV } from './helpers/comments.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
 import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
+import { HEIC, WEBP } from './helpers/images.js';
 import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
 import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
@@ -36,7 +39,7 @@ const SIGN_IN_OPEN =
   "The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for 10 minutes): " +
   `https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP}`;
 /** What a sign-in page that didn't open says too, as the user's browser may be on another computer. */
-const OTHER_COMPUTER = otherComputerHint('http://localhost:8723/callback');
+const OTHER_COMPUTER = otherComputerHint('http://localhost:8723/callback', PASTE_TO_CLAUDE);
 const PAGES_OFF =
   'Acting as a Page needs "Post as LinkedIn Pages" (LINKEDIN_PAGES) turned on for this connector (Community Management API). Leave out "organization" to act as yourself.';
 
@@ -63,7 +66,7 @@ class StubAuth implements LinkedInAuth {
 
   async getSession(): Promise<LinkedInSession> {
     if (!this.signedIn) throw new NotAuthenticatedError(this.signedOutMessage, this.signedOutDetails);
-    return { accessToken: this.accessToken, scopes: this.scopes, ...(this.member ? { memberId: this.member.id, name: this.member.name } : {}) };
+    return { accessToken: this.accessToken, scopes: this.scopes, ...(this.member ? { memberId: this.member.id, name: this.member.name, language: this.member.language } : {}) };
   }
   async rememberMember(member: MemberInfo): Promise<void> {
     this.member = member;
@@ -117,6 +120,13 @@ class StubLocalAuth extends StubAuth {
       completion: this.completion,
     };
   }
+  /** The addresses given to finish a sign-in with. */
+  readonly finished: string[] = [];
+  async finishLogin(address: string): Promise<string | undefined> {
+    this.finished.push(address);
+    this.signedIn = true;
+    return this.member?.name;
+  }
   async logout(): Promise<boolean> {
     const was = this.signedIn;
     this.signedIn = false;
@@ -155,7 +165,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; capabilities?: ClientCapabilities; modern?: boolean } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; drafts?: Drafts; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; language?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const events: ToolCallEvent[] = [];
@@ -173,10 +183,13 @@ async function harness(
     allowPrivateNetwork: true,
     localFileDirs: options.localFileDirs ?? [files],
     history: options.history,
+    drafts: options.drafts,
     sleep: options.clock?.sleep ?? (async () => {}),
     now: options.clock?.now,
     // What the tools do once the user has approved it; "approval in the app" and "approval through Claude" are about that.
     askApproval: options.askApproval ?? false,
+    updateNotice: options.updateNotice,
+    language: options.language,
     confirmationKey: options.confirmationKey ?? 'test-key',
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -243,9 +256,11 @@ const PAGES: Record<string, string> = {
   '/bot-check': '<html><head><title>Client Challenge</title></head></html>',
   '/broken-card': '<title>Broken</title><meta property="og:image" content="/gone.png">',
   '/webp-card': '<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>',
+  '/avif-card': '<html><head><title>Newest</title><meta property="og:image" content="/card.avif"></head></html>',
 };
 const FILES: Record<string, string | Buffer> = {
-  '/card.webp': Buffer.from('RIFF\x24\0\0\0WEBPVP8 '),
+  '/card.webp': WEBP,
+  '/card.avif': Buffer.from('\0\0\0\x1cftypavif\0\0\0\0'),
   '/card.png': PNG,
   '/talk.pdf': PDF,
   '/Connections.csv': CONNECTIONS_CSV,
@@ -311,7 +326,7 @@ describe('tool list', () => {
   });
 
   it('tells clients what each tool does to the account, so read-only ones can run without asking', async () => {
-    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
@@ -327,8 +342,12 @@ describe('tool list', () => {
       linkedin_create_post: ['Publish a LinkedIn post', publishes],
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
+      linkedin_save_draft: ['Save a draft of a LinkedIn post', { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }],
+      linkedin_list_drafts: ['List your LinkedIn drafts', reads],
+      linkedin_delete_draft: ['Delete a LinkedIn draft', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
       linkedin_list_posts: ['List your LinkedIn posts', reads],
       linkedin_list_comments: ['List your LinkedIn comments', reads],
+      linkedin_find_company: ['Find a company to tag', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
       linkedin_list_page_posts: ["List a LinkedIn Page's posts", reads],
@@ -346,11 +365,11 @@ describe('tool list', () => {
     // A remote server has no files of the user's, so there the export can be a link.
     expect((await offeredTools(await harness({ mode: 'remote' }))).linkedin_read_connections!.annotations).toEqual(opensLinks);
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
-    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
+    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'opening', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
     expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
     expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
-    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'missing']);
+    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'posts', 'missing', 'countedAt']);
   });
 
   it('has Claude ask before anything others see, reactions included', async () => {
@@ -446,7 +465,7 @@ describe('tool list', () => {
 
   it('describes every tool and every argument, as that is all Claude knows about them', async () => {
     const scopes = [...ALL_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'];
-    const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')) });
+    const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     interface Schema {
       description?: string;
       properties?: Record<string, Schema>;
@@ -461,7 +480,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(23);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     expect(tools.flatMap((tool) => undescribed(tool.name, tool.inputSchema as Schema))).toEqual([]);
   });
@@ -507,7 +526,7 @@ describe('linkedin_get_profile', () => {
       pictureUrl: 'https://media.licdn.com/ada.jpg',
       locale: 'en_GB',
     });
-    expect(h.auth.member).toEqual({ id: 'abc123', name: 'Ada Lovelace', email: 'ada@example.com' });
+    expect(h.auth.member).toEqual({ id: 'abc123', name: 'Ada Lovelace', email: 'ada@example.com', language: 'en' });
   });
 
   it('passes on a locale LinkedIn writes as a string, and leaves out a missing one', async () => {
@@ -1946,8 +1965,11 @@ describe('linkedin_preview_post', () => {
     ]);
 
     const webp = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/webp-card` } });
-    expect(webp.data!.linkPreview).toEqual({ url: `${web.url}/webp-card`, title: 'Modern', thumbnail: false });
-    expect(webp.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
+    expect(webp.data).toMatchObject({ linkPreview: { url: `${web.url}/webp-card`, title: 'Modern', thumbnail: true, imageUrl: `${web.url}/card.webp` }, warnings: [] });
+
+    const avif = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/avif-card` } });
+    expect(avif.data!.linkPreview).toEqual({ url: `${web.url}/avif-card`, title: 'Newest', thumbnail: false });
+    expect(avif.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
 
     // The page has an image, so the format isn't what's wrong with it.
     const broken = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/broken-card` } });
@@ -1994,7 +2016,7 @@ describe('linkedin_preview_post', () => {
     const url = `${web.url}/article`;
     expect((await call(h, 'linkedin_preview_post', { text: `Read ${url}`, article: { url } })).data!.warnings).toEqual([]);
     // A post with images can't have a card as well.
-    const images = [photo()];
+    const images = [{ ...photo(), altText: 'A pixel' }];
     expect((await call(h, 'linkedin_preview_post', { text: 'More on https://example.com', images })).data!.warnings).toEqual([]);
   });
 
@@ -2040,7 +2062,7 @@ describe('linkedin_preview_post', () => {
     const h = await harness();
     const images = await call(h, 'linkedin_preview_post', {
       text: 'Album',
-      images: [photo(), { source: dataUri('image/png', PNG) }],
+      images: [{ ...photo(), altText: 'A pixel' }, { source: dataUri('image/png', PNG), altText: 'Another' }],
     });
     expect(images.data).toMatchObject({ attachment: 'images', images: 2, warnings: [] });
     const document = await call(h, 'linkedin_preview_post', { text: 'Slides', document: { source: `${web.url}/talk.pdf` } });
@@ -2109,7 +2131,7 @@ describe('linkedin_preview_post', () => {
       png.writeUInt32BE(width, 16);
       png.writeUInt32BE(height, 20);
       await writeFile(join(files, name), png);
-      return { source: name };
+      return { source: name, altText: 'Noise' };
     };
     const [huge, limit, fine] = [await sized('huge.png', 9000, 6000), await sized('limit.png', 36_152_320, 1), await sized('fine.png', 36_152_319, 1)];
     const h = await harness();
@@ -2120,6 +2142,58 @@ describe('linkedin_preview_post', () => {
     expect(await warnings({ images: [fine] })).toEqual([]);
     const article = { url: 'https://example.com/', title: 'T', description: 'D', thumbnail: huge.source };
     expect(await warnings({ article })).toEqual([`The link preview's image has 54 megapixels. ${advice}`]);
+  });
+
+  it('shows Claude the images, and asks for what they are described as', async () => {
+    const h = await harness();
+    const preview = async (images: object[]) => {
+      const result = await h.client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Look', images } });
+      const [answer, ...pictures] = result.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      return { warnings: JSON.parse(answer!.text!).warnings, pictures };
+    };
+    const picture = (data: Buffer, mimeType = 'image/png') => ({ type: 'image', data: data.toString('base64'), mimeType });
+    const one = await preview([photo()]);
+    expect(one.pictures).toEqual([{ type: 'text', text: 'The image:' }, picture(PNG)]);
+    expect(one.warnings).toEqual([
+      "The image has no altText, which tells people who can't see it what it shows. Write one from the picture, or ask the user what it shows if you can't see it, in the language of the post.",
+    ]);
+    const described = { ...photo(), altText: 'A pixel' };
+    const { warnings, pictures } = await preview([photo(), described, { source: dataUri('image/heic', HEIC), altText: ' ' }, photo()]);
+    expect(warnings).toEqual([
+      "Images 1, 3 and 4 have no altText, which tells people who can't see them what they show. Write one from the picture, or ask the user what it shows if you can't see it, in the language of the post.",
+    ]);
+    expect(pictures.filter(({ type }) => type === 'text').map(({ text }) => text)).toEqual(['Image 1:', 'Image 2:', 'Image 3:', 'Image 4:']);
+    expect(pictures[5]).toMatchObject({ type: 'image', mimeType: 'image/jpeg' });
+    expect((await preview([described, photo()])).warnings).toEqual([expect.stringMatching(/^Image 2 has no altText, which tells people who can't see them/)]);
+    // Clients take only so much in one answer.
+    expect((await preview(Array.from({ length: 12 }, () => described))).pictures).toHaveLength(20);
+    // A post without images has nothing to show.
+    expect((await h.client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Hi' } })).content).toHaveLength(1);
+  });
+
+  it('shows small copies of large images, and leaves out what it cannot make one of', async () => {
+    const h = await harness();
+    // Large as files, though not in pixels.
+    const padded = (data: Buffer) => Buffer.concat([data, Buffer.alloc(60_001 - data.length)]);
+    const shown = async (...images: Array<[type: string, data: Buffer]>) => {
+      const args = { text: 'Look', images: images.map(([type, data]) => ({ source: dataUri(type, data), altText: 'Noise' })) };
+      const { content, isError } = await h.client.callTool({ name: 'linkedin_preview_post', arguments: args });
+      expect(isError).toBeFalsy();
+      return (content as Array<{ type: string; text?: string; mimeType?: string }>).slice(1).map(({ type, text, mimeType }) => (type === 'text' ? text : mimeType));
+    };
+    const gif = Buffer.from('GIF89a\x01\0\x01\0\0\0\0;', 'latin1');
+    const damaged = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(70_000)]);
+    expect(await shown(['image/png', padded(PNG)], ['image/gif', gif], ['image/gif', padded(gif)], ['image/jpeg', damaged], ['image/png', PNG])).toEqual([
+      'Image 1:', 'image/jpeg', 'Image 2:', 'image/gif', 'Image 5:', 'image/png',
+    ]);
+  });
+
+  it('says what readers see before they choose to see more', async () => {
+    const h = await harness();
+    const openingOf = async (text: string) => (await call(h, 'linkedin_preview_post', { text })).data!.opening;
+    expect(await openingOf('One\nTwo\nThree')).toBeUndefined();
+    expect(await openingOf('One\n\nTwo\n\nThree')).toBe('One\n\nTwo');
+    expect(await openingOf(`We build @[Acme](urn:li:organization:12). ${'word '.repeat(100)}`)).toBe(`We build Acme. ${'word '.repeat(37).trim()}`);
   });
 
   it('is what Claude is told to check posts with', async () => {
@@ -2133,6 +2207,163 @@ describe('linkedin_preview_post', () => {
     const h = await harness({ scopes: PAGE_SCOPES });
     const result = await call(h, 'linkedin_preview_post', { text: 'News', organization: 'acme' });
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('"acme" is not a LinkedIn organization ID') });
+  });
+});
+
+describe('drafts', () => {
+  const NOON = Date.parse('2026-12-30T12:00:00Z');
+  const drafting = async (options: Parameters<typeof harness>[0] = {}) => {
+    const clock = new FakeClock();
+    clock.time = NOON;
+    const drafts = new Drafts(join(await tempDir('drafts'), 'drafts.json'), clock.now);
+    return { ...(await harness({ drafts, clock, ...options })), drafts, clock };
+  };
+  /** What a draft has of a post besides what the test gives it. */
+  const DEFAULTS = { visibility: 'PUBLIC', allowReposts: true };
+
+  it('are kept with everything a post has, by the day they are for', async () => {
+    const h = await drafting();
+    const images = [{ source: 'photo.png', altText: 'A pixel' }];
+    const later = (await call(h, 'linkedin_save_draft', { text: 'Later', day: '2027-01-05', visibility: 'CONNECTIONS', images })).data!;
+    expect(later).toEqual({ draft: expect.stringMatching(/^[0-9a-f]{6}$/), day: '2027-01-05' });
+    h.clock.time += 1000;
+    const some = (await call(h, 'linkedin_save_draft', { text: 'Some day, with **bold**' })).data!;
+    expect(some.warnings).toEqual(['The text uses Markdown bold (**like this**), which LinkedIn shows literally, asterisks and all.']);
+    h.clock.time += 1000;
+    const today = (await call(h, 'linkedin_save_draft', { text: 'Today', day: '2026-12-30' })).data!;
+    h.clock.time += 1000;
+    const missed = (await call(h, 'linkedin_save_draft', { text: 'Missed', day: '2026-12-01' })).data!;
+    expect((await call(h, 'linkedin_list_drafts')).data).toEqual({
+      today: '2026-12-30',
+      drafts: [
+        { draft: missed.draft, day: '2026-12-01', due: true, post: { ...DEFAULTS, text: 'Missed' }, createdAt: '2026-12-30T12:00:03.000Z' },
+        { draft: today.draft, day: '2026-12-30', due: true, post: { ...DEFAULTS, text: 'Today' }, createdAt: '2026-12-30T12:00:02.000Z' },
+        { draft: later.draft, day: '2027-01-05', post: { ...DEFAULTS, text: 'Later', visibility: 'CONNECTIONS', images }, createdAt: '2026-12-30T12:00:00.000Z' },
+        { draft: some.draft, post: { ...DEFAULTS, text: 'Some day, with **bold**' }, createdAt: '2026-12-30T12:00:01.000Z' },
+      ],
+    });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { due: true }))).toEqual({ texts: ['Missed', 'Today'], others: 2 });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { query: 'day some' }))).toEqual({ texts: ['Some day, with **bold**'], others: 3 });
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { query: 'nothing' }))).toEqual({ texts: [], others: 4 });
+    // Nothing of this is LinkedIn's business.
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  const namesOf = ({ data }: { data?: Record<string, any> }) => ({ texts: data!.drafts.map(({ post }: { post: { text: string } }) => post.text), others: data!.others });
+
+  it("are due by the user's day, not UTC's", async () => {
+    const h = await drafting();
+    await call(h, 'linkedin_save_draft', { text: 'New year', day: '2027-01-01' });
+    // Tests run in Warsaw, an hour ahead.
+    h.clock.time = Date.parse('2026-12-31T22:59:59Z');
+    expect(namesOf(await call(h, 'linkedin_list_drafts', { due: true })).texts).toEqual([]);
+    h.clock.time += 1000;
+    expect((await call(h, 'linkedin_list_drafts', { due: true })).data).toMatchObject({ today: '2027-01-01', drafts: [{ due: true, post: { text: 'New year' } }] });
+  });
+
+  it('are replaced and deleted by their ID', async () => {
+    const h = await drafting();
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'First', day: '2027-01-05' })).data!;
+    h.clock.time += 60_000;
+    expect((await call(h, 'linkedin_save_draft', { draft, text: 'Second' })).data).toEqual({ draft });
+    expect(await h.drafts.list()).toEqual([{ id: draft, post: { ...DEFAULTS, text: 'Second' }, createdAt: '2026-12-30T12:00:00.000Z', changedAt: '2026-12-30T12:01:00.000Z' }]);
+    expect((await call(h, 'linkedin_delete_draft', { draft })).data).toEqual({ deleted: true, post: { ...DEFAULTS, text: 'Second' } });
+    expect((await call(h, 'linkedin_list_drafts')).data).toEqual({ today: '2026-12-30', drafts: [] });
+    const gone = `There is no draft "${draft}": it may have been published or deleted. linkedin_list_drafts has those there are.`;
+    expect(await call(h, 'linkedin_delete_draft', { draft })).toEqual(failsWith(gone));
+    expect(await call(h, 'linkedin_save_draft', { draft, text: 'Third' })).toEqual(failsWith(gone));
+  });
+
+  it('go once they are published, and stay when that fails', async () => {
+    const h = await drafting();
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'Out now', day: '2026-12-30' })).data!;
+    const { post } = (await call(h, 'linkedin_list_drafts')).data!.drafts[0];
+    expect((await call(h, 'linkedin_preview_post', { ...post, draft })).isError).toBe(false);
+    h.linkedin.refuse('/rest/posts', 422, 'Not now');
+    expect((await call(h, 'linkedin_create_post', { ...post, draft })).isError).toBe(true);
+    expect(await h.drafts.list()).toHaveLength(1);
+    h.linkedin.reset();
+    expect((await call(h, 'linkedin_create_post', { ...post, draft })).data).toMatchObject({ postUrn: expect.any(String) });
+    expect(h.linkedin.posts.at(-1)).toMatchObject({ commentary: 'Out now' });
+    expect(await h.drafts.list()).toEqual([]);
+    // One deleted meanwhile doesn't keep a post from being published.
+    expect((await call(h, 'linkedin_create_post', { text: 'Again', draft })).isError).toBe(false);
+  });
+
+  it('take only what a post can have', async () => {
+    const h = await drafting();
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', images: [photo()], document: { source: 'a.pdf' } })).text).toBe('A post can have only one of: article, images, document, video, poll or repost.');
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', date: '2026-12-31' })).text).toContain('Unrecognized key: "date"');
+    expect((await call(h, 'linkedin_save_draft', { text: 'Hi', day: 'tomorrow' })).text).toContain('"tomorrow" is not a date. Write it as YYYY-MM-DD');
+    expect(await h.drafts.list()).toEqual([]);
+  });
+
+  it('are offered in local mode, where Claude knows of them when a post is to go out later', async () => {
+    const h = await drafting();
+    expect(h.client.getInstructions()).toContain(
+      'tell them so before they approve it, and offer to keep it on this computer with linkedin_save_draft, for them to publish when they come back for it, or ' +
+        "the final text to paste into LinkedIn's own post editor, where the clock icon schedules it.",
+    );
+    const tools = await offeredTools(h);
+    expect(tools.linkedin_create_post!.description).toContain("as the signed-in member. It can't be scheduled: linkedin_save_draft keeps it for later. Optionally attach ONE of:");
+    expect(tools.linkedin_create_post!.inputSchema.properties).toHaveProperty('draft');
+    const without = await offeredTools(await harness());
+    expect(without).not.toHaveProperty('linkedin_save_draft');
+    expect(without.linkedin_create_post!.inputSchema.properties).not.toHaveProperty('draft');
+  });
+});
+
+describe('linkedin_find_company', () => {
+  const acme = { name: 'Acme Ltd', organization: 'urn:li:organization:12', url: 'https://www.linkedin.com/company/12/', tag: '@[Acme Ltd](urn:li:organization:12)' };
+  const globex = { name: 'Globex', organization: 'urn:li:organization:34', url: 'https://www.linkedin.com/company/34/', tag: '@[Globex](urn:li:organization:34)' };
+  const ASK =
+    'Ask the user for the exact name of its LinkedIn Page and its ID: the number after currentCompany in the address of the search that opens when they click the number of employees on the Page.';
+
+  it('finds the companies tagged before, by their name', async () => {
+    const h = await harness({ history: await newHistory() });
+    expect((await call(h, 'linkedin_find_company')).data).toEqual({ companies: [] });
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: `With ${acme.tag}` })).data!;
+    const found = async (args: Record<string, unknown> = {}) => (await call(h, 'linkedin_find_company', args)).data!.companies;
+    expect(await found({ company: 'acme' })).toEqual([{ ...acme, lastTaggedAt: expect.any(String) }]);
+    // The post no longer has it, but the user may tag it again.
+    await call(h, 'linkedin_edit_post', { post: postUrn, text: `With ${globex.tag}` });
+    expect(await found()).toEqual([{ ...globex, lastTaggedAt: expect.any(String) }, { ...acme, lastTaggedAt: expect.any(String) }]);
+    expect(await found({ company: 'https://www.linkedin.com/company/12/admin/' })).toMatchObject([acme]);
+    const requests = h.linkedin.requests.length;
+    expect(await call(h, 'linkedin_find_company', { company: 'Initech' })).toEqual(failsWith(`No company like "Initech" was tagged from this computer yet. ${ASK}`));
+    expect(await call(h, 'linkedin_find_company', { company: 'linkedin.com/company/initech' })).toEqual(
+      failsWith(`Looking up a Page by its address needs "List my LinkedIn Pages" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API). ${ASK}`),
+    );
+    expect(h.linkedin.requests).toHaveLength(requests);
+  });
+
+  it('looks any other up by the address of its Page', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES, history: await newHistory() });
+    h.linkedin.pageAddresses = { acme: '12' };
+    h.linkedin.pageNames = { 12: 'Acme Ltd', 34: 'Globex' };
+    expect((await call(h, 'linkedin_find_company', { company: 'https://www.linkedin.com/company/acme/about/?viewAsMember=true' })).data).toEqual({ companies: [acme] });
+    expect(h.linkedin.requests.at(-1)!.url.search).toBe('?q=vanityName&vanityName=acme');
+    expect((await call(h, 'linkedin_find_company', { company: 'www.linkedin.com/company/34' })).data).toEqual({ companies: [globex] });
+    for (const address of ['nobody', '56']) {
+      expect(await call(h, 'linkedin_find_company', { company: `linkedin.com/company/${address}` })).toEqual(
+        failsWith(`LinkedIn has no Page at linkedin.com/company/${address}, or doesn't tell its name. Check the address. ${ASK}`),
+      );
+    }
+    expect((await call(h, 'linkedin_find_company', { company: 'Acme' })).text).toBe(
+      `No company like "Acme" was tagged from this computer yet. ${ASK} Or ask for the address of its Page, such as linkedin.com/company/acme, and pass that.`,
+    );
+  });
+
+  it('is there wherever it can find anything, and then the first thing to try for a tag', async () => {
+    const remote = await harness({ mode: 'remote', scopes: LIST_PAGES_SCOPES });
+    const description = "Finds the exact name and the ID of a company's LinkedIn Page, which tagging it in a post takes: any, by the address of its Page, such as linkedin.com/company/acme. Use it before you ask the user for them. Returns the tag to put in the text of the post.";
+    expect((await offeredTools(remote)).linkedin_find_company!.description).toBe(description);
+    expect((await call(remote, 'linkedin_find_company', { company: 'Acme' })).text).toMatch(/^"Acme" is not the address of a Page\. Ask/);
+    const text = async (h: Harness) => (await offeredTools(h)).linkedin_create_post!.inputSchema.properties!.text as { description: string };
+    expect((await text(remote)).description).toContain('never guess the name or the ID: look with linkedin_find_company, then ask the user. People');
+    const neither = await harness();
+    expect(await offeredTools(neither)).not.toHaveProperty('linkedin_find_company');
+    expect((await text(neither)).description).toContain('never guess the name or the ID: ask the user. People');
   });
 });
 
@@ -3213,7 +3444,7 @@ describe('linkedin_get_post_statistics', () => {
     // Four at a time: the first four are under way when the limit is reached, and the others are never sent.
     refused.set('IMPRESSION', 429);
     h.linkedin.requests.length = 0;
-    const { data } = await call(h, 'linkedin_get_post_statistics', { metrics });
+    const { data } = await call(h, 'linkedin_get_post_statistics', { metrics, refresh: true });
     expect(asked(h)).toHaveLength(4);
     expect(data).toEqual({
       statistics: { reactions: 8, reposts: 7 },
@@ -3311,6 +3542,115 @@ describe('linkedin_get_post_statistics', () => {
   });
 });
 
+describe('comparing posts', () => {
+  const urns = ['urn:li:share:1', 'urn:li:ugcPost:2', 'urn:li:share:3'];
+  const compare = (h: Harness, args: object = {}) => call(h, 'linkedin_get_post_statistics', { posts: urns, ...args });
+  const found = (postUrn: string, statistics: object, missing?: object[]) => ({ postUrn, url: `https://www.linkedin.com/feed/update/${postUrn}/`, statistics, ...(missing && { missing }) });
+  const asked = (h: Harness) => h.linkedin.requests.map(({ url }) => `${url.searchParams.get('entity') ?? decodeURIComponent(url.search)} ${url.searchParams.get('queryType') ?? ''}`.trim());
+
+  it("gives the numbers of each of the user's posts, of only the few that tell most by default", async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const counts = { impressions: 10, reactions: 8, comments: 7 };
+    expect((await compare(h, { posts: [...urns, `https://www.linkedin.com/feed/update/${urns[0]}/`] })).data).toEqual({ posts: urns.map((urn) => found(urn, counts)) });
+    expect(asked(h).sort()).toEqual(['share', 'ugc', 'share'].flatMap((kind, index) => ['COMMENT', 'IMPRESSION', 'REACTION'].map((metric) => `(${kind}:${urns[index]}) ${metric}`)).sort());
+    const period = { from: '2026-10-01', to: '2026-10-31' };
+    expect((await compare(h, { ...period, metrics: ['saves'] })).data).toEqual({ ...period, posts: urns.map((urn) => found(urn, { saves: 9 })) });
+    expect(h.linkedin.requests.at(-1)!.url.searchParams.get('dateRange')).toBe('(start:(day:1,month:10,year:2026),end:(day:1,month:11,year:2026))');
+  });
+
+  it('asks again only for what is new, for an hour, or for everything when told to', async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-30T12:00:00Z');
+    const h = await harness({ scopes: STATISTICS_SCOPES, clock });
+    const metrics = ['impressions'];
+    expect((await compare(h, { metrics })).data!.countedAt).toBeUndefined();
+    clock.time += 20 * 60_000;
+    const { data } = await compare(h, { metrics: ['impressions', 'reactions'] });
+    expect(data).toMatchObject({ posts: urns.map((urn) => found(urn, { impressions: 10, reactions: 8 })), countedAt: '2026-12-30T12:00:00.000Z' });
+    expect(h.linkedin.requests).toHaveLength(6);
+    // Also by itself, and only for the same period.
+    expect((await call(h, 'linkedin_get_post_statistics', { post: urns[0], metrics })).data!.countedAt).toBe('2026-12-30T12:00:00.000Z');
+    expect((await call(h, 'linkedin_get_post_statistics', { post: urns[0], metrics, from: '2026-12-01' })).data!.countedAt).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(7);
+    expect((await compare(h, { metrics, refresh: true })).data!.countedAt).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(10);
+    clock.time += 60 * 60_000 - 1;
+    await compare(h, { metrics });
+    expect(h.linkedin.requests).toHaveLength(10);
+    clock.time += 1;
+    await compare(h, { metrics });
+    expect(h.linkedin.requests).toHaveLength(13);
+  });
+
+  it('gives nobody the numbers of another account', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    const ask = async () => (await call(h, 'linkedin_get_post_statistics', { metrics: ['reactions'] })).data!.countedAt;
+    expect(await ask()).toBeUndefined();
+    expect(await ask()).toBeDefined();
+    h.auth.member = { id: 'grace', name: 'Grace Hopper' };
+    expect(await ask()).toBeUndefined();
+    h.auth.member = ADA;
+    expect(await ask()).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(3);
+  });
+
+  it('gives the others when LinkedIn refuses one, and fails when it refuses all', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    let refused = [urns[1]!];
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', ({ url }) => (refused.some((urn) => url.searchParams.get('entity')!.includes(urn)) ? Response.json({ message: 'Not yours' }, { status: 403 }) : undefined));
+    const metrics = ['impressions', 'reactions'];
+    const reason = (urn: string) => `LinkedIn didn't give the statistics of ${urn}: Not yours. It has them only for the signed-in member's own posts, not a Page's or someone else's: check whose post it is. Signing in again won't help with that.`;
+    const counts = { impressions: 10, reactions: 8 };
+    expect((await compare(h, { metrics })).data!.posts).toEqual([found(urns[0]!, counts), found(urns[1]!, {}, [{ metrics, reason: reason(urns[1]!) }]), found(urns[2]!, counts)]);
+    refused = urns;
+    expect((await compare(h, { metrics, refresh: true })).text).toBe(reason(urns[0]!));
+  });
+
+  it('stops asking once the limit of the day is reached', async () => {
+    const h = await harness({ scopes: STATISTICS_SCOPES });
+    h.linkedin.on('/rest/memberCreatorPostAnalytics', () => (h.linkedin.requests.length > 1 ? Response.json({ message: 'Slow down' }, { status: 429 }) : undefined));
+    const { data } = await compare(h, { posts: Array.from({ length: 20 }, (_, n) => `urn:li:share:${n + 1}`), metrics: ['impressions'] });
+    expect(data!.posts).toHaveLength(20);
+    expect(data!.posts[0]).toEqual(found('urn:li:share:1', { impressions: 10 }));
+    expect(data!.posts[19]).toEqual(found('urn:li:share:20', {}, [{ metrics: ['impressions'], reason: expect.stringMatching(/^LinkedIn's rate limit was reached/) }]));
+    expect(h.linkedin.requests.length).toBeLessThan(5);
+  });
+
+  it('takes one request for each kind of post of a Page', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    h.linkedin.unseenPosts.add(urns[2]!);
+    const metrics = ['impressions', 'clicks', 'saves'];
+    const missing = [{ metrics: ['saves'], reason: "LinkedIn doesn't count this for a Page's posts." }];
+    const args = { organization: '5', metrics: metrics.slice(0, 2) };
+    const counts = { impressions: 80, clicks: 9 };
+    expect((await compare(h, args)).data).toEqual({
+      organization: 'urn:li:organization:5',
+      posts: [found(urns[0]!, counts), found(urns[1]!, counts), found(urns[2]!, { impressions: 0, clicks: 0 })],
+    });
+    const which = '?q=organizationalEntity&organizationalEntity=urn:li:organization:5';
+    expect(asked(h)).toEqual([`${which}&shares=List(${urns[0]},${urns[2]})`, `${which}&ugcPosts=List(${urns[1]})`]);
+    // LinkedIn is said to refuse one of the kinds.
+    h.linkedin.on('/rest/organizationalEntityShareStatistics', ({ url }) => (url.searchParams.has('ugcPosts') ? Response.json({ message: 'Bad parameter' }, { status: 400 }) : undefined));
+    const partly = await compare(h, { ...args, refresh: true });
+    expect(partly.data!.posts.map(({ missing }: { missing?: object }) => missing)).toEqual([undefined, [{ metrics: ['impressions', 'clicks'], reason: expect.stringContaining('Bad parameter') }], undefined]);
+    expect((await compare(h, { ...args, posts: ['urn:li:ugcPost:2', 'urn:li:ugcPost:4'], refresh: true })).text).toMatch(/^LinkedIn didn't give the statistics of urn:li:ugcPost:2: Bad parameter\./);
+    const both = await harness({ scopes: [...LIST_PAGES_SCOPES, 'r_member_postAnalytics'] });
+    both.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    expect((await compare(both, { organization: '5', metrics })).data!.posts[0]).toEqual(found(urns[0]!, counts, missing));
+  });
+
+  it('says what cannot be compared, before it asks LinkedIn', async () => {
+    const h = await harness({ scopes: [...STATISTICS_SCOPES, 'rw_organization_admin'] });
+    expect((await compare(h, { post: urns[0] })).text).toBe('Pass either post or posts, not both.');
+    expect((await compare(h, { posts: [urns[0], urns[0]] })).text).toBe('These are all the same post, urn:li:share:1. Pass it as post, or others to compare it with.');
+    expect((await compare(h, { daily: true, from: '2026-10-01', to: '2026-10-02' })).text).toBe('Posts are compared by their sums. Leave out daily, or ask for the days of one post at a time.');
+    expect((await compare(h, { organization: '5', from: '2026-10-01' })).text).toBe("LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out posts for all of the Page's posts.");
+    expect((await compare(h, { posts: [urns[0], 'urn:li:activity:5'] })).text).toMatch(/^LinkedIn has statistics only by a post's share or ugcPost URN/);
+    expect(h.linkedin.requests).toEqual([]);
+  });
+});
+
 describe("statistics of a Page's posts", () => {
   const PAGE_STATISTICS_SCOPES = [...STATISTICS_SCOPES, 'rw_organization_admin'];
   const organization = 'urn:li:organization:5';
@@ -3332,13 +3672,14 @@ describe("statistics of a Page's posts", () => {
       organization,
       statistics: ofPost,
     });
-    expect((await statistics(h, { metrics: ['clicks', 'reactions', 'clicks'] })).data).toEqual({ organization, statistics: { reactions: 5, clicks: 9 } });
-    expect(h.linkedin.requests).toHaveLength(3);
+    // All numbers come in one answer, so a second question about the same posts takes no request.
+    expect((await statistics(h, { metrics: ['clicks', 'reactions', 'clicks'] })).data).toEqual({ organization, statistics: { reactions: 5, clicks: 9 }, countedAt: expect.any(String) });
+    expect(h.linkedin.requests).toHaveLength(2);
     // LinkedIn leaves out a post that nobody has seen.
     h.linkedin.unseenPosts.add('urn:li:share:43');
     expect((await statistics(h, { post: 'urn:li:share:43' })).data!.statistics).toEqual({ impressions: 0, membersReached: 0, reactions: 0, comments: 0, reposts: 0, clicks: 0 });
     h.linkedin.on('/rest/organizationalEntityShareStatistics', () => Response.json({ elements: [] }));
-    expect((await statistics(h, {})).data).toEqual({ organization, statistics: {} });
+    expect((await statistics(h, { refresh: true })).data).toEqual({ organization, statistics: {} });
   });
 
   it('adds up the days of a period, except for the members reached, who would count more than once', async () => {
@@ -3357,7 +3698,7 @@ describe("statistics of a Page's posts", () => {
         },
       ],
     });
-    expect((await statistics(h, { ...period, daily: true })).data).toEqual({
+    expect((await statistics(h, { ...period, daily: true, refresh: true })).data).toEqual({
       organization,
       ...period,
       statistics: sums,
@@ -3423,17 +3764,17 @@ describe("statistics of a Page's posts", () => {
     const PAGE_DETAILS = " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all.";
     const both = await admin();
     expect(await tool(both)).toEqual({
-      description: expect.stringMatching(new RegExp(`those of Pages they are super admin of\\. .*the metrics that matter\\.${PAGE_DETAILS}$`)),
+      description: expect.stringMatching(new RegExp(`those of Pages they are super admin of\\. .*the metrics that matter\\. To compare posts, pass them all as posts\\.${PAGE_DETAILS}$`)),
       organization:
         "The posts of this LinkedIn Page instead of the user's own: its organization ID, urn:li:organization:<ID> or the address of its admin view, which linkedin_list_pages finds. The user must be its super admin.",
       metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews', 'clicks'],
-      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page.',
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page; to compare the user\'s own posts, to impressions, reactions, comments.',
     });
     expect(both.client.getInstructions()).toContain("They also say how the user's own posts did, and those of LinkedIn Pages they are super admin of.\n");
 
     const pages = await admin([...DEFAULT_SCOPES, 'rw_organization_admin']);
     expect(await tool(pages)).toMatchObject({
-      description: `Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.${PAGE_DETAILS}`,
+      description: `Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one, several to compare or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.${PAGE_DETAILS}`,
       organization: expect.stringMatching(/^The LinkedIn Page: its organization ID, /),
       metrics: Object.keys(LAST_YEAR),
     });
@@ -3445,10 +3786,10 @@ describe("statistics of a Page's posts", () => {
 
     const own = await admin(STATISTICS_SCOPES);
     expect(await tool(own)).toMatchObject({
-      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\.$/),
+      description: expect.stringMatching(/^Says how one of .* LinkedIn has these only for the member's own posts, not a Page's or anyone else's\. Each metric .* the metrics that matter\. To compare posts, pass them all as posts\.$/),
       organization: undefined,
       metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews'],
-      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts.',
+      defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts; to compare the user\'s own posts, to impressions, reactions, comments.',
     });
     expect((await statistics(own, {})).text).toContain("Statistics of a Page's posts need \"List my LinkedIn Pages\" (LINKEDIN_LIST_PAGES) turned on for this connector (Community Management API).");
     expect(own.linkedin.requests).toEqual([]);
@@ -4047,6 +4388,34 @@ describe('signing in during a call', () => {
 });
 
 describe('authentication tools', () => {
+  it('tells the user of a newer version of the connector, once they are done', async () => {
+    let notice: string | undefined = 'Version 9.0.0 of the LinkedIn connector is out; this is 0.9.0.';
+    const h = await harness({ updateNotice: () => notice });
+    expect(h.client.getInstructions()!.split('\n').at(-1)).toBe(
+      `${notice} Tell the user once, after you have done what they asked for with these tools; don't update it unless they ask you to.`,
+    );
+    expect((await call(h, 'linkedin_auth_status')).data!.update).toBe(notice);
+    notice = undefined;
+    expect((await call(h, 'linkedin_auth_status')).data!.update).toBeUndefined();
+    expect((await harness({ updateNotice: () => undefined })).client.getInstructions()).not.toContain('is out');
+  });
+
+  it('finishes a sign-in with the address the user gives', async () => {
+    const auth = localAuth({ signedIn: false, member: ADA });
+    const h = await harness({ auth });
+    const address = 'http://localhost:8723/callback?code=x&state=y';
+    expect((await call(h, 'linkedin_login', { address })).data).toEqual({ alreadySignedIn: false, signedIn: true, name: 'Ada Lovelace', message: 'Signed in to LinkedIn as Ada Lovelace.' });
+    expect(auth.finished).toEqual([address]);
+    expect(auth.logins).toBe(0);
+    auth.finishLogin = async () => {
+      throw new Error('LinkedIn sign-in was not completed: The user cancelled');
+    };
+    expect(await call(h, 'linkedin_login', { address })).toMatchObject({ isError: true, text: expect.stringContaining('The user cancelled') });
+    // Claude sometimes passes "" for an argument it leaves out.
+    Object.assign(auth, { signedIn: false, browserOpened: false });
+    expect((await call(h, 'linkedin_login', { address: ' ' })).data).toMatchObject({ signedIn: false, message: expect.stringContaining('paste it here in the chat') });
+  });
+
   it('reports status', async () => {
     const h = await harness();
     expect((await call(h, 'linkedin_auth_status')).data).toMatchObject({ authenticated: true, message: 'Signed in as Ada.' });
@@ -4280,8 +4649,8 @@ describe('approval in the app', () => {
   const YES: Answer = { action: 'accept', content: { approve: true } };
 
   /** A client that can ask its user, whose `answer` it gives; notes the questions. */
-  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, localFileDirs, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }) }: { localFileDirs?: string[]; answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
-    const h = await harness({ scopes: configured, auth, askApproval, modern, localFileDirs, capabilities: { elicitation }, history: await newHistory() });
+  async function asking({ answer, elicitation = { form: {} }, askApproval = true, modern, localFileDirs, configured = scopes, auth = localAuth({ scopes: configured, member: ADA }), language }: { language?: string;  localFileDirs?: string[]; answer?: () => Answer; elicitation?: { form?: {}; url?: {} }; askApproval?: boolean; modern?: boolean; configured?: string[]; auth?: StubLocalAuth } = {}) {
+    const h = await harness({ scopes: configured, auth, askApproval, modern, localFileDirs, language, capabilities: { elicitation }, history: await newHistory() });
     const questions: string[] = [];
     const forms: unknown[] = [];
     if ('form' in elicitation || Object.keys(elicitation).length === 0) {
@@ -4333,6 +4702,72 @@ describe('approval in the app', () => {
     expect(nameless.questions).toEqual(['Publish this on LinkedIn now, as you? Anyone can see it.\n\nLaunch day']);
   });
 
+  it.each([['2025', false], ['2026', true]])('is asked for once, in the language the user has LinkedIn in (%s protocol)', async (_era, modern) => {
+    const german = (locale: unknown) => Response.json({ sub: 'abc123', name: 'Ada Lovelace', locale });
+    for (const locale of ['de-DE', { country: 'AT', language: 'de' }]) {
+      // Looked up on the way to the question, which has to read the same when the call comes again with the answer.
+      const { h, questions, forms } = await asking({ modern, auth: new StubLocalAuth() });
+      h.linkedin.on('/v2/userinfo', () => german(locale));
+      expect((await call(h, 'linkedin_create_post', { text: 'Launch **day**', allowReposts: false })).isError).toBe(false);
+      expect(questions).toEqual([
+        'Das jetzt auf LinkedIn veröffentlichen? Als: Ada Lovelace. Alle können es sehen. Niemand kann es teilen.\n\nLaunch **day**\n\n' +
+          'Hinweis: Der Text enthält Markdown-Fettschrift (**so**), die LinkedIn mitsamt den Sternchen anzeigt.',
+      ]);
+      expect(forms).toMatchObject([{ properties: { approve: { title: 'Ja, ausführen' } } }]);
+    }
+  });
+
+  it('is asked for in the same language for everything there is to ask', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'pl_PL' } });
+    const { h, questions } = await asking({ auth });
+    const post = 'https://www.linkedin.com/feed/update/urn:li:share:42/';
+    const comment = 'urn:li:comment:(urn:li:activity:1,2)';
+    const link = 'https://www.linkedin.com/feed/update/urn:li:activity:1/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A1%2C2%29';
+    await call(h, 'linkedin_edit_post', { post, text: 'Nowy @Ada' });
+    await call(h, 'linkedin_delete_post', { post });
+    await call(h, 'linkedin_comment_on_post', { post, text: 'Brawo' });
+    await call(h, 'linkedin_comment_on_post', { post: 'urn:li:activity:1', replyTo: comment, text: 'Brawo' });
+    await call(h, 'linkedin_edit_comment', { post, comment: '7', text: 'Super' });
+    await call(h, 'linkedin_react_to_post', { post, reaction: 'insightful' });
+    await call(h, 'linkedin_remove_reaction', { post: 'urn:li:activity:1', comment });
+    await call(h, 'linkedin_delete_comment', { post, comment: '7', organization: '77' });
+    expect(questions).toEqual([
+      `Zastąpić teraz tekst tego posta na LinkedIn?\n${post}\n\nNowy @Ada\n\nUwaga: @Wzmianki nikogo nie oznaczają: „@Imię” pojawia się jako zwykły tekst i nikt nie dostaje powiadomienia. Oznaczać można tylko firmy.`,
+      `Usunąć trwale ten post na LinkedIn wraz z komentarzami i reakcjami?\n${post}\n\nNowy @Ada`,
+      `Skomentować teraz ten post na LinkedIn? Jako: Ada Lovelace.\n${post}\n\nBrawo`,
+      `Odpowiedzieć teraz na ten komentarz na LinkedIn? Jako: Ada Lovelace.\n${link}\n\nBrawo`,
+      `Zastąpić teraz tekst komentarza 7 (autor: Ada Lovelace) do tego posta na LinkedIn?\n${post}\n\nSuper`,
+      `Zareagować teraz na ten post na LinkedIn: 💡? Jako: Ada Lovelace.\n${post}`,
+      `Cofnąć reakcję (autor: Ada Lovelace) na ten komentarz na LinkedIn?\n${link}`,
+      `Usunąć trwale komentarz 7 (autor: strona https://www.linkedin.com/company/77/) do tego posta na LinkedIn?\n${post}\n\nSuper`,
+    ]);
+  });
+
+  it('says in that language what is attached, and what an edit changes', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'fr_FR' } });
+    const { h, questions } = await asking({ auth });
+    await writeFile(join(files, 'plage.heic'), HEIC);
+    const { postUrn } = (await call(h, 'linkedin_create_post', { text: 'À la plage', images: [{ source: 'plage.heic', altText: 'Du sable' }] })).data!;
+    await call(h, 'linkedin_edit_post', { post: postUrn, text: 'À la mer' });
+    await call(h, 'linkedin_create_post', { text: 'Sondage', poll: { question: 'Oui ?', options: ['Oui', 'Non'], days: 1 } });
+    await call(h, 'linkedin_create_post', { text: 'Film', video: { source: 'clip.mp4', title: 'Démo', captions: dataUri('text/plain', SRT), thumbnail: 'photo.png' } });
+    expect(questions).toEqual([
+      `Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec l’image "plage.heic" (HEIC converti en JPEG, 1 KB), provenant de ${files}.\n\nÀ la plage\n\n` +
+        'Remarque : L’image est décrite ainsi aux lecteurs d’écran : « Du sable ».',
+      `Remplacer le texte de ce post LinkedIn maintenant ?\nhttps://www.linkedin.com/feed/update/${postUrn}/\n\nModifications du dernier texte publié d’ici : "plage" → "mer".\n\nÀ la mer`,
+      'Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec un sondage de 1 jour : Oui ? (Oui / Non)\n\nSondage',
+      `Publier ceci sur LinkedIn maintenant ? En tant que : Ada Lovelace. Tout le monde peut le voir.\n\nAvec la vidéo "clip.mp4" (MP4, 1 KB), provenant de ${files}, avec le titre « Démo », et avec ` +
+        `les sous-titres (SRT, 1 KB) et la miniature "photo.png" (PNG, 1 KB), provenant de ${files}.\n\nFilm`,
+    ]);
+  });
+
+  it('is asked for in the language the settings name, whatever LinkedIn is in', async () => {
+    const auth = localAuth({ scopes, member: { ...ADA, language: 'pl_PL' } });
+    const { h, questions } = await asking({ auth, language: 'nl' });
+    await call(h, 'linkedin_create_post', { text: 'Dag' });
+    expect(questions).toEqual(['Dit nu op LinkedIn plaatsen? Als: Ada Lovelace. Iedereen kan het zien.\n\nDag']);
+  });
+
   it.each([['2025', false], ['2026', true]])('is asked for before anything is published (%s protocol)', async (_era, modern) => {
     const { h, questions, events } = await asking({ modern });
     const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
@@ -4351,7 +4786,7 @@ describe('approval in the app', () => {
       expect(questions).toHaveLength(1);
       expect(writes(h)).toEqual([]);
       expect((await call(h, 'linkedin_list_posts')).data).toEqual({ matched: 0, posts: [] });
-      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel' ? 'closed' : 'declined') });
+      expect(events[0]).toMatchObject({ tool: 'linkedin_create_post', ok: false, error: new DeclinedError(action === 'cancel' ? 'closed' : 'declined', 'Yes, go ahead') });
     }
   });
 
@@ -4375,7 +4810,7 @@ describe('approval in the app', () => {
       'The connector\'s question was sent back without a yes to "Yes, go ahead", so nothing was done. If the user saw it, ask them whether they want this: if so, call the tool again, and have them turn that on before they accept. ' +
         "If they never saw it, this app accepts questions by itself, and trying again won't help, not even after a yes in the chat: tell them to do this in an app, or with settings, that lets them answer.",
     );
-    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: false, error: new DeclinedError('blank') }]);
+    expect(events).toMatchObject([{ tool: 'linkedin_create_post', ok: false, error: new DeclinedError('blank', 'Yes, go ahead') }]);
   });
 
   it.each<[string, Record<string, unknown>, string, string]>([

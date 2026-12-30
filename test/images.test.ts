@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UserInputError } from '../src/errors.js';
+import { convertImage, smallCopy, TooManyPixelsError } from '../src/linkedin/images.js';
+import { formatName, imagePixels, loadMedia } from '../src/linkedin/media.js';
+import { dataUri, PNG } from './helpers/http.js';
+import { HEIC, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
+
+const LIMIT = 1_000_000;
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Where a JPEG or PNG says how large it is, width first. */
+function sizeOf(data: Buffer): [number, number] {
+  if (data[0] === 0x89) return [data.readUInt32BE(16), data.readUInt32BE(20)];
+  for (let at = 2; ; at += 2 + data.readUInt16BE(at + 2)) {
+    if (data[at + 1] === 0xc0 || data[at + 1] === 0xc2) return [data.readUInt16BE(at + 7), data.readUInt16BE(at + 5)];
+  }
+}
+
+describe('converting images', () => {
+  it.each([
+    ['HEIC', 'heic', HEIC],
+    ['WebP', 'webp', WEBP],
+  ] as const)('makes a JPEG of a %s image, as large as that', async (_name, format, data) => {
+    const { data: jpeg, mimeType } = await convertImage(data, format, LIMIT);
+    expect(mimeType).toBe('image/jpeg');
+    expect(jpeg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+    expect(sizeOf(jpeg)).toEqual([64, 48]);
+    // The question to the user stands for the file, so the same one has to come out the same.
+    expect((await convertImage(data, format, LIMIT)).data.equals(jpeg)).toBe(true);
+  });
+
+  it('makes a PNG of an image that is see-through in places, which a JPEG cannot be', async () => {
+    const { data, mimeType } = await convertImage(SEE_THROUGH_WEBP, 'webp', LIMIT);
+    expect(mimeType).toBe('image/png');
+    expect(sizeOf(data)).toEqual([64, 48]);
+    // RGBA.
+    expect(data[25]).toBe(6);
+  });
+
+  it.each([
+    ['heic', HEIC],
+    ['webp', WEBP],
+  ] as const)('refuses a %s image with more pixels than allowed', async (format, data) => {
+    await expect(convertImage(data, format, 64 * 48 - 1)).rejects.toThrow(new TooManyPixelsError(64 * 48));
+    expect((await convertImage(data, format, 64 * 48)).mimeType).toBe('image/jpeg');
+  });
+
+  it.each([
+    ['heic', HEIC.subarray(0, 60)],
+    ['webp', WEBP.subarray(0, 24)],
+    ['webp', Buffer.concat([WEBP.subarray(0, 32), Buffer.alloc(20)])],
+  ] as const)('fails for a damaged %s image, and goes on with the next', async (format, data) => {
+    await expect(convertImage(data, format, LIMIT)).rejects.toThrow();
+    expect((await convertImage(WEBP, 'webp', LIMIT)).mimeType).toBe('image/jpeg');
+  });
+
+  it('keeps what the codecs print about a damaged image off stdout, where it would break the MCP protocol', async () => {
+    const written = [process.stdout, process.stderr].map((stream) => vi.spyOn(stream, 'write'));
+    await expect(convertImage(HEIC.subarray(0, 60), 'heic', LIMIT)).rejects.toThrow('no image in it');
+    for (const write of written) expect(write).not.toHaveBeenCalled();
+  });
+
+  it('stops when the call is cancelled, before and during a conversion', async () => {
+    const reason = new Error('cancelled');
+    await expect(convertImage(HEIC, 'heic', LIMIT, AbortSignal.abort(reason))).rejects.toBe(reason);
+    const cancellation = new AbortController();
+    const conversion = convertImage(HEIC, 'heic', LIMIT, cancellation.signal);
+    setImmediate(() => cancellation.abort(reason));
+    await expect(conversion).rejects.toBe(reason);
+  });
+
+  it('makes small copies for Claude to look at, never larger than the image', async () => {
+    const { data: jpeg } = await convertImage(WEBP, 'webp', LIMIT);
+    const { data: png } = await convertImage(SEE_THROUGH_WEBP, 'webp', LIMIT);
+    for (const [data, format] of [[jpeg, 'jpeg'], [png, 'png']] as const) {
+      const small = await smallCopy(data, format, 32);
+      expect([small.mimeType, ...sizeOf(small.data)]).toEqual(['image/jpeg', 32, 24]);
+      expect(sizeOf((await smallCopy(data, format, 500)).data)).toEqual([64, 48]);
+    }
+  });
+});
+
+describe('loading images LinkedIn does not take', () => {
+  it.each([
+    ['HEIC', 'image/heic', HEIC, 'image/jpeg', 'JPEG'],
+    ['WebP', 'image/webp', WEBP, 'image/jpeg', 'JPEG'],
+    ['WebP', 'image/webp', SEE_THROUGH_WEBP, 'image/png', 'PNG'],
+  ])('converts a %s image', async (from, type, data, mimeType, format) => {
+    const media = await loadMedia(dataUri(type, data), 'image', {});
+    expect(media).toMatchObject({ mimeType, convertedFrom: from });
+    expect(formatName(media)).toBe(format);
+    expect(imagePixels(media.data)).toBe(64 * 48);
+  });
+
+  it('leaves the ones LinkedIn takes as they are', async () => {
+    expect(await loadMedia(dataUri('image/png', PNG), 'image', {})).toEqual({ data: PNG, mimeType: 'image/png' });
+  });
+
+  it('says what to do about one that is damaged or too large', async () => {
+    const damaged = dataUri('image/webp', WEBP.subarray(0, 24));
+    await expect(loadMedia(damaged, 'image', {})).rejects.toThrow(
+      new UserInputError(
+        `"${damaged}" is a WebP image, which LinkedIn doesn't take. It couldn't be converted (Decoding error). Convert it to JPEG or PNG first (on a Mac, open it in Preview and choose File → Export).`,
+      ),
+    );
+    // Says that it has 8000 by 6000 pixels.
+    const large = Buffer.from(WEBP);
+    large.writeUInt32LE(((7999 | (5999 << 14)) >>> 0), 21);
+    await expect(loadMedia(dataUri('image/webp', large), 'image', {})).rejects.toThrow('It has 48 megapixels, and the connector converts images of up to 12. Convert it to JPEG or PNG first');
+    // As far as the user's own computer is concerned, that is fine.
+    await expect(loadMedia(dataUri('image/webp', large), 'image', { localFileDirs: [] })).rejects.toThrow("couldn't be converted");
+  });
+});

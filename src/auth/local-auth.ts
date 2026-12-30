@@ -5,6 +5,7 @@ import { checkClientId, isExpired, refreshAccessToken, type LinkedInOAuthApp, ty
 import type { ApiVersion } from '../linkedin/versions.js';
 import { HOMEPAGE, NAME } from '../version.js';
 import { LoopbackLogin } from './loopback-login.js';
+import { memberInfo } from './member.js';
 import { sessionStatus } from './status.js';
 import { LockedTokenError, TokenStore, type StoredToken } from './token-store.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from './types.js';
@@ -33,13 +34,13 @@ export function signInPageHint(redirectUri: string): string {
 
 /**
  * For a sign-in page that didn't open here, often because this is a server the user is connected to: LinkedIn sends their
- * browser to localhost, which is then their own computer, where no connector listens.
+ * browser to localhost, which is then their own computer, where no connector listens. `paste` says where the address it ends on goes.
  */
-export function otherComputerHint(redirectUri: string): string {
-  const { hostname, port } = new URL(redirectUri);
+export function otherComputerHint(redirectUri: string, paste: string): string {
+  const { host } = new URL(redirectUri);
   return (
-    `If your browser is on another computer than the connector, for example because you use Claude over SSH, first run "ssh -L ${port}:${hostname}:${port} <server>" there and leave it open. ` +
-    `Otherwise approving access ends on a page at ${hostname}:${port} that can't be reached, and you stay signed out.`
+    `If your browser is on another computer than the connector, for example because you use Claude over SSH, approving access ends on a page at ${host} that can't be reached. ` +
+    `That is fine: copy the whole address of that page from the address bar, and ${paste}.`
   );
 }
 
@@ -244,6 +245,12 @@ export class LocalAuth implements LinkedInAuth {
     return flow.completion;
   }
 
+  /** Finishes the sign-in that is waiting with the address LinkedIn sent a browser to that can't reach this computer. */
+  async finishLogin(address: string): Promise<string | undefined> {
+    this.loopback ??= this.newLoopback();
+    return this.loopback.finish(address);
+  }
+
   /**
    * Opens a sign-in page once: every tool call made while signed out (parallel ones, retries) joins the sign-in
    * that is waiting, and would otherwise open another tab of it. Each sign-in has its own URL. Resolves with
@@ -257,9 +264,12 @@ export class LocalAuth implements LinkedInAuth {
   }
 
   private startLoopback() {
-    const app = this.oauthApp();
-    this.loopback ??= new LoopbackLogin({ app, redirectUri: this.config.redirectUri, onTokens: (tokens) => this.saveTokens(tokens) });
+    this.loopback ??= this.newLoopback();
     return this.loopback.start();
+  }
+
+  private newLoopback(): LoopbackLogin {
+    return new LoopbackLogin({ app: this.oauthApp(), redirectUri: this.config.redirectUri, onTokens: (tokens) => this.saveTokens(tokens) });
   }
 
   async logout(): Promise<boolean> {
@@ -278,7 +288,7 @@ export class LocalAuth implements LinkedInAuth {
     try {
       const { version, fetch } = this.options;
       const info = await new LinkedInClient({ accessToken: tokens.accessToken, version, apiBaseUrl: this.config.apiBaseUrl, fetch }).getUserInfo();
-      member = { id: info.sub, name: info.name, email: info.email };
+      member = memberInfo(info);
     } catch {
       // Without the openid/profile scopes there is no userinfo; posting will report the problem.
     }
@@ -288,5 +298,5 @@ export class LocalAuth implements LinkedInAuth {
 }
 
 function memberFields(member: MemberInfo | undefined): Partial<LinkedInSession> {
-  return member ? { memberId: member.id, name: member.name, email: member.email } : {};
+  return member ? { memberId: member.id, name: member.name, email: member.email, language: member.language } : {};
 }

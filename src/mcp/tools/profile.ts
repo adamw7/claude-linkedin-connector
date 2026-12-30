@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { memberInfo } from '../../auth/member.js';
 import { UserInputError } from '../../errors.js';
 import { findProfileExports, PROFILE_SECTIONS, readExportedProfile } from '../../linkedin/exported-profile.js';
 import { personUrn } from '../../linkedin/urn.js';
@@ -34,7 +35,7 @@ export function registerProfileTools(toolkit: Toolkit): void {
     async (_args, { connect }) => {
       const { client, session } = await connect();
       const info = await client.getUserInfo();
-      await auth.rememberMember({ id: info.sub, name: info.name, email: info.email }, session);
+      await auth.rememberMember(memberInfo(info), session);
       const locale = typeof info.locale === 'string' ? info.locale : [info.locale?.language, info.locale?.country].filter(Boolean).join('_');
       return {
         memberUrn: personUrn(info.sub),

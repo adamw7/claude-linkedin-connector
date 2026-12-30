@@ -1,5 +1,6 @@
 import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthMetadata, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
+import { memberInfo } from '../auth/member.js';
 import type { RemoteConfig } from '../config.js';
 import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
@@ -26,6 +27,8 @@ export interface LinkedInGrant {
   sub?: string;
   name?: string;
   email?: string;
+  /** What the member uses LinkedIn in. */
+  lang?: string;
 }
 
 interface AuthorizationRequest {
@@ -382,7 +385,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const { version, fetch } = options;
       const info = await new LinkedInClient({ accessToken: grant.at, version, apiBaseUrl: config.apiBaseUrl, fetch }).getUserInfo();
       // An unconfirmed email could be anyone's address, so only a verified one may match the allowlist.
-      grant = { ...grant, sub: info.sub, name: info.name, email: info.email_verified === true ? info.email : undefined };
+      grant = { ...grant, sub: info.sub, name: info.name, email: info.email_verified === true ? info.email : undefined, lang: memberInfo(info).language };
     } catch (error) {
       // Without OpenID scopes there is no userinfo; tools report what is missing. With them, this is why a member on
       // the allowlist is refused.

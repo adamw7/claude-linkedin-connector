@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.8.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments on them, and say how your posts did: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, keep drafts for later, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments on them, and say how your posts did: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -34,7 +34,8 @@
         "LINKEDIN_STATISTICS": "${user_config.statistics}",
         "LINKEDIN_READ_PAGES": "${user_config.read_pages}",
         "LINKEDIN_ASK_APPROVAL": "${user_config.ask_approval}",
-        "LINKEDIN_FILE_DIRS": "${user_config.file_dirs}"
+        "LINKEDIN_FILE_DIRS": "${user_config.file_dirs}",
+        "LINKEDIN_CHECK_UPDATES": "${user_config.check_updates}"
       }
     }
   },
@@ -44,6 +45,10 @@
     { "name": "linkedin_read_connections", "description": "Search your connections in LinkedIn's data export." },
     { "name": "linkedin_preview_post", "description": "Check a post and its link preview card before publishing." },
     { "name": "linkedin_create_post", "description": "Publish a post, optionally with a link preview, images, a document, a video or a poll, or repost one." },
+    { "name": "linkedin_save_draft", "description": "Keep a post on this computer to publish later." },
+    { "name": "linkedin_list_drafts", "description": "List your drafts, and which are due." },
+    { "name": "linkedin_delete_draft", "description": "Delete a draft." },
+    { "name": "linkedin_find_company", "description": "Find the name and ID it takes to tag a company." },
     { "name": "linkedin_edit_post", "description": "Change the text of one of your posts." },
     { "name": "linkedin_delete_post", "description": "Delete one of your posts." },
     { "name": "linkedin_list_posts", "description": "Find the posts you published from Claude, and your others in LinkedIn's data export, to edit or delete them." },
@@ -61,6 +66,7 @@
     { "name": "linkedin_login", "description": "Sign in to LinkedIn in your browser." },
     { "name": "linkedin_logout", "description": "Forget the stored LinkedIn token." }
   ],
+  "prompts_generated": true,
   "keywords": ["linkedin", "social media", "posting", "mcp"],
   "compatibility": {
     "platforms": ["darwin", "win32", "linux"],
@@ -134,6 +140,13 @@
       "title": "Folders for local files",
       "description": "Comma-separated folders Claude may read images, documents, videos and Connections.csv from, instead of Downloads, Desktop and Pictures: list those too to keep them. Leave empty for the defaults.",
       "default": "",
+      "required": false
+    },
+    "check_updates": {
+      "type": "boolean",
+      "title": "Tell me about new versions",
+      "description": "Look once a day whether a newer version of the connector is out, and have Claude tell you. Only npm's registry is asked for the version number, and told nothing about you.",
+      "default": true,
       "required": false
     }
   }

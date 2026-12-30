@@ -68,8 +68,17 @@ export function refreshAccessToken(app: LinkedInOAuthApp, refreshToken: string):
  * against the credentials, so the sign-in goes on and shows.
  */
 export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
-  const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000).catch(() => undefined);
-  if (answer && refusesCredentials(answer.json.error)) throw refusalFrom(answer);
+  await testCredentials(app).catch((error: unknown) => {
+    if (error instanceof LinkedInOAuthError) throw error;
+  });
+}
+
+/** Like {@link checkCredentials}, but fails also when LinkedIn can't be asked. Resolves with whether it surely accepts them: something in between may have answered. */
+export async function testCredentials(app: LinkedInOAuthApp): Promise<boolean> {
+  const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000);
+  if (refusesCredentials(answer.json.error)) throw refusalFrom(answer);
+  // About the token, which it only tells an app it knows.
+  return answer.response.ok && 'active' in answer.json;
 }
 
 /**

@@ -11,15 +11,16 @@ const MAX_OPTION_CHARACTERS = 30;
 export const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 14: 'FOURTEEN_DAYS' } as const satisfies Record<number, PollDuration>;
 
 /** How Claude can tag a company in the text of a post. */
-export const TAGGING =
+export const tagging = ({ findsCompanies }: Pick<Toolkit, 'findsCompanies'>) =>
   `To tag a company, write ${COMPANY_TAG_FORMAT}: LinkedIn only makes it a tag if the name is exactly its LinkedIn Page's, upper and lower case included, ` +
-  'and shows plain text otherwise, so never guess the name or the ID: ask the user. People can\'t be tagged: "@Name" shows as plain text.';
+  `and shows plain text otherwise, so never guess the name or the ID: ${findsCompanies ? 'look with linkedin_find_company, then ask the user' : 'ask the user'}. ` +
+  'People can\'t be tagged: "@Name" shows as plain text.';
 
 /** What a post can be made of: the arguments of the tools that publish and preview one. */
-export const postInput = ({ mediaSources, sources, withOrganization }: Pick<Toolkit, 'mediaSources' | 'sources' | 'withOrganization'>) =>
+export const postInput = ({ mediaSources, sources, withOrganization, findsCompanies }: Pick<Toolkit, 'mediaSources' | 'sources' | 'withOrganization' | 'findsCompanies'>) =>
   withOrganization({
     text: limitedText(MAX_POST_CHARACTERS, 'post text').describe(
-      `The post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); line breaks are kept and #hashtags become links. ${TAGGING} Special characters are escaped automatically.`,
+      `The post text, max ${MAX_POST_CHARACTERS} characters. Plain text only (no Markdown); line breaks are kept and #hashtags become links. ${tagging({ findsCompanies })} Special characters are escaped automatically.`,
     ),
     visibility: z.enum(['PUBLIC', 'CONNECTIONS']).default('PUBLIC').describe(
       "PUBLIC: anyone on or off LinkedIn. CONNECTIONS: 1st-degree connections only (not for a Page's posts, which are public).",

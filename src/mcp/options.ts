@@ -1,3 +1,4 @@
+import type { Drafts } from '../auth/drafts.js';
 import type { PostHistory } from '../auth/post-history.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import type { Feature } from '../linkedin/scopes.js';
@@ -5,6 +6,8 @@ import type { ApiVersion } from '../linkedin/versions.js';
 import type { Approval } from './approval.js';
 import type { Mode } from './errors.js';
 import type { MediaBudget } from './media-budget.js';
+import type { StatisticsCache } from './statistics-cache.js';
+import type { UploadPage } from './upload-page.js';
 
 export interface ConnectorOptions {
   mode: Mode;
@@ -20,6 +23,10 @@ export interface ConnectorOptions {
   localFileDirs?: string[];
   /** Local mode: remembers published posts, so later conversations can find them to edit or delete. */
   history?: PostHistory;
+  /** Local mode: posts the user saved for later. */
+  drafts?: Drafts;
+  /** Local mode: what to tell the user about a newer version of the connector, if there is one. */
+  updateNotice?: () => string | undefined;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   /**
@@ -27,6 +34,8 @@ export interface ConnectorOptions {
    * app, or has Claude do so where the app can't show its question. On by default; otherwise only Claude's instructions say to ask.
    */
   askApproval?: boolean;
+  /** The language to ask the user in, instead of the one of their LinkedIn profile. */
+  language?: string;
   /**
    * Makes the codes that show, where the app can't ask, that Claude was given the question for exactly this. Keep it the same from
    * one call to the next, and known to nobody. On a server for several accounts, each needs its own: else one of them could
@@ -35,6 +44,10 @@ export interface ConnectorOptions {
   confirmationKey: string;
   /** Remote mode: shared by all calls, limits how much media they hold in memory together. */
   mediaBudget?: MediaBudget;
+  /** Remote mode: where the user uploads files of their own. */
+  uploadPage?: UploadPage;
+  /** Remote mode: shared by all calls, as each has a server of its own; keeps the statistics LinkedIn gave for a while. */
+  statisticsCache?: StatisticsCache;
   /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */
   onToolCall?: (event: ToolCallEvent) => void;
   /** Is given every tool call under way, so that the process can let them finish before it exits. */

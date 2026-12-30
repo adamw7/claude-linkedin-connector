@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import type { Response } from 'express';
 import { escapeHtml, page, type PageOutcome } from '../html.js';
+import { type UploadKind, UPLOADS } from '../mcp/upload-page.js';
 import type { OAuthClient } from './clients.js';
 
 const SECURITY_HEADERS = {
@@ -11,8 +13,8 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-export function sendPage(res: Response, status: number, title: string, body: string, outcome?: PageOutcome): void {
-  res.status(status).set(SECURITY_HEADERS).type('html').send(page(title, body, outcome));
+export function sendPage(res: Response, status: number, title: string, body: string, outcome?: PageOutcome, headers: Record<string, string> = {}): void {
+  res.status(status).set({ ...SECURITY_HEADERS, ...headers }).type('html').send(page(title, body, outcome));
 }
 
 /** Turns down a request made in a browser. */
@@ -52,4 +54,78 @@ ${
   </div>
 </form>`;
   sendPage(res, 200, `Connect LinkedIn to ${name}`, body);
+}
+
+/** What the upload page does: it sends each file on its own, as they are, with the ticket that follows the # in the address. */
+const UPLOAD_SCRIPT = `
+const [input, list, done, codes, copy, note] = ['files', 'list', 'done', 'codes', 'copy', 'note'].map((id) => document.getElementById(id));
+const ticket = location.hash.slice(1);
+const receipts = [];
+const line = () => {
+  const item = document.createElement('p');
+  list.append(item);
+  return (text) => { item.textContent = text; };
+};
+const send = (file, say) => new Promise((resolve) => {
+  const request = new XMLHttpRequest();
+  request.open('POST', '/upload');
+  request.setRequestHeader('X-Upload-Ticket', ticket);
+  request.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+  request.setRequestHeader('Content-Type', 'application/octet-stream');
+  request.upload.onprogress = ({ loaded, total }) => say(loaded < total ? Math.floor((loaded / total) * 100) + ' %' : 'passing it on to LinkedIn …');
+  request.onerror = () => resolve({ error: 'the connection was lost. Choose it again.' });
+  request.onload = () => {
+    try { resolve(JSON.parse(request.responseText)); } catch { resolve({ error: 'it was refused (HTTP ' + request.status + '). It may be too large.' }); }
+  };
+  request.send(file);
+});
+input.addEventListener('change', async () => {
+  const files = [...input.files];
+  input.disabled = true;
+  for (const file of files) {
+    const show = line();
+    const say = (text) => show(file.name + ': ' + text);
+    say('waiting …');
+    const { receipt, error, error_description } = await send(file, say);
+    // The server's messages about a file start with its name.
+    if (receipt) say('uploaded');
+    else if (error[0] === '"') show(error);
+    else say(error_description || error);
+    if (receipt) receipts.push(receipt);
+  }
+  input.value = '';
+  input.disabled = false;
+  if (receipts.length === 0) return;
+  codes.value = receipts.join('\\n');
+  done.hidden = false;
+  copy.focus();
+});
+copy.addEventListener('click', async () => {
+  codes.select();
+  try { await navigator.clipboard.writeText(codes.value); } catch { document.execCommand('copy'); }
+  note.textContent = 'Copied. Now go back to Claude and paste it.';
+});
+if (!ticket) { input.disabled = true; line()('This link is not complete. Ask Claude for a new one, and open it as it is.'); }
+`;
+
+/** The page where the user uploads files for a post. It says nothing about them or their account, as anyone can open it: only the ticket in the link lets them upload. */
+export function sendUploadPage(res: Response, { kind, count }: { kind: UploadKind; count: number }): void {
+  const { noun, accept } = UPLOADS[kind];
+  const nonce = randomBytes(16).toString('base64');
+  const several = count > 1;
+  const body = `
+<h1>Upload ${several ? `${noun}s` : `${noun === 'image' ? 'an' : 'a'} ${noun}`} for your LinkedIn post</h1>
+<p>${several ? 'They go' : 'It goes'} to your LinkedIn account, ready for the post. <strong>Nothing is published</strong> until you say so in Claude.</p>
+<noscript><p class="warning">This page needs JavaScript. Turn it on, or give Claude a link to the file instead.</p></noscript>
+<p><input type="file" id="files" accept="${accept}" aria-label="Choose ${several ? `${noun}s` : `the ${noun}`}"${several ? ' multiple' : ''}></p>
+<div id="list" role="status"></div>
+<div id="done" hidden>
+  <p>Copy this and paste it into your chat with Claude:</p>
+  <textarea class="address" id="codes" rows="4" readonly aria-label="What to paste into Claude"></textarea>
+  <div class="actions"><button class="primary" type="button" id="copy">Copy</button></div>
+  <p id="note" role="status"></p>
+</div>
+<script nonce="${nonce}">${UPLOAD_SCRIPT}</script>`;
+  const policy = `${SECURITY_HEADERS['Content-Security-Policy']}; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'`;
+  sendPage(res, 200, 'Upload for your LinkedIn post', body, undefined, { 'Content-Security-Policy': policy });
 }

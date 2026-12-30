@@ -26,11 +26,11 @@ export class ConnectorAuth implements LinkedInAuth {
     if (isExpired(grant.exp, this.now())) {
       throw new NotAuthenticatedError('The LinkedIn authorization has expired.', { hint: RECONNECT_HINT });
     }
-    return { accessToken: grant.at, scopes: grant.sc, expiresAt: grant.exp, memberId: grant.sub, name: grant.name, email: grant.email };
+    return { accessToken: grant.at, scopes: grant.sc, expiresAt: grant.exp, memberId: grant.sub, name: grant.name, email: grant.email, language: grant.lang };
   }
 
   async rememberMember(member: MemberInfo): Promise<void> {
-    if (this.grant) this.grant = { ...this.grant, sub: member.id, name: member.name ?? this.grant.name };
+    if (this.grant) this.grant = { ...this.grant, sub: member.id, name: member.name ?? this.grant.name, lang: member.language ?? this.grant.lang };
   }
 
   /** From the next request on, the client is told to have the user reconnect. */

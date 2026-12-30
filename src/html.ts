@@ -116,6 +116,11 @@ export function page(title: string, body: string, outcome?: PageOutcome): string
   li + li { border-top: 1px solid var(--border); }
   li::before { content: ""; position: absolute; left: .4rem; top: 1rem; width: .35rem; height: .7rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
   .address { display: block; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: .95rem; user-select: all; -webkit-user-select: all; }
+  textarea.address { width: 100%; resize: vertical; font: .85rem/1.4 ui-monospace, monospace; }
+  input[type=file] { max-width: 100%; font: inherit; color: var(--fg); }
+  input[type=file]::file-selector-button { min-height: 2.75rem; margin-right: 1rem; padding: .5rem 1.25rem; border: 0; border-radius: 999px; background: var(--accent); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }
+  #list p { margin: 0 0 .5rem; }
+  #note { margin-top: 1rem; }
   .warning { padding: .75rem 1rem; border-radius: 8px; border: 1px solid var(--problem); color: var(--fg); }
   .actions { display: flex; flex-wrap: wrap-reverse; gap: .75rem; justify-content: flex-end; margin-top: 1.5rem; }
   button { min-height: 2.75rem; padding: .5rem 1.25rem; border: 1px solid var(--muted); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }

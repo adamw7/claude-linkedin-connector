@@ -24,7 +24,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 | `ALLOWED_HOSTS` is your domain | Rejects requests for other host names (DNS rebinding) |
 | `TRUST_PROXY` is the number of proxies in front | Rate limits and logs then see real client addresses instead of the proxy's |
 | `KEEP_ALIVE_TIMEOUT` is above your proxy's upstream idle timeout | Otherwise some requests fail with 502; see [Behind your own proxy](#behind-your-own-proxy) |
-| The container may use 768 MB of memory | Enough for the default `MEDIA_MEMORY`; see [Memory](#memory) |
+| The container may use 1 GB of memory | Enough for the default `MEDIA_MEMORY`; see [Memory](#memory) |
 | Health checks use `GET /healthz` | Answers `{"status":"ok"}` whatever the `Host` header, without calling LinkedIn, so an outage there won't restart your containers |
 | The orchestrator's stop grace period is above `SHUTDOWN_TIMEOUT` (8 s) | Uploads in flight get to finish |
 | stderr is collected | Logs are JSON lines, including the audit trail of tool calls |
@@ -127,7 +127,7 @@ spec:
               cpu: 50m
               memory: 128Mi
             limits:
-              memory: 768Mi # mostly media uploads in flight; see Memory below
+              memory: 1Gi # mostly media uploads in flight; see Memory below
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -148,7 +148,7 @@ spec:
 ```
 
 Point an Ingress for your domain at the Service on port 80, set up as [below](#behind-your-own-proxy). For ingress-nginx, raise
-the body limit of 1 MB with the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 30m`. To accept TLS 1.3 only, set
+the body limit of 1 MB with the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 100m`. To accept TLS 1.3 only, set
 `ssl-protocols: "TLSv1.3"` in the controller's ConfigMap, which applies to every Ingress it serves.
 
 ## Other platforms
@@ -163,8 +163,8 @@ With a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
 
 - pass the original `Host` header through and set `X-Forwarded-For`;
 - accept TLS 1.3 only, as the connector's own outbound connections do;
-- let request bodies of up to 30 MB (media sent inline) through as they come, with their `Content-Length` and not compressed:
-  the server refuses those of more than 256 KB without one with `413`;
+- let request bodies through as they come, with their `Content-Length` and not compressed, of up to 30 MB on `/mcp` (media sent inline) and 100 MB on
+  `/upload` (files people [upload](#the-upload-page)): the server refuses those without one there, and on `/mcp` those of more than 256 KB;
 - keep idle connections to the server open for less than `KEEP_ALIVE_TIMEOUT` (65 s by default):
 
   | Proxy | Its default | What to do |
@@ -202,6 +202,16 @@ sign-in itself to LinkedIn:
   which the client can't read, stays valid until it expires or you remove the app's access in your LinkedIn settings, as LinkedIn
   documents no way for apps to revoke one.
 
+## The upload page
+
+A remote server can't read files on people's devices, and Claude can't pass on what is attached to a chat. So `linkedin_get_upload_link` gives them a
+link to `<PUBLIC_URL>/upload`, where they pick files, which the server checks and passes straight on to LinkedIn.
+
+- **The server keeps nothing.** What it needs, the LinkedIn token among it, is sealed with `SERVER_SECRET` in the link, so any replica can take the files.
+  The link works for 30 minutes. Whoever has it can upload files to that member's LinkedIn account, but neither publish nor read anything.
+- **It stays out of your logs.** The sealed part follows a `#`, which browsers don't send; the page sends it in the header `X-Upload-Ticket`. Don't log that one.
+- **For each file, people get a receipt** to paste into the chat, signed for their account: nobody else can use it, nor change the file's name in it.
+
 ## Rotating `SERVER_SECRET`
 
 Changing `SERVER_SECRET` outright disconnects everyone, which is what you want if it leaked. To rotate it without that:
@@ -221,6 +231,7 @@ rolling updates are fine. On `SIGTERM` the server stops accepting connections an
 **To scale**, run as many replicas as you like behind a load balancer, without sticky sessions, as long as they share
 `SERVER_SECRET`. Each replica keeps these to itself, in memory:
 
+- **The [statistics](../README.md#tools) LinkedIn gave in the past hour**, so another may ask LinkedIn for the same again.
 - **Rate limits**, so each allows the full `RATE_LIMIT_OAUTH` and `RATE_LIMIT_MCP`. Over the limit, the server answers `429`
   with `Retry-After`.
 - **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client has.
@@ -234,8 +245,9 @@ The server keeps a post's media in memory until it is uploaded to LinkedIn: up t
 twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) limits how much all requests together set aside for that.
 Others wait up to 20 seconds for their turn, and are then told that the connector is busy and that nothing was published.
 
-**Give the container about 500 MB more than `MEDIA_MEMORY`**, as Node.js needs memory of its own and frees what it has sent only a
-little later. [`deploy/`](../deploy) limits it to 768 MB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
+**Give the container about 900 MB more than `MEDIA_MEMORY`**, as Node.js needs memory of its own and frees what it has sent only a
+little later, and converting a HEIC or WebP photo of 12 megapixels, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
+some seconds. That is done for one image at a time. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
 at once with 90 to 100 MB of media each took up to 540 MB. Raise both if people often post large videos at the same time.
 
 **Files sent inline**, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those
@@ -256,6 +268,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `member_renewed` | info | LinkedIn renewed someone's connection |
 | `linkedin_refresh_failed` | warn | LinkedIn didn't renew a connection. After an `invalid_request` or `invalid_grant` error, Claude asks the member to reconnect; after anything else, such as a network failure, it can try again |
 | `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token; Claude asks them to reconnect |
+| `file_uploaded` / `upload_failed` | info / warn | Someone uploaded a file on the [upload page](#the-upload-page), or it was refused: its kind and size, the member and, if it failed, the kind of failure |
 | `tool_call` | info, warn if it failed | Audit trail: who called which tool, and how it went; see [below](#tool-calls) |
 | `oauth_refused` | warn | The connector refused a sign-in request: path, error code, usually the reason, and the client if it is a known one. `invalid_redirect_uri` on `/register` means an app whose address isn't in `OAUTH_ALLOWED_REDIRECT_URIS`; `invalid_client` on `/authorize` often one registered under an earlier `SERVER_SECRET` |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |

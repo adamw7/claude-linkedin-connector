@@ -66,12 +66,13 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` called f
   `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
   In local mode it also signs in a user who is signed out, and the call goes on from there: call it before
   `approve`, whose question then says as whom.
-- `actorUrn(client, session, organization)` says who acts, and `await actorName(client, actor, session)` names them for the question to
+- `actorUrn(client, session, organization)` says who acts, and `await actorName(words, client, actor, session)` names them for the question to
   the user: a URN alone tells nobody which Page it is.
-- Before the first request that changes anything on LinkedIn, `await approve(question, content)` with exactly what will happen,
+- Before the first request that changes anything on LinkedIn, `await approve(words, question, content)` with exactly what will happen,
   the text included, and register the tool with `approval: '…'`: what Claude has to do first, such as `Confirm with the user first.`,
   when `LINKEDIN_ASK_APPROVAL` is off. Otherwise the description says that the connector asks, so that the user isn't asked twice.
-  Wrap a question with the user's text in `withNotes(question, textWarnings(text, kind))`, and put what matters most first: of a
+  `words` is `wordsFor(session)`, the wording in the user's language: add the question to `Wording` in `src/mcp/wording/types.ts` and to every language there.
+  Wrap a question with the user's text in `withNotes(words, question, notes)`, with a note from `words.issues` for each of `textIssues(text, kind)`, and put what matters most first: of a
   question of more than 4,000 characters, the app shows only the start, with how many are missing. `content` returns what the
   arguments only point to, such as the `digest` of a file behind a link: if it changes before it is published, the user is asked again.
   Claude's app calls the handler again from the start with the answer, and where the app can't ask, Claude does with a

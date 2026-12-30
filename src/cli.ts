@@ -1,17 +1,21 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { LocalAuth, otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/local-auth.js';
+import { Drafts } from './auth/drafts.js';
 import { systemKeychain } from './auth/keychain.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { TokenStore } from './auth/token-store.js';
-import { loadLocalConfig, loadRemoteConfig } from './config.js';
-import { ConfigError, LinkedInOAuthError } from './errors.js';
+import { UpdateCheck } from './auth/updates.js';
+import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
+import { claudeSettings, examine, type Finding } from './doctor.js';
+import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
 import { ApiVersion } from './linkedin/versions.js';
@@ -35,6 +39,8 @@ Commands:
             accounts, sign out of linkedin.com in the browser first.
   logout    Delete the locally stored LinkedIn token.
   status    Show whether you are signed in to LinkedIn.
+  doctor    Look for what keeps the connector from working, and say how to fix it. Uses the settings of Claude Code or, if
+            you added the connector there by hand, Claude Desktop.
   stdio     Run the MCP server over stdio, as Claude Desktop and Claude Code do. The default, except in a terminal,
             where no command shows this help.
   http      Run the remote MCP server (Streamable HTTP + OAuth). For claude.ai custom connectors.
@@ -67,15 +73,21 @@ function nearest(input: string, candidates: readonly string[]): string | undefin
 function localSetup(browser = true) {
   const config = loadLocalConfig();
   const version = new ApiVersion(config.apiVersion, undefined, log);
-  const store = new TokenStore(config.tokenFile, config.keychain ? systemKeychain() : undefined);
-  return { config, version, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
+  const keychain = config.keychain ? systemKeychain() : undefined;
+  const store = new TokenStore(config.tokenFile, keychain);
+  return { config, version, keychain, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
 }
+
+/** Tells of a newer version, unless the user turned that off. */
+const updateCheck = ({ checkUpdates, updateFile }: LocalConfig) => (checkUpdates ? new UpdateCheck({ file: updateFile, entry: realpathSync(process.argv[1]!) }) : undefined);
 
 /** How long a post on its way may keep the process from quitting: a little over the 30 seconds LinkedIn gets to answer. */
 const QUIT_WITHIN_MS = 35_000;
 
 function runStdio(): void {
   const { config, version, auth } = localSetup();
+  const updates = updateCheck(config);
+  void updates?.refresh();
   if (process.stdin.isTTY) {
     log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
   }
@@ -99,7 +111,10 @@ function runStdio(): void {
         apiBaseUrl: config.apiBaseUrl,
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
+        drafts: new Drafts(config.draftsFile),
+        updateNotice: () => updates?.notice,
         askApproval: config.askApproval,
+        language: config.language,
         confirmationKey,
         track,
       }),
@@ -172,14 +187,20 @@ async function runLogin(browser: boolean): Promise<void> {
   }
   // Only to tell whether the account changed: a stored sign-in that can't be refreshed now mustn't stop a new one.
   const before = (await auth.status().catch(() => undefined))?.memberUrn;
+  // Where the browser can't reach this computer, the user can paste the address it ended on instead.
+  const pasted = createInterface({ input: process.stdin });
+  pasted.on('line', (line) => {
+    // Any other failure is that of the sign-in, which ends with it.
+    if (line.trim()) auth.finishLogin(line).catch((error: unknown) => error instanceof UserInputError && log(error.message));
+  });
   const name = await auth.loginAndWait(
     (url) => {
       console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
       console.log(signInPageHint(config.redirectUri));
       console.log(`Waiting for LinkedIn to redirect to ${config.redirectUri} ...`);
     },
-    () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
-  );
+    () => console.log(`\n${otherComputerHint(config.redirectUri, 'paste it here, then press Enter')}`),
+  ).finally(() => pasted.close());
   console.log(`${signedInAs(name)} Token saved to ${auth.store.location}`);
   if (before !== undefined && (await auth.status()).memberUrn === before) {
     console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);
@@ -194,10 +215,12 @@ async function runLogout(): Promise<void> {
 }
 
 async function runStatus(): Promise<void> {
-  const { auth } = localSetup();
-  const status = await auth.status();
+  const { config, auth } = localSetup();
+  const updates = updateCheck(config);
+  const [status] = await Promise.all([auth.status(), updates?.refresh()]);
   console.log(status.message);
   if (status.authenticated && status.scopes.length > 0) console.log(`Scopes: ${status.scopes.join(' ')}`);
+  if (updates?.notice) console.log(updates.notice);
   // Non-zero whenever signing in would help, so `npm run setup` signs in again after scopes were added.
   if (!status.authenticated || status.missingScopes) {
     // However this was started (the installed command, npx, node and a path), the same again works. Without the app's
@@ -205,6 +228,34 @@ async function runStatus(): Promise<void> {
     if (auth.canSignIn) console.log('To sign in from this terminal, run the same command with "login" in place of "status".');
     process.exitCode = 1;
   }
+}
+
+const MARKS: Record<Finding['result'], string> = { fine: '✓', note: '!', problem: '✗' };
+
+/** Tells the doctor that it runs with the settings of a Claude app, and which. */
+const SETTINGS_FROM = 'LINKEDIN_CONNECTOR_SETTINGS_FROM';
+
+async function runDoctor(): Promise<void> {
+  const { env } = process;
+  // Those of this terminal, if it has any, are meant.
+  const settings = env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN ? undefined : await claudeSettings();
+  if (settings) {
+    // In a process of its own, as Claude starts the connector: Node.js looks at some, such as those for a proxy, only when it starts.
+    const child = spawnSync(process.execPath, [process.argv[1]!, 'doctor'], { stdio: 'inherit', env: { ...env, ...settings.env, [SETTINGS_FROM]: settings.place } });
+    process.exitCode = child.status ?? 1;
+    return;
+  }
+  const { config, version, keychain, auth } = localSetup(false);
+  const updates = updateCheck(config);
+  await updates?.refresh();
+  const findings = await examine({ config, version, keychain, auth, place: env[SETTINGS_FROM] ?? 'this terminal', updateNotice: updates?.notice });
+  console.log(`${NAME} ${VERSION}, Node.js ${process.versions.node}\n`);
+  for (const { result, message } of findings) console.log(`${MARKS[result]} ${message}`);
+  const count = (result: Finding['result']) => findings.filter((finding) => finding.result === result).length;
+  const [problems, notes] = [count('problem'), count('note')];
+  const verdict = problems > 0 ? `${problems} problem${problems === 1 ? '' : 's'} to fix (✗).` : notes > 0 ? 'The connector works. What is marked ! is optional.' : 'All is well.';
+  console.log(`\n${verdict}${problems > 0 ? ` If that doesn't help, see ${HOMEPAGE}#troubleshooting` : ''}`);
+  if (problems > 0) process.exitCode = 1;
 }
 
 /** Runs the setup script, which has its own options. It is a file of its own because in a clone it runs before this is built. */
@@ -231,6 +282,7 @@ const COMMANDS = new Map<string, Command>([
   ['login', { options: { 'no-browser': { type: 'boolean' } }, run: (values) => runLogin(!values['no-browser']) }],
   ['logout', { run: runLogout }],
   ['status', { run: runStatus }],
+  ['doctor', { run: runDoctor }],
 ]);
 
 async function main(argv: string[]): Promise<void> {

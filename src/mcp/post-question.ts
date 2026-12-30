@@ -1,7 +1,8 @@
-import { formatName, type LoadedMedia } from '../linkedin/media.js';
+import { formatName, type LoadedMedia, sizeOf } from '../linkedin/media.js';
 import { postUrl } from '../linkedin/urn.js';
 import { oneLine } from './approval.js';
-import { imageName, type PreparedPost } from './attachments.js';
+import type { PreparedPost } from './attachments.js';
+import type { Wording } from './wording/index.js';
 
 /** The most characters of a file's name in a question to the user, and of those of several images together: apps show 4,000 in all, of which the post's text can take 3,000. */
 const NAME_CHARACTERS = 60;
@@ -19,58 +20,56 @@ function shortened(name: string, longest: number): string {
   return `${characters.slice(0, start).join('')}…${characters.slice(start + 1 - longest).join('')}`;
 }
 
+/** A list in words: a, b and c. */
+const listed = (words: Wording, items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${words.and} ${items.at(-1)}`);
+
 /** Says where files are, as their names alone don't tell which of two they are, or whose: from /home/ada/Downloads. */
-function describePlaces(files: LoadedMedia[]): string {
-  const places = [...new Set(files.flatMap(({ place }) => place ?? []))];
+function describePlaces(words: Wording, files: LoadedMedia[]): string {
+  const places = [...new Set(files.flatMap(({ place, uploaded }) => (uploaded ? words.uploadPage : (place ?? []))))];
   if (places.length === 0) return '';
   const named = places.slice(0, LISTED_PLACES).map((place) => shortened(oneLine(place), Math.floor(PLACE_CHARACTERS / Math.min(places.length, LISTED_PLACES))));
   const others = places.length - named.length;
-  if (others > 0) named.push(`${others} other place${others === 1 ? '' : 's'}`);
-  return ` from ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`}`;
+  if (others > 0) named.push(words.otherPlaces(others));
+  return words.from(listed(words, named));
 }
 
 /** Tells a file from another for the user: "photo.png" (PNG, 340 KB). */
-function describeFile(media: LoadedMedia, longest = NAME_CHARACTERS): string {
+function describeFile(words: Wording, media: LoadedMedia, longest = NAME_CHARACTERS): string {
   // Whoever serves the file names it.
   const shown = shortened(oneLine(media.filename ?? ''), longest);
-  const kilobytes = Math.max(1, Math.round(media.data.length / 1024));
-  const size = kilobytes < 1024 ? `${kilobytes} KB` : `${(media.data.length / 1024 / 1024).toFixed(1)} MB`;
-  return `${shown && `"${shown}" `}(${formatName(media)}, ${size})`;
+  const bytes = sizeOf(media);
+  const kilobytes = Math.max(1, Math.round(bytes / 1024));
+  const megabytes = (bytes / 1024 / 1024).toLocaleString(words.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const format = media.convertedFrom === undefined ? formatName(media) : words.converted(media.convertedFrom, formatName(media));
+  return `${shown && `"${shown}" `}(${format}, ${kilobytes < 1024 ? `${kilobytes} KB` : `${megabytes} MB`})`;
 }
 
-/** The same with where it is: "photo.png" (PNG, 340 KB) from /home/ada/Downloads. */
-const describePlaced = (media: LoadedMedia) => `${describeFile(media)}${describePlaces([media])}`;
-
-/** What the post calls a file or a link, which is published too, and may say something else than the file's own name. */
-const titled = (title: string | undefined) => (title === undefined ? '' : `, titled "${oneLine(title)}"`);
-
 /** What a post has besides its text, for the question whether to publish it. */
-export function describeAttachment({ images, document, video, poll, repostOf, article }: PreparedPost): string {
-  if (images?.length === 1) return `With the image ${describePlaced(images[0]!.media)}.`;
+export function describeAttachment(words: Wording, { images, document, video, poll, repostOf, article }: PreparedPost): string {
+  /** With where it is: "photo.png" (PNG, 340 KB) from /home/ada/Downloads. */
+  const placed = (media: LoadedMedia) => `${describeFile(words, media)}${describePlaces(words, [media])}`;
+  /** With what the post calls it, which is published too, and may say something else than the file's own name. */
+  const titled = (what: string, title: string | undefined) => (title === undefined ? what : `${what}${words.titled(oneLine(title))}`);
+  if (images?.length === 1) return words.withImage(placed(images[0]!.media));
   if (images) {
     const longest = Math.min(NAME_CHARACTERS, Math.floor(LISTED_NAMES_CHARACTERS / images.length));
     const files = images.map(({ media }) => media);
-    return `With ${images.length} images${describePlaces(files)}: ${files.map((media) => describeFile(media, longest)).join(', ')}.`;
+    return words.withImages(images.length, describePlaces(words, files), files.map((media) => describeFile(words, media, longest)).join(', '));
   }
-  if (document) return `With the document ${describePlaced(document.media)}${titled(document.title)}.`;
+  if (document) return words.withDocument(titled(placed(document.media), document.title));
   if (video) {
     const { captions, thumbnail } = video;
-    const extras = [captions && `the captions ${describePlaced(captions)}`, thumbnail && `the thumbnail ${describePlaced(thumbnail)}`].filter(Boolean);
-    return `With the video ${describePlaced(video.media)}${titled(video.title)}${extras.length > 0 ? `, with ${extras.join(' and ')}` : ''}.`;
+    const extras = [...(captions ? [words.captions(placed(captions))] : []), ...(thumbnail ? [words.thumbnail(placed(thumbnail))] : [])];
+    return words.withVideo(titled(placed(video.media), video.title), listed(words, extras));
   }
-  if (poll) return `With a poll for ${poll.days} day${poll.days === 1 ? '' : 's'}: ${oneLine(poll.question)} (${poll.options.map(oneLine).join(' / ')})`;
-  if (repostOf) return `Reposting ${postUrl(repostOf)}`;
-  if (article) {
-    const image = article.thumbnail ? `the preview image ${describePlaced(article.thumbnail)}` : 'no preview image';
-    return `With a link to ${article.url}${titled(article.title)}, and ${image}.`;
-  }
+  if (poll) return words.withPoll(poll.days, oneLine(poll.question), poll.options.map(oneLine).join(' / '));
+  if (repostOf) return words.repost(postUrl(repostOf));
+  if (article) return words.withLink(titled(article.url, article.title), article.thumbnail && placed(article.thumbnail));
   return '';
 }
 
 /** What a link's card, and the images to those who can't see them, are described as: published too, and written by the page or Claude, so the user should know. */
-export function descriptions({ images = [], article }: PreparedPost): string[] {
-  const altTexts = images.flatMap(({ altText }, index) =>
-    altText ? [`${imageName(index, images.length)} is described to screen readers as "${altText}".`] : [],
-  );
-  return article?.description ? [`The link preview is described as "${article.description}".`] : altTexts;
+export function descriptions(words: Wording, { images = [], article }: PreparedPost): string[] {
+  const altTexts = images.flatMap(({ altText }, index) => (altText ? [words.imageDescribed(images.length === 1 ? undefined : index + 1, altText)] : []));
+  return article?.description ? [words.linkDescribed(article.description)] : altTexts;
 }

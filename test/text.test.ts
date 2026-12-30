@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyTags, edits, escapeLittleText, escapePostText, plainPostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
+import { companyTags, edits, escapeLittleText, escapePostText, opening, plainPostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
 
 describe('edits', () => {
   it('counts the letters to add, remove or replace to get each start of a word', () => {
@@ -240,5 +240,31 @@ describe('wordChanges', () => {
     ['a word with its punctuation in Arabic', 'نلتقي يوم الثلاثاء، جميعا', 'نلتقي يوم الأربعاء، جميعا', [['الثلاثاء،', 'الأربعاء،']]],
   ])('finds %s', (_, before, after, changes) => {
     expect(wordChanges(before, after)).toEqual(changes.map(([removed, added]) => ({ removed, added })));
+  });
+});
+
+describe('opening', () => {
+  it('is nothing for a text that is shown in full', () => {
+    expect(opening('Short')).toBeUndefined();
+    expect(opening('x'.repeat(200))).toBeUndefined();
+    expect(opening('One\r\nTwo\nThree\n')).toBeUndefined();
+  });
+
+  it('ends after three lines, empty ones included', () => {
+    expect(opening('One\nTwo\nThree\nFour')).toBe('One\nTwo\nThree');
+    expect(opening('One\n\nTwo\nThree')).toBe('One\n\nTwo');
+  });
+
+  it('ends after 200 characters, between words where there are any', () => {
+    const words = 'abcd '.repeat(60);
+    expect(opening(words)).toBe('abcd '.repeat(40).trim());
+    expect(opening(`x${words}`)).toBe(`x${'abcd '.repeat(39).trim()}`);
+    expect(opening('字'.repeat(300))).toBe('字'.repeat(200));
+    expect(opening('😀'.repeat(201))).toBe('😀'.repeat(200));
+    expect(opening(`${'a '.repeat(80)}${'b'.repeat(80)}`)).toBe(`${'a '.repeat(80)}${'b'.repeat(40)}`);
+  });
+
+  it('has the names of tagged companies, as readers see them', () => {
+    expect(opening('Hello @[Acme](urn:li:organization:12)\n\nand\nall')).toBe('Hello Acme\n\nand');
   });
 });
