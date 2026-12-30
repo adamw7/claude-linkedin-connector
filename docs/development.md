@@ -139,7 +139,7 @@ The tag starts the `Release` workflow, which audits and tests, creates the GitHu
   allowed to publish `claude-linkedin-connector`. A version can only be published once.
 - **The [MCP Registry](https://registry.modelcontextprotocol.io)**, after npm, as `io.github.adamw7/claude-linkedin-connector`. `server.json`
   is the listing. The job signs in as this repository, so it needs no secret, and the registry checks that `mcpName` in the npm package is
-  the listing's name. Update the version of the registry's publisher in the workflow by hand, as Renovate doesn't look there.
+  the listing's name. Renovate proposes new versions of the registry's publisher, which the workflow installs.
 
 Pre-releases such as `1.2.0-rc.1` are marked as such on GitHub, and get npm's `next` tag, only the `<version>` tag of the image and no
 MCP Registry listing.
@@ -152,7 +152,8 @@ Renovate proposes npm, base image and GitHub Actions updates weekly, once a rele
 usually been found; security updates don't wait. Its pull requests merge on green like any other. The
 [Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists what it finds and which updates are waiting.
 It is self-hosted, and its own settings enable other package managers and leave lock files alone, so `.github/renovate.json` sets
-`enabledManagers` and `skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there.
+`enabledManagers` and `skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. The version of the MCP Registry's publisher in the `Release` workflow is found by a pattern
+of its own under `customManagers`, which `test/workflows.test.ts` checks against the workflow.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.

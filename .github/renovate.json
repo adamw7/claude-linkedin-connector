@@ -5,9 +5,18 @@
     "enabledManagers and skipArtifactsUpdate are set because the self-hosted Renovate that runs here defaults to other managers and to leaving lock files alone; without them it proposes only GitHub Actions updates, and npm ones would fail npm ci."
   ],
   "extends": ["config:recommended", "schedule:weekly"],
-  "enabledManagers": ["npm", "dockerfile", "docker-compose", "github-actions"],
+  "enabledManagers": ["npm", "dockerfile", "docker-compose", "github-actions", "custom.regex"],
   "skipArtifactsUpdate": false,
   "minimumReleaseAge": "7 days",
+  "customManagers": [
+    {
+      "description": "The MCP Registry's publisher, which the Release workflow installs with Go.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.yml$/"],
+      "matchStrings": ["go install (?<depName>github\\.com/[\\w.-]+/[\\w.-]+)/\\S*@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "go"
+    }
+  ],
   "packageRules": [
     {
       "matchManagers": ["npm"],

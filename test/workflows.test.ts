@@ -17,3 +17,15 @@ describe('GitHub Actions', () => {
     expect(uses.filter((use) => !/@v\d+$/.test(use))).toEqual([]);
   });
 });
+
+describe('Renovate', () => {
+  it("finds the version of the MCP Registry's publisher, which no manager of its own looks for", () => {
+    const { customManagers, enabledManagers } = JSON.parse(readFileSync(join(WORKFLOWS, '..', 'renovate.json'), 'utf8')) as { customManagers: Array<{ managerFilePatterns: string[]; matchStrings: string[] }>; enabledManagers: string[] };
+    expect(enabledManagers).toContain('custom.regex');
+    const [{ managerFilePatterns, matchStrings }] = customManagers as [(typeof customManagers)[0]];
+    // Patterns between slashes are regular expressions.
+    expect('.github/workflows/release.yml').toMatch(new RegExp(managerFilePatterns[0]!.slice(1, -1)));
+    const found = [...readFileSync(join(WORKFLOWS, 'release.yml'), 'utf8').matchAll(new RegExp(matchStrings[0]!, 'g'))];
+    expect(found.map(({ groups }) => ({ ...groups }))).toEqual([{ depName: 'github.com/modelcontextprotocol/registry', currentValue: expect.stringMatching(/^v\d+\.\d+\.\d+$/) }]);
+  });
+});
