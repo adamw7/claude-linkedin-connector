@@ -12,6 +12,9 @@ const MAX_RETRY_DELAY_MS = 5_000;
  */
 const MOMENTARY = new Set<string | undefined>(['EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
 
+/** What LinkedIn says, with a 500, of a request that it will never take: "Unsupported video metric type: VIDEO_PLAY for non-video post". */
+const FOR_GOOD = /^Unsupported /;
+
 export interface RetryOptions {
   /** Whether the request may reach LinkedIn twice. Otherwise it is only sent again when it can't have reached it. */
   repeatable: boolean;
@@ -22,7 +25,7 @@ export interface RetryOptions {
 /** How long to wait before sending a request that failed with `error` again; undefined when that wouldn't help, or could do something twice. */
 function retryDelay(error: unknown, usual: number, repeatable: boolean): number | undefined {
   if (error instanceof LinkedInApiError || error instanceof LinkedInOAuthError) {
-    if (!repeatable || error.status === undefined || ![500, 502, 503, 504].includes(error.status)) return undefined;
+    if (!repeatable || error.status === undefined || ![500, 502, 503, 504].includes(error.status) || FOR_GOOD.test(error.message)) return undefined;
     const retryAfter = error instanceof LinkedInApiError ? error.details.retryAfter : undefined;
     const wait = Math.max(usual, Number(retryAfter ?? 0) * 1000);
     return wait <= MAX_RETRY_DELAY_MS ? wait : undefined;

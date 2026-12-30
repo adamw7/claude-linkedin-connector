@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude can say how often the video of one of your posts was played, by how many people and for how long, or compare those of several posts. This comes
+  with **Post statistics**.
+- Claude can say how many follow a LinkedIn Page you are super admin of, and how many new followers it got in a period or on each day, by themselves and
+  through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
+- Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
+- Claude can turn comments on your post, or your Page's, off and on again (`linkedin_set_commenting`). As LinkedIn deletes all comments a post has when
+  they are turned off, the question whether to do it says so. Like commenting, this needs LinkedIn's Community Management API.
+
+### Changed
+
+- What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
+
+### Fixed
+
+- Claude tells you before you approve a post, and not after, when LinkedIn won't take its document or video: a PDF of more than 300 pages, a Word,
+  PowerPoint or Excel file with a password, an old Excel file (`.xls`), or a video shorter than 3 seconds or longer than 30 minutes. It also warns
+  you of a protected PDF, as LinkedIn can't process one that takes a password to open.
+- The question whether to publish a PowerPoint file with a Word file in it no longer calls it a Word file.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

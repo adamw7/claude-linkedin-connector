@@ -80,7 +80,11 @@ export type PostMetric =
   | 'LINK_CLICKS'
   | 'PREMIUM_CTA_CLICKS'
   | 'FOLLOWER_GAINED_FROM_CONTENT'
-  | 'PROFILE_VIEW_FROM_CONTENT';
+  | 'PROFILE_VIEW_FROM_CONTENT'
+  | VideoMetric;
+
+/** What it counts for a post with a video only; the time is in milliseconds. */
+type VideoMetric = 'VIDEO_PLAY' | 'VIDEO_VIEWER' | 'VIDEO_WATCH_TIME';
 
 /** Days as YYYY-MM-DD, `from` included and `until` not. */
 export interface Period {
@@ -97,6 +101,13 @@ export interface DailyCount {
 /** What LinkedIn counts for the posts of a Page, as named by the API, as far as it says. */
 export type PageStatistics = Partial<Record<(typeof PAGE_COUNTS)[number], number>>;
 const PAGE_COUNTS = ['impressionCount', 'uniqueImpressionsCount', 'likeCount', 'commentCount', 'shareCount', 'clickCount'] as const;
+
+/** How many new followers a Page got on one day, YYYY-MM-DD, by themselves and through ads. */
+export interface FollowerGain {
+  day: string;
+  organic: number;
+  paid: number;
+}
 
 /** A role the member has on a Page, such as ADMINISTRATOR. */
 export interface PageRole {
@@ -185,6 +196,12 @@ function dateRange({ from, until }: Period): string {
     return [`${name}:(day:${dayOfMonth},month:${month},year:${year})`];
   };
   return `(${[...date('start', from), ...date('end', until)].join(',')})`;
+}
+
+/** The days of a period as a Page's statistics want them, in milliseconds: timeIntervals=(timeRange:(start:1,end:2),timeGranularityType:DAY). */
+function timeIntervals({ from, until }: Period): string {
+  const bounds = [['start', from], ['end', until]].flatMap(([name, day]) => (day === undefined ? [] : [`${name}:${Date.parse(day)}`]));
+  return `timeIntervals=(timeRange:(${bounds.join(',')}),timeGranularityType:DAY)`;
 }
 
 /** An answer that may be one part of several, which its links then say. */
@@ -381,11 +398,11 @@ export class LinkedInClient {
 
   /**
    * Comments on a post, or replies to `parentComment` (`urn:li:comment:(…)`) on it, and returns the new comment's URN, or just its
-   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs.
+   * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs. `image` is the URN of one to show with it.
    */
-  async createComment(target: string, actor: string, text: string, parentComment?: string): Promise<string | undefined> {
+  async createComment(target: string, actor: string, text: string, { parentComment, image }: { parentComment?: string; image?: string } = {}): Promise<string | undefined> {
     const response = await this.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
-      body: { actor, object: target, message: { text }, parentComment },
+      body: { actor, object: target, message: { text }, parentComment, ...(image !== undefined && { content: [{ entity: { image } }] }) },
     });
     // The comment is there, whatever becomes of the rest of the answer.
     const { commentUrn } = (parseJson(await response.text().catch(() => '')) ?? {}) as { commentUrn?: unknown };
@@ -398,6 +415,11 @@ export class LinkedInClient {
       body: { patch: { message: { $set: { text } } } },
       restliMethod: 'PARTIAL_UPDATE',
     });
+  }
+
+  /** Lets people comment on a post of `actor`, or no longer, which also deletes the comments it has. */
+  async setCommentsState(target: string, actor: string, commentsState: 'OPEN' | 'CLOSED'): Promise<void> {
+    await this.call('POST', `/rest/socialMetadata/${encodeURIComponent(target)}?actor=${encodeURIComponent(actor)}`, { body: { patch: { $set: { commentsState } } } });
   }
 
   /** Reacts to a post or, by its URN (`urn:li:comment:(…)`), a comment. */
@@ -444,7 +466,7 @@ export class LinkedInClient {
     const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
     const { json } = await this.callForJson<{ elements?: Element[] } & Paged>(
       'GET',
-      `/rest/memberCreatorPostAnalytics?${which}&queryType=${metric}&aggregation=${aggregation}${range}${start > 0 ? `&start=${start}` : ''}`,
+      `/rest/memberCreator${metric.startsWith('VIDEO_') ? 'Video' : 'Post'}Analytics?${which}&queryType=${metric}&aggregation=${aggregation}${range}${start > 0 ? `&start=${start}` : ''}`,
     );
     return { elements: json.elements ?? [], more: hasNext(json) };
   }
@@ -462,10 +484,7 @@ export class LinkedInClient {
     const query = [`q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`];
     // The brackets LinkedIn documents for the latter, ugcPosts[0]=…, it refuses together with the protocol version sent with every request.
     if (postUrns.length > 0) query.push(`${postUrns[0]!.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${postUrns.map(encodeURIComponent).join(',')})`);
-    if (period !== undefined) {
-      const bounds = [['start', period.from], ['end', period.until]].flatMap(([name, day]) => (day === undefined ? [] : [`${name}:${Date.parse(day)}`]));
-      query.push(`timeIntervals=(timeRange:(${bounds.join(',')}),timeGranularityType:DAY)`);
-    }
+    if (period !== undefined) query.push(timeIntervals(period));
     const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityShareStatistics?${query.join('&')}`);
     return (json.elements ?? []).map(({ share, ugcPost = share, timeRange, totalShareStatistics: given = {} }) => {
       // LinkedIn's own example of days spells one name differently.
@@ -473,6 +492,24 @@ export class LinkedInClient {
       const counts = Object.fromEntries(PAGE_COUNTS.flatMap((name) => (typeof numbers[name] === 'number' ? [[name, numbers[name]]] : [])));
       return { ...(ugcPost !== undefined && { postUrn: ugcPost }), ...(timeRange?.start !== undefined && { day: new Date(timeRange.start).toISOString().slice(0, 10) }), counts };
     });
+  }
+
+  /** How many follow a Page. */
+  async getFollowerCount(organization: string): Promise<number | undefined> {
+    const { json } = await this.callForJson<{ firstDegreeSize?: number }>('GET', `/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`);
+    return json.firstDegreeSize;
+  }
+
+  /** The new followers of a Page on each day of a period, for its super admins only. LinkedIn has them from 12 months ago until two days ago. */
+  async getFollowerGains(organization: string, period: Required<Period>): Promise<FollowerGain[]> {
+    type Element = { timeRange?: { start?: number }; followerGains?: { organicFollowerGain?: number; paidFollowerGain?: number } };
+    const query = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}&${timeIntervals(period)}`;
+    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityFollowerStatistics?${query}`);
+    return (json.elements ?? []).flatMap(({ timeRange, followerGains }) =>
+      timeRange?.start === undefined || followerGains === undefined
+        ? []
+        : [{ day: new Date(timeRange.start).toISOString().slice(0, 10), organic: followerGains.organicFollowerGain ?? 0, paid: followerGains.paidFollowerGain ?? 0 }],
+    );
   }
 
   /** The member's roles on Pages, which they have accepted. */

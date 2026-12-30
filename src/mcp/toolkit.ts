@@ -88,7 +88,9 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   // Strict, nested objects too, because these tools publish: an argument dropped silently (a mistyped key, or
   // `organization` without Pages) would publish something other than what the user approved, or as someone else.
   const pagesOff = `Acting as a Page needs ${settingName(PAGES)} turned on for this connector (Community Management API). Leave out "organization" to act as yourself.`;
-  const withOrganization = <T extends z.ZodRawShape>(shape: T) => strictWithOrganization(shape, organizationField, organizations ? undefined : pagesOff);
+  /** `brief` leaves out what `organization` is for, in a tool that refers to another for that. */
+  const withOrganization = <T extends z.ZodRawShape>(shape: T, { brief = false } = {}) =>
+    strictWithOrganization(shape, brief ? z.string().optional() : organizationField, organizations ? undefined : pagesOff);
 
   return {
     mode,

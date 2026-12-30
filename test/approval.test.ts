@@ -115,6 +115,7 @@ describe('the wording of the questions', () => {
     ...Object.fromEntries(Object.entries(words.issues).map(([issue, text]) => [`issues.${issue}`, text])),
     cutOff: words.cutOff('<N>'), note: words.note('<TEXT>'), page: words.page('<NAME>', '<URL>'), 'page without a name': words.page(undefined, '<URL>'),
     publish: words.publish('<AS>'), comment: words.comment('<AS>'), reply: words.reply('<AS>'), editComment: words.editComment('<ID>', '<AS>'), deleteComment: words.deleteComment('<ID>', '<AS>'),
+    commentsOff: words.commentsOff('<AS>'), commentsOn: words.commentsOn('<AS>'),
     'react to a post': words.react('post', 'love', '<AS>'), 'react to a comment': words.react('comment', 'love', '<AS>'), 'take back from a post': words.takeBackReaction('post', '<AS>'), 'take back from a comment': words.takeBackReaction('comment', '<AS>'),
     changes: words.changes('<WHAT>'), added: words.added('<WORDS>'), removed: words.removed('<WORDS>'), converted: words.converted('<FROM>', '<TO>'), from: words.from('<PLACES>'),
     'one other place': words.otherPlaces(1), 'other places': words.otherPlaces(7), titled: words.titled('<TITLE>'), withImage: words.withImage('<FILE>'), withImages: words.withImages(7, '<PLACES>', '<FILES>'),

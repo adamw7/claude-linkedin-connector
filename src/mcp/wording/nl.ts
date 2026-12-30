@@ -23,6 +23,8 @@ export const nl: Wording = {
   reply: (as) => `Dit LinkedIn-commentaar nu beantwoorden? Als: ${as}.`,
   editComment: (id, as) => `De tekst van commentaar ${id} (van: ${as}) bij deze LinkedIn-bijdrage nu vervangen?`,
   deleteComment: (id, as) => `Commentaar ${id} (van: ${as}) bij deze LinkedIn-bijdrage definitief verwijderen?`,
+  commentsOff: (as) => `Commentaren bij deze LinkedIn-bijdrage nu uitschakelen? Als: ${as}. Dat verwijdert ook alle commentaren die er zijn definitief.`,
+  commentsOn: (as) => `Commentaren bij deze LinkedIn-bijdrage nu weer inschakelen? Als: ${as}. Verwijderde commentaren komen niet terug.`,
   react: (to, reaction, as) => `Nu met ${REACTION_ICONS[reaction]} reageren op ${target[to]}? Als: ${as}.`,
   takeBackReaction: (to, as) => `De reactie (van: ${as}) op ${target[to]} intrekken?`,
 

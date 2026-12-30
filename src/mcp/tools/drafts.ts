@@ -19,9 +19,9 @@ export function registerDraftTools(toolkit: Toolkit): void {
       title: 'Save a draft of a LinkedIn post',
       description:
         "Keeps a post on this computer to publish later, if the user likes with the day they mean to; nothing goes to LinkedIn. It is not scheduled: it goes out only when the user asks for it then, and approves it. " +
-        'Takes the same arguments as linkedin_create_post. To change a draft, pass all of it again with its ID as draft. ' +
+        'Takes the same arguments as linkedin_create_post, which describes them. To change a draft, pass all of it again with its ID as draft. ' +
         'Tell the user that they have to come back for it, for example by asking which drafts are due.',
-      inputSchema: postInput(toolkit).extend({
+      inputSchema: postInput(toolkit, { brief: true }).extend({
         draft: z.string().optional().describe('The ID of a draft to replace with this one. Leave it out for a new one.'),
         day: isoDate.optional().describe("The day the user means to publish it (YYYY-MM-DD, in their time zone). Leave it out if they didn't name one."),
       }),

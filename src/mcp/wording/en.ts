@@ -24,6 +24,8 @@ export const en: Wording = {
   reply: (as) => `Reply to this comment on LinkedIn now, as ${as}?`,
   editComment: (id, as) => `Replace the text of comment ${id} by ${as} on this LinkedIn post now?`,
   deleteComment: (id, as) => `Delete comment ${id} by ${as} on this LinkedIn post for good?`,
+  commentsOff: (as) => `Turn off comments on this LinkedIn post now, as ${as}? This also deletes all comments it has, for good.`,
+  commentsOn: (as) => `Turn comments on this LinkedIn post on again now, as ${as}? Those that were deleted don't come back.`,
   react: (to, reaction, as) => `React to this ${target[to]} with "${reaction}" now, as ${as}?`,
   takeBackReaction: (to, as) => `Take back the reaction by ${as} to this ${target[to]}?`,
 

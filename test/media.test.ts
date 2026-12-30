@@ -7,6 +7,8 @@ import { formatName, imagePixels, loadMedia, maxMediaBytes, readSource, sniffCap
 import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri as asDataUri, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
 import { HEIC, WEBP } from './helpers/images.js';
+import { FTYP, movieHeader, mp4Box, mp4Lasting, oleFile, pdfWithPages } from './helpers/media.js';
+import { zipArchive } from './helpers/zip.js';
 
 const DENIED_HINT =
   'On a Mac, turn the folder on for the app Claude runs in (such as Claude or Terminal) under System Settings → Privacy & Security → Files & Folders, then restart that app.';
@@ -41,6 +43,25 @@ describe('file type detection', () => {
     expect(sniffDocument(zip)).toBeUndefined();
     expect(sniffDocument(Buffer.from('plain text'))).toBeUndefined();
     expect(sniffDocument(Buffer.from('Notes on [Content_Types].xml and word/document.xml'))).toBeUndefined();
+  });
+
+  it('goes by what an Office file is, not by the ones in it', () => {
+    const manifest = { '[Content_Types].xml': '<Types/>' };
+    const word = zipArchive({ ...manifest, 'word/document.xml': '<document/>' }, { stored: true });
+    const excel = zipArchive({ ...manifest, 'xl/workbook.xml': '<workbook/>', 'xl/embeddings/note.docx': word }, { stored: true });
+    const slides = zipArchive({ ...manifest, 'ppt/embeddings/note.docx': word, 'ppt/embeddings/sheet.xlsx': excel, 'ppt/presentation.xml': '<presentation/>' }, { stored: true });
+    expect(sniffDocument(word)).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(sniffDocument(slides)).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    expect(sniffDocument(excel)).toBeUndefined();
+    // One of the other files names the folder.
+    expect(sniffDocument(zipArchive({ ...manifest, 'notes/word/document.xml': 'x' }))).toBeUndefined();
+
+    for (const names of [['WordDocument'], ['PowerPoint Document'], ['Workbook', 'WordDocument'], ['Book', 'PowerPoint Document'], ['WordDocument', 'EncryptedPackage'], ['Something'], []]) {
+      expect(sniffDocument(oleFile(...names)), names.join()).toBe('application/x-ole-storage');
+    }
+    for (const names of [['Workbook'], ['Book'], ['EncryptedPackage']]) expect(sniffDocument(oleFile(...names)), names.join()).toBeUndefined();
+    // In the text of the file, and not as the name of one in it.
+    expect(sniffDocument(Buffer.concat([oleFile('WordDocuments'), Buffer.from('Book now', 'utf16le')]))).toBe('application/x-ole-storage');
   });
 });
 
@@ -206,6 +227,26 @@ describe('loadMedia', () => {
     await expect(video(ftyp(brand, 'isom', 'mp42'))).rejects.toThrow(message);
   });
 
+  it('refuses videos that are too short or too long for LinkedIn', async () => {
+    const refusal = (data: Buffer) => video(data).then(() => undefined, (error: unknown) => (error as Error).message.replace(/^"[^"]+"/, 'It'));
+    for (const seconds of [2.5, 3, 75, 1800, 1800.4]) expect(await refusal(mp4Lasting(seconds)), String(seconds)).toBeUndefined();
+    const short = 'It lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.';
+    expect(await refusal(mp4Lasting(2.4))).toBe(short);
+    // Not known, unlike one that is known to be very short.
+    expect(await refusal(Buffer.concat([FTYP, mp4Box('moov', movieHeader(0))]))).toBeUndefined();
+    expect(await refusal(mp4Lasting(0.1))).toBe(short);
+    const long = (minutes: number) => `It lasts ${minutes} minutes, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a shorter one.`;
+    expect(await refusal(mp4Lasting(1800.5))).toBe(long(31));
+    expect(await refusal(mp4Lasting(7200))).toBe(long(120));
+  });
+
+  it('refuses PDFs with more pages than LinkedIn takes', async () => {
+    const load = (pages: number) => loadMedia(asDataUri('application/pdf', pdfWithPages(pages)), 'document', {});
+    expect((await load(300)).mimeType).toBe('application/pdf');
+    await expect(load(301)).rejects.toThrow(/^"data:application\/pdf;base64,[^"]+" has 301 pages, and LinkedIn takes 300 at most\. Save the ones to show as a PDF of their own\.$/);
+    await expect(load(301)).rejects.toThrow(UserInputError);
+  });
+
   it('takes videos of up to 200 MB, and 100 MB on a remote server', async () => {
     const long = join(dir, 'long.mp4');
     const file = await open(long, 'w');
@@ -273,6 +314,9 @@ describe('loadMedia', () => {
     ['talk.key', Buffer.from('PK\x03\x04....Index/Document.iwa....'), 'document', 'is a Keynote, Pages or Numbers file, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
     ['talk.odp', Buffer.from(`PK\x03\x04${'.'.repeat(26)}mimetypeapplication/vnd.oasis.opendocument.presentation`), 'document', 'is an OpenDocument file, not a PDF'],
     ['sheet.xlsx', Buffer.from('PK\x03\x04....[Content_Types].xml....xl/workbook.xml'), 'document', 'is an Excel spreadsheet, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
+    ['old.xls', oleFile('Workbook'), 'document', 'is an Excel spreadsheet, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.'],
+    ['older.xls', oleFile('Book'), 'document', 'is an Excel spreadsheet, not a PDF'],
+    ['secret.docx', oleFile('EncryptionInfo', 'EncryptedPackage'), 'document', 'is an Office file with a password, not a PDF, DOC, DOCX, PPT or PPTX document. Save it without the password first, or export it as PDF.'],
     ['talk.vtt', Buffer.from('WEBVTT\n\n00:01.000 --> 00:02.000\nHi'), 'captions', 'is a WebVTT captions file, not an SRT captions file. Save it as SRT first.'],
     ['mark.vtt', Buffer.from('\ufeffWEBVTT'), 'captions', 'is a WebVTT captions file, not an SRT'],
     ['notes.txt', Buffer.from('Notes on WEBVTT'), 'captions', '" is not an SRT captions file.'],

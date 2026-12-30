@@ -5,6 +5,7 @@ import type { LinkedInClient, PageStatistics, Period, PostMetric } from '../../l
 import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
 import { LIST_PAGES, STATISTICS } from '../../linkedin/scopes.js';
 import { parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { describeError } from '../errors.js';
 import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
@@ -24,6 +25,9 @@ const METRICS = {
   premiumButtonClicks: ['PREMIUM_CTA_CLICKS', "Clicks on the custom button of the user's Premium profile."],
   followersGained: ['FOLLOWER_GAINED_FROM_CONTENT', undefined],
   profileViews: ['PROFILE_VIEW_FROM_CONTENT', "How often it led somebody to the user's profile."],
+  videoPlays: ['VIDEO_PLAY', 'How often its video was played for 2 seconds or more. LinkedIn has the numbers of videos for a year.'],
+  videoViewers: ['VIDEO_VIEWER', 'How many different members played it.'],
+  videoSecondsWatched: ['VIDEO_WATCH_TIME', 'How many seconds they all watched it for together.'],
 } as const satisfies Record<string, readonly [PostMetric, string | undefined]>;
 
 /** What it counts for a Page's, all in one answer. */
@@ -55,19 +59,14 @@ const isOfPages = (name: Metric): name is PageMetric => Object.hasOwn(PAGE_METRI
 /** What LinkedIn counts for the member's own posts only in all or for a period; for a single post, neither its impressions by day. */
 const NOT_BY_DAY = new Set<Metric>(['membersReached', 'linkClicks', 'followersGained', 'profileViews']);
 
-/** The most days in one answer: more would be thousands of tokens for Claude to read. */
-const MAX_DAYS = 92;
-const DAY_MS = 24 * 60 * 60 * 1000;
+/** What it counts only for a single post, with a video; and what of that not for a period either. */
+const OF_VIDEOS = new Set<Metric>(['videoPlays', 'videoViewers', 'videoSecondsWatched']);
+const ONLY_IN_ALL = new Set<Metric>(['videoViewers', 'videoSecondsWatched']);
 
 const PARALLEL_REQUESTS = 4;
 
 /** The most posts compared at once: with the default metrics, that is over half of what LinkedIn allows some apps in a day. */
 const MAX_COMPARED = 20;
-
-const isoDay = (time: number): string => new Date(time).toISOString().slice(0, 10);
-
-/** The day after `day`, both as YYYY-MM-DD: the tool's periods include their last day, LinkedIn's don't. */
-const dayAfter = (day: string): string => isoDay(Date.parse(day) + DAY_MS);
 
 /** Whether other metrics may still be had after `error`, unlike when the sign-in is over or the call was cancelled. */
 const concernsOne = (error: unknown): boolean => (error instanceof LinkedInApiError ? error.status !== 401 : isTimeout(error) || isFetchFailure(error));
@@ -133,12 +132,23 @@ function countable<Known extends Metric>(names: Metric[], isKnown: (name: Metric
   return names.filter(isKnown);
 }
 
+/** Those of the metrics that a Page's posts have numbers of. */
+function ofPages(names: Metric[], findings: Findings): PageMetric[] {
+  const others = countable(names, (name): name is Metric => !OF_VIDEOS.has(name), "The connector has the numbers of videos only for the user's own posts.", findings);
+  return countable(others, isOfPages, "LinkedIn doesn't count this for a Page's posts.", findings);
+}
+
 /** How the member's own posts did, each metric with a request of its own: one that fails doesn't take the others with it. */
 async function ownStatistics(source: Source, { names, postUrn, period, daily }: Question, describe: (error: unknown) => string): Promise<Findings> {
   const findings = new Findings();
   const own = countable(names, isOwn, "LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.", findings);
+  const inPeriod = period.from !== undefined || period.until !== undefined;
+  const ofPost = (name: Metric): name is OwnMetric => postUrn !== undefined || !OF_VIDEOS.has(name);
+  const single = countable(own, ofPost, 'LinkedIn counts this only for single posts. Pass the one with the video as post, or several as posts.', findings);
+  const ever = (name: Metric): name is OwnMetric => !inPeriod || !ONLY_IN_ALL.has(name);
+  const counted = countable(single, ever, 'LinkedIn counts this only in all. Leave out from, to and daily.', findings);
   const byDay = (name: Metric): name is OwnMetric => !daily || !(NOT_BY_DAY.has(name) || (name === 'impressions' && postUrn !== undefined));
-  const asked = countable(own, byDay, `LinkedIn doesn't count this by day${postUrn === undefined ? '' : ' for a single post'}. Leave out daily to get it for the whole period.`, findings);
+  const asked = countable(counted, byDay, `LinkedIn doesn't count this by day${postUrn === undefined ? '' : ' for a single post'}. Leave out daily to get it for the whole period.`, findings);
   const failures: Array<{ name: OwnMetric; error: unknown }> = [];
   await mapParallel(asked, PARALLEL_REQUESTS, async (name) => {
     try {
@@ -151,7 +161,7 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
         }
       } else {
         const count = await source.ask(['sum', metric, postUrn, period], () => source.client.getPostStatistic(metric, postUrn, period));
-        if (count !== undefined) findings.add(name, count);
+        if (count !== undefined) findings.add(name, name === 'videoSecondsWatched' ? Math.round(count / 1000) : count);
       }
     } catch (error) {
       if (!concernsOne(error)) throw error;
@@ -168,7 +178,7 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
 /** How a Page's posts did. */
 async function pageStatistics(source: Source, organization: string, { names, postUrn, period, daily }: Question): Promise<Findings> {
   const findings = new Findings();
-  const asked = countable(names, isOfPages, "LinkedIn doesn't count this for a Page's posts.", findings);
+  const asked = ofPages(names, findings);
   // Numbers by day are always of a period.
   const inPeriod = period.from !== undefined || period.until !== undefined;
   const which = { ...(postUrn !== undefined && { postUrns: [postUrn] }), ...(inPeriod && { period }) };
@@ -222,7 +232,7 @@ async function comparePage(source: Source, organization: string, postUrns: strin
   const kinds = Object.values(Object.groupBy(postUrns, (postUrn) => postUrn.split(':')[2]!)) as string[][];
   for (const urns of kinds) {
     // What can't be counted is the same for each post, and has to be known before LinkedIn is asked.
-    const asked = urns.map((postUrn) => countable(names, isOfPages, "LinkedIn doesn't count this for a Page's posts.", compared.get(postUrn)!))[0]!;
+    const asked = urns.map((postUrn) => ofPages(names, compared.get(postUrn)!))[0]!;
     try {
       const answers = await source.ask(['page', organization, { postUrns: urns }], () => source.client.getPageStatistics(organization, { postUrns: urns }));
       for (const postUrn of urns) {
@@ -260,6 +270,7 @@ function explainRefusal(error: unknown, postUrn: string | undefined, page: strin
     }
     return error;
   }
+  if (postUrn !== undefined && /non-video post/i.test(error.message)) return explained(error, `${postUrn} has no video, so there is nothing to count.`);
   // The sign-in has the scope, so for one post it is about the post.
   if (postUrn === undefined || error.status !== 403) return error;
   return explained(
@@ -307,7 +318,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
     to: isoDate.optional().describe('Count only up to this date, included (YYYY-MM-DD). Defaults to today.'),
     daily: z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend. Needs from, at most ${MAX_DAYS} days before to.`),
     metrics: z.array(z.enum(names)).min(1).optional().describe(
-      `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}` : ''}.`,
+      `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}. Those of videos are of single posts of the user's own` : ''}.`,
     ),
     refresh: z.boolean().default(false).describe('Ask LinkedIn again for numbers it gave in the past hour, which are otherwise reused. Only when the user wants the very latest.'),
   };
@@ -355,7 +366,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       checkPeriod(args, 'from', 'to');
       if (daily) {
         if (from === undefined) throw new UserInputError('Numbers by day need the day to start from: pass from too.');
-        const days = (Date.parse(to ?? isoDay(now())) - Date.parse(from)) / DAY_MS + 1;
+        const days = daysBetween(from, to ?? isoDay(now()));
         if (days > MAX_DAYS) throw new UserInputError(`That is ${days} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
       }
       const [post, page] = [args.post, args.organization].map(given);
@@ -375,7 +386,8 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       }
       const own = postUrns ? COMPARED_METRICS : DEFAULT_METRICS;
       const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? own : METRICS_OF_PAGES))];
-      const question: Question = { names, postUrn, period: { from, until: to && dayAfter(to) }, daily };
+      // LinkedIn's periods don't include their last day.
+      const question: Question = { names, postUrn, period: { from, until: to && daysAfter(to, 1) }, daily };
       const { client, session } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
       const source = new Source(client, session, statisticsCache, new Freshness(args.refresh));
       const explain = (error: unknown, urn = postUrn) => explainRefusal(error, urn, organization && describePage(organization), listsPages);

@@ -81,7 +81,7 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
 | Read a Page's posts and comments ² | "What did people comment on Acme's last post?" or "Which of Acme's posts mention the 2.0 release?" |
-| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" or "How did Acme's posts do last week?" |
+| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" "How did Acme's posts do last week?" or "How many new followers did Acme get this month?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
 
@@ -112,8 +112,8 @@ these, and when trying again would publish something twice. To add it:
   otherwise in English. If you signed in before the connector could do that, it starts with your next sign-in. `LINKEDIN_LANGUAGE` sets another.
 - **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
   With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
-- **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
-  before you approve, and tells you what the link preview card will show. It also sees the images, so it can suggest how to describe them to
+- **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format, a
+  document with too many pages or a video that is too long shows up before you approve, and tells you what the link preview card will show. It also sees the images, so it can suggest how to describe them to
   people who can't, and what readers see of the text before they choose “…more”.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.
 - **Claude also asks you to allow each tool call.** Once you have seen the connector's own question in the app you use, you
@@ -231,6 +231,10 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 - **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 100 it made or
   changed, which it can also undo or post again, and your others in the larger [data export](#find-your-older-posts). If the export
   only says which post a comment is on, Claude needs the comment's link to change it.
+- **A comment or reply can show an image**: give Claude the file as for a [post](#files-claude-can-use). LinkedIn may not take one in every reply. An
+  edit changes only the text.
+- **Claude can turn comments on your post off, and on again.** LinkedIn then **deletes all comments the post has**, for good, which the question whether
+  to do it says. To only limit who can comment, or to hide single comments, use the post's menu on linkedin.com.
 - **It can't read others' comments on your own posts**, which LinkedIn only lets partner apps, but it can on a Page's.
 - **To answer the comments on a Page's posts**, turn on **Read my LinkedIn Pages** and ask, for example, "What did people comment
   on Acme's last post?" Claude gets the text and date of each comment, but not the name of who wrote it, which LinkedIn doesn't
@@ -247,8 +251,12 @@ shown, to how many members, and how many reactions, comments, reposts, saves, li
 within a period or, for up to 92 days at once, day by day. If LinkedIn refuses one of these numbers, you get the others.
 
 - **Not counted by day**: members reached, link clicks, new followers and profile views, nor the impressions of a single post.
+- **For a post with a video**, it can also say how often the video was played for 2 seconds or more, by how many people, and for how long in all.
+  LinkedIn has these numbers for a year, only for your own posts, and only the plays by day or for a period.
 - **For the posts of a Page** you're super admin of, turn on **List my LinkedIn Pages** instead, or both. LinkedIn counts the past 12
   months only, clicks of any kind instead of link clicks, a single post only in all, and members reached by day but not for a period.
+- **For the followers of a Page** you're super admin of, turn on **List my LinkedIn Pages** too. Claude says how many there are, and how many are new
+  in a period or each day, by themselves and through ads. LinkedIn counts them for the past 12 months, up to two days ago, and doesn't tell who they are.
 - **To compare posts**, just ask, for example "Which of my last five posts did best?" Claude can look at up to 20 at once.
 - **The numbers lag behind** and can differ a little from what linkedin.com shows. The connector also keeps them for an hour: ask for the very latest if you
   need those.

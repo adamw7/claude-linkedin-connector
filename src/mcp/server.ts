@@ -9,6 +9,7 @@ import { registerCompanyTools } from './tools/companies.js';
 import { registerConnectionTools } from './tools/connections.js';
 import { registerDraftTools } from './tools/drafts.js';
 import { registerEngagementTools } from './tools/engagement.js';
+import { registerFollowerTools } from './tools/followers.js';
 import { registerCommentListTool } from './tools/list-comments.js';
 import { registerPageTools } from './tools/pages.js';
 import { registerPageReadingTools } from './tools/page-posts.js';
@@ -24,7 +25,7 @@ export type { ConnectorOptions, ToolCallEvent } from './options.js';
 function instructions(mode: Mode, engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean, update: string | undefined, drafts: boolean, uploads: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on posts, react to posts and comments, reply to comments, or change or take that back.' : '.') +
+      (engagement ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
       reading,
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
@@ -60,11 +61,11 @@ function instructions(mode: Mode, engagement: boolean, reading: string, history:
 const readingOf = (scopes: string[]): string =>
   scopes.includes(READ_PAGES.scope) ? ' They also read the posts of LinkedIn Pages the user administers, and what people comment on them.' : '';
 
-/** Says whose posts there are statistics of, if any. */
+/** Says whose posts there are statistics of, if any, and the followers of whom. */
 function statisticsOf(scopes: string[]): string {
   const [own, pages] = [scopes.includes(STATISTICS.scope), scopes.includes(LIST_PAGES.scope)];
-  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of' : ''}.`;
-  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did.' : '';
+  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of, and how many follow those Pages' : ''}.`;
+  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow those Pages.' : '';
 }
 
 /** Builds the MCP server exposing the LinkedIn tools. */
@@ -85,6 +86,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   registerCommentListTool(toolkit);
   registerCompanyTools(toolkit);
   registerStatisticsTools(toolkit);
+  registerFollowerTools(toolkit);
   registerEngagementTools(toolkit);
   registerPageTools(toolkit);
   registerPageReadingTools(toolkit);

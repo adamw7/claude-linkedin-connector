@@ -44,10 +44,12 @@ function describeFile(words: Wording, media: LoadedMedia, longest = NAME_CHARACT
   return `${shown && `"${shown}" `}(${format}, ${kilobytes < 1024 ? `${kilobytes} KB` : `${megabytes} MB`})`;
 }
 
+/** A file with where it is: "photo.png" (PNG, 340 KB) from /home/ada/Downloads. */
+export const placedFile = (words: Wording, media: LoadedMedia): string => `${describeFile(words, media)}${describePlaces(words, [media])}`;
+
 /** What a post has besides its text, for the question whether to publish it. */
 export function describeAttachment(words: Wording, { images, document, video, poll, repostOf, article }: PreparedPost): string {
-  /** With where it is: "photo.png" (PNG, 340 KB) from /home/ada/Downloads. */
-  const placed = (media: LoadedMedia) => `${describeFile(words, media)}${describePlaces(words, [media])}`;
+  const placed = (media: LoadedMedia) => placedFile(words, media);
   /** With what the post calls it, which is published too, and may say something else than the file's own name. */
   const titled = (what: string, title: string | undefined) => (title === undefined ? what : `${what}${words.titled(oneLine(title))}`);
   if (images?.length === 1) return words.withImage(placed(images[0]!.media));

@@ -10,6 +10,7 @@ import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG, serve, startServer } from './helpers/http.js';
+import { mp4Lasting } from './helpers/media.js';
 import { HEIC } from './helpers/images.js';
 import { approve, authorizeUrl, Browser, connect, consentForm, destination, jsonOf, obtainCode, pkce, postJson, REDIRECT, register, registerClient, type RemoteServer, token } from './helpers/oauth-client.js';
 import { oauthProvider } from './helpers/oauth-provider.js';
@@ -672,9 +673,10 @@ describe('authorization endpoint', () => {
     expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
-      'Post, comment and react as LinkedIn Pages you administer',
+      'Turn comments on your posts off, which deletes them, and on again',
+      'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again',
       'See how your posts did',
-      'See which LinkedIn Pages you have a role on, and how the posts of those you administer did',
+      'See which LinkedIn Pages you have a role on, how the posts of those you administer did, and how many follow them',
       'Read the posts of LinkedIn Pages you administer, and the comments on them',
     ]);
   });
@@ -1752,10 +1754,12 @@ describe('the upload page', () => {
     large.writeUInt32BE(6000, 20);
     expect(await upload(url, large)).toEqual({ status: 400, error: 'This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.' });
     expect(await upload(url, Buffer.alloc(20 * 1024 * 1024 + 1))).toEqual({ status: 400, error: 'This image is larger than 20 MB. Choose a smaller one.' });
+    const videos = (await (await connected(remote))('linkedin_get_upload_link', { kind: 'video' })).data!.url;
+    expect(await upload(videos, mp4Lasting(1), 'IMG_2.MP4')).toEqual({ status: 400, error: '"IMG_2.MP4" lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.' });
     remote.linkedin.refuse('/rest/images', 429, 'Slow down');
     expect(await upload(url, PNG)).toEqual({ status: 400, error: expect.stringContaining("LinkedIn's rate limit was reached") });
     expect(logged(remote, 'upload_failed').map(({ level, error }) => [level, error])).toEqual([
-      ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'LinkedInApiError: HTTP 429'],
+      ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'LinkedInApiError: HTTP 429'],
     ]);
     remote.linkedin.reset();
     expect((await upload(url, PNG)).status).toBe(200);
@@ -1801,6 +1805,13 @@ describe('the upload page', () => {
     expect((await publish(ofPage)).text).toBe(`"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the user themselves. ${again}`);
     expect(remote.linkedin.posts).toEqual([]);
     expect((await publish(ofPage, { organization: '77' })).data).toMatchObject({ author: 'urn:li:organization:77' });
+    // The same goes for the image of a comment.
+    const comment = (organization?: string) => call('linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Look', image: ofPage, organization });
+    expect((await comment('78')).text).toBe(
+      `"photo.png" was uploaded for the Page https://www.linkedin.com/company/77/ to publish, and LinkedIn doesn't take it from the Page https://www.linkedin.com/company/78/. ${again}`,
+    );
+    expect((await comment('77')).data).toMatchObject({ actor: 'urn:li:organization:77' });
+    expect(remote.linkedin.find('POST', '/rest/socialActions/').map(({ json }) => (json as Record<string, unknown>).content)).toEqual([[{ entity: { image: ofPage.split('/')[0] } }]]);
   });
 
   it('is a page anyone can open, which runs only its own script', async () => {
@@ -1835,8 +1846,13 @@ describe('the upload page', () => {
     const client = await signedInClient(await startRemote());
     expect(client.getInstructions()).toContain('Give the user a page to upload it on with linkedin_get_upload_link, or ask for a link to the file itself.');
     const { tools } = await client.listTools();
-    const { inputSchema } = tools.find(({ name }) => name === 'linkedin_create_post')!;
-    expect(JSON.stringify(inputSchema)).toContain('an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI');
+    const { description } = tools.find(({ name }) => name === 'linkedin_create_post')!;
+    expect(description).toContain('Give each file (source, thumbnail or captions) as an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files).');
+    const link = async (scopes?: string[]) => (await (await signedInClient(await startRemote(scopes && { scopes }))).listTools()).tools.find(({ name }) => name === 'linkedin_get_upload_link')!.description;
+    expect(await link()).toContain('to linkedin_preview_post and linkedin_create_post, in the order the user wants. The files can');
+    for (const scope of ['w_member_social_feed', 'w_organization_social']) {
+      expect(await link([...DEFAULT_SCOPES, scope])).toContain('in the order the user wants, or that of an image as the image of linkedin_comment_on_post. The files can');
+    }
     const connections = tools.find(({ name }) => name === 'linkedin_read_connections')!;
     expect(JSON.stringify(connections.inputSchema)).not.toContain('upload_link');
   });

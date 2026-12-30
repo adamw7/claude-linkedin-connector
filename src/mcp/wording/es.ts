@@ -23,6 +23,8 @@ export const es: Wording = {
   reply: (as) => `¿Responder ahora a este comentario de LinkedIn? Como: ${as}.`,
   editComment: (id, as) => `¿Sustituir ahora el texto del comentario ${id} (de: ${as}) en esta publicación de LinkedIn?`,
   deleteComment: (id, as) => `¿Eliminar definitivamente el comentario ${id} (de: ${as}) en esta publicación de LinkedIn?`,
+  commentsOff: (as) => `¿Desactivar ahora los comentarios en esta publicación de LinkedIn? Como: ${as}. Esto también elimina definitivamente todos los comentarios que tiene.`,
+  commentsOn: (as) => `¿Volver a activar ahora los comentarios en esta publicación de LinkedIn? Como: ${as}. Los comentarios eliminados no se recuperan.`,
   react: (to, reaction, as) => `¿Reaccionar ahora a ${target[to]} con ${REACTION_ICONS[reaction]}? Como: ${as}.`,
   takeBackReaction: (to, as) => `¿Retirar la reacción (de: ${as}) a ${target[to]}?`,
 
