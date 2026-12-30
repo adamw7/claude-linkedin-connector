@@ -11,7 +11,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 
 | Command | What it does |
 |---|---|
-| `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter |
+| `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter. The typecheck covers `scripts/` too, against the types of `dist/`: build first if `src/` has changed |
 | `npx vitest run test/text.test.ts` | Runs one test file |
 | `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
 | `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow); fails below a score of 92% |
