@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTes
 import { CREDENTIALS_HINT, STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
 import { VERSION } from '../src/version.js';
 import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';
+import { runCli } from './helpers/cli.js';
 import { callbackUrl, freePort, serve, startServer, type TestServer } from './helpers/http.js';
 
 // The CLI is bundled from src/ for the test, so it never runs a stale dist/.
@@ -47,7 +48,8 @@ function environment(env: Record<string, string> = {}): Record<string, string> {
 const run = (command: string, args: string[], env: Record<string, string> = {}) =>
   spawnSync(command, args, { encoding: 'utf8', env: environment(env), timeout: 10_000 });
 
-const cli = (args: string[], env?: Record<string, string>) => run(process.execPath, [ENTRY, ...args], env);
+/** Runs a command to its end in this process, where the coverage and the mutation tests see what it does. */
+const cli = (args: string[], env?: Record<string, string>) => runCli([ENTRY, ...args], environment(env));
 
 /** Starts a command, which is ended with the test if it hasn't by then. */
 function start(command: string, args: string[], env: Record<string, string> = {}, options: { detached?: boolean } = {}) {
@@ -79,12 +81,12 @@ function storeToken(): void {
 }
 
 describe('command line', () => {
-  it.each(['version', '--version', '-v'])('prints the version for %s', (flag) => {
-    expect(cli([flag])).toMatchObject({ status: 0, stdout: `${VERSION}\n` });
+  it.each(['version', '--version', '-v'])('prints the version for %s', async (flag) => {
+    expect(await cli([flag])).toMatchObject({ status: 0, stdout: `${VERSION}\n` });
   });
 
-  it.each(['help', '--help', '-h'])('prints help for %s', (flag) => {
-    const { status, stdout } = cli([flag]);
+  it.each(['help', '--help', '-h'])('prints help for %s', async (flag) => {
+    const { status, stdout } = await cli([flag]);
     expect(status).toBe(0);
     for (const command of ['stdio', 'http', 'login', 'setup', 'logout', 'status', 'doctor']) expect(stdout).toContain(`  ${command} `);
     // How to start comes before the list, for someone who has only just installed it.
@@ -118,22 +120,22 @@ describe('command line', () => {
     expect(current.stderr).not.toContain('is required');
   });
 
-  it('rejects unknown commands with exit code 2, in one line naming what was meant', () => {
+  it('rejects unknown commands with exit code 2, in one line naming what was meant', async () => {
     const more = ' Add --help to see the commands and their options.\n';
-    expect(cli(['nope'])).toMatchObject({ status: 2, stderr: `[claude-linkedin-connector] Unknown command "nope".${more}` });
+    expect(await cli(['nope'])).toMatchObject({ status: 2, stderr: `[claude-linkedin-connector] Unknown command "nope".${more}` });
     // The nearest command within two edits; the help is pointed to, not printed, so the error stays on screen.
-    expect(cli(['lgoin'])).toMatchObject({ status: 2, stderr: `[claude-linkedin-connector] Unknown command "lgoin". Did you mean "login"?${more}` });
-    expect(cli(['stauts']).stderr).toContain('Did you mean "status"?');
-    expect(cli(['hepl']).stderr).toContain('Did you mean "help"?');
-    expect(cli(['verison']).stderr).toContain('Did you mean "version"?');
-    expect(cli(['logot']).stderr).toContain('Did you mean "logout"?');
-    expect(cli(['stup']).stderr).toContain('Did you mean "setup"?');
+    expect(await cli(['lgoin'])).toMatchObject({ status: 2, stderr: `[claude-linkedin-connector] Unknown command "lgoin". Did you mean "login"?${more}` });
+    expect((await cli(['stauts'])).stderr).toContain('Did you mean "status"?');
+    expect((await cli(['hepl'])).stderr).toContain('Did you mean "help"?');
+    expect((await cli(['verison'])).stderr).toContain('Did you mean "version"?');
+    expect((await cli(['logot'])).stderr).toContain('Did you mean "logout"?');
+    expect((await cli(['stup'])).stderr).toContain('Did you mean "setup"?');
     // Three edits from every command is not a typo of one.
-    expect(cli(['lxyzn']).stderr).not.toContain('Did you mean');
+    expect((await cli(['lxyzn'])).stderr).not.toContain('Did you mean');
   });
 
   it('says where setup is when it has none, as in the Claude Desktop extension and the Docker image', () => {
-    expect(cli(['setup', '--no-login'])).toMatchObject({
+    expect(run(process.execPath, [ENTRY, 'setup', '--no-login'])).toMatchObject({
       status: 1,
       stderr: '[claude-linkedin-connector] This copy of the connector can\'t set up Claude Code. Run "npx claude-linkedin-connector setup" instead.\n',
     });
@@ -160,32 +162,32 @@ describe('command line', () => {
     expect(stdout).toBe('ready\ngoes on\n');
   });
 
-  it('shows help for --help after a command instead of running it', () => {
+  it('shows help for --help after a command instead of running it', async () => {
     storeToken();
     for (const args of [['logout', '--help'], ['login', '-h']]) {
-      const { status, stdout } = cli(args, APP);
+      const { status, stdout } = await cli(args, APP);
       expect(status, args.join(' ')).toBe(0);
       expect(stdout).toContain('Usage:');
     }
     expect(existsSync(tokenFile)).toBe(true);
   });
 
-  it('rejects options and arguments a command does not take, without running it', () => {
+  it('rejects options and arguments a command does not take, without running it', async () => {
     storeToken();
-    const typo = cli(['logout', '--all']);
+    const typo = await cli(['logout', '--all']);
     expect(typo.status).toBe(2);
     expect(typo.stderr).toBe("[claude-linkedin-connector] logout: Unknown option '--all'. Add --help to see the commands and their options.\n");
     expect(existsSync(tokenFile)).toBe(true);
-    expect(cli(['login', '--nobrowser']).stderr).toBe(
+    expect((await cli(['login', '--nobrowser'])).stderr).toBe(
       "[claude-linkedin-connector] login: Unknown option '--nobrowser'. Did you mean \"--no-browser\"? Add --help to see the commands and their options.\n",
     );
-    expect(cli(['status', '--hlep']).stderr).toContain('Did you mean "--help"?');
-    expect(cli(['status', 'now'])).toMatchObject({ status: 2, stderr: expect.stringContaining("status: Unexpected argument 'now'.") });
+    expect((await cli(['status', '--hlep'])).stderr).toContain('Did you mean "--help"?');
+    expect(await cli(['status', 'now'])).toMatchObject({ status: 2, stderr: expect.stringContaining("status: Unexpected argument 'now'.") });
   });
 
-  it('reports the sign-in status', () => {
+  it('reports the sign-in status', async () => {
     const terminalSignIn = 'To sign in from this terminal, run the same command with "login" in place of "status".\n';
-    const signedOut = cli(['status'], APP);
+    const signedOut = await cli(['status'], APP);
     expect(signedOut.status).toBe(1);
     expect(signedOut.stdout).toBe(
       "You are not signed in to LinkedIn. Ask Claude to run the linkedin_login tool, which opens LinkedIn's sign-in page in your browser.\n" +
@@ -193,49 +195,49 @@ describe('command line', () => {
     );
 
     // Signing in can't start without the app's credentials, so they are what status says to set, and nothing more.
-    const unconfigured = cli(['status']);
+    const unconfigured = await cli(['status']);
     expect(unconfigured.status).toBe(1);
     expect(unconfigured.stdout).toBe(`You are not signed in to LinkedIn. ${CREDENTIALS_HINT}\n`);
 
     storeToken();
-    const signedIn = cli(['status']);
+    const signedIn = await cli(['status']);
     expect(signedIn.status).toBe(0);
     expect(signedIn.stdout).toContain('Signed in as Ada Lovelace');
     expect(signedIn.stdout).toContain('Scopes: openid profile email w_member_social');
     expect(signedIn.stdout).not.toContain(terminalSignIn);
 
     // Scopes added after signing in (e.g. for comments) need a new sign-in, which `npm run setup` keys off the exit code.
-    const predates = cli(['status'], { ...APP, LINKEDIN_SCOPES: 'openid profile email w_member_social w_member_social_feed' });
+    const predates = await cli(['status'], { ...APP, LINKEDIN_SCOPES: 'openid profile email w_member_social w_member_social_feed' });
     expect(predates.status).toBe(1);
     expect(predates.stdout).toContain('That sign-in predates the w_member_social_feed permission now configured: sign in again to grant it.');
     expect(predates.stdout.endsWith(terminalSignIn)).toBe(true);
 
-    expect(cli(['status'], { LINKEDIN_ACCESS_TOKEN: 'env-token' })).toMatchObject({ status: 0, stdout: expect.stringContaining('LINKEDIN_ACCESS_TOKEN') });
+    expect(await cli(['status'], { LINKEDIN_ACCESS_TOKEN: 'env-token' })).toMatchObject({ status: 0, stdout: expect.stringContaining('LINKEDIN_ACCESS_TOKEN') });
   });
 
   it('says that LinkedIn could not be reached to renew the sign-in, rather than just "fetch failed"', async () => {
     writeFileSync(tokenFile, JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid'], expiresAt: 1, refreshToken: 'li-refresh' }));
-    expect(cli(['status'], { ...APP, LINKEDIN_OAUTH_BASE_URL: `http://127.0.0.1:${await freePort()}` })).toMatchObject({
+    expect(await cli(['status'], { ...APP, LINKEDIN_OAUTH_BASE_URL: `http://127.0.0.1:${await freePort()}` })).toMatchObject({
       status: 1,
       stderr: '[claude-linkedin-connector] Error: Could not reach LinkedIn (ECONNREFUSED). Check the internet connection and try again.\n',
     });
   });
 
-  it('logs out by deleting the stored token', () => {
+  it('logs out by deleting the stored token', async () => {
     storeToken();
-    expect(cli(['logout'])).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
+    expect(await cli(['logout'])).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
     expect(existsSync(tokenFile)).toBe(false);
-    expect(cli(['logout']).stdout).toBe('No stored LinkedIn token found.\n');
-    expect(cli(['logout'], { LINKEDIN_ACCESS_TOKEN: 'env-token' }).stdout).toBe(`No stored LinkedIn token found.\n${STILL_CONNECTED_HINT}\n`);
+    expect((await cli(['logout'])).stdout).toBe('No stored LinkedIn token found.\n');
+    expect((await cli(['logout'], { LINKEDIN_ACCESS_TOKEN: 'env-token' })).stdout).toBe(`No stored LinkedIn token found.\n${STILL_CONNECTED_HINT}\n`);
   });
 
-  it('explains missing configuration instead of crashing', () => {
-    const login = cli(['login', '--no-browser']);
+  it('explains missing configuration instead of crashing', async () => {
+    const login = await cli(['login', '--no-browser']);
     expect(login.status).toBe(1);
     expect(login.stderr).toBe(`[claude-linkedin-connector] ${CREDENTIALS_HINT}\n`);
 
     // As JSON, like all the server logs, and without a stack trace.
-    const http = cli(['http']);
+    const http = await cli(['http']);
     expect(http.status).toBe(1);
     expect(JSON.parse(http.stderr)).toEqual({
       time: expect.any(String),
@@ -249,16 +251,16 @@ describe('command line', () => {
 describe('a newer version', () => {
   const remember = (latest: string) => writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest }));
 
-  it('is told of by status, unless that is turned off', () => {
+  it('is told of by status, unless that is turned off', async () => {
     storeToken();
     remember('999.0.0');
-    const { status, stdout } = cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' });
+    const { status, stdout } = await cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' });
     expect(status).toBe(0);
     // The bundle is in neither an npm folder nor a plugin's, and a .cjs file, like the Claude Desktop extension's.
     expect(stdout.split('\n')[2]).toMatch(new RegExp(`^Version 999\\.0\\.0 of the LinkedIn connector is out; this is ${VERSION.replaceAll('.', '\\.')}\\. To update, download https://\\S+\\.mcpb and double-click it, then restart Claude\\.`));
-    expect(cli(['status'], APP).stdout).not.toContain('999.0.0');
+    expect((await cli(['status'], APP)).stdout).not.toContain('999.0.0');
     remember(VERSION);
-    expect(cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' }).stdout).not.toContain('is out');
+    expect((await cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' })).stdout).not.toContain('is out');
   });
 });
 
@@ -382,10 +384,10 @@ describe('login command', () => {
     expect(login.output).toContain(`Signed in to LinkedIn as Ada Lovelace. Token saved to ${place}\n`);
     expect(readFileSync(tokenFile, 'utf8')).not.toMatch(/li-token|Ada/);
     expect(readdirSync(keyring)).toEqual([JSON.parse(readFileSync(tokenFile, 'utf8')).key]);
-    expect(cli(['status'], { ...APP, ...env }).stdout).toMatch(new RegExp(`^Signed in as Ada Lovelace until \\d{4}-\\d\\d-\\d\\d \\(token stored in ${place}\\)\\.`));
+    expect((await cli(['status'], { ...APP, ...env })).stdout).toMatch(new RegExp(`^Signed in as Ada Lovelace until \\d{4}-\\d\\d-\\d\\d \\(token stored in ${place}\\)\\.`));
     // Without it, the token is as good as none, and signing in stores one that can be read.
-    expect(cli(['status'], { ...APP, ...env, LINKEDIN_KEYCHAIN: 'false' }).stdout).toMatch(/^Your LinkedIn sign-in can't be read: it is encrypted, and LINKEDIN_KEYCHAIN is false\. /);
-    expect(cli(['logout'], env)).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
+    expect((await cli(['status'], { ...APP, ...env, LINKEDIN_KEYCHAIN: 'false' })).stdout).toMatch(/^Your LinkedIn sign-in can't be read: it is encrypted, and LINKEDIN_KEYCHAIN is false\. /);
+    expect(await cli(['logout'], env)).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
     expect(readdirSync(keyring)).toEqual([]);
   });
 
@@ -580,10 +582,10 @@ describe('stdio command', () => {
 
   // `script` (util-linux) runs the CLI with a terminal as stdin, as when someone starts it by hand.
   const hasScript = process.platform === 'linux' && spawnSync('script', ['--version']).status === 0;
-  it.runIf(hasScript)('shows how to start when run without a command in a terminal, instead of waiting for Claude', () => {
+  it.runIf(hasScript)('shows how to start when run without a command in a terminal, instead of waiting for Claude', async () => {
     const { status, stdout } = run('script', ['-qec', `"${process.execPath}" "${ENTRY}"`, '/dev/null']);
     expect(status).toBe(0);
-    expect(stdout.replaceAll('\r', '')).toBe(cli(['help']).stdout);
+    expect(stdout.replaceAll('\r', '')).toBe((await cli(['help'])).stdout);
   });
 
   it.runIf(hasScript)('says what it is waiting for when started with stdio from a terminal', async () => {
@@ -659,7 +661,7 @@ describe('http command', () => {
 
   it('logs JSON from the first line on, and exits with 1 when its port is taken', async () => {
     const taken = await serve((_req, res) => res.end());
-    const { status, stdout, stderr } = cli(['http'], settings(new URL(taken.url).port, { SERVER_SECRET: '' }));
+    const { status, stdout, stderr } = await cli(['http'], settings(new URL(taken.url).port, { SERVER_SECRET: '' }));
     expect(status).toBe(1);
     expect(stdout).toBe('');
     expect(stderr.trim().split('\n').map((line) => JSON.parse(line))).toEqual([

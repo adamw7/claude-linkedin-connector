@@ -323,7 +323,8 @@ async function main(argv: string[]): Promise<void> {
 const CREDENTIALS_REFUSED = 3;
 
 requireModernTls();
-main(process.argv.slice(2)).catch((error: unknown) => {
+/** Settles once the command is done or, for one that goes on, has started. Only the tests, which run this in their own process, need to know. */
+export const started = main(process.argv.slice(2)).catch((error: unknown) => {
   log(error instanceof ConfigError ? error.message : `Error: ${describeNetworkFailure(error) ?? (error as Error).message ?? String(error)}`);
   process.exit(error instanceof LinkedInOAuthError && error.refusedCredentials ? CREDENTIALS_REFUSED : 1);
 });

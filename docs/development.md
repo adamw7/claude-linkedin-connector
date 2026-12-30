@@ -45,6 +45,9 @@ CI reports coverage on every push and pull request; the `Mutation tests` workflo
 night before, and on Sundays everything, for an hour and a half, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
 everything at once, run it by hand with `full`.
 
+**The CLI** runs in two ways in the tests: in a process of its own (`test/cli.test.ts`), as users have it, and in the test's own by `test/helpers/cli.ts`,
+where the coverage and the mutation tests see what it does. The same goes for the thread that converts images (`test/image-worker.test.ts`).
+
 **The npm package** is what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with all dependencies bundled, their
 licenses, and a `package.json` that lists none, so that `npx` fetches one package rather than 76. The dependencies stay under
 `dependencies` in the repository's `package.json`, from which the `Audit` workflow and the Docker image tell what ships.
