@@ -303,7 +303,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       title: 'Turn comments on a LinkedIn post off or on',
       description:
         'Turns comments off on a post the signed-in member (or their Page) published, or on again. Turning them off also deletes all comments the post has, for good; its reactions stay. ' +
-        'To get rid of single comments, or to choose who can comment, the user has to go to linkedin.com instead.',
+        "To get rid of others' single comments, or to choose who can comment, the user has to go to linkedin.com instead.",
       inputSchema: withOrganization({
         post: z.string().describe('Post URN (urn:li:share:… or urn:li:ugcPost:…) or URL.'),
         comments: z.enum(['off', 'on']).describe('off: nobody can comment any more, and the comments there are deleted. on: people can comment again.'),
