@@ -4139,7 +4139,10 @@ describe('linkedin_get_page_followers', () => {
   });
 
   it('is offered only with the setting that lists Pages', async () => {
-    expect(await offeredTools(await harness({ scopes: LIST_PAGES_SCOPES }))).toHaveProperty('linkedin_get_page_followers');
+    expect((await offeredTools(await harness({ scopes: LIST_PAGES_SCOPES }))).linkedin_get_page_followers!.description).toBe(
+      'Says how many follow a LinkedIn Page the signed-in member is super admin of, and how many new followers it got in a period, or on each day of it. ' +
+        "LinkedIn doesn't tell who they are. It counts new ones for the past 12 months, up to 2 days ago.",
+    );
     expect(await offeredTools(await harness({ scopes: [...STATISTICS_SCOPES, ...PAGE_SCOPES] }))).not.toHaveProperty('linkedin_get_page_followers');
   });
 });

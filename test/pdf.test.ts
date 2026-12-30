@@ -27,6 +27,28 @@ describe('pdfPages', () => {
     }
   });
 
+  it('tells packed objects from each other, however many there are', () => {
+    const branch = (count: number) => `<< /Type /Pages /Parent  1 0 R /Count ${count} >>`;
+    const others = Array.from({ length: 10 }, (_, index): [number, string] => [20 + index, branch(500 + index)]);
+    const packed = (objects: Array<[number, string]>) => pdfPages(pdfOf([{ number: 9, object: packedObjects(objects) }]));
+    // First, last and in between: each of the others says that it is a branch, and has a count of its own.
+    expect(packed([[1, pagesNode(320)], ...others])).toBe(320);
+    expect(packed([...others, [1, pagesNode(320)]])).toBe(320);
+    expect(packed([...others.slice(0, 5), [1, pagesNode(320)], ...others.slice(5)])).toBe(320);
+    expect(packed(others)).toBeUndefined();
+    // By its own number, which another object takes later.
+    const replaced = (number: number) => pdfPages(pdfOf([{ number: 9, object: packedObjects([...others, [1, pagesNode(320)], [30, branch(1)]]) }, { number, object: '<< /Type /Pages >>' }]));
+    expect(replaced(1)).toBeUndefined();
+    expect(replaced(30)).toBe(320);
+  });
+
+  it('takes any space there is between numbers', () => {
+    expect(pdfPages(Buffer.from(`12  34 \n obj${pagesNode(7)}endobj`))).toBe(7);
+    const content = `2  0\n${pagesNode(7)}`;
+    const head = `<< /Type /ObjStm /N  1 /First  5 >>\nstream\n`;
+    expect(pdfPages(pdfOf([{ number: 9, object: Buffer.concat([Buffer.from(head), deflateSync(content)]) }]))).toBe(7);
+  });
+
   it('goes by what a changed PDF says last, which still has in it what it said before', () => {
     const [before, after] = [{ number: 2, object: pagesNode(400) }, { number: 2, object: pagesNode(10) }];
     expect(pdfPages(pdfOf([before, after]))).toBe(10);
@@ -61,6 +83,11 @@ describe('pdfPages', () => {
     const many = (count: number) => pdfOf([pagesNode(5), ...Array.from({ length: count }, () => '<< /Type /Pages /Parent 1 0 R >>')]);
     expect(pdfPages(many(9_999))).toBe(5);
     expect(pdfPages(many(10_000))).toBeUndefined();
+    // The same for objects that aren't packed, of up to 64 KB each.
+    const padded = Buffer.concat([Buffer.from('7 0 obj << /Type /Pages /Parent 1 0 R'), Buffer.alloc(60 * 1024, ' '), Buffer.from('>> endobj\n')]);
+    const plain = (count: number) => Buffer.concat([pdfOf([pagesNode(5)]), ...Array.from({ length: count }, () => padded)]);
+    expect(pdfPages(plain(1000))).toBe(5);
+    expect(pdfPages(plain(1200))).toBeUndefined();
     // Each unpacks to 3 MB: 21 of them are read, and 22 are too many.
     const large = packedObjects([[7, ' '.repeat(3 * 1024 * 1024)]]);
     const groups = (count: number) => pdfOf([pagesNode(5), ...Array.from({ length: count }, (_, index) => ({ number: 10 + index, object: large }))]);
@@ -82,5 +109,10 @@ describe('isEncryptedPdf', () => {
     expect(isEncryptedPdf(pdfWithPages(3, '/EncryptMetadata false '))).toBe(false);
     expect(isEncryptedPdf(pdfWithPages(3, '/EncryptMetadata false /Encrypt 12 0 R '))).toBe(true);
     expect(isEncryptedPdf(pdfOf(['(How to /Encrypt a file)']))).toBe(false);
+    expect(isEncryptedPdf(pdfWithPages(3, '/Encrypt\n12  0  R '))).toBe(true);
+    // At the end of a file of some size, but not after more of them than a real one has.
+    expect(isEncryptedPdf(pdfOf(['x'.repeat(50_000)], '/Encrypt 12 0 R '))).toBe(true);
+    expect(isEncryptedPdf(pdfOf(['/Encrypt '.repeat(10_000)], '/Encrypt 12 0 R '))).toBe(true);
+    expect(isEncryptedPdf(pdfOf(['/Encrypt '.repeat(10_001)], '/Encrypt 12 0 R '))).toBe(false);
   });
 });

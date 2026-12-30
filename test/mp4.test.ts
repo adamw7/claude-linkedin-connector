@@ -19,6 +19,8 @@ describe('mp4Seconds', () => {
     const long = Buffer.concat([mp4Box('mdat', Buffer.alloc(8), 1), Buffer.from('frames')]);
     long.writeBigUInt64BE(BigInt(long.length), 8);
     expect(mp4Seconds(Buffer.concat([FTYP, long, mp4Box('moov', movieHeader(5000))]))).toBe(5);
+    // One with nothing in it.
+    expect(mp4Seconds(Buffer.concat([FTYP, mp4Box('free'), mp4Box('moov', movieHeader(5000))]))).toBe(5);
     // One that goes on to the end.
     expect(mp4Seconds(Buffer.concat([FTYP, mp4Box('moov', movieHeader(5000), 0)]))).toBe(5);
     expect(mp4Seconds(Buffer.concat([FTYP, mp4Box('mdat', Buffer.alloc(8), 0), mp4Box('moov', movieHeader(5000))]))).toBeUndefined();
@@ -31,6 +33,8 @@ describe('mp4Seconds', () => {
     // Unknown, as in one made for streaming.
     for (const header of [movieHeader(0), movieHeader(0n), movieHeader(0xffffffff), movieHeader(0xffff_ffff_ffff_ffffn), movieHeader(5000, 0)]) expect(mp4Seconds(withHeader(header))).toBeUndefined();
     // Cut off, or with a size that can't be.
+    expect(mp4Seconds(Buffer.concat([FTYP, mp4Box('mdat', Buffer.alloc(0), 1)]))).toBeUndefined();
+    expect(mp4Seconds(Buffer.concat([FTYP, mp4Box('mdat', Buffer.alloc(7), 1)]))).toBeUndefined();
     expect(mp4Seconds(withHeader(movieHeader(5000).subarray(0, 27)))).toBeUndefined();
     expect(mp4Seconds(withHeader(movieHeader(5000n).subarray(0, 39)))).toBeUndefined();
     expect(mp4Seconds(Buffer.concat([mp4Box('free', Buffer.alloc(0), 7), mp4Box('moov', movieHeader(5000))]))).toBeUndefined();
