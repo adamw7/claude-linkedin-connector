@@ -72,6 +72,12 @@ describe('pdfPages', () => {
     expect(pdfPages(Buffer.from(`x 0 obj ${pagesNode(400)} endobj`))).toBeUndefined();
     // A name that only starts like it, and an outline, which has a count of its own.
     expect(pdfPages(pdfOf(['<< /Type /PagesOfMine /Count 400 >>', '<< /Type /Outlines /Count 500 /Dest /Pages >>']))).toBeUndefined();
+    // The number of the object that has the count, which is no count itself, however long it is.
+    const elsewhere = (reference: string) => pdfPages(pdfOf(['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [3 0 R] /Count ${reference} >>`, { number: 412, object: '1' }]));
+    expect(elsewhere('412 0 R')).toBeUndefined();
+    expect(elsewhere('412  0\nR')).toBeUndefined();
+    expect(elsewhere('412 /Rotate 0')).toBe(412);
+    expect(elsewhere('412 0 Rest')).toBe(412);
     // Packed objects that are encrypted, or cut off.
     const packed = (content: Buffer) => Buffer.concat([Buffer.from('<< /Type /ObjStm /N 1 /First 4 >>\nstream\n'), content]);
     expect(pdfPages(pdfOf([{ number: 9, object: packed(randomBytes(64)) }]))).toBeUndefined();
@@ -98,6 +104,31 @@ describe('pdfPages', () => {
     expect(pdfPages(pdfOf([pagesNode(5), { number: 9, object: larger }]))).toBe(5);
     expect(pdfPages(pdfOf([{ number: 9, object: larger }]))).toBeUndefined();
     expect(pdfPages(pdfOf([pagesNode(5), ...Array.from({ length: 17 }, (_, index) => ({ number: 10 + index, object: larger }))]))).toBeUndefined();
+  });
+
+  it('gives up on packed objects that take long although they say nothing', () => {
+    const packed = (count: number, content: string) => Buffer.concat([Buffer.from(`<< /Type /ObjStm /N ${count} /First ${content.length} >>\nstream\n`), deflateSync(content)]);
+    const groups = (count: number, object: Buffer) => pdfPages(pdfOf([pagesNode(5), ...Array.from({ length: count }, (_, index) => ({ number: 10 + index, object }))]));
+    // 3 MB each, all of it about where the one object is.
+    const long = packed(1, '7 0 '.repeat(768 * 1024));
+    expect(groups(21, long)).toBe(5);
+    expect(groups(22, long)).toBeUndefined();
+    // 400 KB each, for 100,000 objects, which count as 128 bytes more apiece.
+    const many = packed(100_000, '7 0 '.repeat(100_000));
+    expect(groups(5, many)).toBe(5);
+    expect(groups(6, many)).toBeUndefined();
+    // One group that is mentioned again and again: a file of a few KB.
+    const again = Buffer.concat([Buffer.from(`9 0 obj << ${'/ObjStm '.repeat(5000)}`), many, Buffer.from('endobj')]);
+    expect(pdfPages(Buffer.concat([pdfOf([pagesNode(5)]), again]))).toBeUndefined();
+  });
+
+  it('takes any number of trees', () => {
+    const roots = (first: number) => {
+      const tree = '/Type/Pages/Count 7 ';
+      const index = Array.from({ length: 100_000 }, (_, at) => `${first + at} ${at * tree.length} `).join('');
+      return Buffer.concat([Buffer.from(`<< /Type /ObjStm /N 100000 /First ${index.length} >>\nstream\n`), deflateSync(index + tree.repeat(100_000))]);
+    };
+    expect(pdfPages(pdfOf([1, 2, 3, 4].map((group) => ({ number: group, object: roots(group * 1_000_000) }))))).toBe(7);
   });
 });
 

@@ -7,6 +7,8 @@ const MAX_GROUP_BYTES = 4 * 1024 * 1024;
 /** What reading the number of pages may take in all, so that no file can keep a server busy: how many places are looked at, and how much is read. */
 const MAX_PLACES = 10_000;
 const MAX_READ_BYTES = 64 * 1024 * 1024;
+/** What telling a packed object from the others counts as, however little it says: that takes as long as reading about this much. */
+const PACKED_OBJECT_BYTES = 128;
 
 /** The places `text` is at in `data`, from the start: one more than are looked at, if there are more. */
 function placesOf(data: Buffer, text: string): number[] {
@@ -31,8 +33,11 @@ function objectAround(data: Buffer, at: number, end: 'endobj' | 'stream'): { num
   return { number, text: data.toString('latin1', startsAt, at + length), endsAt: at + length };
 }
 
-/** The objects that a PDF of version 1.5 or later has packed together at `start`, with their numbers; `head` is what the group says about itself. */
-function unpack(data: Buffer, start: number, head: string): Array<{ number: string; text: string }> {
+/**
+ * The objects that a PDF of version 1.5 or later has packed together at `start`, with their numbers; `head` is what the group says about
+ * itself. `read` is what that took: all that was unpacked, as the objects needn't have any of it in them.
+ */
+function unpack(data: Buffer, start: number, head: string): { objects: Array<{ number: string; text: string }>; read: number } {
   const [count = 0, first = 0] = [/\/N\s+(\d+)/, /\/First\s+(\d+)/].map((entry) => Number(entry.exec(head)?.[1] ?? 0));
   let content = '';
   try {
@@ -40,17 +45,20 @@ function unpack(data: Buffer, start: number, head: string): Array<{ number: stri
   } catch {
     // Packed in another way, encrypted, damaged or too large.
   }
-  // Starts with the number of each object and where it is.
-  const index = content.slice(0, first).trim().split(/\s+/);
-  return Array.from({ length: Math.min(count, Math.floor(index.length / 2)) }, (_, object) => {
+  // Starts with the number of each object and where it is. No more of that is looked at than there are objects.
+  const index = content.slice(0, first).trim().split(/\s+/, 2 * count + 2);
+  const objects = Array.from({ length: Math.min(count, Math.floor(index.length / 2)) }, (_, object) => {
     const next = index[object * 2 + 3];
     return { number: index[object * 2]!, text: content.slice(first + Number(index[object * 2 + 1]), next === undefined ? undefined : first + Number(next)) };
   });
+  // What couldn't be unpacked may have taken as long as the largest that could.
+  return { objects, read: (content.length || MAX_GROUP_BYTES) + objects.length * PACKED_OBJECT_BYTES };
 }
 
 /** How many pages the tree has that `object` is the root of; undefined when it is something else, such as a branch of one. */
 function pagesOf(object: string): number | undefined {
-  const count = /\/Type\s*\/Pages\b/.test(object) && !/\/Parent\s*\d/.test(object) ? /\/Count\s+(\d+)/.exec(object)?.[1] : undefined;
+  // Not one that only says which object has the number: "/Count 412 0 R".
+  const count = /\/Type\s*\/Pages\b/.test(object) && !/\/Parent\s*\d/.test(object) ? /\/Count\s+(\d+)(?!\d|\s+\d+\s+R\b)/.exec(object)?.[1] : undefined;
   return count === undefined ? undefined : Number(count);
 }
 
@@ -77,15 +85,15 @@ export function pdfPages(data: Buffer): number | undefined {
     if (packed) {
       // The line ends after "stream", with one character or two.
       const start = object.endsAt + 'stream'.length;
-      const objects = unpack(data, start + (data[start] === 0x0d ? 2 : 1), object.text);
-      objects.forEach(note);
-      // What couldn't be unpacked may have taken as long as the largest that could.
-      read += objects.length === 0 ? MAX_GROUP_BYTES : objects.reduce((sum, { text }) => sum + text.length, 0);
+      const group = unpack(data, start + (data[start] === 0x0d ? 2 : 1), object.text);
+      group.objects.forEach(note);
+      read += group.read;
     } else {
       note(object);
       read += object.text.length;
     }
     if (read > MAX_READ_BYTES) return undefined;
   }
-  return trees.size === 0 ? undefined : Math.min(...trees.values());
+  // Not Math.min(...), which fails with more of them than fit in one call.
+  return trees.size === 0 ? undefined : [...trees.values()].reduce((least, pages) => Math.min(least, pages));
 }

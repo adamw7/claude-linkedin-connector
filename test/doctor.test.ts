@@ -94,6 +94,12 @@ describe('the doctor', () => {
     const linkedin = new FakeLinkedIn();
     linkedin.on('/oauth/v2/introspectToken', () => new Response('<title>Blocked</title>', { status: 403 }));
     expect((await visit({}, { linkedin })).about('LinkedIn app')).toEqual({ result: 'note', message: expect.stringContaining("LinkedIn didn't say whether it accepts") });
+    // JSON, but not LinkedIn's.
+    for (const body of ['"ok"', 'true', 'null', '[]']) {
+      const proxied = new FakeLinkedIn();
+      proxied.on('/oauth/v2/introspectToken', () => new Response(body));
+      expect((await visit({}, { linkedin: proxied })).about('LinkedIn app')).toEqual({ result: 'note', message: expect.stringContaining("LinkedIn didn't say whether it accepts") });
+    }
     const offline = await visit({}, { fetch: () => Promise.reject(fetchFailed('ENOTFOUND')) });
     const unreachable = 'Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.';
     expect(offline.about('LinkedIn app')).toEqual({ result: 'problem', message: `LinkedIn app: ${unreachable}` });
