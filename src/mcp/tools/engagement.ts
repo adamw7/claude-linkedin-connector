@@ -3,7 +3,7 @@ import { UserInputError } from '../../errors.js';
 import type { ReactionType } from '../../linkedin/client.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textWarnings } from '../../linkedin/text.js';
-import { commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { type CommentThread, commentUrl, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { withNotes } from '../approval.js';
 import { describeChanges } from '../changes.js';
 import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } from '../inputs.js';
@@ -104,6 +104,16 @@ export function registerEngagementTools(toolkit: Toolkit): void {
   /** What a comment says, as far as the connector knows: LinkedIn doesn't let apps read it, so once replaced or deleted nobody could restore it. */
   const rememberedText = async (id: string) => (await remember((history) => history.comments()))?.find((comment) => comment.id === id)?.text;
 
+  /**
+   * The comment that a reply to `comment` goes under. If that is a reply itself, its commentId doesn't say which comment it answers,
+   * unlike a link to it, but the address remembered of one that was made here does.
+   */
+  const threadOf = async (comment: CommentThread): Promise<CommentThread> =>
+    (await remember(async (history) => {
+      const known = (await history.comments()).find(({ id }) => id === comment.id);
+      return known && parseCommentThread(known.url, 'reply to');
+    })) ?? comment;
+
   tool(
     'linkedin_comment_on_post',
     {
@@ -121,7 +131,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         postUrn: z.string(),
         url: z.string(),
         commentId: z.string().optional(),
-        repliedTo: z.string().optional().describe('The comment the reply is under.'),
+        repliedTo: z.string().optional().describe('The comment the reply is under: for another reply there, pass this as replyTo.'),
         actor: z.string(),
         warnings: publishedWarnings('linkedin_edit_comment can change it.'),
       }),
@@ -130,7 +140,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     },
     async (args, call) => {
       const replyTo = given(args.replyTo);
-      const parent = replyTo === undefined ? undefined : parseCommentThread(replyTo, 'reply to');
+      const parent = replyTo === undefined ? undefined : await threadOf(parseCommentThread(replyTo, 'reply to'));
       if (parent) checkSamePost(args.post, parent, 'reply to');
       const { client, target, actor, as, act } = await engage(
         call,
@@ -149,7 +159,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       );
       if (commentId !== undefined) {
         await remember((history) => {
-          const url = commentId.startsWith('urn:') ? commentUrl(parseComment(commentId, 'link to')) : postUrl(target);
+          const url = commentId.startsWith('urn:') ? commentUrl({ ...parseComment(commentId, 'link to'), ...(parent && { parentId: parent.id }) }) : postUrl(target);
           return history.commented({ id: parseCommentId(commentId), postUrn: target, url, actor, text: args.text });
         });
       }
