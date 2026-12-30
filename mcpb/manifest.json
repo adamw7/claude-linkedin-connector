@@ -62,6 +62,7 @@
     { "name": "linkedin_login", "description": "Sign in to LinkedIn in your browser." },
     { "name": "linkedin_logout", "description": "Forget the stored LinkedIn token." }
   ],
+  "prompts_generated": true,
   "keywords": ["linkedin", "social media", "posting", "mcp"],
   "compatibility": {
     "platforms": ["darwin", "win32", "linux"],

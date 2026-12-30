@@ -3,6 +3,7 @@ import { COMMENTS, LIST_PAGES, PAGES, READ_PAGES, STATISTICS } from '../linkedin
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
 import { type ConnectorOptions, localFolders } from './options.js';
+import { registerPrompts } from './prompts.js';
 import { createToolkit } from './toolkit.js';
 import { registerCompanyTools } from './tools/companies.js';
 import { registerConnectionTools } from './tools/connections.js';
@@ -84,5 +85,6 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   registerPageTools(toolkit);
   registerPageReadingTools(toolkit);
   registerSignInTools(toolkit);
+  registerPrompts(server, toolkit);
   return server;
 }
