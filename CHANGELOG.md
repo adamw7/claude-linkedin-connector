@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Claude finds the last 1,000 posts and the last 1,000 comments it published for you, by their words or date, and can undo changes to them. Before, it was
+  100 of each. Local mode only.
 - What Claude has to read about the connector's tools is a quarter shorter, which leaves more room for your conversation.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
@@ -34,6 +36,13 @@ All notable changes to this project are documented here. The format follows
 - Remote server: when a setting is missing or wrong, the log says so in JSON too, as `start_failed`. Before, that one line was plain text, which log collectors
   can drop.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
+- When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
+  failed at once.
+
+### Security
+
+- Remote server: a link to the upload page stops working when the connection it was made for is ended, or its member is taken off
+  `LINKEDIN_ALLOWED_MEMBERS`. Before, files could still be uploaded to their LinkedIn account with it, though not published, for up to half an hour.
 
 ## [0.8.0] - 2026-12-30
 

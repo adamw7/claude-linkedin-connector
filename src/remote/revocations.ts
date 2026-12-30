@@ -17,15 +17,21 @@ export class Revocations {
   add(token: readonly unknown[], expiresAt: number): void {
     const now = this.nowSeconds();
     for (const [known, expiry] of this.expiries) if (expiry < now) this.expiries.delete(known);
-    this.expiries.set(this.key(token), expiresAt);
+    this.expiries.set(this.idOf(token), expiresAt);
     if (this.expiries.size > MAX_REVOKED) this.expiries.delete(this.expiries.keys().next().value!);
   }
 
   has(token: readonly unknown[]): boolean {
-    return this.expiries.has(this.key(token));
+    return this.hasId(this.idOf(token));
   }
 
-  private key(token: readonly unknown[]): string {
+  /** Like {@link has}, by what {@link idOf} gave for the token. */
+  hasId(id: string): boolean {
+    return this.expiries.has(id);
+  }
+
+  /** Stands for a token, in 43 characters that say nothing about it. */
+  idOf(token: readonly unknown[]): string {
     return createHash('sha256').update(JSON.stringify(token)).digest('base64url');
   }
 }

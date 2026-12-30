@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { MAX_REMEMBERED_POSTS, type PostHistory } from '../../auth/post-history.js';
+import type { PostHistory } from '../../auth/post-history.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
 import { type ExportedPost, findSharesExports, parseShares } from '../../linkedin/shares.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
-import { checkPeriod, inPeriod, isoDate, localDay, nonEmpty } from '../inputs.js';
+import { checkPeriod, inPeriod, isoDate, listLimit, localDay, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
 /**
@@ -39,7 +39,7 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
         query: z.string().optional().describe('Only posts whose text has all of these words, in any order. Words match from their start ("hir" finds hiring, "ai" not said), ignoring case and accents.'),
         publishedAfter: isoDate.optional().describe("Only posts published on or after this date (YYYY-MM-DD, in the user's time zone)."),
         publishedBefore: isoDate.optional().describe("Only posts published on or before this date (YYYY-MM-DD, in the user's time zone)."),
-        limit: z.number().int().min(1).max(MAX_REMEMBERED_POSTS).default(10).describe('Maximum posts to return.'),
+        limit: listLimit('posts'),
       }),
       outputSchema: z.object({
         posts: z.array(

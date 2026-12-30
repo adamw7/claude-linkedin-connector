@@ -46,6 +46,9 @@ export function limitedText(max: number, noun: string) {
 /** A day; the message says how to write one, as zod's own is just "Invalid ISO date". */
 export const isoDate = z.iso.date({ error: (issue) => `"${issue.input}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
 
+/** How many posts or comments, as `what` says, to list at most: more than 100 would take up much of the conversation. */
+export const listLimit = (what: string) => z.number().int().min(1).max(100).default(10).describe(`Maximum ${what} to return.`);
+
 /** Strict arguments with an `organization`, unless `off` says why the tool can't take one, which is then the error for passing it. */
 export const strictWithOrganization = <T extends z.ZodRawShape, Field extends z.ZodType>(shape: T, organization: Field, off: string | undefined) =>
   (off === undefined

@@ -10,6 +10,7 @@ import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { FetchError } from '../src/net/safe-fetch.js';
 import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
+import { Sealer } from '../src/remote/crypto.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG, serve, startServer } from './helpers/http.js';
@@ -17,6 +18,8 @@ import { mp4Lasting } from './helpers/media.js';
 import { HEIC } from './helpers/images.js';
 import { approve, authorizeUrl, Browser, connect, consentForm, destination, jsonOf, obtainCode, pkce, postJson, REDIRECT, register, registerClient, type RemoteServer, token } from './helpers/oauth-client.js';
 import { oauthProvider } from './helpers/oauth-provider.js';
+
+const SECRET = 'test-secret-that-is-at-least-32-characters-long';
 
 interface Remote extends RemoteServer {
   linkedin: FakeLinkedIn;
@@ -41,7 +44,7 @@ async function startRemote(overrides: Partial<RemoteConfig> = {}, fetchClientMet
     publicUrl,
     host: '127.0.0.1',
     port: Number(publicUrl.port),
-    secret: 'test-secret-that-is-at-least-32-characters-long',
+    secret: SECRET,
     previousSecret: undefined,
     allowedRedirectUris: [...CLAUDE_REDIRECT_URIS, 'loopback'],
     allowedMembers: ['*'],
@@ -1738,6 +1741,7 @@ describe('the upload page', () => {
     return { status: response.status, ...((await response.json()) as { receipt?: string; error?: string }) };
   };
   const PAGE_POSTS = { scopes: [...DEFAULT_SCOPES, 'w_organization_social'] };
+  const expired = { status: 403, error: 'This link no longer works. Ask Claude for a new one.' };
 
   it('gets the user’s own files into a post, without the server keeping anything', async () => {
     const remote = await startRemote({ askApproval: true });
@@ -1822,7 +1826,6 @@ describe('the upload page', () => {
     const remote = await startRemote();
     const call = await connected(remote);
     const { url } = (await call('linkedin_get_upload_link')).data!;
-    const expired = { status: 403, error: 'This link has expired. Ask Claude for a new one.' };
     for (const ticket of ['', 'made-up', url.split('#')[1]!.slice(0, -4)]) expect(await upload(`${remote.base}/upload#${ticket}`, PNG)).toEqual(expired);
     // Nor with what else the server has sealed, such as an access token.
     expect(await upload(`${remote.base}/upload#${await accessToken(remote)}`, PNG)).toEqual(expired);
@@ -1833,6 +1836,42 @@ describe('the upload page', () => {
     expect((await upload(url, PNG)).status).toBe(200);
     vi.setSystemTime(Date.now() + 1);
     expect(await upload(url, PNG)).toEqual(expired);
+  });
+
+  /** The link linkedin_get_upload_link gives a client with this access token. */
+  const linkWith = async (remote: Remote, bearer: string): Promise<string> => {
+    const answer = await mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_upload_link', arguments: {} });
+    return /"url":"([^"]+)"/.exec((await answer.text()).replaceAll('\\"', '"'))![1]!;
+  };
+
+  it('takes no files any more once the client has ended the connection, but does for others', async () => {
+    const remote = await startRemote();
+    const [{ clientId, bearer }, other] = [await connect(remote), await connect(remote)];
+    // Earlier versions gave tokens no ID of their connection.
+    const sealer = new Sealer(SECRET);
+    const { jti: _jti, ...older } = sealer.unseal<Record<string, unknown>>('access', bearer)!;
+    const otherLink = await linkWith(remote, other.bearer);
+    for (const token of [sealer.seal('access', older), bearer]) {
+      const link = await linkWith(remote, token);
+      expect((await upload(link, PNG)).status).toBe(200);
+      await fetch(`${remote.base}/revoke`, { method: 'POST', body: new URLSearchParams({ client_id: clientId, token }) });
+      const sent = remote.linkedin.requests.length;
+      expect(await upload(link, PNG)).toEqual(expired);
+      expect(remote.linkedin.requests).toHaveLength(sent);
+      expect((await upload(otherLink, PNG)).status).toBe(200);
+    }
+  });
+
+  it('takes no files from someone who is no longer allowed, by member ID or email', async () => {
+    const remote = await startRemote();
+    const link = await linkWith(remote, await accessToken(remote));
+    for (const [allowed, status] of [['abc123', 200], ['ada@example.com', 200], ['someone-else', 403]] as const) {
+      await remote.restart({ allowedMembers: [allowed] });
+      expect([allowed, (await upload(link, PNG)).status]).toEqual([allowed, status]);
+    }
+    const sent = remote.linkedin.requests.length;
+    expect(await upload(link, PNG)).toEqual(expired);
+    expect(remote.linkedin.requests).toHaveLength(sent);
   });
 
   it('gives receipts that only the same account can use, and nobody can change', async () => {

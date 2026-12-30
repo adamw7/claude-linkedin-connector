@@ -22,12 +22,17 @@ export interface RetryOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** How long LinkedIn asks to wait, in milliseconds: its Retry-After header has seconds or a date. 0 when it can't be read. */
+function askedDelay(retryAfter = '0'): number {
+  const seconds = Number(retryAfter);
+  return (Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000) || 0;
+}
+
 /** How long to wait before sending a request that failed with `error` again; undefined when that wouldn't help, or could do something twice. */
 function retryDelay(error: unknown, usual: number, repeatable: boolean): number | undefined {
   if (error instanceof LinkedInApiError || error instanceof LinkedInOAuthError) {
     if (!repeatable || error.status === undefined || ![500, 502, 503, 504].includes(error.status) || FOR_GOOD.test(error.message)) return undefined;
-    const retryAfter = error instanceof LinkedInApiError ? error.details.retryAfter : undefined;
-    const wait = Math.max(usual, Number(retryAfter ?? 0) * 1000);
+    const wait = Math.max(usual, askedDelay(error instanceof LinkedInApiError ? error.details.retryAfter : undefined));
     return wait <= MAX_RETRY_DELAY_MS ? wait : undefined;
   }
   if (!(error instanceof TypeError)) return undefined;

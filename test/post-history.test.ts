@@ -1,7 +1,7 @@
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MAX_REMEMBERED_POSTS, PostHistory } from '../src/auth/post-history.js';
+import { MAX_REMEMBERED_COMPANIES, MAX_REMEMBERED_POSTS, PostHistory } from '../src/auth/post-history.js';
 import { tempDir } from './helpers/files.js';
 
 const post = (n: number) => ({
@@ -13,12 +13,22 @@ const post = (n: number) => ({
   attachment: 'none',
 });
 
+/** `item` of each number from `limit` down to 1: as many as are remembered, the last first. */
+const upTo = <T>(limit: number, item: (n: number) => T): T[] => Array.from({ length: limit }, (_, index) => item(limit - index));
+
 describe('PostHistory', () => {
   let path: string;
 
   beforeEach(async () => {
     path = join(await tempDir('history'), 'nested', 'posts.json');
   });
+
+  /** Has the history remember this already: a thousand posts would take long to add one by one. */
+  async function remembered(known: Record<string, unknown[]>): Promise<void> {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify({ version: 1, posts: [], ...known }));
+  }
+  const publishedAt = '2026-10-01T09:00:00.000Z';
 
   it('starts empty and keeps posts newest first in a user-only file', async () => {
     const history = new PostHistory(path, () => Date.parse('2026-10-18T12:00:00Z'));
@@ -34,7 +44,8 @@ describe('PostHistory', () => {
 
   it(`forgets the oldest posts beyond ${MAX_REMEMBERED_POSTS}`, async () => {
     const history = new PostHistory(path);
-    for (let n = 1; n <= MAX_REMEMBERED_POSTS + 2; n++) await history.add(post(n));
+    await remembered({ posts: upTo(MAX_REMEMBERED_POSTS, (n) => ({ ...post(n), publishedAt })) });
+    for (const n of [1, 2]) await history.add(post(MAX_REMEMBERED_POSTS + n));
     const posts = await history.list();
     expect(posts).toHaveLength(MAX_REMEMBERED_POSTS);
     expect(posts[0]!.postUrn).toBe(`urn:li:share:${MAX_REMEMBERED_POSTS + 2}`);
@@ -78,7 +89,7 @@ describe('PostHistory', () => {
     ]);
   });
 
-  it('remembers comments, the last made, changed or deleted first, and forgets the oldest', async () => {
+  it('remembers comments, the last made, changed or deleted first', async () => {
     let clock = Date.parse('2026-10-01T09:00:00Z');
     const history = new PostHistory(path, () => clock);
     const comment = (n: number) => ({ id: `${n}`, postUrn: 'urn:li:share:1', url: `https://www.linkedin.com/${n}`, actor: 'urn:li:person:abc123' });
@@ -97,9 +108,27 @@ describe('PostHistory', () => {
     await history.add(post(1));
     expect(await history.comments()).toEqual(remembered);
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, posts: await history.list(), comments: remembered });
-    for (let n = 4; n <= MAX_REMEMBERED_POSTS + 4; n++) await history.commented({ ...comment(n), text: `${n}` });
-    expect((await history.comments()).map(({ id }) => id)).toEqual(Array.from({ length: MAX_REMEMBERED_POSTS }, (_, index) => `${MAX_REMEMBERED_POSTS + 4 - index}`));
+  });
+
+  it(`forgets the oldest comments beyond ${MAX_REMEMBERED_POSTS}, and no posts for them`, async () => {
+    const history = new PostHistory(path);
+    const comment = (n: number) => ({ id: `${n}`, postUrn: 'urn:li:share:1', url: `https://www.linkedin.com/${n}`, actor: 'urn:li:person:abc123', text: `${n}` });
+    await remembered({ posts: [{ ...post(1), publishedAt }], comments: upTo(MAX_REMEMBERED_POSTS, comment) });
+    for (const n of [1, 2]) await history.commented(comment(MAX_REMEMBERED_POSTS + n));
+    const ids = (await history.comments()).map(({ id }) => id);
+    expect(ids).toHaveLength(MAX_REMEMBERED_POSTS);
+    expect([ids[0], ids.at(-1)]).toEqual([`${MAX_REMEMBERED_POSTS + 2}`, '3']);
     expect(await history.list()).toHaveLength(1);
+  });
+
+  it(`forgets the companies tagged longest ago beyond ${MAX_REMEMBERED_COMPANIES}`, async () => {
+    const history = new PostHistory(path);
+    const company = (n: number) => ({ name: `Company ${n}`, organization: `urn:li:organization:${n}` });
+    await remembered({ companies: upTo(MAX_REMEMBERED_COMPANIES, (n) => ({ ...company(n), taggedAt: new Date(Date.parse(publishedAt) + n).toISOString() })) });
+    await history.add({ ...post(1), text: 'With @[Company 0](urn:li:organization:0)' });
+    const organizations = (await history.companies()).map(({ organization }) => organization);
+    expect(organizations).toHaveLength(MAX_REMEMBERED_COMPANIES);
+    expect([organizations[0], organizations.at(-1)]).toEqual(['urn:li:organization:0', 'urn:li:organization:2']);
   });
 
   it('leaves out comments it cannot make sense of', async () => {
@@ -176,12 +205,14 @@ describe('PostHistory', () => {
   });
 
   it('remembers no more posts than usual when it learns of one', async () => {
-    let clock = Date.parse('2026-10-01T09:00:00Z');
-    const history = new PostHistory(path, () => (clock += 1000));
+    const history = new PostHistory(path);
     const { postUrn, url, ...details } = post(0);
-    await history.add(post(1));
-    await history.attempt(details);
-    for (let n = 2; n <= MAX_REMEMBERED_POSTS; n++) await history.add(post(n));
+    const second = (n: number) => new Date(Date.parse(publishedAt) + n * 1000).toISOString();
+    await remembered({
+      posts: upTo(MAX_REMEMBERED_POSTS, (n) => ({ ...post(n), publishedAt: second(2 * n) })),
+      // After the first post and before the second.
+      unconfirmed: [{ id: 'a', ...details, attemptedAt: second(3) }],
+    });
     await history.duplicate(await history.attempt(details), { postUrn, url });
     const urns = (await history.list()).map((known) => known.postUrn);
     expect(urns).toHaveLength(MAX_REMEMBERED_POSTS);
@@ -244,19 +275,19 @@ describe('PostHistory', () => {
   });
 
   it(`keeps what an edited post says once there are ${MAX_REMEMBERED_POSTS} newer ones, and as many changes`, async () => {
-    const history = new PostHistory(path, () => Date.parse('2026-10-01T09:00:00Z'));
-    await history.add(post(1));
-    await history.add(post(2));
+    const history = new PostHistory(path, () => Date.parse(publishedAt));
+    await remembered({ posts: upTo(MAX_REMEMBERED_POSTS, (n) => ({ ...post(n), publishedAt })) });
     await history.edited('urn:li:share:2', 'Post 2, fixed');
-    await history.add(post(3));
-    // It is among the posts, so not a change to another.
+    // This makes it forget the first, which nobody edited. The second is still among the posts, so not a change to another.
+    await history.add(post(MAX_REMEMBERED_POSTS + 1));
     expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('changes');
-    for (let n = 4; n <= MAX_REMEMBERED_POSTS + 2; n++) await history.add(post(n));
-    expect(await history.changes()).toEqual([{ postUrn: 'urn:li:share:2', text: 'Post 2, fixed', changedAt: '2026-10-01T09:00:00.000Z' }]);
-    for (let n = 1; n <= MAX_REMEMBERED_POSTS; n++) await history.edited(`urn:li:ugcPost:${n}`, 'x');
+    await history.add(post(MAX_REMEMBERED_POSTS + 2));
+    expect(await history.changes()).toEqual([{ postUrn: 'urn:li:share:2', text: 'Post 2, fixed', changedAt: publishedAt }]);
+    await remembered({ changes: upTo(MAX_REMEMBERED_POSTS, (n) => ({ postUrn: `urn:li:ugcPost:${n}`, text: 'x', changedAt: publishedAt })) });
+    await history.edited('urn:li:ugcPost:0', 'x');
     const urns = (await history.changes()).map(({ postUrn }) => postUrn);
     expect(urns).toHaveLength(MAX_REMEMBERED_POSTS);
-    expect([urns[0], urns.at(-1)]).toEqual([`urn:li:ugcPost:${MAX_REMEMBERED_POSTS}`, 'urn:li:ugcPost:1']);
+    expect([urns[0], urns.at(-1)]).toEqual(['urn:li:ugcPost:0', 'urn:li:ugcPost:2']);
   });
 
   it('ignores changes it cannot read', async () => {

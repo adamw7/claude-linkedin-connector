@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LinkedInApiError, UserInputError } from '../src/errors.js';
 import { LinkedInClient, type LinkedInClientOptions } from '../src/linkedin/client.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
@@ -365,6 +365,23 @@ describe('LinkedInClient', () => {
       const { flakyClient, waits } = flaky(unavailable({ 'Retry-After': '5' }), unavailable({ 'Retry-After': '1' }));
       await flakyClient.getUserInfo();
       expect(waits).toEqual([5000, 2000]);
+    });
+
+    it('waits until the time LinkedIn names, when it gives one instead of seconds', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-10-18T12:00:00Z') });
+      onTestFinished(() => void vi.useRealTimers());
+      const { flakyClient, waits } = flaky(unavailable({ 'Retry-After': 'Sun, 18 Oct 2026 12:00:05 GMT' }), unavailable({ 'Retry-After': 'Sun, 18 Oct 2026 11:59:00 GMT' }));
+      await flakyClient.getUserInfo();
+      expect(waits).toEqual([5000, 2000]);
+      const late = flaky(unavailable({ 'Retry-After': 'Sun, 18 Oct 2026 12:00:06 GMT' }));
+      await expect(late.flakyClient.getUserInfo()).rejects.toThrow('Unavailable');
+      expect(late.waits).toEqual([]);
+    });
+
+    it('waits as usual when it can make nothing of what LinkedIn asks', async () => {
+      const { flakyClient, waits } = flaky(unavailable({ 'Retry-After': 'soon' }));
+      await flakyClient.getUserInfo();
+      expect(waits).toEqual([500]);
     });
 
     it.each<[string, (client: LinkedInClient) => Promise<unknown>, unknown]>([

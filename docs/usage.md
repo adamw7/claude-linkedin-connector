@@ -203,7 +203,7 @@ Thursday". Later, in any conversation, ask "Which of my drafts are due?"
 - **Right after publishing**, just say "edit that post" or "delete it". Claude also gets the text from before, so you can say
   "undo that edit" or have a deleted post published again. For a post published from Claude on your computer, the question
   whether to edit it lists the words that change, unless there are many.
-- **In local mode, Claude finds your earlier posts from any conversation**, by their words or date: the last 100 the connector
+- **In local mode, Claude finds your earlier posts from any conversation**, by their words or date: the last 1,000 the connector
   published, and your others in [your data export](#find-your-older-posts). For 30 days it also remembers posts LinkedIn never
   confirmed, as after a timeout. Look on LinkedIn whether they are there before you have Claude post one again.
 - **For any other post, and in remote mode**, give Claude the URL you got from it when the post was published, or the code from
@@ -228,7 +228,7 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
 
 - **To reply to a comment**, give Claude its link: **Copy link to comment** in the comment's menu on linkedin.com. LinkedIn has one
   level of replies, so a reply to a reply goes under the comment that one answers.
-- **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 100 it made or
+- **Claude can change and delete your own comments.** In local mode, it finds them from any conversation: the last 1,000 it made or
   changed, which it can also undo or post again, and your others in the larger [data export](#find-your-older-posts). If the export
   only says which post a comment is on, Claude needs the comment's link to change it.
 - **A comment or reply can show an image**: give Claude the file as for a [post](#files-claude-can-use). LinkedIn may not take one in every reply. An

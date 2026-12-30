@@ -11,6 +11,9 @@ export function grantFromAuthInfo(authInfo: AuthInfo | undefined): LinkedInGrant
   return grant && typeof grant.at === 'string' ? grant : undefined;
 }
 
+/** Stands for the connection a request comes over: the OAuth server tells by it whether that still counts. */
+export const connectionFromAuthInfo = ({ extra }: AuthInfo): string => extra!.connection as string;
+
 /** Tokens for HTTP mode: the LinkedIn grant carried inside the caller's verified access token. */
 export class ConnectorAuth implements LinkedInAuth {
   /** `onRejected` is called when LinkedIn no longer accepts the grant's token. */

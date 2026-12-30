@@ -2,8 +2,15 @@ name: Mutation tests
 
 on:
   schedule:
-    - cron: '17 2 * * *'
+    - cron: '17 2 * * 1-6'
+    # On Sundays from scratch: from one incremental run to the next, Stryker never tests a mutant of a top-level constant
+    # again once it survived, also when a test would catch it by now, so the score could only fall.
+    - cron: '17 2 * * 0'
   workflow_dispatch:
+    inputs:
+      full:
+        description: Test every mutant again, not only those the changes since the last run concern
+        type: boolean
 
 permissions:
   contents: read
@@ -15,7 +22,7 @@ concurrency:
 jobs:
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -27,9 +34,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.ref_name }}-${{ github.sha }}
+          # Of its own for each run: a full one also replaces the results there are for the same commit.
+          key: stryker-incremental-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: stryker-incremental-${{ github.ref_name }}-
-      - run: npm run test:mutation -- --incremental
+      # Fails when the score is below thresholds.break in stryker.config.json.
+      - run: npm run test:mutation -- --incremental ${{ (inputs.full || github.event.schedule == '17 2 * * 0') && '--force' || '' }}
       - name: Summarize mutation score
         if: always()
         run: |

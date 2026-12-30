@@ -135,7 +135,8 @@ A new scope also needs all of these:
 
 - `test/helpers/fake-linkedin.ts`: add a route that answers as LinkedIn documents it. For one test's special answer use
   `h.linkedin.on('POST /rest/posts', () => …)`, or `h.linkedin.refuse('/rest/posts', 422, 'Duplicate')` for an error.
-- `test/tools.test.ts`: call the tool with `harness({ scopes, mode, history })` and `call(h, name, args)`. Cover:
+- The file in `test/tools/` for what the tool is about: call it with `harness({ scopes, mode, history })` and `call(h, name, args)` from
+  `test/helpers/connector.ts`. A new file calls `withWebAndFiles()` first. Cover:
   - the exact request (`h.linkedin.find('POST', '/rest/…')`: path, body, headers) and the exact result
   - text with `( ) [ ] @ #`, if the tool sends text
   - bad input, checking that nothing was sent
@@ -145,7 +146,7 @@ A new scope also needs all of these:
 - Assert whole values and messages rather than fragments: nightly mutation tests show what a loose assertion misses.
 - A tool added, renamed or removed also changes the lists in these tests. `npm run check` doesn't run the benchmarks,
   so theirs fail only on CI:
-  - `test/tools.test.ts`, `describe('tool list')`: names, and the title and annotations of every tool
+  - `test/tools/tools.test.ts`, `describe('tool list')`: names, and the title and annotations of every tool
   - `test/remote.test.ts`: names in remote mode
   - `bench/tools.bench.ts` and `bench/remote.bench.ts`: number of tools with default scopes
 

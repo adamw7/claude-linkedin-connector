@@ -14,7 +14,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 | `npm run check` | Typecheck and tests; `npm run typecheck` and `npm test` run them apart. There is no separate linter |
 | `npx vitest run test/text.test.ts` | Runs one test file |
 | `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
-| `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow) |
+| `npm run test:mutation` | Stryker mutation tests, with a report in `reports/mutation/` (slow); fails below a score of 92% |
 | `npm run bench` | [Benchmarks](#benchmarks), about a minute |
 | `npm run build` | Compiles `src/` to `dist/` |
 | `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
@@ -40,6 +40,10 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 
 Tests run against an in-memory fake of LinkedIn, including an end-to-end OAuth flow driven by the official MCP client SDK.
 CI reports coverage on every push and pull request; the `Mutation tests` workflow runs nightly and on demand.
+
+**The mutation score** has to be 92% at least (`thresholds.break` in `stryker.config.json`), or the workflow fails. It tests only what changed since the
+night before, and on Sundays everything, for an hour and a half, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
+everything at once, run it by hand with `full`.
 
 **The npm package** is what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with all dependencies bundled, their
 licenses, and a `package.json` that lists none, so that `npx` fetches one package rather than 76. The dependencies stay under
@@ -139,7 +143,7 @@ The tag starts the `Release` workflow, which audits and tests, creates the GitHu
   allowed to publish `claude-linkedin-connector`. A version can only be published once.
 - **The [MCP Registry](https://registry.modelcontextprotocol.io)**, after npm, as `io.github.adamw7/claude-linkedin-connector`. `server.json`
   is the listing. The job signs in as this repository, so it needs no secret, and the registry checks that `mcpName` in the npm package is
-  the listing's name. Update the version of the registry's publisher in the workflow by hand, as Renovate doesn't look there.
+  the listing's name. Renovate proposes new versions of the registry's publisher, which the workflow installs.
 
 Pre-releases such as `1.2.0-rc.1` are marked as such on GitHub, and get npm's `next` tag, only the `<version>` tag of the image and no
 MCP Registry listing.
@@ -152,7 +156,8 @@ Renovate proposes npm, base image and GitHub Actions updates weekly, once a rele
 usually been found; security updates don't wait. Its pull requests merge on green like any other. The
 [Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists what it finds and which updates are waiting.
 It is self-hosted, and its own settings enable other package managers and leave lock files alone, so `.github/renovate.json` sets
-`enabledManagers` and `skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there.
+`enabledManagers` and `skipArtifactsUpdate` itself; a new kind of dependency needs its manager added there. The version of the MCP Registry's publisher in the `Release` workflow is found by a pattern
+of its own under `customManagers`, which `test/workflows.test.ts` checks against the workflow.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.

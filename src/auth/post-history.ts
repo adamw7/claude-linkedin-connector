@@ -65,8 +65,10 @@ export interface TaggedCompany {
 
 type NamedComment = Pick<RememberedComment, 'id' | 'postUrn' | 'url' | 'actor'>;
 
-/** Older posts are forgotten beyond this many, and so are changes to others, and comments. */
-export const MAX_REMEMBERED_POSTS = 100;
+/** Older posts are forgotten beyond this many, and so are changes to others, and comments: every tool that needs one reads them all. */
+export const MAX_REMEMBERED_POSTS = 1_000;
+/** So are companies beyond this many, which are sorted anew for every post. */
+export const MAX_REMEMBERED_COMPANIES = 100;
 /** Unconfirmed posts are forgotten beyond this many, or after this long: by then the user has looked, or never will. */
 const MAX_UNCONFIRMED_POSTS = 20;
 const UNCONFIRMED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
@@ -93,7 +95,7 @@ const withChanges = (changes: PostChange[], latest: PostChange[]): PostChange[] 
 function withCompanies(companies: TaggedCompany[], text: string, taggedAt: string): TaggedCompany[] {
   const latestFirst = [...companyTags(text).map((tag) => ({ ...tag, taggedAt })), ...companies].toSorted((a, b) => b.taggedAt.localeCompare(a.taggedAt));
   const organizations = latestFirst.map(({ organization }) => organization);
-  return latestFirst.filter(({ organization }, index) => organizations.indexOf(organization) === index).slice(0, MAX_REMEMBERED_POSTS);
+  return latestFirst.filter(({ organization }, index) => organizations.indexOf(organization) === index).slice(0, MAX_REMEMBERED_COMPANIES);
 }
 
 /** Recognizes a `T` in what the file holds by the text it has in each of `keys`. */
