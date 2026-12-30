@@ -6,7 +6,7 @@ requests work the same in Claude Desktop and Claude on the web.
 
 - Getting started: [install](#1-install-it), [sign in](#2-sign-in-to-linkedin), [ask Claude](#3-ask-claude)
 - [What to expect when posting](#what-to-expect-when-posting): [approval](#approving-a-post), [text and
-  tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use),
+  tags](#text-links-and-tags), [attachments](#attachments), [files](#files-claude-can-use), [drafts](#drafts),
   [changing a post later](#changing-a-post-later), [finding older posts](#find-your-older-posts), [comments and
   Pages](#comments-and-pages), [how your posts did](#how-your-posts-did)
 - [Your profile](#work-on-your-profile)
@@ -47,8 +47,8 @@ ask for it first.
 - **If you closed the page by mistake**, ask again after a minute and it opens anew.
 - **The sign-in lasts 60 days.** "Am I connected to LinkedIn?" shows as whom, and until when.
 - **To switch accounts**, sign out on linkedin.com in your browser first, then ask Claude to sign you in again.
-- **With Claude Code on another computer over SSH**, first run `ssh -L 8723:localhost:8723 <server>` on your own computer and
-  leave it open, so that LinkedIn can send your browser back to the connector.
+- **With Claude Code on another computer over SSH**, approving access ends on a page that can't be reached. That is fine: copy its whole
+  address from the browser's address bar and paste it into the chat, and Claude finishes signing in.
 
 With a remote server, click **Connect** in Claude's connector settings. The connector's own consent screen lists what Claude
 will be able to do, then sends you to LinkedIn:
@@ -73,6 +73,7 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Share a link | "Share https://example.com/blog/launch on LinkedIn with a two-line intro." |
 | Post images, a carousel or a video | "Post these three photos with the caption …", "Publish slides.pdf as a LinkedIn carousel titled 'Q3 results'" or "Post demo.mp4 with demo.srt as captions and cover.png as the thumbnail." |
 | Run a poll | "Ask my network in a poll whether they prefer tabs or spaces, open for three days." |
+| Keep a post for later ¹ | "Save that as a draft for Thursday" or "Which of my drafts are due?" |
 | Repost | "Repost \<post URL> and say why it matters to us." |
 | Change a post | "Fix the typo in the post you just published", "Undo that edit" or "Delete that post." |
 | Find a post or comment ¹ | "What have I posted on LinkedIn this month?", "In my post about the 2.0 release, change 'Tuesday' to 'Wednesday'" or "What did I comment about hiring this year?" |
@@ -80,9 +81,13 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
 | Read a Page's posts and comments ² | "What did people comment on Acme's last post?" or "Which of Acme's posts mention the 2.0 release?" |
-| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" or "How did Acme's posts do last week?" |
+| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" or "How did Acme's posts do last week?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
+
+Apps that have a menu for them also offer ready-made requests, which ask for what they need: **Draft a post**, **Share a link**, **Who do I know at …**,
+**What's due today?** ¹, **How did my posts do?** ², **Improve my profile** ¹ and **Answer my Page's comments** ². In Claude Code, type
+`/mcp__linkedin` to see them.
 
 ### Fewer steps with a skill
 
@@ -103,10 +108,13 @@ these, and when trying again would publish something twice. To add it:
   asks for your OK with the exact text, the attached files by their own names and where they are from, a link preview's
   description and how Claude describes images to screen readers. To say yes, turn on **Yes, go ahead** and accept: nothing
   happens otherwise, whatever a page Claude read told it to do. If you don't want it, tell Claude what to change.
+- **It asks in your language**, the one you have LinkedIn in, if that is English, German, Spanish, French, Italian, Dutch, Polish or Portuguese, and
+  otherwise in English. If you signed in before the connector could do that, it starts with your next sign-in. `LINKEDIN_LANGUAGE` sets another.
 - **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
   With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
 - **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
-  before you approve, and tells you what the link preview card will show.
+  before you approve, and tells you what the link preview card will show. It also sees the images, so it can suggest how to describe them to
+  people who can't, and what readers see of the text before they choose “…more”.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.
 - **Claude also asks you to allow each tool call.** Once you have seen the connector's own question in the app you use, you
   can allow its tools there permanently: the connector still asks each time. Not so for `linkedin_preview_post`, which changes
@@ -126,8 +134,8 @@ these, and when trying again would publish something twice. To add it:
 
 - **Posts are public, and others can repost them, unless you say otherwise**, such as "only for my connections". Neither can
   be changed later.
-- **Posts go out as soon as you approve them**, as LinkedIn's API can't schedule them or save drafts. To publish later, paste
-  Claude's text into LinkedIn's own post editor and use the clock icon there.
+- **Posts go out as soon as you approve them**, as LinkedIn's API can't schedule them. To publish later, paste
+  Claude's text into LinkedIn's own post editor and use the clock icon there, or save it as a [draft](#drafts).
 - **Posts are plain text**, without Markdown. Line breaks, emoji and `#hashtags` work, and characters such as `( ) * _`
   are escaped so LinkedIn doesn't cut the post short. If the text has Markdown or an `@Name` all the same, the question whether
   to publish says so.
@@ -135,7 +143,8 @@ these, and when trying again would publish something twice. To add it:
 - **A link in the text alone gets no preview card**, so Claude tells you when a post has one without a preview. If the page has
   no usable title or image, give your own ("use cover.png from my Downloads as the preview image").
 - **To tag a company**, tell Claude the name of its LinkedIn Page, exactly as the Page writes it (otherwise it shows as plain
-  text), and its ID. For the ID, click the number of employees on the company's Page: the address of the search it opens has
+  text), and its ID. In local mode, Claude remembers the companies you have tagged. With **List my LinkedIn Pages** [turned on](../README.md#tools), the
+  address of the Page is enough. Otherwise, for the ID, click the number of employees on the company's Page: the address of the search it opens has
   it after `currentCompany`.
 - **People can't be tagged**, nor can anyone in a comment: `@Name` stays plain text.
 
@@ -152,8 +161,9 @@ A post takes one kind of attachment:
 | Poll | A question of up to 140 characters and 2 to 4 options of up to 30, open for 1, 3, 7 or 14 days (a week unless you say otherwise) |
 | Repost | Someone's post, with your text above it |
 
-- **Convert other formats first**: iPhone photos (HEIC) and WebP images to JPEG or PNG, Keynote and Pages files to PDF, MOV
-  and other videos to MP4.
+- **iPhone photos (HEIC) and WebP images are converted** to JPEG, or to PNG if parts of them are see-through, up to 50 megapixels (12 with a remote
+  server). The copy doesn't say where a photo was taken.
+- **Convert other formats first**: AVIF and TIFF images to JPEG or PNG, Keynote and Pages files to PDF, MOV and other videos to MP4.
 - **Videos above 50 MB can take too long** on a slow connection: Claude may stop waiting for the upload, and the post may then
   not go out. LinkedIn may still be processing a video when Claude says the post is published, and leaves out captions it can't
   process.
@@ -163,8 +173,10 @@ A post takes one kind of attachment:
 ### Files Claude can use
 
 - **Give files by name or link, not as chat attachments**, which Claude sees but can't pass on. In local mode, save the file and
-  tell Claude its name, or its full path if two folders have a file by that name. With a remote server, give a link to the
-  file itself.
+  tell Claude its name, or its full path if two folders have a file by that name.
+- **With a remote server, such as on your phone**, ask Claude for a page to upload the file, or give a link to the file itself. The page takes images,
+  a document or an MP4 video, which go to your LinkedIn account without being published. Then copy the code it shows and paste it into the chat. The
+  link works for 30 minutes; whoever has it can upload files to your account, but not publish them, so don't pass it on.
 - **Local files are only read from** your Downloads, Desktop and Pictures folders, whatever your system calls them and also if
   OneDrive keeps them, and the folder the connector runs in. So a page or document Claude reads can't get it to post other
   files from your computer.
@@ -174,6 +186,15 @@ A post takes one kind of attachment:
   folder allowed this way too.
 - **A Mac also asks** whether the app Claude runs in may use Downloads or Desktop. If you didn't allow it, turn the folder
   on under **System Settings → Privacy & Security → Files & Folders**.
+
+### Drafts
+
+In local mode, Claude can keep a post on your computer, with everything it has and, if you like, the day you mean to publish it: "Save that as a draft for
+Thursday". Later, in any conversation, ask "Which of my drafts are due?"
+
+- **Nothing is published by itself**, also not on that day: you ask for it, and approve it as always. The draft is then deleted.
+- **Files are only named in a draft**, so leave them where they are until it is published.
+- **They aren't on LinkedIn**, nor does Claude see the drafts you have there. Up to 100 are kept.
 
 ### Changing a post later
 
@@ -228,9 +249,11 @@ within a period or, for up to 92 days at once, day by day. If LinkedIn refuses o
 - **Not counted by day**: members reached, link clicks, new followers and profile views, nor the impressions of a single post.
 - **For the posts of a Page** you're super admin of, turn on **List my LinkedIn Pages** instead, or both. LinkedIn counts the past 12
   months only, clicks of any kind instead of link clicks, a single post only in all, and members reached by day but not for a period.
-- **The numbers lag behind** and can differ a little from what linkedin.com shows.
-- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them. Every number of your own posts takes one (for a
-  Page, all of them together), so comparing many posts can use them up until midnight UTC.
+- **To compare posts**, just ask, for example "Which of my last five posts did best?" Claude can look at up to 20 at once.
+- **The numbers lag behind** and can differ a little from what linkedin.com shows. The connector also keeps them for an hour: ask for the very latest if you
+  need those.
+- **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them. Every number of each of your own posts takes one (for
+  a Page, all of them together), so comparing many posts can use them up until midnight UTC.
 
 ## Work on your profile
 
@@ -291,5 +314,5 @@ Claude can search the export, and count your connections at each company:
 
 ## If something goes wrong
 
-The connector's error messages say what to do. For the rest, see [Troubleshooting](../README.md#troubleshooting) and
+The connector's error messages say what to do. With Claude Code, `npx claude-linkedin-connector@latest doctor` looks for what is wrong. For the rest, see [Troubleshooting](../README.md#troubleshooting) and
 [Limitations](../README.md#limitations) in the README.

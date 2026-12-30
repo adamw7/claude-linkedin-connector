@@ -44,7 +44,8 @@ Object.assign(globalThis, { ImageData: Pixels });
 
 /** Where a codec's file is: next to this one in the bundles (scripts/image-worker.mjs), and otherwise in its package. */
 function fileOf(path: string): string {
-  const bundled = join(import.meta.dirname, basename(path));
+  // Scripts are CommonJS, which Node.js can't tell by .js there, as in their own packages.
+  const bundled = join(import.meta.dirname, basename(path).replace(/\.js$/, '.cjs'));
   return existsSync(bundled) ? bundled : createRequire(import.meta.url).resolve(path);
 }
 /** Node.js has it, but its types don't say so. */

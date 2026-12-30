@@ -32,5 +32,6 @@ export async function addImageWorker(root, folder, extension, options = {}) {
     legalComments: 'inline',
     ...options,
   });
-  for (const path of CODECS) await copyFile(join(root, 'node_modules', path), join(folder, basename(path)));
+  // Scripts by the name that says they are CommonJS, whatever the package they are now in says.
+  for (const path of CODECS) await copyFile(join(root, 'node_modules', path), join(folder, basename(path).replace(/\.js$/, '.cjs')));
 }

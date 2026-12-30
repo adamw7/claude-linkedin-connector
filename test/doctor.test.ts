@@ -91,6 +91,9 @@ describe('the doctor', () => {
     const advice = 'Check that the Client ID and Client Secret you configured are the ones on the Auth tab of your LinkedIn app.';
     expect((await visit({ LINKEDIN_CLIENT_SECRET: 'wrong' })).about('LinkedIn app')).toEqual({ result: 'problem', message: `LinkedIn app: Client authentication failed. ${advice}` });
     expect((await visit({ LINKEDIN_CLIENT_ID: 'WPL_swapped' })).about('LinkedIn app')).toEqual({ result: 'problem', message: expect.stringContaining('so the two may be swapped') });
+    const linkedin = new FakeLinkedIn();
+    linkedin.on('/oauth/v2/introspectToken', () => new Response('<title>Blocked</title>', { status: 403 }));
+    expect((await visit({}, { linkedin })).about('LinkedIn app')).toEqual({ result: 'note', message: expect.stringContaining("LinkedIn didn't say whether it accepts") });
     const offline = await visit({}, { fetch: () => Promise.reject(fetchFailed('ENOTFOUND')) });
     const unreachable = 'Could not reach LinkedIn (ENOTFOUND). Check the internet connection and try again.';
     expect(offline.about('LinkedIn app')).toEqual({ result: 'problem', message: `LinkedIn app: ${unreachable}` });

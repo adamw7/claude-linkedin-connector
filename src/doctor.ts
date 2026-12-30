@@ -94,8 +94,9 @@ async function credentialsAccepted({ config, fetch }: Patient): Promise<Finding 
   if (!clientId || !clientSecret) return undefined;
   try {
     checkClientId(clientId);
-    await testCredentials({ clientId, clientSecret, scopes, oauthBaseUrl, fetch });
-    return fine('LinkedIn app: LinkedIn accepts the Client ID and Client Secret.');
+    const accepted = await testCredentials({ clientId, clientSecret, scopes, oauthBaseUrl, fetch });
+    if (accepted) return fine('LinkedIn app: LinkedIn accepts the Client ID and Client Secret.');
+    return note("LinkedIn app: LinkedIn didn't say whether it accepts the Client ID and Client Secret. Try again later; if something on your network, such as a proxy, answers in its place, let api.linkedin.com and www.linkedin.com through.");
   } catch (error) {
     return problem(`LinkedIn app: ${error instanceof LinkedInOAuthError ? sentence(error.description ?? error.message) : reason(error)}`);
   }

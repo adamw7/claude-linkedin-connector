@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds and packs the npm package, installs it the way `npm install -g` does and runs the installed command against a fake LinkedIn on loopback: registering it with a stand-in for Claude Code, signing in
 // from the terminal, an MCP session over stdio that publishes a post with an image, another that starts signed out and
-// signs in through a stand-in browser on the way to its first post, and the remote server's startup and shutdown.
+// signs in through a stand-in browser on the way to its first post, converting a photo, the doctor, and the remote server's startup and shutdown.
 // Catches what the tests, which run src/, can't: a file left out of the package, a dependency that doesn't work bundled, a
 // broken bin.
 //
@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { HEIC } from '../test/helpers/images.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const spec = process.argv[2];
@@ -64,6 +65,7 @@ async function startFakeLinkedIn() {
       if (form.get('client_secret') !== 'smoke-secret' || form.get('code') !== 'smoke-code') return json(400, { error: 'invalid_grant' });
       return json(200, { access_token: 'smoke-token', expires_in: 5_184_000, scope: 'email,openid,profile,w_member_social' });
     }
+    if (route === 'POST /oauth/v2/introspectToken') return json(200, { active: false });
     if (req.method === 'PUT' && url.pathname.startsWith('/upload/')) return res.writeHead(201).end();
     if (req.headers.authorization !== 'Bearer smoke-token') return json(401, { status: 401, message: 'Invalid access token' });
     if (route === 'GET /v2/userinfo') return json(200, MEMBER);
@@ -141,7 +143,7 @@ async function main() {
   const stray = files.filter((path) => !path.startsWith('dist/') && !expected.includes(path));
   check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, the skill, README, changelog and licenses', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
-  const unmapped = files.filter((path) => path.endsWith('.js') && !path.endsWith('/libheif.js') && !files.includes(`${path}.map`));
+  const unmapped = files.filter((path) => path.endsWith('.js') && !files.includes(`${path}.map`));
   check(unmapped.length === 0, 'compiled files without a source map', unmapped);
 
   console.log(`Installs ${pack.filename}`);
@@ -219,6 +221,16 @@ async function main() {
       'LinkedIn received an unexpected post',
       post,
     );
+
+    // Releases up to 0.7.0 could do neither.
+    if (!spec) {
+      console.log('Converts a photo with the codecs in the package, and has the doctor look at it all');
+      writeFileSync(join(folder, 'IMG_1.HEIC'), HEIC);
+      const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'A photo', images: [{ source: 'IMG_1.HEIC' }] } });
+      check(content.some(({ type, mimeType }) => type === 'image' && mimeType === 'image/jpeg'), 'the HEIC photo was not converted', content);
+      const doctor = await run(bin, ['doctor'], local);
+      check(doctor.status === 0 && doctor.stdout.includes('✓ LinkedIn app') && doctor.stdout.includes('✓ Sign-in: Signed in as Ada Lovelace'), 'the doctor found a problem', doctor);
+    }
     await client.close();
 
     const logout = await run(bin, ['logout'], local);

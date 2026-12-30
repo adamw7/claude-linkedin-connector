@@ -49,7 +49,7 @@ test('connects Claude: registration, consent, LinkedIn sign-in and token', { tim
 });
 
 test('serves tool calls over HTTP', { timeout: TIMEOUT }, async ({ bench }) => {
-  expect((await client.listTools()).tools).toHaveLength(7);
+  expect((await client.listTools()).tools).toHaveLength(8);
   expect(await callTool(client, 'linkedin_get_profile')).toMatchObject({ memberUrn: 'urn:li:person:abc123' });
   remote.linkedin.requests.length = 0;
   expect(await callTool(client, 'linkedin_create_post', { text: POST })).toMatchObject({ author: 'urn:li:person:abc123' });

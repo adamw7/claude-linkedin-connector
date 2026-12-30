@@ -33,9 +33,10 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 | Leaf | `src/errors.ts`, `src/version.ts`, `src/html.ts`, `src/paths.ts`, `src/user-folders.ts`, `src/json.ts` | No project imports |
 | Network | `src/net/` | `safeFetch` refuses private/loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `src/linkedin/` | REST + OAuth clients; the only code that may call the global `fetch` |
-| Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, token storage, `LINKEDIN_*` env vars |
+| Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, storage of the token, posts and drafts, `LINKEDIN_*` env vars |
 | MCP | `src/mcp/` | Tools (`tools/`, on the shared `toolkit.ts`; `server.ts` puts them together), transport agnostic |
-| Remote | `src/remote/` | The only code that may use Express; never uses local token storage |
+| Remote | `src/remote/` | The only code that may use Express; never uses local token storage; keeps no state other replicas would need |
+| Diagnosis | `src/doctor.ts` | The `doctor` command's checks |
 | Composition root | `src/cli.ts` | CLI; imported only by `src/index.ts` |
 | Entry | `src/index.ts` | Loads the CLI, or says which Node.js it needs; imports nothing statically that an old version can't load |
 
@@ -45,9 +46,12 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
   configured. See `.claude/skills/add-linkedin-tool/SKILL.md` before adding or changing a tool.
 - User-written text sent to LinkedIn goes through `escapePostText` (posts, keeps company tags) or `escapeLittleText`
   (everything else), both in `src/linkedin/text.ts`.
+- What the connector asks the user to approve is worded in `src/mcp/wording/`, in each of its languages; all else is English, for Claude.
 - Errors the user can fix are `UserInputError`; their message reaches Claude verbatim, so write it for the user.
 - Security is load-bearing: third-party URLs go through `safeFetch`; local files are read only from
   `LINKEDIN_FILE_DIRS` (never in remote mode); media is checked by content, not extension.
+- Images are decoded only in `src/linkedin/image-worker.ts`, a thread that imports nothing from the project; after changing it, run `npm run build` too, as only that
+  type-checks `src/` without the tests' types.
 - Logging: only `src/cli.ts` (and `src/index.ts`, when it can't load it) writes to the console (stdout is the MCP
   protocol in stdio mode; diagnostics go to stderr); other modules take an injected `Logger` or `warn` callback. Remote log events are snake_case string
   literals with object-literal fields, listed in the `docs/deployment.md` Monitoring table, and never carry

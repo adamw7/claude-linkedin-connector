@@ -73,10 +73,12 @@ export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
   });
 }
 
-/** Like {@link checkCredentials}, but fails also when LinkedIn can't be asked. */
-export async function testCredentials(app: LinkedInOAuthApp): Promise<void> {
+/** Like {@link checkCredentials}, but fails also when LinkedIn can't be asked. Resolves with whether it surely accepts them: something in between may have answered. */
+export async function testCredentials(app: LinkedInOAuthApp): Promise<boolean> {
   const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000);
   if (refusesCredentials(answer.json.error)) throw refusalFrom(answer);
+  // About the token, which it only tells an app it knows.
+  return answer.response.ok && 'active' in answer.json;
 }
 
 /**

@@ -16,7 +16,7 @@ const MAX_WAIT_MS = 15_000;
 const MAX_BYTES_AS_IS = 60_000;
 /** Decoding takes about 25 bytes of memory for each pixel. */
 const MAX_PIXELS = 40_000_000;
-const MAX_REMOTE_PIXELS = 12_500_000;
+const MAX_REMOTE_PIXELS = 6_000_000;
 
 const FORMATS: Record<string, 'jpeg' | 'png'> = { 'image/jpeg': 'jpeg', 'image/png': 'png' };
 
