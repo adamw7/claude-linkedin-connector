@@ -1778,10 +1778,18 @@ describe('reposts', () => {
 
   it('refuses something that names no post', async () => {
     const h = await harness();
-    for (const repost of ['', 'that post']) {
-      expect((await call(h, 'linkedin_create_post', { text: 'So true', repost })).text).toMatch(/^Could not find a LinkedIn post in "/);
-    }
+    expect((await call(h, 'linkedin_create_post', { text: 'So true', repost: 'that post' })).text).toMatch(/^Could not find a LinkedIn post in "that post"/);
     expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('are none when the post is blank, as Claude may leave it out', async () => {
+    const h = await harness();
+    for (const repost of ['', ' ']) {
+      expect((await call(h, 'linkedin_create_post', { text: 'My own', repost })).data).toMatchObject({ attachment: 'none' });
+      expect((await call(h, 'linkedin_create_post', { text: 'My own', images: [photo()], repost })).data).toMatchObject({ attachment: 'image' });
+    }
+    expect(h.linkedin.posts).toHaveLength(4);
+    for (const post of h.linkedin.posts) expect(post).not.toHaveProperty('reshareContext');
   });
 
   it('explains activity URNs, before publishing and when LinkedIn refuses one', async () => {
@@ -1866,6 +1874,23 @@ describe('links to comments', () => {
     const h = await harness({ scopes: COMMENT_SCOPES });
     expect((await call(h, 'linkedin_edit_comment', { comment, text: 'Better' })).data).toMatchObject({ updated: true, postUrn: 'urn:li:activity:7123456789012345678', commentId: '42' });
     expect(h.linkedin.find('POST', '/rest/')[0]!.url.pathname).toBe('/rest/socialActions/urn%3Ali%3Aactivity%3A7123456789012345678/comments/42');
+  });
+
+  it('are refused when the comment is on another post than the one named', async () => {
+    const h = await harness({ scopes: COMMENT_SCOPES });
+    for (const [name, purpose, args] of [['linkedin_delete_comment', 'delete', {}], ['linkedin_edit_comment', 'edit', { text: 'Better' }]] as const) {
+      const other =
+        `The comment to ${purpose} is on another post than https://www.linkedin.com/feed/update/urn:li:activity:8/: ` +
+        'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C42%29. Check with the user which one they mean.';
+      for (const comment of ['urn:li:comment:(urn:li:activity:9,42)', 'https://www.linkedin.com/feed/update/urn:li:activity:9/?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A9%2C42%29']) {
+        expect(await call(h, name, { post: 'urn:li:activity:8', comment, ...args })).toEqual(failsWith(other));
+      }
+    }
+    expect(h.linkedin.requests).toEqual([]);
+    // The post's own number is another than its activity's, which the comment has. The number alone says nothing about the post, nor does a URN of another kind.
+    for (const [post, comment] of [['urn:li:share:8', 'urn:li:comment:(urn:li:activity:9,42)'], ['urn:li:activity:8', '42'], ['urn:li:activity:8', 'urn:li:comment:(urn:li:article:9,42)']]) {
+      expect((await call(h, 'linkedin_delete_comment', { post, comment })).data).toMatchObject({ deleted: true, postUrn: post, commentId: '42' });
+    }
   });
 
   it('are needed when the post is left out: the number of a comment does not say which post it is on', async () => {
@@ -2272,6 +2297,12 @@ describe('drafts', () => {
     const gone = `There is no draft "${draft}": it may have been published or deleted. linkedin_list_drafts has those there are.`;
     expect(await call(h, 'linkedin_delete_draft', { draft })).toEqual(failsWith(gone));
     expect(await call(h, 'linkedin_save_draft', { draft, text: 'Third' })).toEqual(failsWith(gone));
+  });
+
+  it('are new ones when the ID is blank, as Claude may leave it out', async () => {
+    const h = await drafting();
+    for (const draft of ['', ' ']) expect((await call(h, 'linkedin_save_draft', { draft, text: 'New' })).data).toEqual({ draft: expect.stringMatching(/^[0-9a-f]{6}$/) });
+    expect(await h.drafts.list()).toHaveLength(2);
   });
 
   it('go once they are published, and stay when that fails', async () => {

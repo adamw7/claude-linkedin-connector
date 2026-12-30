@@ -3,13 +3,13 @@ import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Keychain } from './auth/keychain.js';
-import type { LocalAuth } from './auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, type LocalAuth } from './auth/local-auth.js';
 import { checkCallback } from './auth/loopback-login.js';
 import type { LocalConfig } from './config.js';
 import { LinkedInApiError, LinkedInOAuthError, sentence } from './errors.js';
 import { parseJson } from './json.js';
 import { LinkedInClient } from './linkedin/client.js';
-import { findConnectionsExports, parseConnections } from './linkedin/connections.js';
+import { connectedDay, findConnectionsExports, parseConnections } from './linkedin/connections.js';
 import { MAX_EXPORT_BYTES } from './linkedin/data-export.js';
 import { readSource } from './linkedin/media.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
@@ -122,7 +122,11 @@ async function signedIn({ config, auth, version, fetch }: Patient): Promise<Find
     return status.missingScopes ? note(`Sign-in: ${status.message}`) : fine(`Sign-in: ${status.message}`);
   } catch (error) {
     if (error instanceof LinkedInApiError && error.status === 401) {
-      return problem('Sign-in: LinkedIn no longer accepts it, as when you withdrew the access you gave. Ask Claude to connect your LinkedIn account again.');
+      if (config.accessToken) return problem(`Sign-in: LinkedIn no longer accepts the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`);
+      // Not to connect the account again: linkedin_login finds a stored sign-in, and says that all is done.
+      return problem(
+        'Sign-in: LinkedIn no longer accepts it, as when you withdrew the access you gave. Ask Claude to "show my LinkedIn profile": it then finds that out too, and opens LinkedIn\'s sign-in page.',
+      );
     }
     return problem(`Sign-in: ${reason(error)}`);
   }
@@ -162,7 +166,7 @@ async function exportFound({ config }: Patient): Promise<Finding> {
   if (!connections && !posts) return note(`Data export: none found, so Claude can't search your connections or find older posts. ${get}.`);
   const upTo = (day: string | undefined) => (day === undefined ? '' : `, the newest from ${day.slice(0, 10)}`);
   const found = [
-    connections && `${connections.content.length.toLocaleString('en-US')} connections${upTo(latest(connections.content.map(({ connectedOn }) => connectedOn)))} (${connections.file})`,
+    connections && `${connections.content.length.toLocaleString('en-US')} connections${upTo(latest(connections.content.map(connectedDay)))} (${connections.file})`,
     posts && `${posts.content.length.toLocaleString('en-US')} posts${upTo(latest(posts.content.map(({ publishedAt }) => publishedAt)))} (${posts.file})`,
   ].filter(Boolean);
   const message = `Data export: ${found.join('; ')}.`;

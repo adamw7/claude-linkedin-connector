@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { MAX_DRAFTS } from '../../auth/drafts.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
 import { checkOneAttachment } from '../attachments.js';
-import { isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';
+import { given, isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';
 import { postInput } from '../post-input.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -34,7 +34,7 @@ export function registerDraftTools(toolkit: Toolkit): void {
     },
     async ({ draft, day, ...post }) => {
       checkOneAttachment(post);
-      const saved = await drafts.save({ post, day }, draft);
+      const saved = await drafts.save({ post, day }, given(draft));
       return { draft: saved.id, day, ...shownLiterally(post.text, 'post') };
     },
   );

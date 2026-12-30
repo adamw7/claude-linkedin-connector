@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Keychain } from '../src/auth/keychain.js';
-import { LocalAuth } from '../src/auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, LocalAuth } from '../src/auth/local-auth.js';
 import { TokenStore } from '../src/auth/token-store.js';
 import { loadLocalConfig } from '../src/config.js';
 import { claudeSettings, examine, type Patient } from '../src/doctor.js';
@@ -112,8 +112,18 @@ describe('the doctor', () => {
     linkedin.validTokens.clear();
     expect((await visit({}, { linkedin })).about('Sign-in')).toEqual({
       result: 'problem',
-      message: 'Sign-in: LinkedIn no longer accepts it, as when you withdrew the access you gave. Ask Claude to connect your LinkedIn account again.',
+      message:
+        'Sign-in: LinkedIn no longer accepts it, as when you withdrew the access you gave. Ask Claude to "show my LinkedIn profile": it then finds that out too, and opens LinkedIn\'s sign-in page.',
     });
+    // Signing in again wouldn't replace this one.
+    expect((await visit({ LINKEDIN_ACCESS_TOKEN: 'revoked' }, { linkedin })).about('Sign-in')).toEqual({
+      result: 'problem',
+      message: `Sign-in: LinkedIn no longer accepts the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`,
+    });
+    // Another refusal doesn't say that the sign-in is over.
+    const refusing = new FakeLinkedIn();
+    refusing.refuse('/v2/userinfo', 403, 'Not allowed');
+    expect((await visit({}, { linkedin: refusing })).about('Sign-in')).toEqual({ result: 'problem', message: 'Sign-in: Not allowed.' });
     expect((await visit({ LINKEDIN_COMMENTS: 'true' })).about('Sign-in')).toEqual({ result: 'note', message: expect.stringContaining('predates the w_member_social_feed permission') });
   });
 
@@ -137,6 +147,16 @@ describe('the doctor', () => {
     expect(none).toEqual({ result: 'note', message: expect.stringMatching(/^Data export: none found, so Claude can't search your connections or find older posts\. Request the larger archive at https/) });
     await writeFile(join(home, 'Connections.csv'), CONNECTIONS_CSV);
     expect((await visit()).about('Data export')).toEqual({ result: 'note', message: expect.stringContaining('Connections.csv). It has no posts. Request the larger archive') });
+  });
+
+  it('goes by the dates it can read for the newest connection', async () => {
+    const file = join(home, 'Connections.csv');
+    const newest = async (...dates: string[]) => {
+      await writeFile(file, ['First Name,Last Name,Connected On', ...dates.map((date) => `Ada,Lovelace,${date}`)].join('\n'));
+      return (await visit()).about('Data export')!.message;
+    };
+    expect(await newest('15 Oct 2026', '31/12/2019', 'unknown')).toContain(`Data export: 3 connections, the newest from 2026-10-15 (${file}).`);
+    expect(await newest('unknown')).toContain(`Data export: 1 connections (${file}).`);
   });
 
   it('knows that Node.js ignores a proxy unless told not to', async () => {

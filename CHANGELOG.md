@@ -43,6 +43,10 @@ All notable changes to this project are documented here. The format follows
   like the link to a comment that is no reply.
 - When Claude answers a reply, such as one it has just made or one on a post of your Page, the answer goes under the comment that the reply
   is to, as LinkedIn has one level of replies. Before, it could be sent as an answer to the reply itself.
+- When Claude names a comment to edit or delete and another post than the one it is on, the connector says so and does nothing, as it does
+  for replies and reactions. Before, it asked you about the wrong post, and sent LinkedIn that one with the comment's number.
+- A post is published as it is when Claude leaves the post to repost blank. Before, that was refused, as if there were one that couldn't be
+  found.
 
 ## [0.8.0] - 2026-12-29
 
