@@ -278,7 +278,8 @@ describe('login command', () => {
     /** Opens the page LinkedIn sends the browser back to, with what came of asking the user. */
     const redirect = (params: Record<string, string>) => fetch(callbackUrl(login.authorization.href, params));
     // 'close' rather than 'exit', after which there may be output still to come.
-    const login = { redirect, port, output: '', errors: '', exited: once(child, 'close'), authorization: undefined as unknown as URL };
+    const paste = (address: string) => child.stdin.write(`${address}\n`);
+    const login = { redirect, paste, port, output: '', errors: '', exited: once(child, 'close'), authorization: undefined as unknown as URL };
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (login.output += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => (login.errors += chunk));
     // The link and what to check are printed first; the CLI is listening by the time it says it is waiting.
@@ -305,8 +306,8 @@ describe('login command', () => {
     expect(existsSync(browserLog)).toBe(false);
     // The browser may be on another computer, where LinkedIn's redirect to this one would lead nowhere.
     expect(login.output).toContain(
-      `If your browser is on another computer than the connector, for example because you use Claude over SSH, first run "ssh -L ${login.port}:127.0.0.1:${login.port} <server>" there and leave it open. ` +
-        `Otherwise approving access ends on a page at 127.0.0.1:${login.port} that can't be reached, and you stay signed out.\n`,
+      `If your browser is on another computer than the connector, for example because you use Claude over SSH, approving access ends on a page at 127.0.0.1:${login.port} that can't be reached. ` +
+        'That is fine: copy the whole address of that page from the address bar, and paste it here, then press Enter.\n',
     );
     expect(login.output).not.toContain('already signed in with');
     expect(login.errors).toBe('');
@@ -335,6 +336,27 @@ describe('login command', () => {
     expect(cli(['status'], { ...APP, ...env, LINKEDIN_KEYCHAIN: 'false' }).stdout).toMatch(/^Your LinkedIn sign-in can't be read: it is encrypted, and LINKEDIN_KEYCHAIN is false\. /);
     expect(cli(['logout'], env)).toMatchObject({ status: 0, stdout: `Deleted ${tokenFile}.\n` });
     expect(readdirSync(keyring)).toEqual([]);
+  });
+
+  it('signs in with the address the browser ended on, pasted by a user whose browser cannot reach this computer', async () => {
+    const login = await startLogin(['--no-browser']);
+    login.paste('');
+    login.paste('https://www.linkedin.com/feed/');
+    await expect.poll(() => login.errors).toBe(
+      `[claude-linkedin-connector] That is not the address this sign-in ends on, which starts with http://127.0.0.1:${login.port}/callback?. ` +
+        "After approving access on LinkedIn's page, copy the whole address of the page that can't be reached from the browser's address bar.\n",
+    );
+    login.paste(callbackUrl(login.authorization.href, { code: 'li-code' }));
+    expect(await login.exited).toEqual([0, null]);
+    expect(login.output).toContain(`Signed in to LinkedIn as Ada Lovelace. Token saved to ${tokenFile}`);
+    expect(JSON.parse(readFileSync(tokenFile, 'utf8'))).toMatchObject({ accessToken: 'li-token' });
+  });
+
+  it('says once why a pasted address did not sign in', async () => {
+    const login = await startLogin(['--no-browser']);
+    login.paste(callbackUrl(login.authorization.href, { error: 'user_cancelled_authorize', error_description: 'The user cancelled the authorization' }));
+    expect(await login.exited).toEqual([1, null]);
+    expect(login.errors).toBe('[claude-linkedin-connector] Error: LinkedIn sign-in was not completed: The user cancelled the authorization\n');
   });
 
   it('exits with the reason, storing nothing, when the user declines', async () => {
@@ -371,7 +393,7 @@ describe('login command', () => {
     await login.redirect({ code: 'li-code' });
     expect(await login.exited).toEqual([0, null]);
     // It opened here, so it isn't on another computer.
-    expect(login.output).not.toContain('ssh -L');
+    expect(login.output).not.toContain('another computer');
   });
 });
 

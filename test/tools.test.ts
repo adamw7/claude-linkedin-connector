@@ -12,6 +12,7 @@ import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo 
 import { CancelledError, ConfigError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { createConnectorServer, type ToolCallEvent } from '../src/mcp/server.js';
+import { PASTE_TO_CLAUDE } from '../src/mcp/sign-in.js';
 import { commentLink, COMMENTS_CSV } from './helpers/comments.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js';
@@ -37,7 +38,7 @@ const SIGN_IN_OPEN =
   "The LinkedIn sign-in page is open in your browser; if it didn't appear, open this link (valid for 10 minutes): " +
   `https://www.linkedin.com/oauth/v2/authorization?state=x ${CHECK_APP}`;
 /** What a sign-in page that didn't open says too, as the user's browser may be on another computer. */
-const OTHER_COMPUTER = otherComputerHint('http://localhost:8723/callback');
+const OTHER_COMPUTER = otherComputerHint('http://localhost:8723/callback', PASTE_TO_CLAUDE);
 const PAGES_OFF =
   'Acting as a Page needs "Post as LinkedIn Pages" (LINKEDIN_PAGES) turned on for this connector (Community Management API). Leave out "organization" to act as yourself.';
 
@@ -117,6 +118,13 @@ class StubLocalAuth extends StubAuth {
       browserOpened: this.browserOpened,
       completion: this.completion,
     };
+  }
+  /** The addresses given to finish a sign-in with. */
+  readonly finished: string[] = [];
+  async finishLogin(address: string): Promise<string | undefined> {
+    this.finished.push(address);
+    this.signedIn = true;
+    return this.member?.name;
   }
   async logout(): Promise<boolean> {
     const was = this.signedIn;
@@ -4195,6 +4203,22 @@ describe('signing in during a call', () => {
 });
 
 describe('authentication tools', () => {
+  it('finishes a sign-in with the address the user gives', async () => {
+    const auth = localAuth({ signedIn: false, member: ADA });
+    const h = await harness({ auth });
+    const address = 'http://localhost:8723/callback?code=x&state=y';
+    expect((await call(h, 'linkedin_login', { address })).data).toEqual({ alreadySignedIn: false, signedIn: true, name: 'Ada Lovelace', message: 'Signed in to LinkedIn as Ada Lovelace.' });
+    expect(auth.finished).toEqual([address]);
+    expect(auth.logins).toBe(0);
+    auth.finishLogin = async () => {
+      throw new Error('LinkedIn sign-in was not completed: The user cancelled');
+    };
+    expect(await call(h, 'linkedin_login', { address })).toMatchObject({ isError: true, text: expect.stringContaining('The user cancelled') });
+    // Claude sometimes passes "" for an argument it leaves out.
+    Object.assign(auth, { signedIn: false, browserOpened: false });
+    expect((await call(h, 'linkedin_login', { address: ' ' })).data).toMatchObject({ signedIn: false, message: expect.stringContaining('paste it here in the chat') });
+  });
+
   it('reports status', async () => {
     const h = await harness();
     expect((await call(h, 'linkedin_auth_status')).data).toMatchObject({ authenticated: true, message: 'Signed in as Ada.' });

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ACCESS_TOKEN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/local-auth.js';
 import { UserInputError } from '../../errors.js';
+import { given } from '../inputs.js';
+import { signedInAs } from '../sign-in.js';
 import type { Toolkit } from '../toolkit.js';
 
 /** Sign-in status, and signing in and out in local mode. */
@@ -35,11 +37,14 @@ export function registerSignInTools(toolkit: Toolkit): void {
       {
         title: 'Sign in to LinkedIn',
         description:
-          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link because the sign-in isn't finished yet, show the link to the user; once they say they approved access, retry what they asked for. If they closed the page, call this again to reopen it. " +
+          "Opens LinkedIn's sign-in page in the user's browser and waits a while for them to approve access. Use it when the user asks to connect or switch LinkedIn accounts. If it returns a link because the sign-in isn't finished yet, show the link to the user; once they say they approved access, retry what they asked for. If they closed the page, call this again to reopen it. If they give you the address of a page that couldn't be reached, pass it as address. " +
           'LinkedIn signs in whoever is signed in to linkedin.com in that browser: to switch accounts, the user must sign out of linkedin.com there first.',
         inputSchema: z.object({
           force: z.boolean().default(false).describe(
             'Start a new sign-in even if already signed in, e.g. to switch accounts (after signing out of linkedin.com in the browser) or when LinkedIn rejected the stored token.',
+          ),
+          address: z.string().max(4000).optional().describe(
+            "Finishes the sign-in that is waiting: the whole address of the page the user's browser ended on after they approved access, when it couldn't be reached because the browser is on another computer than the connector. Only as the user gives it.",
           ),
         }),
         outputSchema: z.object({
@@ -53,6 +58,11 @@ export function registerSignInTools(toolkit: Toolkit): void {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
       async (args, { signal, report }) => {
+        const address = given(args.address);
+        if (address !== undefined && auth.finishLogin) {
+          const name = await auth.finishLogin(address);
+          return { alreadySignedIn: false, signedIn: true, name, message: signedInAs(name) };
+        }
         const before = await auth.status().catch((error: unknown) => {
           // A stored sign-in that can't be refreshed now mustn't stop the new one the user asked for.
           if (args.force) return undefined;

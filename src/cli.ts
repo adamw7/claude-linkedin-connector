@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -11,7 +12,7 @@ import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { TokenStore } from './auth/token-store.js';
 import { loadLocalConfig, loadRemoteConfig } from './config.js';
-import { ConfigError, LinkedInOAuthError } from './errors.js';
+import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
 import { ApiVersion } from './linkedin/versions.js';
@@ -172,14 +173,20 @@ async function runLogin(browser: boolean): Promise<void> {
   }
   // Only to tell whether the account changed: a stored sign-in that can't be refreshed now mustn't stop a new one.
   const before = (await auth.status().catch(() => undefined))?.memberUrn;
+  // Where the browser can't reach this computer, the user can paste the address it ended on instead.
+  const pasted = createInterface({ input: process.stdin });
+  pasted.on('line', (line) => {
+    // Any other failure is that of the sign-in, which ends with it.
+    if (line.trim()) auth.finishLogin(line).catch((error: unknown) => error instanceof UserInputError && log(error.message));
+  });
   const name = await auth.loginAndWait(
     (url) => {
       console.log(`Open this link to sign in to LinkedIn:\n\n  ${url}\n`);
       console.log(signInPageHint(config.redirectUri));
       console.log(`Waiting for LinkedIn to redirect to ${config.redirectUri} ...`);
     },
-    () => console.log(`\n${otherComputerHint(config.redirectUri)}`),
-  );
+    () => console.log(`\n${otherComputerHint(config.redirectUri, 'paste it here, then press Enter')}`),
+  ).finally(() => pasted.close());
   console.log(`${signedInAs(name)} Token saved to ${auth.store.location}`);
   if (before !== undefined && (await auth.status()).memberUrn === before) {
     console.log(`That is the account you were already signed in with. ${SWITCH_ACCOUNT_HINT}`);

@@ -1,7 +1,7 @@
 import { Server } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoopbackLogin, validateLoopbackRedirect, type LoopbackLoginHandle } from '../src/auth/loopback-login.js';
-import { ConfigError } from '../src/errors.js';
+import { ConfigError, UserInputError } from '../src/errors.js';
 import { escapeHtml } from '../src/html.js';
 import type { LinkedInTokens } from '../src/linkedin/oauth.js';
 import { FakeLinkedIn, OAUTH_BASE } from './helpers/fake-linkedin.js';
@@ -224,6 +224,46 @@ describe('LoopbackLogin', () => {
     expect(await flow.completion).toBe('Ada');
     expect(loopback.lastError).toBeUndefined();
     expect(linkedin.find('POST', '/oauth/v2/accessToken')).toHaveLength(1);
+  });
+
+  it('finishes with the address the browser ended on, however much of it was copied', async () => {
+    for (const copied of [
+      (address: string) => address,
+      (address: string) => `  ${address.replace('http://', '')}#_=_\n`,
+      (address: string) => address.replace(/^[^?]*\?/, ''),
+    ]) {
+      const { flow, loopback, received, port } = await started();
+      expect(await loopback.finish(copied(callback(flow, { code: 'li-code' })))).toBe('Ada <Lovelace>');
+      expect(received).toMatchObject([{ accessToken: 'li-token' }]);
+      expect(await flow.completion).toBe('Ada <Lovelace>');
+      await expect(fetch(`http://127.0.0.1:${port}/callback`)).rejects.toThrow('fetch failed');
+    }
+  });
+
+  it('goes on waiting after an address that is not its own', async () => {
+    const { flow, loopback, port } = await started();
+    const wrong = new UserInputError(
+      `That is not the address this sign-in ends on, which starts with http://127.0.0.1:${port}/callback?. ` +
+        "After approving access on LinkedIn's page, copy the whole address of the page that can't be reached from the browser's address bar.",
+    );
+    const { searchParams } = new URL(flow.authorizationUrl);
+    for (const address of ['', 'https://www.linkedin.com/feed/', `http://127.0.0.1:${port}/callback?code=li-code&state=other`, `http://127.0.0.1:${port}/callback?state=${searchParams.get('state')}`]) {
+      await expect(loopback.finish(address), address).rejects.toThrow(wrong);
+    }
+    expect(await loopback.finish(callback(flow, { code: 'li-code' }))).toBe('Ada <Lovelace>');
+    await expect(loopback.finish(callback(flow, { code: 'li-code' }))).rejects.toThrow(
+      new UserInputError('No LinkedIn sign-in is waiting for this address: it was finished, or took longer than 10 minutes. Start a new one, and use the address that one ends on.'),
+    );
+  });
+
+  it('fails with the reason in the address, or that LinkedIn gives for its code', async () => {
+    const declined = await started();
+    await expect(declined.loopback.finish(callback(declined.flow, { error: 'user_cancelled_login', error_description: 'The user cancelled' }))).rejects.toThrow(
+      'LinkedIn sign-in was not completed: The user cancelled',
+    );
+    const used = await started();
+    await expect(used.loopback.finish(callback(used.flow, { code: 'used' }))).rejects.toThrow('invalid_grant');
+    expect(used.loopback.lastError?.message).toContain('invalid_grant');
   });
 
   it('escapes LinkedIn error descriptions', async () => {
