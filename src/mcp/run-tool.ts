@@ -14,6 +14,7 @@ import { CancelledError, LinkedInApiError, NotAuthenticatedError } from '../erro
 import { type Approval, type Approve, ApprovalNeeded, askedBy, confirmationCode, confirmationField, throughApp, throughClaude } from './approval.js';
 import type { Call } from './call.js';
 import { errorResult } from './errors.js';
+import { given } from './inputs.js';
 import type { Reservation } from './media-budget.js';
 import type { ConnectorOptions } from './options.js';
 import { startProgress } from './progress.js';
@@ -43,8 +44,9 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       let approved: Approval | undefined;
       const finished = (error?: unknown) =>
         options.onToolCall?.({ tool: name, ok: error === undefined, durationMs: Math.round(performance.now() - start), error, approval: approved });
-      const { confirmation, ...given } = input;
-      const args = given as z.output<In>;
+      const { confirmation: code, ...rest } = input;
+      const confirmation = given(code);
+      const args = rest as z.output<In>;
       // The SDK's signal may give any reason, such as the client's own words: this one names the failure.
       const cancellation = new AbortController();
       const cancel = () => cancellation.abort(new CancelledError());

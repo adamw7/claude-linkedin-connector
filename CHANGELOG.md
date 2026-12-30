@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format follows
   PowerPoint or Excel file with a password, an old Excel file (`.xls`), or a video shorter than 3 seconds or longer than 30 minutes. It also warns
   you of a protected PDF, as LinkedIn can't process one that takes a password to open.
 - The question whether to publish a PowerPoint file with a Word file in it no longer calls it a Word file.
+- When you have to sign in before something is published, the question whether to publish it follows right away. Sometimes Claude had to try again first.
+- `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
 
 ## [0.8.0] - 2026-12-30
 

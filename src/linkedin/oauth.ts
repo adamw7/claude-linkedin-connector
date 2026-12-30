@@ -77,8 +77,8 @@ export async function checkCredentials(app: LinkedInOAuthApp): Promise<void> {
 export async function testCredentials(app: LinkedInOAuthApp): Promise<boolean> {
   const answer = await post(app, '/oauth/v2/introspectToken', { token: 'credentials-check' }, 5_000);
   if (refusesCredentials(answer.json.error)) throw refusalFrom(answer);
-  // About the token, which it only tells an app it knows.
-  return answer.response.ok && 'active' in answer.json;
+  // About the token, which it only tells an app it knows. What answered in its place may have sent JSON that is no object.
+  return answer.response.ok && Object.hasOwn(answer.json, 'active');
 }
 
 /**

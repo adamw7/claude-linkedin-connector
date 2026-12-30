@@ -5117,6 +5117,15 @@ describe('approval in the app', () => {
     expect(questions).toEqual(['Dit nu op LinkedIn plaatsen? Als: Ada Lovelace. Iedereen kan het zien.\n\nDag']);
   });
 
+  it('goes on after signing in when the confirmation is blank, as Claude may leave it out', async () => {
+    for (const confirmation of ['', ' \n']) {
+      const { h, questions } = await asking({ auth: localAuth({ signedIn: false, signsInAs: ADA, approved: {} }) });
+      expect((await call(h, 'linkedin_create_post', { text: 'Launch day', confirmation })).isError).toBe(false);
+      expect(questions).toEqual(['Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nLaunch day']);
+      expect(h.linkedin.posts).toHaveLength(1);
+    }
+  });
+
   it.each([['2025', false], ['2026', true]])('is asked for before anything is published (%s protocol)', async (_era, modern) => {
     const { h, questions, events } = await asking({ modern });
     const result = await call(h, 'linkedin_create_post', { text: 'Launch day', images: [{ source: 'photo.png' }] });
@@ -5668,6 +5677,8 @@ describe('approval through Claude', () => {
     const first = await call(h, name, args);
     const code = codeIn(first.text);
     expect(first).toEqual(failsWith(`${NOT_ASKED}\n\n${ASK}${again(name, code)}\n\n${question}`));
+    // A blank one is none, as Claude may leave it out.
+    expect(await call(h, name, { ...args, confirmation: ' ' })).toEqual(first);
     // A made-up code does no more than none.
     expect((await call(h, name, { ...args, confirmation: 'yes' })).text).toBe(`${NOT_THIS}\n\n${ASK_AGAIN}${again(name, code)}\n\n${question}`);
     expect(writes(h)).toEqual([]);
