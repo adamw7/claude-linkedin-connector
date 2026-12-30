@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageJob } from '../src/linkedin/image-worker.js';
 import { convertImage, smallCopy } from '../src/linkedin/images.js';
 
 /** Stands for the threads that convert images: says which run, and lets a test end them. */
-const threads = vi.hoisted(() => ({ running: [] as Array<{ name: string; end: () => void; fail: () => void }> }));
+const threads = vi.hoisted(() => ({ running: [] as Array<{ name: string; end: () => void; fail: () => void }>, terminated: 0 }));
 vi.mock('node:worker_threads', () => ({
   Worker: class extends EventEmitter {
     constructor(_file: string, { workerData }: { workerData: ImageJob }) {
@@ -21,7 +21,9 @@ vi.mock('node:worker_threads', () => ({
       };
       threads.running.push(thread);
     }
-    terminate() {}
+    terminate() {
+      threads.terminated += 1;
+    }
   },
 }));
 
@@ -69,7 +71,8 @@ async function finish(conversions: Array<Promise<unknown>>): Promise<void> {
 }
 
 describe('images to convert', () => {
-  beforeEach(() => void (threads.running = []));
+  beforeEach(() => void Object.assign(threads, { running: [], terminated: 0 }));
+  afterEach(() => void vi.useRealTimers());
 
   it('are converted four at once, as photos of 12 megapixels, and the next when one is done', async () => {
     const conversions = await convert(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => webp(name, 4000, 3000)));
@@ -125,6 +128,34 @@ describe('images to convert', () => {
       expect(running()[0]).toContain('unknown');
       await finish(conversions);
     }
+  });
+
+  it('are given up after 30 seconds, when the next one gets its turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const [stuck, next] = await convert([webp('stuck', 1, 1), webp('next', 1, 1)], { alone: true });
+    vi.advanceTimersByTime(29_999);
+    await settled();
+    expect(running()).toEqual(['stuck']);
+    vi.advanceTimersByTime(1);
+    await expect(stuck).rejects.toThrow('it took too long');
+    await settled();
+    expect([running(), threads.terminated]).toEqual([['stuck', 'next'], 1]);
+    thread('next').end();
+    expect(await next).toMatchObject({ mimeType: 'image/jpeg' });
+    // Nothing is left behind that would hold up the process, or the memory.
+    expect([vi.getTimerCount(), threads.terminated]).toEqual([0, 2]);
+  });
+
+  it('leave nothing on the signal of the call they were converted for', async () => {
+    const { signal } = new AbortController();
+    const listening = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')];
+    const conversion = convertImage(webp('a', 1, 1), 'webp', MEGAPIXEL, { signal });
+    await settled();
+    thread('a').end();
+    await conversion;
+    const [added, removed] = listening.map(({ mock }) => mock.calls.map(([event, listener]) => [event, listener]));
+    expect(added).toEqual([['abort', expect.any(Function)]]);
+    expect(removed).toEqual(added);
   });
 
   it('are converted one at a time where memory is short, as are the small copies', async () => {

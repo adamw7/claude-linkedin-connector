@@ -72,6 +72,9 @@ describe('the thread that converts images', () => {
     expect(result).toMatchObject({ mimeType: 'image/jpeg' });
     // Handed over rather than copied.
     expect(transferred).toEqual([(result as { data: Uint8Array }).data.buffer]);
+    // Not a progressive one, which takes twice as long to make.
+    const bytes = Buffer.from((result as { data: Uint8Array }).data);
+    expect([bytes.includes('ffc0', 0, 'hex'), bytes.includes('ffc2', 0, 'hex')]).toEqual([true, false]);
     const image = await decoded(result);
     expect([image.width, image.height]).toEqual([64, 48]);
     expect([near(image, 8, 8), near(image, 56, 40)]).toEqual([SOFT_BLUE, SOFT_RED]);

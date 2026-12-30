@@ -54,6 +54,7 @@ describe('converting images', () => {
       return convertImage(data, 'webp', 1);
     };
     const refused = (pixels: number) => new TooManyPixelsError(pixels);
+    expect(refused(5)).toMatchObject({ name: 'TooManyPixelsError', message: 'It has 5 pixels.', pixels: 5 });
     // With and without see-through or animated parts, and without loss. The bits above the size mean something else.
     await expect(saying('VP8X', (data) => void (data.writeUIntLE(4999, 24, 3), data.writeUIntLE(69_999, 27, 3)))).rejects.toThrow(refused(5000 * 70_000));
     await expect(saying('VP8 ', (data) => void (data.writeUInt16LE(5000 | 0x4000, 26), data.writeUInt16LE(3000 | 0x8000, 28)))).rejects.toThrow(refused(5000 * 3000));

@@ -165,9 +165,18 @@ describe('login', () => {
     expect(cli.stderr.trim().split('\n')).toHaveLength(1);
     expect(cli.stdout.startsWith(`Open this link to sign in to LinkedIn:\n\n  ${page}\n\n`)).toBe(true);
     expect(cli.stdout).toContain(`Waiting for LinkedIn to redirect to ${env.LINKEDIN_REDIRECT_URI} ...\n`);
+    expect(cli.stdout).toContain('\nIf LinkedIn shows an error instead of asking you to approve access, add ');
     expect(cli.stdout).toContain('paste it here, then press Enter');
     expect(cli.stdout).toContain(`\nSigned in to LinkedIn as Ada Lovelace. Token saved to ${tokenFile}\nThat is the account you were already signed in with. `);
     expect(JSON.parse(readFileSync(tokenFile, 'utf8'))).toMatchObject({ accessToken: 'li-token' });
+  });
+
+  it('exits with 1 when the user declines, as the credentials are right then', async () => {
+    const cli = start(['login', '--no-browser'], await signInAt(new FakeLinkedIn()));
+    await fetch(callbackUrl(await link(cli), { error: 'user_cancelled_authorize', error_description: 'The user cancelled the authorization' }));
+    expect(await cli.exited).toBe(1);
+    expect(cli.stderr).toBe('[claude-linkedin-connector] Error: LinkedIn sign-in was not completed: The user cancelled the authorization\n');
+    expect(existsSync(tokenFile)).toBe(false);
   });
 
   it('says that a token from the environment is used instead', async () => {
@@ -176,6 +185,16 @@ describe('login', () => {
     await cli.started;
     expect(cli.stderr).toBe('[claude-linkedin-connector] Note: LINKEDIN_ACCESS_TOKEN is set and takes precedence over the token stored by this login.\n');
     expect(cli.stdout).not.toContain('already signed in with');
+  });
+});
+
+describe('status', () => {
+  it('lists the scopes of a sign-in that has some', async () => {
+    storeToken();
+    expect((await finish(['status'])).stdout).toContain('\nScopes: openid profile email w_member_social\n');
+    expect((await finish(['status'], { LINKEDIN_ACCESS_TOKEN: 'env-token' })).status).toBe(0);
+    rmSync(tokenFile);
+    expect((await finish(['status'], APP)).stdout).not.toContain('Scopes:');
   });
 });
 
