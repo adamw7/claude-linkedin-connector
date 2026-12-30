@@ -39,7 +39,8 @@ const APP = { LINKEDIN_CLIENT_ID: 'test-client', LINKEDIN_CLIENT_SECRET: 'test-s
 
 /** A clean environment: nothing from the developer's own LinkedIn setup leaks in, nor anything into their keychain. */
 function environment(env: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...NO_LINKEDIN, ...env };
+  // On Windows, the home folder is USERPROFILE.
+  return { PATH: process.env.PATH ?? '', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...NO_LINKEDIN, ...env };
 }
 
 const run = (command: string, args: string[], env: Record<string, string> = {}) =>

@@ -156,7 +156,7 @@ describe('the settings of the Claude apps', () => {
     await mkdir(join(home, ...path.slice(0, -1)), { recursive: true });
     await writeFile(join(home, ...path), typeof config === 'string' ? config : JSON.stringify(config));
   };
-  const found = (env: Record<string, string> = {}) => claudeSettings(env, home, '/work');
+  const found = (env: Record<string, string> = {}, cwd = '/work') => claudeSettings(env, home, cwd);
 
   it('are those of the project, then of all projects, then of Claude Desktop', async () => {
     expect(await found()).toBeUndefined();
@@ -168,6 +168,13 @@ describe('the settings of the Claude apps', () => {
     expect(await found()).toEqual({ place: '"li" in Claude Code', ...server('work') });
     await save(['config', '.claude.json'], { mcpServers: { li: { env: { LINKEDIN_ACCESS_TOKEN: 'x' } } } });
     expect(await found({ CLAUDE_CONFIG_DIR: join(home, 'config') })).toEqual({ place: '"li" in Claude Code', env: { LINKEDIN_ACCESS_TOKEN: 'x' } });
+  });
+
+  it('are found for a project on Windows, whose path Claude Code may write with slashes', async () => {
+    for (const path of ['C:/work', 'C:\\work']) {
+      await save(['.claude.json'], { projects: { [path]: { mcpServers: { li: server(path) } } } });
+      expect((await found({}, 'C:\\work'))?.env).toEqual(server(path).env);
+    }
   });
 
   it('are found where each system has them', async () => {

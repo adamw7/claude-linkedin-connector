@@ -51,8 +51,8 @@ export async function claudeSettings(env: NodeJS.ProcessEnv = process.env, home 
     ? [join(env.APPDATA, 'Claude')]
     : [join(home, 'Library', 'Application Support', 'Claude'), join(env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude')];
   const registered: Array<[app: string, servers: Servers | undefined]> = [
-    // One for this folder alone comes before one for all.
-    ['Claude Code', code?.projects?.[cwd]?.mcpServers],
+    // One for this folder alone comes before one for all. On Windows, Claude Code may write its path with slashes.
+    ['Claude Code', (code?.projects?.[cwd] ?? code?.projects?.[cwd.replaceAll('\\', '/')])?.mcpServers],
     ['Claude Code', code?.mcpServers],
     ...(await Promise.all(desktop.map(async (folder): Promise<[string, Servers | undefined]> => ['Claude Desktop', (await read(join(folder, 'claude_desktop_config.json')))?.mcpServers]))),
   ];
