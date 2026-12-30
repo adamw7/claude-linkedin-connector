@@ -137,7 +137,7 @@ async function main() {
   }
   const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', work, ...(spec ? [spec] : [])], spec ? process.cwd() : join(ROOT, 'npm-package')));
   const files = pack.files.map((file) => file.path);
-  const expected = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'scripts/setup-claude-code.mjs', '.claude/skills/use-linkedin/SKILL.md'];
+  const expected = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'scripts/setup-claude-code.mjs', '.claude/skills/use-linkedin/SKILL.md', '.claude-plugin/plugin.json'];
   const stray = files.filter((path) => !path.startsWith('dist/') && !expected.includes(path));
   check(stray.length === 0, 'the package contains files outside dist/ besides the setup script, the skill, README, changelog and licenses', stray);
   check(files.includes('dist/index.js'), 'the package has no dist/index.js', files);
@@ -151,7 +151,7 @@ async function main() {
   const bin = join(prefix, 'bin', pack.name);
   // Releases up to 0.6.0 had their dependencies installed with them.
   if (!spec) check(!existsSync(join(installed, 'node_modules')), 'the package installs dependencies, which it should have bundled');
-  const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), LINKEDIN_KEYCHAIN: 'false', ...extra });
+  const env = (extra = {}) => ({ PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'home'), LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...extra });
   const version = await run(bin, ['--version'], env());
   check(version.status === 0 && version.stdout.trim() === pack.version, `--version does not print ${pack.version}`, version);
   for (const map of readdirSync(join(installed, 'dist'), { recursive: true }).filter((path) => path.endsWith('.map'))) {

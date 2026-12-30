@@ -39,7 +39,7 @@ const APP = { LINKEDIN_CLIENT_ID: 'test-client', LINKEDIN_CLIENT_SECRET: 'test-s
 
 /** A clean environment: nothing from the developer's own LinkedIn setup leaks in, nor anything into their keychain. */
 function environment(env: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', ...NO_LINKEDIN, ...env };
+  return { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, APPDATA: home, LINKEDIN_TOKEN_FILE: tokenFile, LINKEDIN_KEYCHAIN: 'false', LINKEDIN_CHECK_UPDATES: 'false', ...NO_LINKEDIN, ...env };
 }
 
 const run = (command: string, args: string[], env: Record<string, string> = {}) =>
@@ -239,6 +239,22 @@ describe('command line', () => {
   });
 });
 
+describe('a newer version', () => {
+  const remember = (latest: string) => writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest }));
+
+  it('is told of by status, unless that is turned off', () => {
+    storeToken();
+    remember('999.0.0');
+    const { status, stdout } = cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' });
+    expect(status).toBe(0);
+    // The bundle is in neither an npm folder nor a plugin's, and a .cjs file, like the Claude Desktop extension's.
+    expect(stdout.split('\n')[2]).toMatch(new RegExp(`^Version 999\\.0\\.0 of the LinkedIn connector is out; this is ${VERSION.replaceAll('.', '\\.')}\\. To update, download https://\\S+\\.mcpb and double-click it, then restart Claude\\.`));
+    expect(cli(['status'], APP).stdout).not.toContain('999.0.0');
+    remember(VERSION);
+    expect(cli(['status'], { ...APP, LINKEDIN_CHECK_UPDATES: 'true' }).stdout).not.toContain('is out');
+  });
+});
+
 describe('login command', () => {
   let linkedin: TestServer;
   beforeAll(async () => {
@@ -431,6 +447,12 @@ describe('stdio command', () => {
       else res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
     });
   const publish = (res: ServerResponse) => res.writeHead(201, { 'x-restli-id': 'urn:li:share:7001' }).end();
+
+  it('has Claude tell the user of a newer version', async () => {
+    writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest: '999.0.0' }));
+    expect((await conversation({ LINKEDIN_CHECK_UPDATES: 'true' })).getInstructions()).toContain('Version 999.0.0 of the LinkedIn connector is out');
+    expect((await conversation()).getInstructions()).not.toContain('999.0.0');
+  });
 
   it('serves the LinkedIn tools over stdio', async () => {
     const client = await conversation();

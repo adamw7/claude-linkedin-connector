@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "claude-linkedin-connector",
+  "description": "The LinkedIn connector for Claude Code, with the skill that teaches Claude to use it in fewer steps.",
+  "owner": {
+    "name": "Adam Witkowski"
+  },
+  "plugins": [
+    {
+      "name": "linkedin",
+      "source": {
+        "source": "npm",
+        "package": "claude-linkedin-connector"
+      },
+      "description": "Read your LinkedIn profile and connections, and publish, manage and engage with LinkedIn posts. Unofficial.",
+      "homepage": "https://github.com/adamw7/claude-linkedin-connector#readme",
+      "category": "productivity"
+    }
+  ]
+}

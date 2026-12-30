@@ -97,6 +97,7 @@ const connectorEnv = {
   LINKEDIN_FILE_DIRS: work,
   // The folder goes at the end, which would leave the key behind.
   LINKEDIN_KEYCHAIN: 'false',
+  LINKEDIN_CHECK_UPDATES: 'false',
   // Whoever passes the options that publish has approved it.
   LINKEDIN_ASK_APPROVAL: 'false',
 };

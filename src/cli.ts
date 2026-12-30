@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,7 +11,8 @@ import { systemKeychain } from './auth/keychain.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
 import { TokenStore } from './auth/token-store.js';
-import { loadLocalConfig, loadRemoteConfig } from './config.js';
+import { UpdateCheck } from './auth/updates.js';
+import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
 import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
@@ -72,11 +73,16 @@ function localSetup(browser = true) {
   return { config, version, auth: new LocalAuth({ config, version, store, ...(browser ? { openBrowser } : {}) }) };
 }
 
+/** Tells of a newer version, unless the user turned that off. */
+const updateCheck = ({ checkUpdates, updateFile }: LocalConfig) => (checkUpdates ? new UpdateCheck({ file: updateFile, entry: realpathSync(process.argv[1]!) }) : undefined);
+
 /** How long a post on its way may keep the process from quitting: a little over the 30 seconds LinkedIn gets to answer. */
 const QUIT_WITHIN_MS = 35_000;
 
 function runStdio(): void {
   const { config, version, auth } = localSetup();
+  const updates = updateCheck(config);
+  void updates?.refresh();
   if (process.stdin.isTTY) {
     log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
   }
@@ -100,6 +106,7 @@ function runStdio(): void {
         apiBaseUrl: config.apiBaseUrl,
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
+        updateNotice: () => updates?.notice,
         askApproval: config.askApproval,
         confirmationKey,
         track,
@@ -201,10 +208,12 @@ async function runLogout(): Promise<void> {
 }
 
 async function runStatus(): Promise<void> {
-  const { auth } = localSetup();
-  const status = await auth.status();
+  const { config, auth } = localSetup();
+  const updates = updateCheck(config);
+  const [status] = await Promise.all([auth.status(), updates?.refresh()]);
   console.log(status.message);
   if (status.authenticated && status.scopes.length > 0) console.log(`Scopes: ${status.scopes.join(' ')}`);
+  if (updates?.notice) console.log(updates.notice);
   // Non-zero whenever signing in would help, so `npm run setup` signs in again after scopes were added.
   if (!status.authenticated || status.missingScopes) {
     // However this was started (the installed command, npx, node and a path), the same again works. Without the app's

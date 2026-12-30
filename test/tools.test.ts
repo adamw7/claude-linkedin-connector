@@ -164,7 +164,7 @@ class FakeClock {
 }
 
 async function harness(
-  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; capabilities?: ClientCapabilities; modern?: boolean } = {},
+  options: { scopes?: string[]; mode?: 'local' | 'remote'; auth?: StubAuth; history?: PostHistory; clock?: FakeClock; localFileDirs?: string[]; fetch?: typeof fetch; askApproval?: boolean; confirmationKey?: string; updateNotice?: () => string | undefined; capabilities?: ClientCapabilities; modern?: boolean } = {},
 ): Promise<Harness> {
   const linkedin = new FakeLinkedIn();
   const events: ToolCallEvent[] = [];
@@ -186,6 +186,7 @@ async function harness(
     now: options.clock?.now,
     // What the tools do once the user has approved it; "approval in the app" and "approval through Claude" are about that.
     askApproval: options.askApproval ?? false,
+    updateNotice: options.updateNotice,
     confirmationKey: options.confirmationKey ?? 'test-key',
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -4203,6 +4204,18 @@ describe('signing in during a call', () => {
 });
 
 describe('authentication tools', () => {
+  it('tells the user of a newer version of the connector, once they are done', async () => {
+    let notice: string | undefined = 'Version 9.0.0 of the LinkedIn connector is out; this is 0.9.0.';
+    const h = await harness({ updateNotice: () => notice });
+    expect(h.client.getInstructions()!.split('\n').at(-1)).toBe(
+      `${notice} Tell the user once, after you have done what they asked for with these tools; don't update it unless they ask you to.`,
+    );
+    expect((await call(h, 'linkedin_auth_status')).data!.update).toBe(notice);
+    notice = undefined;
+    expect((await call(h, 'linkedin_auth_status')).data!.update).toBeUndefined();
+    expect((await harness({ updateNotice: () => undefined })).client.getInstructions()).not.toContain('is out');
+  });
+
   it('finishes a sign-in with the address the user gives', async () => {
     const auth = localAuth({ signedIn: false, member: ADA });
     const h = await harness({ auth });

@@ -85,6 +85,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     mediaSources,
     exportSources,
     settingName,
+    updateNotice: options.updateNotice,
     statisticsCache: options.statisticsCache ?? new StatisticsCache(now),
     signIn: sessions.signIn,
     tool: createToolRunner(server, options, sessions),

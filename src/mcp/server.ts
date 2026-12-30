@@ -17,7 +17,7 @@ import { registerStatisticsTools } from './tools/statistics.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './options.js';
 
-function instructions(mode: Mode, engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean): string {
+function instructions(mode: Mode, engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean, update: string | undefined): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on posts, react to posts and comments, reply to comments, or change or take that back.' : '.') +
@@ -44,6 +44,7 @@ function instructions(mode: Mode, engagement: boolean, reading: string, history:
     mode === 'local'
       ? "When the user isn't signed in, LinkedIn tools open the sign-in page in their browser, wait for it and then go on. If a tool says the user just signed in, call it again; if it gives a sign-in link instead, show the link and retry once they say they approved access."
       : 'If a tool says the LinkedIn authorization expired, ask the user to reconnect the connector in Claude.',
+    ...(update === undefined ? [] : [`${update} Tell the user once, after you have done what they asked for with these tools; don't update it unless they ask you to.`]),
   ].join('\n');
 }
 
@@ -64,7 +65,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, statisticsOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false) },
+    { instructions: instructions(mode, engagement, statisticsOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.()) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);

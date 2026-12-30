@@ -21,6 +21,8 @@ export interface ConnectorOptions {
   localFileDirs?: string[];
   /** Local mode: remembers published posts, so later conversations can find them to edit or delete. */
   history?: PostHistory;
+  /** Local mode: what to tell the user about a newer version of the connector, if there is one. */
+  updateNotice?: () => string | undefined;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   /**

@@ -7,7 +7,7 @@ import type { Toolkit } from '../toolkit.js';
 
 /** Sign-in status, and signing in and out in local mode. */
 export function registerSignInTools(toolkit: Toolkit): void {
-  const { auth, signIn, tool } = toolkit;
+  const { auth, signIn, tool, updateNotice } = toolkit;
 
   tool(
     'linkedin_auth_status',
@@ -25,10 +25,11 @@ export function registerSignInTools(toolkit: Toolkit): void {
         scopes: z.array(z.string()),
         missingScopes: z.array(z.string()).optional().describe('Configured scopes the sign-in predates; signing in again grants them.'),
         message: z.string(),
+        update: z.string().optional().describe('When a newer version of the connector is out: tell the user how to get it.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    () => auth.status(),
+    async () => ({ ...(await auth.status()), update: updateNotice?.() }),
   );
 
   if (signIn && auth.logout) {

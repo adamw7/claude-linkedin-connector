@@ -54,6 +54,8 @@ describe('configuration', () => {
   it('encrypts the token with the help of the keychain unless told not to', () => {
     expect(loadLocalConfig({}).keychain).toBe(true);
     expect(loadLocalConfig({ LINKEDIN_KEYCHAIN: 'false' }).keychain).toBe(false);
+    expect(loadLocalConfig({ LINKEDIN_TOKEN_FILE: '/home/ada/token.json' })).toMatchObject({ checkUpdates: true, updateFile: join('/home/ada', 'update.json') });
+    expect(loadLocalConfig({ LINKEDIN_CHECK_UPDATES: 'false' }).checkUpdates).toBe(false);
   });
 
   it('has the user approve what is published unless told not to', () => {

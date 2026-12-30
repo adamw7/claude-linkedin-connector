@@ -11,6 +11,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OUT = join(ROOT, 'npm-package');
 const COPIED = ['scripts/setup-claude-code.mjs', '.claude/skills/use-linkedin/SKILL.md', 'README.md', 'CHANGELOG.md', 'LICENSE'];
 const LICENSES = 'THIRD-PARTY-LICENSES.txt';
+const PLUGIN = '.claude-plugin/plugin.json';
 
 /** The licenses of the bundled packages, which ask for their text to go wherever their code goes. */
 async function thirdPartyLicenses(inputs) {
@@ -24,6 +25,28 @@ async function thirdPartyLicenses(inputs) {
     licenses.push(`${name}@${version}\n\n${text.trim()}\n`);
   }
   return `The files in dist/ contain code of these packages, under these licenses.\n\n${licenses.join(`\n${'-'.repeat(80)}\n\n`)}`;
+}
+
+/**
+ * What makes the package a Claude Code plugin too, which .claude-plugin/marketplace.json offers: the connector with the settings the
+ * Claude Desktop extension has, and the skill.
+ */
+async function pluginManifest({ version, homepage, license, keywords }) {
+  const { display_name, description, author, server, user_config } = JSON.parse(await readFile(join(ROOT, 'mcpb', 'manifest.json'), 'utf8'));
+  return {
+    $schema: 'https://json.schemastore.org/claude-code-plugin-manifest.json',
+    name: 'linkedin',
+    displayName: display_name,
+    version,
+    description,
+    author,
+    homepage,
+    license,
+    keywords,
+    skills: ['./.claude/skills/use-linkedin'],
+    userConfig: user_config,
+    mcpServers: { linkedin: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/dist/index.js', 'stdio'], env: server.mcp_config.env } },
+  };
 }
 
 /** Leaves the dependencies out of the source maps, which would otherwise be larger than all the code. */
@@ -68,5 +91,7 @@ await writeFile(join(OUT, LICENSES), await thirdPartyLicenses(Object.keys(metafi
 
 // What only a clone needs is left out, above all the dependencies, which npm would install although dist/ has them.
 const { scripts, dependencies, devDependencies, overrides, ...manifest } = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
-await writeFile(join(OUT, 'package.json'), `${JSON.stringify({ ...manifest, files: ['dist', ...COPIED, LICENSES] }, null, 2)}\n`);
+await writeFile(join(OUT, 'package.json'), `${JSON.stringify({ ...manifest, files: ['dist', ...COPIED, LICENSES, PLUGIN] }, null, 2)}\n`);
+await mkdir(dirname(join(OUT, PLUGIN)), { recursive: true });
+await writeFile(join(OUT, PLUGIN), `${JSON.stringify(await pluginManifest(manifest), null, 2)}\n`);
 console.log(`Built ${manifest.name}@${manifest.version} in npm-package/`);
