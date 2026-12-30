@@ -10,6 +10,7 @@ import { createRemoteApp, type RemoteApp } from '../src/remote/app.js';
 import { HOMEPAGE } from '../src/version.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, MEMBER, OAUTH_BASE } from './helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG, serve, startServer } from './helpers/http.js';
+import { mp4Lasting } from './helpers/media.js';
 import { HEIC } from './helpers/images.js';
 import { approve, authorizeUrl, Browser, connect, consentForm, destination, jsonOf, obtainCode, pkce, postJson, REDIRECT, register, registerClient, type RemoteServer, token } from './helpers/oauth-client.js';
 import { oauthProvider } from './helpers/oauth-provider.js';
@@ -1752,10 +1753,12 @@ describe('the upload page', () => {
     large.writeUInt32BE(6000, 20);
     expect(await upload(url, large)).toEqual({ status: 400, error: 'This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.' });
     expect(await upload(url, Buffer.alloc(20 * 1024 * 1024 + 1))).toEqual({ status: 400, error: 'This image is larger than 20 MB. Choose a smaller one.' });
+    const videos = (await (await connected(remote))('linkedin_get_upload_link', { kind: 'video' })).data!.url;
+    expect(await upload(videos, mp4Lasting(1), 'IMG_2.MP4')).toEqual({ status: 400, error: '"IMG_2.MP4" lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.' });
     remote.linkedin.refuse('/rest/images', 429, 'Slow down');
     expect(await upload(url, PNG)).toEqual({ status: 400, error: expect.stringContaining("LinkedIn's rate limit was reached") });
     expect(logged(remote, 'upload_failed').map(({ level, error }) => [level, error])).toEqual([
-      ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'LinkedInApiError: HTTP 429'],
+      ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'UserInputError'], ['warn', 'LinkedInApiError: HTTP 429'],
     ]);
     remote.linkedin.reset();
     expect((await upload(url, PNG)).status).toBe(200);

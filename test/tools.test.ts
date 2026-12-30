@@ -20,6 +20,7 @@ import { API_BASE, FakeLinkedIn, fetchFailed } from './helpers/fake-linkedin.js'
 import { tempDir, writeAged } from './helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT, startServer, type TestServer } from './helpers/http.js';
 import { HEIC, WEBP } from './helpers/images.js';
+import { mp4Lasting, oleFile, pdfWithPages } from './helpers/media.js';
 import { PROFILE, PROFILE_FILES } from './helpers/profile.js';
 import { SHARES_CSV } from './helpers/shares.js';
 import { zipArchive } from './helpers/zip.js';
@@ -2094,6 +2095,29 @@ describe('linkedin_preview_post', () => {
     expect(document.data).toMatchObject({ attachment: 'document', document: { title: 'talk' } });
     const wrong = await call(h, 'linkedin_preview_post', { text: 'Slides', images: [{ source: `${web.url}/talk.pdf` }] });
     expect(wrong).toMatchObject({ isError: true, text: expect.stringContaining("is a PDF, not a JPEG, PNG or GIF image. Attach it as the post's document instead.") });
+    expect(h.linkedin.requests).toHaveLength(0);
+  });
+
+  it('reports documents and videos that LinkedIn would refuse only after the user has approved the post', async () => {
+    const h = await harness();
+    const refused = async (attachment: Record<string, unknown>) => {
+      const { isError, text } = await call(h, 'linkedin_preview_post', { text: 'Look', ...attachment });
+      expect(isError).toBe(true);
+      return text.replace(/^"[^"]+"/, 'It');
+    };
+    const document = (data: Buffer) => ({ document: { source: dataUri('', data) } });
+    expect(await refused(document(pdfWithPages(900)))).toBe('It has 900 pages, and LinkedIn takes 300 at most. Save the ones to show as a PDF of their own.');
+    expect(await refused(document(oleFile('EncryptedPackage')))).toBe('It is an Office file with a password, not a PDF, DOC, DOCX, PPT or PPTX document. Save it without the password first, or export it as PDF.');
+    expect(await refused(document(oleFile('Workbook')))).toBe('It is an Excel spreadsheet, not a PDF, DOC, DOCX, PPT or PPTX document. Export it as PDF first.');
+    expect(await refused({ video: { source: dataUri('video/mp4', mp4Lasting(1)) } })).toBe('It lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.');
+    expect(await refused({ video: { source: dataUri('video/mp4', mp4Lasting(7200)) } })).toBe('It lasts 120 minutes, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a shorter one.');
+
+    // It may only be protected from being printed or changed, with which LinkedIn may take it.
+    const locked = await call(h, 'linkedin_preview_post', { text: 'Look', ...document(pdfWithPages(3, '/Encrypt 5 0 R ')) });
+    expect(locked.data!.warnings).toEqual([
+      "The PDF is protected. If it asks for a password when it is opened, LinkedIn can't process it: have the user save it without one, or print it to a new PDF.",
+    ]);
+    expect((await call(h, 'linkedin_preview_post', { text: 'Look', ...document(pdfWithPages(3)) })).data!.warnings).toEqual([]);
     expect(h.linkedin.requests).toHaveLength(0);
   });
 

@@ -2,6 +2,7 @@ import { sentence, UserInputError } from '../errors.js';
 import type { LinkedInClient, PostContent } from '../linkedin/client.js';
 import { fetchLinkPreview, type LinkPreview } from '../linkedin/link-preview.js';
 import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes, sizeOf, utf8Captions } from '../linkedin/media.js';
+import { isEncryptedPdf } from '../linkedin/pdf.js';
 import { textWarnings } from '../linkedin/text.js';
 import { isOrganizationUrn, pageUrl, parseWholePost } from '../linkedin/urn.js';
 import { FetchError } from '../net/safe-fetch.js';
@@ -47,6 +48,12 @@ function pixelWarning({ data }: LoadedMedia, name: string): string[] {
   const pixels = imagePixels(data) ?? 0;
   if (pixels < MAX_IMAGE_PIXELS) return [];
   return [`${name} has ${Math.round(pixels / 1e6)} megapixels. LinkedIn may refuse images of more than 36, and with one the post: a smaller copy is safer.`];
+}
+
+/** Warns of a PDF that may take a password to open. One that only can't be printed or changed is encrypted too, so it isn't refused. */
+function passwordWarning({ data }: LoadedMedia): string[] {
+  if (!isEncryptedPdf(data)) return [];
+  return ["The PDF is protected. If it asks for a password when it is opened, LinkedIn can't process it: have the user save it without one, or print it to a new PDF."];
 }
 
 /** Asks for what the images that have none are described as to people who can't see them. */
@@ -192,6 +199,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       const loaded = await reserve(maxMediaBytes('document', sources) * (1 + COPIES.document));
       const media = await load(args.document.source, 'document', signal);
       loaded([media.data], COPIES.document);
+      warnings.push(...passwordWarning(media));
       // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
       const title = given(args.document.title) ?? (media.filename?.replace(/\.(pdf|docx?|pptx?)$/i, '') || 'Document');
       return { attachment: 'document', document: { media, title }, warnings };

@@ -8,7 +8,10 @@ import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
+import { mp4Seconds } from './mp4.js';
+import { pdfPages } from './pdf.js';
 import { markedEncoding, straightApostrophes } from './text.js';
+import { zipPaths } from './zip.js';
 
 export type MediaKind = 'image' | 'document' | 'video' | 'captions';
 
@@ -75,16 +78,33 @@ export function sniffImage(data: Uint8Array): string | undefined {
   return undefined;
 }
 
+/** Files in legacy binary Office format, which holds several others inside, each under a name. */
+const isOle = (data: Buffer): boolean => data.toString('latin1', 0, 8) === '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1';
+/** Whether a file in that format has one of this name in it. The rest of the room for a name is empty, which tells it from text. */
+const oleHas = (data: Buffer, name: string): boolean => data.includes(Buffer.from(name.padEnd(name.length + 4, '\0'), 'utf16le'));
+
+/** What a file in that format is, when it is nothing LinkedIn takes. A Word or PowerPoint file can have a spreadsheet in it. */
+function otherOleFormat(data: Buffer): { what: string; fix: string } | undefined {
+  if (!isOle(data) || oleHas(data, 'WordDocument') || oleHas(data, 'PowerPoint Document')) return undefined;
+  // Newer Office files are put into this format to encrypt them.
+  if (oleHas(data, 'EncryptedPackage')) return { what: 'an Office file with a password', fix: 'Save it without the password first, or export it as PDF.' };
+  // The latter up to Excel 95.
+  return oleHas(data, 'Workbook') || oleHas(data, 'Book') ? { what: 'an Excel spreadsheet', fix: EXPORT_PDF } : undefined;
+}
+
+/** Whether a zip archive has a file in the folder `folder`, not counting archives in it, such as a Word file in a presentation. */
+const zipHas = (data: Buffer, folder: string): boolean => zipPaths(data)?.some((path) => path.startsWith(folder)) ?? data.includes(folder);
+
 /** Identifies the document formats LinkedIn accepts from their content. */
 export function sniffDocument(data: Uint8Array): string | undefined {
   const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  const head = buffer.subarray(0, 8).toString('latin1');
-  if (head.startsWith('%PDF-')) return 'application/pdf';
-  // Legacy binary Office (DOC/PPT); LinkedIn determines which on its side.
-  if (head === '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1') return 'application/x-ole-storage';
+  const head = buffer.subarray(0, 5).toString('latin1');
+  if (head === '%PDF-') return 'application/pdf';
+  // DOC or PPT; LinkedIn determines which on its side.
+  if (isOle(buffer)) return otherOleFormat(buffer) ? undefined : 'application/x-ole-storage';
   if (head.startsWith('PK\x03\x04') && buffer.includes('[Content_Types].xml')) {
-    if (buffer.includes('word/')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    if (buffer.includes('ppt/')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    if (zipHas(buffer, 'word/')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    if (zipHas(buffer, 'ppt/')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   }
   return undefined;
 }
@@ -390,11 +410,34 @@ export async function loadMedia(source: string, kind: MediaKind, options: MediaS
 /** Verifies that `file`, which messages call `name`, is of a format LinkedIn accepts; images in some others are converted to one. */
 export async function checkMedia(file: SourceFile, name: string, kind: MediaKind, options: Pick<MediaSourceOptions, 'localFileDirs' | 'signal'>): Promise<LoadedMedia> {
   const mimeType = KINDS[kind].sniff(file.data);
-  if (mimeType) return { ...file, mimeType };
+  if (mimeType) {
+    checkLength(file.data, name, mimeType);
+    return { ...file, mimeType };
+  }
   const convertible = kind === 'image' ? convertibleFormat(file.data) : undefined;
   if (convertible) return { ...file, ...(await converted(file.data, name, convertible, options)) };
   const actual = identifyUnsupported(file.data);
   throw new UserInputError(`"${name}" is ${actual ? `${actual.what}, ` : ''}not ${KINDS[kind].expected}.${actual ? ` ${actual.fix}` : ''}`);
+}
+
+/** The most pages LinkedIn takes in a document, and how many seconds long a video has to be and may be. */
+const MAX_PAGES = 300;
+const MIN_VIDEO_SECONDS = 3;
+const MAX_VIDEO_SECONDS = 30 * 60;
+
+/** Refuses documents and videos that LinkedIn would only refuse once they are uploaded, after the user has approved the post. */
+function checkLength(data: Buffer, name: string, mimeType: string): void {
+  if (mimeType === 'application/pdf') {
+    const pages = pdfPages(data) ?? 0;
+    if (pages > MAX_PAGES) throw new UserInputError(`"${name}" has ${pages} pages, and LinkedIn takes ${MAX_PAGES} at most. Save the ones to show as a PDF of their own.`);
+  }
+  if (mimeType === 'video/mp4') {
+    // To the nearest second, as LinkedIn doesn't say how exactly it measures.
+    const seconds = Math.round(mp4Seconds(data) ?? MIN_VIDEO_SECONDS);
+    if (seconds >= MIN_VIDEO_SECONDS && seconds <= MAX_VIDEO_SECONDS) return;
+    const lasts = seconds < MIN_VIDEO_SECONDS ? `less than ${MIN_VIDEO_SECONDS} seconds` : `${Math.ceil(seconds / 60)} minutes`;
+    throw new UserInputError(`"${name}" lasts ${lasts}, and LinkedIn takes videos of ${MIN_VIDEO_SECONDS} seconds to ${MAX_VIDEO_SECONDS / 60} minutes. Use a ${seconds < MIN_VIDEO_SECONDS ? 'longer' : 'shorter'} one.`);
+  }
 }
 
 /** The most pixels an image may have to be converted: that takes about 30 bytes of memory for each, and a remote server has little to spare. */
@@ -482,6 +525,8 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
       fix: 'Pass a link to the file itself: for a picture on a web page, right-click it and copy the image address. Share links from cloud drives usually lead to a page.',
     };
   }
+  const oleFormat = otherOleFormat(data);
+  if (oleFormat) return oleFormat;
   if (/^(?:\xef\xbb\xbf)?WEBVTT/.test(head)) return { what: 'a WebVTT captions file', fix: 'Save it as SRT first.' };
   const [brand] = isoBrands(data);
   const isoFormat = brand && otherIsoFormat(brand);
@@ -497,7 +542,7 @@ function identifyUnsupported(data: Buffer): { what: string; fix: string } | unde
     if (head.slice(30, 38) === 'mimetype' && head.includes('application/vnd.oasis.opendocument')) {
       return { what: 'an OpenDocument file', fix: EXPORT_PDF };
     }
-    if (data.includes('[Content_Types].xml') && data.includes('xl/')) return { what: 'an Excel spreadsheet', fix: EXPORT_PDF };
+    if (data.includes('[Content_Types].xml') && zipHas(data, 'xl/')) return { what: 'an Excel spreadsheet', fix: EXPORT_PDF };
     return { what: 'a zip archive', fix: 'Extract the file from it first.' };
   }
   return undefined;

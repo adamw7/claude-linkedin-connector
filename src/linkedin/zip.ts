@@ -18,12 +18,18 @@ export function isZip(data: Buffer): boolean {
   return data.length >= 4 && data.readUInt32LE(0) === LOCAL_HEADER;
 }
 
-/**
- * Extracts the first file in a zip archive whose path matches, or returns undefined if there is none.
- * Only stored and deflated, unencrypted entries are supported, which is what LinkedIn's data export uses.
- * The output is capped at `maxBytes`, so a small archive cannot expand into an unbounded amount of memory.
- */
-export function extractZipEntry(data: Buffer, matches: (path: string) => boolean, maxBytes: number): Buffer | undefined {
+interface ZipEntry {
+  path: string;
+  flags: number;
+  method: number;
+  crc: number;
+  compressedSize: number;
+  size: number;
+  headerOffset: number;
+}
+
+/** What the directory at the end of a zip archive lists. */
+function* entriesOf(data: Buffer): Generator<ZipEntry> {
   // The end-of-central-directory record is the last 22 bytes, followed by a comment of up to 65535 bytes.
   const end = data.length < 22 ? -1 : data.lastIndexOf(END_OF_CENTRAL_DIRECTORY, data.length - 22);
   if (end < Math.max(0, data.length - 22 - 0xffff)) throw new DamagedZipError();
@@ -32,15 +38,36 @@ export function extractZipEntry(data: Buffer, matches: (path: string) => boolean
 
   for (let index = 0; index < entries; index += 1) {
     if (at + 46 > data.length || data.readUInt32LE(at) !== CENTRAL_HEADER) throw new DamagedZipError();
-    const flags = data.readUInt16LE(at + 8);
-    const method = data.readUInt16LE(at + 10);
-    const crc = data.readUInt32LE(at + 16);
-    const compressedSize = data.readUInt32LE(at + 20);
-    const size = data.readUInt32LE(at + 24);
     const nameLength = data.readUInt16LE(at + 28);
-    const headerOffset = data.readUInt32LE(at + 42);
-    const path = data.toString('utf8', at + 46, at + 46 + nameLength);
+    yield {
+      path: data.toString('utf8', at + 46, at + 46 + nameLength),
+      flags: data.readUInt16LE(at + 8),
+      method: data.readUInt16LE(at + 10),
+      crc: data.readUInt32LE(at + 16),
+      compressedSize: data.readUInt32LE(at + 20),
+      size: data.readUInt32LE(at + 24),
+      headerOffset: data.readUInt32LE(at + 42),
+    };
     at += 46 + nameLength + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+  }
+}
+
+/** The paths of the files in a zip archive, without those of archives in it; undefined when it is damaged. */
+export function zipPaths(data: Buffer): string[] | undefined {
+  try {
+    return Array.from(entriesOf(data), ({ path }) => path);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extracts the first file in a zip archive whose path matches, or returns undefined if there is none.
+ * Only stored and deflated, unencrypted entries are supported, which is what LinkedIn's data export uses.
+ * The output is capped at `maxBytes`, so a small archive cannot expand into an unbounded amount of memory.
+ */
+export function extractZipEntry(data: Buffer, matches: (path: string) => boolean, maxBytes: number): Buffer | undefined {
+  for (const { path, flags, method, crc, compressedSize, size, headerOffset } of entriesOf(data)) {
     if (!matches(path)) continue;
 
     if (flags & 1) throw new UserInputError(`${path} in this zip archive is encrypted. Extract it yourself and pass the file instead.`);

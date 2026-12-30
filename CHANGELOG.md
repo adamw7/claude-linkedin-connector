@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude tells you before you approve a post, and not after, when LinkedIn won't take its document or video: a PDF of more than 300 pages, a Word,
+  PowerPoint or Excel file with a password, an old Excel file (`.xls`), or a video shorter than 3 seconds or longer than 30 minutes. It also warns
+  you of a protected PDF, as LinkedIn can't process one that takes a password to open.
+- The question whether to publish a PowerPoint file with a Word file in it no longer calls it a Word file.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

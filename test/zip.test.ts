@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserInputError } from '../src/errors.js';
-import { extractZipEntry, isZip } from '../src/linkedin/zip.js';
+import { extractZipEntry, isZip, zipPaths } from '../src/linkedin/zip.js';
 import { zipArchive } from './helpers/zip.js';
 
 const isCsv = (path: string) => path.endsWith('Connections.csv');
@@ -113,5 +113,18 @@ describe('extractZipEntry', () => {
     expect(() => extractZipEntry(zipArchive({ 'Connections.csv': 'x' }, { method: 12 }), isCsv, 1024)).toThrow(
       'Connections.csv in this zip archive uses a compression method this connector cannot read. Extract it and pass the file instead.',
     );
+  });
+});
+
+describe('zipPaths', () => {
+  it('lists the files in an archive, but not those of archives in it', () => {
+    const inner = zipArchive({ 'inner.txt': 'x' }, { stored: true });
+    expect(zipPaths(zipArchive({ 'a.txt': 'a', 'b/inner.zip': inner }, { stored: true, comment: 'note' }))).toEqual(['a.txt', 'b/inner.zip']);
+    expect(zipPaths(zipArchive({}))).toEqual([]);
+  });
+
+  it('gives up on one that is cut off', () => {
+    expect(zipPaths(zipArchive({ 'a.txt': 'a' }).subarray(0, 60))).toBeUndefined();
+    expect(zipPaths(Buffer.from('PK\x03\x04'))).toBeUndefined();
   });
 });

@@ -112,8 +112,8 @@ these, and when trying again would publish something twice. To add it:
   otherwise in English. If you signed in before the connector could do that, it starts with your next sign-in. `LINKEDIN_LANGUAGE` sets another.
 - **When you publish, comment or react, it says as whom**: you, by name, or a Page, with a link to check it is the right one.
   With **List my LinkedIn Pages** [turned on](../README.md#tools), it also has the Page's name, if LinkedIn tells it.
-- **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format shows up
-  before you approve, and tells you what the link preview card will show. It also sees the images, so it can suggest how to describe them to
+- **Claude checks a post with a link or an attachment first**, without publishing it, so a wrong path or format, a
+  document with too many pages or a video that is too long shows up before you approve, and tells you what the link preview card will show. It also sees the images, so it can suggest how to describe them to
   people who can't, and what readers see of the text before they choose “…more”.
 - **A question over 4,000 characters is cut off**, and says so. To see the rest first, decline and ask Claude for it.
 - **Claude also asks you to allow each tool call.** Once you have seen the connector's own question in the app you use, you
