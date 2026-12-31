@@ -8,6 +8,7 @@ import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import type { ConvertedImages } from './converted-images.js';
+import type { Download } from './downloads.js';
 import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
 import { mp4Seconds } from './mp4.js';
 import { pdfPages } from './pdf.js';
@@ -63,6 +64,8 @@ export interface MediaSourceOptions {
   allowPrivateNetwork?: boolean;
   /** Keeps the images that were converted, for when the same ones are loaded again. */
   convertedImages?: ConvertedImages;
+  /** Downloads files instead of `safeFetch`, such as by keeping them for when the same ones are loaded again. */
+  fetch?: Download;
   /** Stops a download when aborted. */
   signal?: AbortSignal;
   cwd?: string;
@@ -328,8 +331,8 @@ function readDataUri(source: string, maxBytes: number, noun: string): Buffer | u
   return data;
 }
 
-async function download(url: string, maxBytes: number, { allowPrivateNetwork, signal }: MediaSourceOptions): Promise<SourceFile> {
-  const result = await safeFetch(url, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork, signal });
+async function download(url: string, maxBytes: number, { allowPrivateNetwork, signal, fetch = safeFetch }: MediaSourceOptions): Promise<SourceFile> {
+  const result = await fetch(url, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork, signal });
   const name = basename(new URL(result.url).pathname);
   // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
   // slash (%2F), as in links to files in cloud storage, only shows once decoded.

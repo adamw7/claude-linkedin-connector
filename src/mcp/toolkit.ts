@@ -5,9 +5,12 @@ import type { LinkedInSession } from '../auth/types.js';
 import { UserInputError } from '../errors.js';
 import { ConvertedImages } from '../linkedin/converted-images.js';
 import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
+import { Downloads } from '../linkedin/downloads.js';
+import { KeptMedia } from '../linkedin/kept-media.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
 import { COMMENTS, type Feature, LIST_PAGES, PAGES, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { createActors } from './actors.js';
+import type { Call } from './call.js';
 import { strictWithOrganization } from './inputs.js';
 import { type ConnectorOptions, localFolderPaths, localFolders, settingName as nameSetting } from './options.js';
 import { createToolRunner } from './run-tool.js';
@@ -25,8 +28,8 @@ export type { Call } from './call.js';
  */
 export const OPENS_LINKS = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const satisfies ToolAnnotations;
 
-/** What the converted images of a post or two may take of the memory of the user's computer. */
-const MAX_CONVERTED_BYTES = 100 * 1024 * 1024;
+/** What the files of a post may take of the memory of the user's computer: those of the largest video there can be, and of the images of another. */
+const MAX_KEPT_BYTES = 250 * 1024 * 1024;
 
 /** What the tools share: registering them on `server`, connecting to LinkedIn, acting as the member or a Page, and uploads. */
 export function createToolkit(server: McpServer, options: ConnectorOptions) {
@@ -60,10 +63,12 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     }
   };
 
+  // Nothing frees their memory on the user's computer, so they need no copies there.
+  const keptMedia = options.keptMedia ?? new KeptMedia(MAX_KEPT_BYTES, false);
   const sources = {
     localFileDirs,
     allowPrivateNetwork: options.allowPrivateNetwork,
-    convertedImages: options.convertedImages ?? new ConvertedImages(MAX_CONVERTED_BYTES),
+    convertedImages: new ConvertedImages(keptMedia),
   };
   /** A file the user uploaded on the connector's page, by the receipt they got there. */
   const uploadedFile = (receipt: string, kind: MediaKind): LoadedMedia => {
@@ -78,8 +83,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     if (is !== kind) throw new UserInputError(`That is the code of ${is === 'image' ? 'an' : 'a'} ${is}${filename === undefined ? '' : ` ("${filename}")`}, not of ${kind === 'image' ? 'an image' : kind === 'captions' ? 'captions, for which a link is needed' : `a ${kind}`}.`);
     return { data: Buffer.alloc(0), mimeType, filename, place: "the connector's upload page", uploaded: { urn, owner, size } };
   };
-  const load = async (source: string, kind: MediaKind, signal: AbortSignal): Promise<LoadedMedia> =>
-    isReceipt(source) ? uploadedFile(source, kind) : loadMedia(source, kind, { ...sources, signal });
+  const load = async (source: string, kind: MediaKind, { signal, download }: Pick<Call, 'signal' | 'download'>): Promise<LoadedMedia> =>
+    isReceipt(source) ? uploadedFile(source, kind) : loadMedia(source, kind, { ...sources, signal, fetch: download });
   /** The content of one of LinkedIn's data exports, or of a file from one. */
   const loadExport = async (source: string, signal: AbortSignal, maxBytes = MAX_EXPORT_BYTES): Promise<Buffer> => {
     if (localFileDirs !== undefined && /^\s*https?:/i.test(source)) {
@@ -123,7 +128,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     statisticsCache: options.statisticsCache ?? new StatisticsCache(now),
     wordsFor,
     signIn: sessions.signIn,
-    tool: createToolRunner(server, options, sessions),
+    tool: createToolRunner(server, options, sessions, new Downloads(keptMedia, options.account)),
     ...actors,
     sources,
     load,

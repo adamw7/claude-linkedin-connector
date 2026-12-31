@@ -235,7 +235,7 @@ rolling updates are fine. On `SIGTERM` the server stops accepting connections an
 - **The [statistics](../README.md#tools) LinkedIn gave in the past hour**, so another may ask LinkedIn for the same again.
 - **Rate limits**, so each allows the full `RATE_LIMIT_OAUTH` and `RATE_LIMIT_MCP`. Over the limit, the server answers `429`
   with `Retry-After`.
-- **The photos it converted in the past ten minutes**, so another converts the same ones again.
+- **The files behind links and the photos it converted of the past ten minutes**, for each account apart, so another downloads and converts the same ones again.
 - **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client has.
 - **Which refresh tokens were replaced.** One that comes back more than a minute after it was used ends the connection, as somebody
   may have copied it, but only on the replica that replaced it.
@@ -249,8 +249,8 @@ Others wait up to 20 seconds for their turn, and are then told that the connecto
 
 **Give the container about 900 MB more than `MEDIA_MEMORY`**, as Node.js needs memory of its own and frees what it has sent only a
 little later, and converting a HEIC or WebP photo of 12 megapixels or an AVIF one of 8, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
-some seconds. That is done for one image at a time. Up to 50 MB of converted photos are kept for ten minutes after they were last used, so that publishing
-a post doesn't convert those of its preview again. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
+some seconds. That is done for one image at a time. Up to 50 MB of files behind links and of converted photos are kept until
+their post is published, or for ten minutes after they were last used, so that publishing a post doesn't download and convert those of its preview again. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
 at once with 90 to 100 MB of media each took up to 540 MB. Raise both if people often post large videos at the same time.
 
 **Files sent inline**, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those

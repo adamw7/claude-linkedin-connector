@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- What Claude publishes from a link is what you saw in the preview, or were asked about: the file or page isn't downloaded again, which with a large video could
+  take longer than Claude waits for. If you replace a file, have Claude preview the post again, or say no when it asks.
 - Claude finds the last 1,000 posts and the last 1,000 comments it published for you, by their words or date, and can undo changes to them. Before, it was
   100 of each. Local mode only.
 - Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,

@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { LinkedInSession } from '../auth/types.js';
 import type { LinkedInClient } from '../linkedin/client.js';
+import type { Download } from '../linkedin/downloads.js';
 import type { Feature } from '../linkedin/scopes.js';
 import type { Approve } from './approval.js';
 import type { Reservation } from './media-budget.js';
@@ -15,6 +16,8 @@ export interface Call {
   connect: Connect;
   /** Aborted when the client cancels the call: the LinkedIn client then sends nothing more, and downloads given it stop. */
   signal: AbortSignal;
+  /** Downloads a file or page; what was downloaded for a preview, or for the question to the user, isn't again to publish it. */
+  download: Download;
   /** Tells the client what a call that can take long is doing. */
   report: Report;
   /** Has the user approve what is about to happen; needed before anything on LinkedIn changes, in a tool registered with `approval`. */

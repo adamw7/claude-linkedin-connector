@@ -128,9 +128,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     })) ?? comment;
 
   /** The image to show with a comment, checked and ready to upload. */
-  const commentImage = async (source: string, organization: string | undefined, { signal, reserve }: Call): Promise<LoadedMedia> => {
-    const loaded = await reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
-    const image = await load(source, 'image', signal);
+  const commentImage = async (source: string, organization: string | undefined, call: Call): Promise<LoadedMedia> => {
+    const loaded = await call.reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
+    const image = await load(source, 'image', call);
     loaded([image.data], COPIES.image);
     checkUploadedFor(organization ? pageUrn(organization) : undefined, [image]);
     // A post with one only gets a warning, in the preview that a comment doesn't have.
