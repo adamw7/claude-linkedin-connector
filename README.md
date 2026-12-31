@@ -234,10 +234,16 @@ It checks your settings, your LinkedIn app, the sign-in, the folders Claude may 
 | Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout ([details](docs/deployment.md#behind-your-own-proxy)) |
 | `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
 
+If none of this helps, [report the problem](https://github.com/adamw7/claude-linkedin-connector/issues/new/choose). You can ask questions there too.
+
 ## Configuration
 
 Settings are environment variables. The Claude Desktop extension's settings and the options of `setup` cover the common
-ones; elsewhere, [`.env.example`](.env.example) is a template.
+ones. Elsewhere, set them where the connector is started, such as under `env` in [Claude's configuration](#other-ways-to-install-locally).
+
+[`.env.example`](.env.example) is a template for a `.env` file, which the connector doesn't load by itself. In a clone, Node.js does it for
+the commands you run in a terminal: `node --env-file=.env dist/index.js status`, or `login`, `doctor` or `http`. For a remote server, Docker
+Compose loads [one of its own](docs/deployment.md#docker-compose-with-automatic-https).
 
 ### Both modes
 
@@ -320,8 +326,8 @@ support TLS 1.3; add its certificate with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`.
 ## Development
 
 `npm ci`, then `npm run check` (typecheck and tests). [`docs/development.md`](docs/development.md) covers tests, merging and
-releasing; [`docs/architecture.md`](docs/architecture.md) has the code layout and C4 diagrams. Report vulnerabilities as
-described in [`SECURITY.md`](SECURITY.md).
+releasing; [`docs/architecture.md`](docs/architecture.md) has the code layout and C4 diagrams. [`CONTRIBUTING.md`](CONTRIBUTING.md) says
+where to report problems and suggest changes. Report vulnerabilities as described in [`SECURITY.md`](SECURITY.md).
 
 ## License
 

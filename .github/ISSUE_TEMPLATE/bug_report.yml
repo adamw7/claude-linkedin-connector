@@ -1,0 +1,56 @@
+name: Report a problem
+description: Something in the connector doesn't work, or not as the documentation says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Found a security vulnerability?** Don't report it here, but privately, as [SECURITY.md](https://github.com/adamw7/claude-linkedin-connector/blob/main/SECURITY.md) says.
+
+        For the usual problems, see [Troubleshooting](https://github.com/adamw7/claude-linkedin-connector#troubleshooting) first.
+
+        **Everyone can read this report.** Leave out access tokens, your Client Secret and `SERVER_SECRET`, and whatever else you don't want to be public, such as names, email addresses and the text of posts.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What you asked Claude or ran, what you expected, and what happened instead, with the exact error message.
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How did you install the connector?
+      options:
+        - Claude Desktop extension (.mcpb)
+        - Claude Code, with setup
+        - Claude Code plugin
+        - npm package or MCP Registry, set up by hand
+        - Clone of the repository
+        - Remote server
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the connector
+      description: If you don't know it, say when you installed or last updated it.
+      placeholder: 0.8.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: App and operating system
+      description: Where you use the connector, and on what.
+      placeholder: Claude Code on Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of doctor
+      description: |
+        If you have Node.js 24 or later, run `npx claude-linkedin-connector@latest doctor` and paste what it says. It can show your name, email address and folders: remove what you don't want to be public.
+        It can't see the settings of the Claude Desktop extension or the Claude Code plugin, so it says that they are missing even if nothing is wrong there. For a remote server, [run it with the server's settings](https://github.com/adamw7/claude-linkedin-connector/blob/main/docs/deployment.md#checking-it).
+      render: text
