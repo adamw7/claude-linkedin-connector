@@ -283,6 +283,16 @@ describe('doctor command', () => {
     expect(without.lines[2]).toMatch(/^✗ Settings: no Client ID and Client Secret/);
     expect(without.stdout).toMatch(/\n\n1 problem to fix \(✗\)\. If that doesn't help, see \S+#troubleshooting\n$/);
 
+    // The plugin may work all the same.
+    mkdirSync(join(home, '.claude'));
+    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'linkedin@claude-linkedin-connector': true } }));
+    const plugin = await doctor();
+    expect(plugin.lines[2]).toMatch(/^! Settings: not checked, as only the Claude Code plugin can read those entered there\./);
+    expect(plugin.stdout).toMatch(/\n\nNo problem was found, but the settings couldn't be checked\.\n$/);
+    expect(plugin.status).toBe(0);
+    // With some of its own, the terminal is what is meant.
+    expect((await doctor({ LINKEDIN_CLIENT_ID: 'test-client' })).lines[2]).toMatch(/^✗ Settings: no Client ID and Client Secret/);
+
     const env = { ...APP, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${await freePort()}/callback` };
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
     const signedOut = await doctor();
