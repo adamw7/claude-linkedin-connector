@@ -1,10 +1,12 @@
 name: Live test
 
 # Runs scripts/live-test.mjs without options against the real LinkedIn API, which the tests never reach (they use a
-# fake LinkedIn): how LinkedIn refuses made-up app credentials and an invalid token. It needs no sign-in and changes
-# nothing on LinkedIn. Whether LinkedIn still accepts the API version the connector sends needs a sign-in, since
-# LinkedIn checks the token first, so that step is skipped here; the checks that need a sign-in are run by hand (see
-# docs/development.md).
+# fake LinkedIn): how LinkedIn refuses made-up app credentials and an invalid token. That needs no sign-in, and
+# nothing here changes anything on LinkedIn.
+#
+# Every Monday, and when it is started by hand, it also signs in with the LIVE_TEST_ACCESS_TOKEN secret, if there is
+# one: only then can it tell whether LinkedIn still accepts the API version the connector sends, since LinkedIn checks
+# the token first. How to get such a token, and a new one when it says that it is time, is in docs/development.md.
 on:
   schedule:
     - cron: '41 4 * * 1'
@@ -32,3 +34,15 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/live-test.mjs
+        env:
+          # For this step alone, as what npm ci runs is not to see them, and never for a push or a pull request, whose changes
+          # nobody may have looked at yet. The last two are only to find out until when the token lasts.
+          LINKEDIN_ACCESS_TOKEN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.LIVE_TEST_ACCESS_TOKEN || '' }}
+          LINKEDIN_CLIENT_ID: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.LIVE_TEST_CLIENT_ID || '' }}
+          LINKEDIN_CLIENT_SECRET: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.LIVE_TEST_CLIENT_SECRET || '' }}
+      - name: Say what was not checked
+        if: github.event_name == 'schedule'
+        env:
+          SIGNED_IN: ${{ secrets.LIVE_TEST_ACCESS_TOKEN != '' }}
+        run: |
+          [ "$SIGNED_IN" = true ] || echo "::warning::There is no LIVE_TEST_ACCESS_TOKEN secret, so nobody has checked that LinkedIn still accepts the API version the connector sends. See docs/development.md."

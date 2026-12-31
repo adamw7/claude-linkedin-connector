@@ -91,6 +91,8 @@ const FUTURE_VERSION = `${new Date().getUTCFullYear() + 2}01`;
 /** LinkedIn supports a version for a year at least: this leaves about three months to test the connector with a newer one. */
 const MAX_VERSION_AGE = 9;
 const INVALID_TOKEN = 'live-test-invalid-token';
+/** Until after the next weekly run, by when a new one has to be there. LinkedIn's last 60 days. */
+const TOKEN_HAS_TO_LAST_MS = 8 * 24 * 60 * 60 * 1000;
 const work = mkdtempSync(join(tmpdir(), 'linkedin-live-'));
 /**
  * The connector's environment: the test's token and post history (posts.json, next to it) stay apart from yours.
@@ -337,6 +339,18 @@ async function main() {
       note(`${name ?? '(no name: the token lacks the profile scope)'}, ${urn}; email ${email ? 'present' : 'absent'}; locale ${locale ?? 'absent'}`);
     });
     if (!memberUrn) return;
+
+    const { LINKEDIN_CLIENT_ID: clientId, LINKEDIN_CLIENT_SECRET: clientSecret } = process.env;
+    if (source === 'LINKEDIN_ACCESS_TOKEN' && clientId && clientSecret) {
+      await step('The access token lasts for another week', async () => {
+        const answer = await fetch(`${oauthBase}/oauth/v2/introspectToken`, { method: 'POST', body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, token }) });
+        const { active, expires_at: expiresAt, scope } = /** @type {{ active?: boolean, expires_at?: number, scope?: string }} */ (await answer.json());
+        if (!active || expiresAt === undefined) return skip(`LinkedIn doesn't tell this app until when (HTTP ${answer.status}): the token has to be one of its own.`);
+        const day = new Date(expiresAt * 1000).toISOString().slice(0, 10);
+        note(`Until ${day}, for ${scope}`);
+        check(expiresAt * 1000 - Date.now() > TOKEN_HAS_TO_LAST_MS, `it ends on ${day}. Get a new one and store it (see "Signed in, every week" in docs/development.md), or these checks stop then`);
+      });
+    }
 
     await step(`LinkedIn accepts the API version the connector sends (${DEFAULT_API_VERSION})`, async () => {
       const path = `/rest/posts?q=author&author=${encodeURIComponent(memberUrn)}&count=1`;

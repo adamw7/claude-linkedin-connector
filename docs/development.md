@@ -117,7 +117,20 @@ one is retired. The options add:
 
 The `Live test` workflow runs it without options every Monday, and when the script, `src/linkedin/` or `src/mcp/errors.ts` changes.
 Without a sign-in, it checks only how LinkedIn refuses made-up credentials, and that the API version is less than nine months old, as
-LinkedIn retires one after about a year. When it says that it is time, run the script signed in with `LINKEDIN_API_VERSION` set to a
+LinkedIn retires one after about a year.
+
+**Signed in, every week.** On Mondays, and when you start it by hand, the workflow also signs in, if the repository has a token for it. It then reads your
+profile, and checks that LinkedIn accepts the API version the connector sends. Without one, it says in a warning that it didn't. To set it up:
+
+1. On [the token generator](https://www.linkedin.com/developers/tools/oauth/token-generator) of LinkedIn's developer portal, choose your app and only the scopes
+   `openid` and `profile`: with such a token, nobody could post in your name, should it leak.
+2. Store it: `gh secret set LIVE_TEST_ACCESS_TOKEN`, or under **Settings → Secrets and variables → Actions**.
+3. Store the app's Client ID and Client Secret as `LIVE_TEST_CLIENT_ID` and `LIVE_TEST_CLIENT_SECRET`, by which it finds out until when the token lasts.
+
+A token lasts 60 days, and LinkedIn renews none of these by itself. In the last week, the workflow fails, for which GitHub sends you an email: do steps 1 and 2 again.
+Pushes and pull requests never get the token.
+
+When it says that it is time, run the script signed in with `LINKEDIN_API_VERSION` set to a
 newer version, then make that the default in `src/linkedin/versions.ts`. Until then the connector switches to the closest version
 LinkedIn still has.
 

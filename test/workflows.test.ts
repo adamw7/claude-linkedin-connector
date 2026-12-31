@@ -34,6 +34,21 @@ describe('Automerge', () => {
   });
 });
 
+describe('Live test', () => {
+  it('gets the sign-in to LinkedIn only on its schedule or by hand, never for a push or a pull request', () => {
+    const workflow = readFileSync(join(WORKFLOWS, 'live-test.yml'), 'utf8');
+    // Indented as the variables of a step: those of the job would be there for what npm ci runs too.
+    const secrets = workflow.split('\n').filter((line) => line.includes('secrets.'));
+    const only = (name: string, secret: string) => `          ${name}: \${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.${secret} || '' }}`;
+    expect(secrets).toEqual([
+      only('LINKEDIN_ACCESS_TOKEN', 'LIVE_TEST_ACCESS_TOKEN'),
+      only('LINKEDIN_CLIENT_ID', 'LIVE_TEST_CLIENT_ID'),
+      only('LINKEDIN_CLIENT_SECRET', 'LIVE_TEST_CLIENT_SECRET'),
+      "          SIGNED_IN: ${{ secrets.LIVE_TEST_ACCESS_TOKEN != '' }}",
+    ]);
+  });
+});
+
 describe('Renovate', () => {
   it("finds the version of the MCP Registry's publisher, which no manager of its own looks for", () => {
     const { customManagers, enabledManagers } = JSON.parse(readFileSync(join(WORKFLOWS, '..', 'renovate.json'), 'utf8')) as { customManagers: Array<{ managerFilePatterns: string[]; matchStrings: string[] }>; enabledManagers: string[] };
