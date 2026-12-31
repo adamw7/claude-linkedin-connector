@@ -38,6 +38,9 @@ All notable changes to this project are documented here. The format follows
 - Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,
   and in local mode several are converted at once, which makes that about three times as fast.
 - What Claude has to read about the connector's tools is a third shorter, which leaves more room for your conversation.
+- The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it.
+- The README says where to [report a problem](README.md#troubleshooting), and the form there asks for what it takes to look into it. [`CONTRIBUTING.md`](CONTRIBUTING.md)
+  says how to suggest or make a change.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
   was refused. `http_request` names the `member`, so you can tell who reached the rate limit. For a link that couldn't be fetched, `tool_call` has the HTTP
