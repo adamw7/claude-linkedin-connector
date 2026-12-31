@@ -22,8 +22,8 @@ export interface Call {
   report: Report;
   /** Has the user approve what is about to happen; needed before anything on LinkedIn changes, in a tool registered with `approval`. */
   approve: Approve;
-  /** The code with which Claude can call `tool` with `args` once the user approved it; undefined when none is needed. */
-  confirmation: (tool: string, args: unknown, content: () => unknown) => string | undefined;
+  /** The code with which Claude can call `tool` with `args`, as whoever is signed in now, once the user approved it; undefined when none is needed. */
+  confirmation: (tool: string, args: unknown, content: () => unknown) => Promise<string | undefined>;
   /** Adds pictures, or whatever else doesn't fit in the structured result, to the answer after that. */
   show: (content: CallToolResult['content']) => void;
   /**

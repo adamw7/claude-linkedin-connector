@@ -38,21 +38,22 @@ export class Drafts {
     return drafts.sort((a, b) => day(a).localeCompare(day(b)) || a.createdAt.localeCompare(b.createdAt));
   }
 
-  /** Saves a draft, in the place of the one with this `id` if one is given. */
-  async save(draft: Pick<Draft, 'post' | 'day'>, id?: string): Promise<Draft> {
+  /** Saves a draft, in the place of the one with this `id` if one is given, which is then returned as well. */
+  async save(draft: Pick<Draft, 'post' | 'day'>, id?: string): Promise<{ saved: Draft; replaced?: Draft }> {
     let saved: Draft;
+    let replaced: Draft | undefined;
     await this.update((drafts) => {
       const at = new Date(this.now()).toISOString();
       if (id !== undefined) {
-        const known = this.find(drafts, id);
-        saved = { id, ...draft, createdAt: known.createdAt, changedAt: at };
+        replaced = this.find(drafts, id);
+        saved = { id, ...draft, createdAt: replaced.createdAt, changedAt: at };
         return drafts.map((other) => (other.id === id ? saved : other));
       }
       if (drafts.length >= MAX_DRAFTS) throw new UserInputError(`There are ${MAX_DRAFTS} drafts already, which is the most the connector keeps. Delete one first: linkedin_list_drafts has them.`);
       saved = { id: randomBytes(3).toString('hex'), ...draft, createdAt: at };
       return [...drafts, saved];
     });
-    return saved!;
+    return { saved: saved!, replaced };
   }
 
   /** Deletes a draft and returns it. */

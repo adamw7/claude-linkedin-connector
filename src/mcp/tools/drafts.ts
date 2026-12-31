@@ -29,13 +29,14 @@ export function registerDraftTools(toolkit: Toolkit): void {
         draft: z.string().describe('Its ID.'),
         day: z.string().optional(),
         warnings: z.array(z.string()).optional().describe('What LinkedIn would show differently than the user may expect. Fix it now, or tell the user.'),
+        previous: z.object({ day: z.string().optional(), post: z.record(z.string(), z.unknown()) }).optional().describe('What it was before, in case its day or images got lost.'),
       }),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     async ({ draft, day, ...post }) => {
       checkOneAttachment(post);
-      const saved = await drafts.save({ post, day }, given(draft));
-      return { draft: saved.id, day, ...shownLiterally(post.text, 'post') };
+      const { saved, replaced } = await drafts.save({ post, day }, given(draft));
+      return { draft: saved.id, day, ...shownLiterally(post.text, 'post'), previous: replaced && { day: replaced.day, post: replaced.post } };
     },
   );
 

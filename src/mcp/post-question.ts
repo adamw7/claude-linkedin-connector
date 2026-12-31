@@ -72,6 +72,6 @@ export function describeAttachment(words: Wording, { images, document, video, po
 
 /** What a link's card, and the images to those who can't see them, are described as: published too, and written by the page or Claude, so the user should know. */
 export function descriptions(words: Wording, { images = [], article }: PreparedPost): string[] {
-  const altTexts = images.flatMap(({ altText }, index) => (altText ? [words.imageDescribed(images.length === 1 ? undefined : index + 1, altText)] : []));
-  return article?.description ? [words.linkDescribed(article.description)] : altTexts;
+  const altTexts = images.flatMap(({ altText }, index) => (altText ? [words.imageDescribed(images.length === 1 ? undefined : index + 1, oneLine(altText))] : []));
+  return article?.description ? [words.linkDescribed(oneLine(article.description))] : altTexts;
 }
