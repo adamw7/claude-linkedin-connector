@@ -38,9 +38,16 @@ All notable changes to this project are documented here. The format follows
 - Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,
   and in local mode several are converted at once, which makes that about three times as fast.
 - What Claude has to read about the connector's tools is a third shorter, which leaves more room for your conversation.
+- With the [`use-linkedin` skill](docs/usage.md#fewer-steps-with-a-skill), Claude also takes the shortest way when you ask how your posts or Pages did, how many
+  people follow you, or for help with your profile. It looks for a comment that timed out before it has you check, says how to turn on what is missing, and
+  knows what a remote server can't do. In Claude Code, `npx claude-linkedin-connector@latest setup --yes --skill` or a plugin update gets it; elsewhere,
+  upload it again.
 - The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it.
 - The [demo video](docs/demo/claude-linkedin-connector-demo.mp4) shows the question whether to publish as it is now, with **Yes, go ahead** to turn on, and how to
   ask how a post did.
+- The [usage guide](docs/usage.md) shows the question you approve a post with, compares [local mode with a remote server](docs/usage.md#local-mode-or-a-remote-server),
+  says what [LinkedIn counts](docs/usage.md#how-your-posts-did) for your own posts and for a Page's, and [what to do](docs/usage.md#if-something-goes-wrong) when something
+  doesn't work. It no longer says that Claude reads your data export from a link in local mode, which it doesn't.
 - The README says where to [report a problem](README.md#troubleshooting), and the form there asks for what it takes to look into it. [`CONTRIBUTING.md`](CONTRIBUTING.md)
   says how to suggest or make a change.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends

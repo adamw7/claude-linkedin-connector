@@ -67,10 +67,13 @@ as it takes a while to arrive.
 | `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment; or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_set_commenting` | Turns comments on your post off, which [deletes those it has](docs/usage.md#comments-and-pages), or on again | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_list_pages` | The Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
-| `linkedin_get_page_followers`, `linkedin_get_page_visits` | How many follow a Page you're super admin of, how many are new and [what they have in common](docs/usage.md#how-your-posts-did); how often it was looked at, and by how many; in a period or day by day | `LINKEDIN_LIST_PAGES` |
+| `linkedin_get_page_followers`, `linkedin_get_page_visits` | How many follow a Page you're super admin of, how many are new and [what they have in common](docs/usage.md#followers-and-page-visits); how often it was looked at, and by how many; in a period or day by day | `LINKEDIN_LIST_PAGES` |
 | `linkedin_list_page_posts`, `linkedin_list_page_comments`, `linkedin_list_page_reactions` | The posts of a Page you administer; the comments on one, or the replies to a comment; the reactions to either, and how many there are of each kind | `LINKEDIN_READ_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode |
+
+"Local mode" means that the connector runs on your own computer, for Claude Desktop or Claude Code. The usage guide
+[compares it with a remote server](docs/usage.md#local-mode-or-a-remote-server).
 
 Before anything is published, edited, commented, reacted to or deleted, you are asked once, with the exact text: by the
 connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post). Some apps also
