@@ -38,6 +38,10 @@ All notable changes to this project are documented here. The format follows
 - Posts with several HEIC or WebP photos are quicker to preview and publish: a photo that was converted for the preview isn't converted again for the post,
   and in local mode several are converted at once, which makes that about three times as fast.
 - What Claude has to read about the connector's tools is a third shorter, which leaves more room for your conversation.
+- With the [`use-linkedin` skill](docs/usage.md#fewer-steps-with-a-skill), Claude also takes the shortest way when you ask how your posts or Pages did, how many
+  people follow you, or for help with your profile. It looks for a comment that timed out before it has you check, says how to turn on what is missing, and
+  knows what a remote server can't do. In Claude Code, `npx claude-linkedin-connector@latest setup --yes --skill` or a plugin update gets it; elsewhere,
+  upload it again.
 - The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it.
 - The README says where to [report a problem](README.md#troubleshooting), and the form there asks for what it takes to look into it. [`CONTRIBUTING.md`](CONTRIBUTING.md)
   says how to suggest or make a change.
