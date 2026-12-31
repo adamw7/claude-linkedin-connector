@@ -96,7 +96,7 @@ function upright(image: Decoded, file: Uint8Array): Decoded {
   const said = Buffer.from(file.buffer, file.byteOffset, file.byteLength);
   // What the file says comes before the picture itself, in which these letters could turn up by chance.
   const head = said.subarray(0, said.indexOf('mdat'));
-  /** The byte with the setting in the box of this name; 0, as in most files, without one. */
+  /** The byte with the setting in the box of this name; `otherwise` without one, as in most files. */
   const setting = (box: string, otherwise: number) => (head.includes(box) ? head[head.indexOf(box) + 4]! : otherwise);
   let shown = image;
   for (let quarters = setting('irot', 0) & 3; quarters > 0; quarters--) {

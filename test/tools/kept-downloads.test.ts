@@ -19,9 +19,9 @@ async function site() {
 const uploads = ({ linkedin }: Pick<Harness, 'linkedin'>) => linkedin.find('PUT', '/').map(({ body }) => Buffer.from(body as Uint8Array));
 
 describe('files behind links', () => {
-  it('are published as they were in the preview, without downloading them again', async () => {
+  it.each([['2025', false], ['2026', true]])('are published as they were in the preview, without downloading them again (%s protocol)', async (_era, modern) => {
     const { url, asked, version } = await site();
-    const h = await harness();
+    const h = await harness({ modern });
     const post = { text: 'Look', article: { url: `${url}/page` } };
     expect((await call(h, 'linkedin_preview_post', post)).data!.linkPreview.title).toBe('Title 1');
     expect((await call(h, 'linkedin_create_post', post)).data!.linkPreview.title).toBe('Title 1');
