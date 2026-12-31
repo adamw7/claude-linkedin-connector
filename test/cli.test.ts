@@ -351,6 +351,22 @@ describe('login command', () => {
     return login;
   }
 
+  it('signs in, says so and signs out with the settings setup gave Claude Code, where the terminal has none', async () => {
+    const [port, elsewhere] = [await freePort(), join(home, 'elsewhere.json')];
+    const env = { ...APP, LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${port}/callback`, LINKEDIN_OAUTH_BASE_URL: linkedin.url, LINKEDIN_API_BASE_URL: linkedin.url, LINKEDIN_TOKEN_FILE: elsewhere };
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
+    const none = { LINKEDIN_CLIENT_ID: '', LINKEDIN_CLIENT_SECRET: '' };
+    const signedOut = run(process.execPath, [ENTRY, 'status'], none);
+    expect(signedOut).toMatchObject({ status: 1, stdout: expect.stringMatching(/^You are not signed in to LinkedIn\. Ask Claude to run [^]*\nTo sign in from this terminal, run the same command with "login" in place of "status"\.\n$/) });
+    const login = await startLogin(['--no-browser'], { ...none, LINKEDIN_REDIRECT_URI: '' });
+    expect(login.output.startsWith('Using the settings of "linkedin" in Claude Code.\n\nOpen this link to sign in to LinkedIn:\n')).toBe(true);
+    await login.redirect({ code: 'li-code' });
+    expect(await login.exited).toEqual([0, null]);
+    expect(login.output).toContain(`Token saved to ${elsewhere}\n`);
+    expect(run(process.execPath, [ENTRY, 'status'], none)).toMatchObject({ status: 0, stdout: expect.stringMatching(/^Signed in as Ada Lovelace until /) });
+    expect(run(process.execPath, [ENTRY, 'logout'], none)).toMatchObject({ status: 0, stdout: `Deleted ${elsewhere}.\n` });
+  });
+
   it('signs in through the browser callback and stores the token', async () => {
     const login = await startLogin(['--no-browser']);
     expect(login.authorization.searchParams.get('redirect_uri')).toBe(`http://127.0.0.1:${login.port}/callback`);

@@ -55,6 +55,8 @@ const storeToken = () =>
     tokenFile,
     JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid', 'profile', 'email', 'w_member_social'], expiresAt: Date.now() + 86_400_000, member: { id: 'abc123', name: 'Ada Lovelace' } }),
   );
+/** Has Claude Code have the connector with this environment. */
+const claudeCode = (env: object) => writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
 const newerVersion = () => writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest: '999.0.0' }));
 /** Has `linkedin` answer in LinkedIn's place, for a connector with an app of its own. */
 const signInAt = async (linkedin: FakeLinkedIn) => {
@@ -118,8 +120,6 @@ describe('setup', () => {
 });
 
 describe('doctor', () => {
-  const claudeCode = (env: object) => writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
-
   it('runs again with the settings of Claude Code, as Node.js looks at some only when it starts', async () => {
     const env = { ...APP, NODE_USE_ENV_PROXY: '1' };
     claudeCode(env);
@@ -174,6 +174,35 @@ describe('doctor', () => {
     expect(revoked.stdout.endsWith(`\n\n1 problem to fix (✗). ${hint}`)).toBe(true);
     const more = await finish(['doctor'], { ...env, LINKEDIN_CLIENT_ID: 'unknown' });
     expect(more.stdout.endsWith(`\n\n2 problems to fix (✗). ${hint}`)).toBe(true);
+  });
+});
+
+describe('with the settings of Claude Code', () => {
+  it.each([['login', '--no-browser'], ['status'], ['logout']])('runs %s, as whoever set the connector up there has given it their LinkedIn app already', async (...args) => {
+    claudeCode(APP);
+    storeToken();
+    // 3 has setup ask for the credentials again.
+    for (const [status, expected] of [[0, 0], [3, 3], [null, 1]] as const) {
+      spawned(status);
+      expect(await finish(args)).toEqual({ status: expected, stdout: '', stderr: '' });
+      expect(spawnSync).toHaveBeenCalledExactlyOnceWith(process.execPath, [entry, ...args], {
+        stdio: 'inherit',
+        env: { ...environment(), ...APP, LINKEDIN_CONNECTOR_SETTINGS_FROM: '"linkedin" in Claude Code' },
+      });
+    }
+    expect(existsSync(tokenFile)).toBe(true);
+  });
+
+  it.each(['login', 'status', 'logout'])('does not run %s in a terminal that has some of its own', async (command) => {
+    claudeCode({ LINKEDIN_CLIENT_ID: 'other' });
+    await finish([command], { LINKEDIN_CLIENT_ID: 'mine' });
+    await finish([command], { LINKEDIN_ACCESS_TOKEN: 'mine', LINKEDIN_CLIENT_ID: '' });
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
+  it('says whose they are before it signs in', async () => {
+    const { stdout } = await finish(['login'], { LINKEDIN_CLIENT_ID: 'x', LINKEDIN_CONNECTOR_SETTINGS_FROM: '"linkedin" in Claude Code' });
+    expect(stdout).toBe('Using the settings of "linkedin" in Claude Code.\n\n');
   });
 });
 

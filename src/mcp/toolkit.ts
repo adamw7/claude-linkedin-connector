@@ -106,6 +106,8 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
 
   return {
     mode,
+    /** What the connector is configured with. */
+    scopes: options.scopes,
     auth,
     history,
     drafts,

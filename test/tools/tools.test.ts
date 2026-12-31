@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Drafts } from '../../src/auth/drafts.js';
 import { ACCESS_TOKEN_HINT } from '../../src/auth/local-auth.js';
 import { PostHistory } from '../../src/auth/post-history.js';
+import { howToUpdate } from '../../src/auth/updates.js';
 import { CancelledError, ConfigError } from '../../src/errors.js';
+import { VERSION } from '../../src/version.js';
 import { ALL_SCOPES, call, COMMENT_SCOPES, failsWith, files, type Harness, harness, LIST_PAGES_SCOPES, localAuth, newHistory, offeredTools, photo, PROFILE_STATISTICS_SCOPES, READ_PAGES_SCOPES, SIGN_IN_OPEN, STATISTICS_SCOPES, StubAuth, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
 import { FakeLinkedIn } from '../helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG } from '../helpers/http.js';
@@ -262,6 +264,62 @@ describe('tool list', () => {
 
   it('mentions comments and reactions only when they are turned on', async () => {
     expect((await harness()).client.getInstructions()).toMatch(/ or a repost\), and edit or delete them\.\n/);
+  });
+
+  it('tells Claude what is turned off, which it has no tools for, and how to turn it on when asked', async () => {
+    const mention = (list: string) =>
+      `Turned off, so there are no tools for it: ${list}. If the user asks for any of this, don't say that it can't be done: linkedin_auth_status says how to turn it on. Otherwise, don't bring it up.`;
+    const first =
+      "LinkedIn app needs the Community Management API first, which LinkedIn grants on application (on the app's Products tab at https://www.linkedin.com/developers/apps): with one of these on, signing in fails without it.";
+    const off = await harness();
+    // The second line, as Claude Code cuts off what is too long.
+    expect(off.client.getInstructions()!.split('\n')[1]).toBe(
+      mention(
+        "commenting and reacting; posting, commenting and reacting as a LinkedIn Page; statistics of the user's posts; the number of the user's followers; " +
+          "finding the user's Pages by name, and the statistics, followers and visits of these; reading a Page's posts, and the comments and reactions they get",
+      ),
+    );
+    expect((await call(off, 'linkedin_auth_status')).data!.turnedOff).toBe(
+      'These settings are off: "Comments and reactions" (LINKEDIN_COMMENTS) for commenting and reacting; "Post as LinkedIn Pages" (LINKEDIN_PAGES) for posting, commenting and reacting as a LinkedIn Page; ' +
+        '"Post statistics" (LINKEDIN_STATISTICS) for statistics of the user\'s posts; "Profile statistics" (LINKEDIN_PROFILE_STATISTICS) for the number of the user\'s followers; ' +
+        '"List my LinkedIn Pages" (LINKEDIN_LIST_PAGES) for finding the user\'s Pages by name, and the statistics, followers and visits of these; ' +
+        `"Read my LinkedIn Pages" (LINKEDIN_READ_PAGES) for reading a Page's posts, and the comments and reactions they get. Their ${first} ` +
+        'The user turns on what they want in the settings of the Claude Desktop extension or the Claude Code plugin; ' +
+        'if setup added the connector to Claude Code, with "npx claude-linkedin-connector@latest setup --yes" and the option named like the variable, such as --list-pages for LINKEDIN_LIST_PAGES; ' +
+        'or, set up another way, with the variable set to true where the connector is configured. Then they sign in again.',
+    );
+
+    // On a server, that is up to whoever runs it.
+    const remote = await harness({ mode: 'remote', scopes: [...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES] });
+    expect(remote.client.getInstructions()!.split('\n')[1]).toBe(mention("reading a Page's posts, and the comments and reactions they get"));
+    expect((await call(remote, 'linkedin_auth_status')).data!.turnedOff).toBe(
+      `These settings are off: LINKEDIN_READ_PAGES for reading a Page's posts, and the comments and reactions they get. The server's ${first} ` +
+        'Whoever runs the server sets the variable to true and restarts it. Then the user disconnects the connector in Claude and connects it again.',
+    );
+
+    const all = await harness({ scopes: [...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES] });
+    expect(all.client.getInstructions()!.split('\n')[1]).toMatch(/^Publishing is public and immediate/);
+    expect(all.client.getInstructions()).not.toContain('Turned off');
+    expect((await call(all, 'linkedin_auth_status')).data!.turnedOff).toBeUndefined();
+    // Nor does the tool then say anything of it.
+    const status = async (h: Harness) => (await offeredTools(h)).linkedin_auth_status!;
+    const [described, silent] = [await status(off), await status(all)];
+    expect(described.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes, and how to turn on what is turned off.');
+    expect(described.outputSchema!.properties).toHaveProperty('turnedOff', { type: 'string', description: 'How to turn on what there are no tools for. Tell the user only of what they asked for.' });
+    expect(silent.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes.');
+    expect(silent.outputSchema!.properties).not.toHaveProperty('turnedOff');
+  });
+
+  it('keeps the instructions within what Claude Code passes on to Claude', async () => {
+    const options = {
+      history: new PostHistory(join(files, 'unused-posts.json')),
+      drafts: new Drafts(join(files, 'unused-drafts.json')),
+      localFileDirs: ['/Users/ada.lovelace/Downloads', '/Users/ada.lovelace/Desktop', '/Users/ada.lovelace/Pictures', '/Users/ada.lovelace/Projects/analytical-engine'],
+      askApproval: true,
+      updateNotice: () => `Version 999.0.0 of the LinkedIn connector is out (you have ${VERSION}). ${howToUpdate('/x')}`,
+    };
+    const every = [ALL_SCOPES, STATISTICS_SCOPES, PROFILE_STATISTICS_SCOPES, LIST_PAGES_SCOPES, READ_PAGES_SCOPES];
+    for (const scopes of [undefined, ...every, every.flat()]) expect((await harness({ ...options, scopes })).client.getInstructions()!.length, String(scopes)).toBeLessThan(4096);
   });
 
   it('says that local files are disabled when no folder is allowed, and reads none', async () => {

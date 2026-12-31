@@ -4,16 +4,19 @@ import { UserInputError } from '../../errors.js';
 import { given } from '../inputs.js';
 import { signedInAs } from '../sign-in.js';
 import type { Toolkit } from '../toolkit.js';
+import { turnedOff } from '../turned-off.js';
 
 /** Sign-in status, and signing in and out in local mode. */
 export function registerSignInTools(toolkit: Toolkit): void {
-  const { auth, signIn, tool, updateNotice } = toolkit;
+  const { mode, scopes, auth, signIn, tool, updateNotice } = toolkit;
+  // Nothing is said of it when all is on: Claude pays for every word about a tool in every conversation.
+  const off = turnedOff(mode, scopes);
 
   tool(
     'linkedin_auth_status',
     {
       title: 'LinkedIn sign-in status',
-      description: 'Reports whether LinkedIn is connected, as whom, until when, and with which scopes.',
+      description: `Reports whether LinkedIn is connected, as whom, until when, and with which scopes${off === undefined ? '' : ', and how to turn on what is turned off'}.`,
       inputSchema: z.object({}),
       outputSchema: z.object({
         authenticated: z.boolean(),
@@ -26,10 +29,11 @@ export function registerSignInTools(toolkit: Toolkit): void {
         missingScopes: z.array(z.string()).optional().describe('Configured scopes the sign-in predates; signing in again grants them.'),
         message: z.string(),
         update: z.string().optional().describe('When a newer version of the connector is out: tell the user how to get it.'),
+        ...(off === undefined ? {} : { turnedOff: z.string().describe('How to turn on what there are no tools for. Tell the user only of what they asked for.') }),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async () => ({ ...(await auth.status()), update: updateNotice?.() }),
+    async () => ({ ...(await auth.status()), update: updateNotice?.(), turnedOff: off }),
   );
 
   if (signIn && auth.logout) {

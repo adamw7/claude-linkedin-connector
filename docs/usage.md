@@ -217,6 +217,7 @@ A post takes one kind of attachment:
 - **With a remote server, such as on your phone**, give a link to the file itself, or ask Claude for a page to upload
   images, a document or an MP4 video, and paste the code it then shows into the chat. Nothing is published by that.
   - The page works for 30 minutes. Don't pass its link on, as whoever has it can upload files to your LinkedIn account.
+  - If you chose the wrong file, choose another. On a page for one file, it takes the place of the first.
   - If the post is for a Page, say so when you ask: what is uploaded for you can't be published as the Page.
   - A video uploaded there can't have captions or a thumbnail of your own. For those, give a link to the video.
 - **Links are only opened over HTTPS**, link previews included. Claude tries one that starts with `http://` over HTTPS,
@@ -400,7 +401,7 @@ for what is wrong. What comes up most:
 | LinkedIn says the same post was published before | It doesn't take the same text twice: use the post that is there, or change the text |
 | Claude can't find a file, or may not read it | Save it in your Downloads folder and give its name, or [allow its folder](#files-claude-can-use) |
 | LinkedIn can't find a post, or refuses to repost, edit or delete it | Give Claude the post's embed code instead of its link: **Embed this post** in the post's menu |
-| Claude says it can't comment, act as a Page or see statistics | [Turn that on](../README.md#tools), then sign in again |
+| Claude says it can't comment, act as a Page or see statistics | Ask it how to turn that on, or [see here](../README.md#tools), then sign in again |
 | Signing in fails since you turned one of these on | Your LinkedIn app needs the Community Management API: turn it off again until LinkedIn has granted that |
 | LinkedIn's rate limit was reached | Go on when Claude says, at the latest after midnight UTC. [Statistics](#how-your-posts-did) take the most requests |
 | No data export is found, or it lacks your posts or profile | Save the zip archive in your Downloads folder. Posts, comments and profile are only in the [larger archive](#get-your-data-export) |

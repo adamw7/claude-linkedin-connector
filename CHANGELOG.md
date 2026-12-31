@@ -9,14 +9,20 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Remote server: `doctor` says when your proxy still takes connections over TLS 1.2, and how to have it take TLS 1.3 only.
+- Claude knows what is turned off, such as commenting, acting as a Page or statistics, and tells you how to turn it on when you ask for it. Before, it could
+  only say that it can't do that.
 
 ### Changed
 
+- `login`, `status` and `logout` in a terminal use the settings of Claude Code or, if you added the connector there by hand, Claude Desktop, as `doctor` does,
+  unless the terminal has a Client ID or access token of its own. Before, `login` asked for a LinkedIn app right after `setup` had been given one.
 - When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
   place of a draft that said something else, it learns what was in that too, as the draft is then deleted. Local mode only.
 
 ### Fixed
 
+- Remote server: on the page to upload one image, document or video, choosing another file replaces the first. Before, you got the codes of both to copy. What
+  the page says of a file it refused goes away once you choose another.
 - In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held
   after you switched to another account.
 - The question whether to publish a post shows the description of an image or a link on one line, so that text in it can't pass for a part of the question.

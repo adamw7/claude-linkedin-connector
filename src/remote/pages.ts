@@ -76,10 +76,12 @@ const UPLOAD_SCRIPT = `
 const [input, list, done, codes, copy, note] = ['files', 'list', 'done', 'codes', 'copy', 'note'].map((id) => document.getElementById(id));
 const ticket = location.hash.slice(1);
 const receipts = [];
-const line = () => {
+const failures = [];
+const line = (text) => {
   const item = document.createElement('p');
+  item.textContent = text;
   list.append(item);
-  return (text) => { item.textContent = text; };
+  return item;
 };
 const send = (file, say) => new Promise((resolve) => {
   const request = new XMLHttpRequest();
@@ -97,22 +99,35 @@ const send = (file, say) => new Promise((resolve) => {
 input.addEventListener('change', async () => {
   const files = [...input.files];
   input.disabled = true;
+  // The user has chosen again since.
+  for (const item of failures.splice(0)) item.remove();
   for (const file of files) {
-    const show = line();
+    const item = line(file.name + ': ' + texts.waiting);
+    const show = (text) => { item.textContent = text; };
     const say = (text) => show(file.name + ': ' + text);
-    say(texts.waiting);
     const { receipt, reason, detail, error, error_description } = await send(file, say);
-    if (receipt) say(texts.uploaded);
-    else if (reason) say(texts[reason].replace('{}', detail));
+    if (receipt) {
+      say(texts.uploaded);
+      // Where there can be only one, it takes the place of the one before.
+      if (!input.multiple) {
+        receipts.length = 0;
+        list.replaceChildren(item);
+      }
+      receipts.push(receipt);
+      continue;
+    }
+    failures.push(item);
+    if (reason) say(texts[reason].replace('{}', detail));
     // What the server says of a file in English starts with its name.
     else if (error[0] === '"') show(texts.cantUse ? file.name + ': ' + texts.cantUse + ' ' + error : error);
     else say(error_description || error);
-    if (receipt) receipts.push(receipt);
   }
   input.value = '';
   input.disabled = false;
-  if (receipts.length === 0) return;
-  codes.value = receipts.join('\\n');
+  const all = receipts.join('\\n');
+  if (all === codes.value) return;
+  codes.value = all;
+  note.textContent = '';
   done.hidden = false;
   copy.focus();
 });
@@ -121,7 +136,7 @@ copy.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(codes.value); } catch { document.execCommand('copy'); }
   note.textContent = texts.copied;
 });
-if (!ticket) { input.disabled = true; line()(texts.incomplete); }
+if (!ticket) { input.disabled = true; line(texts.incomplete); }
 `;
 
 /** The page where the user uploads files for a post. It says nothing about them or their account, as anyone can open it: only the ticket in the link lets them upload. */
