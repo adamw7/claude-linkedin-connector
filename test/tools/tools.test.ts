@@ -5,7 +5,7 @@ import { Drafts } from '../../src/auth/drafts.js';
 import { ACCESS_TOKEN_HINT } from '../../src/auth/local-auth.js';
 import { PostHistory } from '../../src/auth/post-history.js';
 import { CancelledError, ConfigError } from '../../src/errors.js';
-import { ALL_SCOPES, call, COMMENT_SCOPES, failsWith, files, type Harness, harness, LIST_PAGES_SCOPES, localAuth, newHistory, offeredTools, photo, READ_PAGES_SCOPES, SIGN_IN_OPEN, STATISTICS_SCOPES, StubAuth, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
+import { ALL_SCOPES, call, COMMENT_SCOPES, failsWith, files, type Harness, harness, LIST_PAGES_SCOPES, localAuth, newHistory, offeredTools, photo, PROFILE_STATISTICS_SCOPES, READ_PAGES_SCOPES, SIGN_IN_OPEN, STATISTICS_SCOPES, StubAuth, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
 import { FakeLinkedIn } from '../helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG } from '../helpers/http.js';
 
@@ -42,7 +42,7 @@ describe('tool list', () => {
   });
 
   it('tells clients what each tool does to the account, so read-only ones can run without asking', async () => {
-    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
+    const h = await harness({ scopes: [...COMMENT_SCOPES, 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed'], history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     const tools = await offeredTools(h);
     const contract = Object.fromEntries(Object.values(tools).map((t) => [t.name, [t.title, t.annotations]]));
     const reads = { readOnlyHint: true, openWorldHint: false };
@@ -65,6 +65,7 @@ describe('tool list', () => {
       linkedin_list_comments: ['List your LinkedIn comments', reads],
       linkedin_find_company: ['Find a company to tag', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
+      linkedin_get_followers: ['Get the number of your LinkedIn followers', reads],
       linkedin_get_page_followers: ["Get the number of a LinkedIn Page's followers", reads],
       linkedin_get_page_visits: ['Get the number of visits to a LinkedIn Page', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
@@ -191,11 +192,11 @@ describe('tool list', () => {
     const drafts = new Drafts(join(files, 'unused-drafts.json'));
     const localFileDirs = ['/Users/ada/Downloads', '/Users/ada/Desktop', '/Users/ada/Pictures'];
     const offered = async (scopes?: string[]) => Object.values(await offeredTools(await harness({ scopes, history, drafts, localFileDirs })));
-    const all = await offered([...new Set([...ALL_SCOPES, ...STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES])]);
+    const all = await offered([...new Set([...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES])]);
     const size = (value: unknown) => JSON.stringify(value).length;
     // Raise these for a new tool, and not for more words about the ones there are.
     expect(size(await offered())).toBeLessThan(37_500);
-    expect(size(all)).toBeLessThan(62_500);
+    expect(size(all)).toBeLessThan(64_000);
     for (const tool of all) expect(size(tool), tool.name).toBeLessThan(6_500);
 
     // Without what neither Claude nor its app goes by.
@@ -211,7 +212,7 @@ describe('tool list', () => {
   });
 
   it('describes every tool and every argument, as that is all Claude knows about them', async () => {
-    const scopes = [...ALL_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin'];
+    const scopes = [...ALL_SCOPES, 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin'];
     const h = await harness({ scopes, history: new PostHistory(join(files, 'unused-posts.json')), drafts: new Drafts(join(files, 'unused-drafts.json')) });
     interface Schema {
       description?: string;
@@ -227,7 +228,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(26);
+    expect(tools).toHaveLength(27);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     // Two refer to another one, instead of repeating a page of text.
     const refer = ['linkedin_preview_post', 'linkedin_save_draft'];

@@ -82,6 +82,7 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
 | Read a Page's posts and comments ² | "What did people comment on Acme's last post?", "How many liked it?" or "Which of Acme's posts mention the 2.0 release?" |
 | See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" "How did Acme's posts do last week?", "How many new followers did Acme get this month, and in which industries do they work?" or "How often was Acme's Page visited last month?" |
+| See how many follow you ² | "How many people follow me, and how many are new this month?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
 
@@ -258,6 +259,8 @@ within a period or, for up to 92 days at once, day by day. If LinkedIn refuses o
   **List my LinkedIn Pages**: LinkedIn has their numbers for six months, only in all, and counts a play from 3 seconds on.
 - **For the posts of a Page** you're super admin of, turn on **List my LinkedIn Pages** instead, or both. LinkedIn counts the past 12
   months only, clicks of any kind instead of link clicks, a single post only in all, and members reached by day but not for a period.
+- **For your own followers**, turn on **Profile statistics**. Claude says how many people follow you, and how many are new in a period of up to 92 days or
+  each day. The last days may still be missing. It can't say who they are, nor who looked at your profile.
 - **For the followers of a Page** you're super admin of, turn on **List my LinkedIn Pages** too. Claude says how many there are, and how many are new
   in a period or each day, by themselves and through ads. LinkedIn counts them for the past 12 months, up to two days ago. It doesn't tell who they are, but
   Claude can say what they have in common: the largest groups by industry, job function, seniority, country, area and size of their company.

@@ -67,6 +67,7 @@ export const en: Wording = {
       commentsOff: 'Turn comments on your posts off, which deletes them, and on again',
       pages: 'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again',
       statistics: 'See how your posts did',
+      followers: 'See how many people follow you',
       listPages: 'See which LinkedIn Pages you have a role on and, of those you administer, how their posts did, how many people follow and visit them, and what those do for a living',
       readPages: 'Read the posts of LinkedIn Pages you administer, who commented on and reacted to them, and how often their videos were played',
     },

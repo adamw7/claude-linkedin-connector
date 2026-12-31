@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 
 - Claude can say how often the video of one of your posts was played, by how many people and for how long, or compare those of several posts. This comes
   with **Post statistics**.
+- Claude can say how many people follow you, and how many new followers you got in a period or on each day (`linkedin_get_followers`): "How many people follow
+  me, and how many are new this month?" Turn on **Profile statistics** (`--profile-statistics` for `setup`, or `LINKEDIN_PROFILE_STATISTICS=true`) and sign in
+  again. It needs LinkedIn's Community Management API.
 - Claude can say how many follow a LinkedIn Page you are super admin of, and how many new followers it got in a period or on each day, by themselves and
   through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
 - Claude can say what the followers of a Page have in common, by industry, job function, seniority, country, area and size of their company, and how often the Page

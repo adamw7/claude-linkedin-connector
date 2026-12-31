@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COMMENTS, FEATURES, LIST_PAGES, PAGES, READ_PAGE_COMMENTS, READ_PAGES, refusedScope, STATISTICS } from '../src/linkedin/scopes.js';
+import { COMMENTS, FEATURES, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, refusedScope, STATISTICS } from '../src/linkedin/scopes.js';
 
 describe('refusedScope', () => {
-  const requested = ['openid', 'profile', 'email', 'w_member_social', 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed', 'r_ads'];
+  const requested = ['openid', 'profile', 'email', 'w_member_social', 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed', 'r_ads'];
   const refused = (scope: string, error = 'unauthorized_scope_error') =>
     refusedScope(error, `Scope &quot;${scope}&quot; is not authorized for your application`, requested);
 
@@ -11,6 +11,7 @@ describe('refusedScope', () => {
     expect(refused('w_member_social_feed')).toEqual({ scope: 'w_member_social_feed', product: 'Community Management API', feature: COMMENTS });
     expect(refused('w_organization_social', 'invalid_scope')).toEqual({ scope: 'w_organization_social', product: 'Community Management API', feature: PAGES });
     expect(refused('r_member_postAnalytics')).toEqual({ scope: 'r_member_postAnalytics', product: 'Community Management API', feature: STATISTICS });
+    expect(refused('r_member_profileAnalytics')).toEqual({ scope: 'r_member_profileAnalytics', product: 'Community Management API', feature: PROFILE_STATISTICS });
     expect(refused('rw_organization_admin')).toEqual({ scope: 'rw_organization_admin', product: 'Community Management API', feature: LIST_PAGES });
     // One setting asks for both.
     expect(refused('r_organization_social')).toEqual({ scope: 'r_organization_social', product: 'Community Management API', feature: READ_PAGES });
@@ -46,6 +47,6 @@ describe('refusedScope', () => {
       const key = /^\$\{user_config\.(\w+)\}$/.exec(manifest.server.mcp_config.env[variable] ?? '')?.[1];
       expect(key && manifest.user_config[key]?.title, variable).toBe(label);
     }
-    expect(FEATURES.map(({ scope }) => scope)).toEqual(['w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed']);
+    expect(FEATURES.map(({ scope }) => scope)).toEqual(['w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed']);
   });
 });

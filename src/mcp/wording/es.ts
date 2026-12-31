@@ -80,6 +80,7 @@ export const es: Wording = {
       commentsOff: 'Desactivar los comentarios en tus publicaciones, lo que los elimina, y volver a activarlos',
       pages: 'Publicar, comentar y reaccionar como las páginas de LinkedIn que administras, y desactivar los comentarios en sus publicaciones, lo que los elimina, y volver a activarlos',
       statistics: 'Ver qué tal les fue a tus publicaciones',
+      followers: 'Ver cuántas personas te siguen',
       listPages: 'Ver en qué páginas de LinkedIn tienes un rol y, de las que administras, qué tal les fue a sus publicaciones, cuántas personas las siguen y visitan, y a qué se dedican',
       readPages: 'Leer las publicaciones de las páginas de LinkedIn que administras, y ver quién las comentó y reaccionó a ellas y cuántas veces se reprodujeron sus vídeos',
     },

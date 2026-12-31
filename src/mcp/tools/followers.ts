@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import { AUDIENCE_KINDS, type AudienceGroup, type AudienceKind, type LinkedInClient } from '../../linkedin/client.js';
-import { LIST_PAGES } from '../../linkedin/scopes.js';
+import { LIST_PAGES, PROFILE_STATISTICS } from '../../linkedin/scopes.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { checkPeriod, isoDate } from '../inputs.js';
 import { Freshness } from '../statistics-cache.js';
@@ -41,13 +41,71 @@ async function namesOf(client: LinkedInClient, kind: AudienceKind, groups: Audie
   return (id) => names[numberOf(id)];
 }
 
-/** How many follow the member's Pages, and look at them, which needs the Community Management API. */
-export function registerFollowerTools({ listsPages, statisticsCache, now, pageUrn, describePage, tool }: Toolkit): void {
-  if (!listsPages) return;
+const daily = z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend: of ${MAX_DAYS} at most.`);
+const countedAt = z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour.');
+const byDay = <T extends { day: string }>(days: T[]) => days.map(({ day, ...counts }) => ({ date: day, ...counts })).sort((a, b) => a.date.localeCompare(b.date));
 
+/** How many follow the member, or their Pages, and look at those, which needs the Community Management API. */
+export function registerFollowerTools(toolkit: Toolkit): void {
+  if (toolkit.profileStatistics) registerOwnFollowers(toolkit);
+  if (toolkit.listsPages) registerPageAudience(toolkit);
+}
+
+function registerOwnFollowers({ statisticsCache, now, tool }: Toolkit): void {
+  tool(
+    'linkedin_get_followers',
+    {
+      title: 'Get the number of your LinkedIn followers',
+      description:
+        "Says how many people follow the signed-in member's own profile, not a Page of theirs, and how many new followers it got in a period, or on each day of it. LinkedIn doesn't tell who they are.",
+      // Strict: with a mistyped day dropped, the numbers would be of another period.
+      inputSchema: z.strictObject({
+        from: isoDate.optional().describe(`Count new followers from this date on (YYYY-MM-DD). Defaults to ${DEFAULT_DAYS} days before the last one.`),
+        to: isoDate.optional().describe(`Count them up to this date, included (YYYY-MM-DD), ${MAX_DAYS} days at most. Defaults to today.`),
+        daily: z.boolean().default(false).describe('Also give the numbers of each day, to show a trend.'),
+      }),
+      outputSchema: z.object({
+        followers: z.number().optional().describe('How many follow them now.'),
+        from: z.string(),
+        to: z.string(),
+        gained: z.number().describe('New followers in that period, as far as LinkedIn has counted: the last days may be missing.'),
+        days: z.array(z.object({ date: z.string(), gained: z.number() })).optional().describe('With daily, those of each day. Days LinkedIn gave no number for are missing.'),
+        countedAt,
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args, { connect }) => {
+      checkPeriod(args, 'from', 'to');
+      const today = isoDay(now());
+      const to = args.to !== undefined && args.to < today ? args.to : today;
+      const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
+      if (from > to) throw new UserInputError(`${from} is still to come. Pass an earlier day as from.`);
+      const count = daysBetween(from, to);
+      // Also for the sum, which LinkedIn doesn't give: it takes the numbers of each day, and all of them.
+      if (count > MAX_DAYS) throw new UserInputError(`That is ${count} days; one call counts the new followers of ${MAX_DAYS} at most. Make several, and add them up.`);
+
+      const { client, session } = await connect(PROFILE_STATISTICS);
+      const freshness = new Freshness(false);
+      const ask = <T>(question: string[], load: () => Promise<T>) => statisticsCache.of(session, ['own', ...question], freshness, load);
+      const [followers, days] = await Promise.all([
+        ask(['followers'], () => client.getOwnFollowerCount()),
+        // LinkedIn counts until now unless it is told a day, which it might refuse if that is still to come.
+        ask(['gains', from, to], () => client.getOwnFollowerGains({ from, until: to < today ? daysAfter(to, 1) : undefined })),
+      ]);
+      return {
+        followers,
+        from,
+        to,
+        gained: days.reduce((sum, day) => sum + day.count, 0),
+        days: args.daily ? byDay(days.map(({ day, count: gained }) => ({ day, gained }))) : undefined,
+        countedAt: freshness.countedAt,
+      };
+    },
+  );
+}
+
+function registerPageAudience({ statisticsCache, now, pageUrn, describePage, tool }: Toolkit): void {
   const page = z.string().describe('The Page: its organization ID, urn:li:organization:<ID> or the address of its admin view, which linkedin_list_pages finds.');
-  const daily = z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend: of ${MAX_DAYS} at most.`);
-  const countedAt = z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour.');
   const tooManyDays = (count: number) => new UserInputError(`That is ${count} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
   /** Explains why LinkedIn gave nothing of a Page, `what`, to someone who isn't its super admin. */
   const refusal = (what: string, organization: string) => (error: unknown) => {
@@ -58,7 +116,6 @@ export function registerFollowerTools({ listsPages, statisticsCache, now, pageUr
         "check your role on the Page, and that it is the right one. Signing in again won't help with that.",
     );
   };
-  const byDay = <T extends { day: string }>(days: T[]) => days.map(({ day, ...counts }) => ({ date: day, ...counts })).sort((a, b) => a.date.localeCompare(b.date));
 
   const gained = { organic: z.number(), paid: z.number().describe('Through ads.') };
 

@@ -118,7 +118,7 @@ when `localFileDirs` is defined. The post history (`history`) exists only in loc
 
 The defaults are `openid profile email w_member_social`. A tool that needs more is registered only when its feature is
 on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `statistics`
-(`STATISTICS`), `listsPages` (`LIST_PAGES`), `readsPages` (`READ_PAGES`) or `readsPageComments` (`READ_PAGE_COMMENTS`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
+(`STATISTICS`), `profileStatistics` (`PROFILE_STATISTICS`), `listsPages` (`LIST_PAGES`), `readsPages` (`READ_PAGES`) or `readsPageComments` (`READ_PAGE_COMMENTS`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
 setting of its own, as `LIST_PAGES` does.
 
 A new scope also needs all of these:

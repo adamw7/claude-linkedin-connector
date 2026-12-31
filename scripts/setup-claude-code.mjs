@@ -32,9 +32,10 @@ const FEATURES = {
   pages: { scopes: ['w_organization_social'], variable: 'LINKEDIN_PAGES' },
   'list-pages': { scopes: ['rw_organization_admin'], variable: 'LINKEDIN_LIST_PAGES' },
   statistics: { scopes: ['r_member_postAnalytics'], variable: 'LINKEDIN_STATISTICS' },
+  'profile-statistics': { scopes: ['r_member_profileAnalytics'], variable: 'LINKEDIN_PROFILE_STATISTICS' },
   'read-pages': { scopes: ['r_organization_social', 'r_organization_social_feed'], variable: 'LINKEDIN_READ_PAGES' },
 };
-const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages, --statistics and --read-pages';
+const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages';
 const APPS = 'https://www.linkedin.com/developers/apps';
 /** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
 const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
@@ -66,9 +67,11 @@ Options:
                            they are visited (needs the Community Management API, whose permission for it is to manage your
                            Pages; the connector only reads)
   --statistics             Let Claude see how your posts did (needs the Community Management API)
+  --profile-statistics     Let Claude see how many people follow you (needs the Community Management API)
   --read-pages             Let Claude read the posts of LinkedIn Pages you administer, and the comments and reactions they
                            get (needs the Community Management API)
-  --no-comments, --no-pages, --no-list-pages, --no-statistics, --no-read-pages  Turn these off again
+  --no-comments, --no-pages, --no-list-pages, --no-statistics, --no-profile-statistics, --no-read-pages  Turn these off
+                           again
   --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
                            having the connector ask
   --ask-approval           Have the connector ask again, as it does by default
@@ -302,7 +305,7 @@ function checkFolders(dirs) {
 function appGuide(redirectUri, communityManagement) {
   const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
   const extra = communityManagement
-    ? `\n     ${COMMUNITY_OPTIONS} also need "Community Management API", which LinkedIn grants on\n     application: until you have it, run setup without them, or signing in fails.`
+    ? `\n     ${COMMUNITY_OPTIONS} also need\n     "Community Management API", which LinkedIn grants on application: until you have it, run setup without them, or signing in fails.`
     : '';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 
@@ -709,7 +712,7 @@ async function main() {
     throw new SetupError(
       `Signing in to LinkedIn failed (see above). "${options.name}" is registered with Claude Code: once the problem is fixed, ` +
         `ask Claude to "connect my LinkedIn account", or run "${SETUP}" again to change a setting (Enter keeps the current one; ` +
-        '--no-comments, --no-pages, --no-list-pages, --no-statistics and --no-read-pages turn those off).',
+        '--no-comments, --no-pages, --no-list-pages, --no-statistics, --no-profile-statistics and --no-read-pages turn those off).',
     );
   }
   // Not to someone who only updates the connector or changes a setting.

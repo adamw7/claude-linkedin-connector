@@ -78,6 +78,7 @@ export const de: Wording = {
       commentsOff: 'Kommentare zu Ihren Beiträgen ausschalten, was sie löscht, und wieder einschalten',
       pages: 'Als LinkedIn-Seiten, die Sie verwalten, Beiträge veröffentlichen, kommentieren und reagieren sowie Kommentare zu deren Beiträgen ausschalten, was sie löscht, und wieder einschalten',
       statistics: 'Sehen, wie Ihre Beiträge angekommen sind',
+      followers: 'Sehen, wie viele Menschen Ihnen folgen',
       listPages: 'Sehen, auf welchen LinkedIn-Seiten Sie eine Rolle haben und, bei denen, die Sie verwalten, wie deren Beiträge angekommen sind, wie viele Menschen ihnen folgen und sie besuchen und was diese beruflich machen',
       readPages: 'Die Beiträge von LinkedIn-Seiten lesen, die Sie verwalten, und sehen, wer sie kommentiert und darauf reagiert hat und wie oft ihre Videos abgespielt wurden',
     },

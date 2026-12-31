@@ -81,6 +81,7 @@ describe('configuration', () => {
     ]);
     expect(loadLocalConfig({ LINKEDIN_READ_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_organization_social', 'r_organization_social_feed']);
     expect(loadLocalConfig({ LINKEDIN_STATISTICS: 'true', LINKEDIN_LIST_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin']);
+    expect(loadLocalConfig({ LINKEDIN_PROFILE_STATISTICS: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_member_profileAnalytics']);
     for (const off of ['false', 'FALSE', '0', 'no', 'off', ' ']) expect(loadLocalConfig({ LINKEDIN_PAGES: off }).scopes, off).toEqual(DEFAULT_SCOPES);
     expect(() => loadLocalConfig({ LINKEDIN_PAGES: 'maybe' })).toThrow(new ConfigError('LINKEDIN_PAGES must be true or false, got "maybe".'));
   });

@@ -23,6 +23,7 @@ export const COMMENT_SCOPES = [...DEFAULT_SCOPES, 'w_member_social_feed'];
 export const PAGE_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social'];
 export const ALL_SCOPES = [...COMMENT_SCOPES, 'w_organization_social'];
 export const STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_postAnalytics'];
+export const PROFILE_STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_profileAnalytics'];
 /** Reading Pages, and answering the comments there. */
 export const READ_PAGES_SCOPES = [...PAGE_SCOPES, 'r_organization_social', 'r_organization_social_feed'];
 export const LIST_PAGES_SCOPES = [...PAGE_SCOPES, 'rw_organization_admin'];

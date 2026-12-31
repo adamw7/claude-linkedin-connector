@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADA, call, DEFAULT_SCOPES, EMBED_HINT, FakeClock, type Harness, harness, LIST_PAGES_SCOPES, newHistory, offeredTools, PAGE_SCOPES, STATISTICS_SCOPES, withWebAndFiles } from '../helpers/connector.js';
+import { ADA, call, DEFAULT_SCOPES, EMBED_HINT, FakeClock, type Harness, harness, LIST_PAGES_SCOPES, newHistory, offeredTools, PAGE_SCOPES, PROFILE_STATISTICS_SCOPES, STATISTICS_SCOPES, withWebAndFiles } from '../helpers/connector.js';
 import { fetchFailed } from '../helpers/fake-linkedin.js';
 
 withWebAndFiles();
@@ -652,6 +652,120 @@ describe("statistics of a Page's posts", () => {
     const h = await admin();
     h.auth.scopes = STATISTICS_SCOPES;
     expect((await statistics(h, {})).text).toMatch(/^Your LinkedIn sign-in predates turning on "List my LinkedIn Pages" \(LINKEDIN_LIST_PAGES\), so LinkedIn doesn't allow this yet\./);
+  });
+});
+
+describe('linkedin_get_followers', () => {
+  const followed = async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-30T01:00:00Z');
+    const h = await harness({ scopes: PROFILE_STATISTICS_SCOPES, clock });
+    Object.assign(h.linkedin, { ownFollowers: 1234, today: Date.parse('2026-12-30') });
+    return { h, clock, followers: (args: Record<string, unknown> = {}) => call(h, 'linkedin_get_followers', args) };
+  };
+  const asked = (h: Harness) => h.linkedin.requests.map(({ url }) => decodeURIComponent(url.pathname + url.search));
+  const COUNT = '/rest/memberFollowersCount?q=me';
+  const between = (start: string, end?: string) => {
+    const date = (name: string, [year, month, day]: number[]) => `${name}:(day:${day},month:${month},year:${year})`;
+    const parts = (day: string) => day.split('-').map(Number);
+    return `/rest/memberFollowersCount?q=dateRange&dateRange=(${[date('start', parts(start)), ...(end ? [date('end', parts(end))] : [])].join(',')})`;
+  };
+
+  it('says how many there are, and how many are new in a period or on each day of it', async () => {
+    const { h, clock, followers } = await followed();
+    const period = { from: '2026-10-31', to: '2026-11-02' };
+    // The fake counts one more each day.
+    expect((await followers(period)).data).toEqual({ followers: 1234, ...period, gained: 6 });
+    expect(asked(h)).toEqual([COUNT, between('2026-10-31', '2026-11-03')]);
+    expect((await followers({ ...period, daily: true })).data).toEqual({
+      followers: 1234,
+      ...period,
+      gained: 6,
+      days: [{ date: '2026-10-31', gained: 1 }, { date: '2026-11-01', gained: 2 }, { date: '2026-11-02', gained: 3 }],
+      countedAt: '2026-12-30T01:00:00.000Z',
+    });
+    // The numbers are kept for an hour, how many there are also for another period.
+    expect(h.linkedin.requests).toHaveLength(2);
+    expect((await followers({ from: '2026-11-02', to: '2026-11-02' })).data).toMatchObject({ followers: 1234, gained: 1 });
+    expect(asked(h).slice(2)).toEqual([between('2026-11-02', '2026-11-03')]);
+    clock.time += 60 * 60 * 1000;
+    expect((await followers(period)).data!.countedAt).toBeUndefined();
+    expect(h.linkedin.requests).toHaveLength(5);
+  });
+
+  it('counts the past month unless it is told which days, and names LinkedIn none that are still to come', async () => {
+    const { h, followers } = await followed();
+    const counted = async (args: Record<string, unknown>) => {
+      const { from, to } = (await followers(args)).data!;
+      return [from, to, asked(h).at(-1)];
+    };
+    expect(await counted({})).toEqual(['2026-11-30', '2026-12-30', between('2026-11-30')]);
+    expect(await counted({ from: '2026-12-01', to: '2027-01-31' })).toEqual(['2026-12-01', '2026-12-30', between('2026-12-01')]);
+    expect(await counted({ from: '2026-12-30' })).toEqual(['2026-12-30', '2026-12-30', between('2026-12-30')]);
+    expect(await counted({ to: '2026-12-29' })).toEqual(['2026-11-29', '2026-12-29', between('2026-11-29', '2026-12-30')]);
+  });
+
+  it('refuses periods that make no sense, or too many days, before asking', async () => {
+    const { h, followers } = await followed();
+    expect((await followers({ from: '2026-12-31' })).text).toBe('2026-12-31 is still to come. Pass an earlier day as from.');
+    expect((await followers({ from: '2026-10-02', to: '2026-10-01' })).text).toBe('from (2026-10-02) is later than to (2026-10-01), so nothing can match. Swap the dates.');
+    expect((await followers({ from: '2026-01-01', to: '2026-04-03' })).text).toBe('That is 93 days; one call counts the new followers of 92 at most. Make several, and add them up.');
+    expect((await followers({ since: '2026-10-01' })).text).toContain('Unrecognized key: "since"');
+    expect((await followers({ organization: '5' })).text).toContain('Unrecognized key: "organization"');
+    expect(h.linkedin.requests).toEqual([]);
+    expect((await followers({ from: '2026-01-01', to: '2026-04-02', daily: true })).data!.days).toHaveLength(92);
+  });
+
+  it('puts the days in order, also when LinkedIn gives them in parts, and leaves out what it does not say', async () => {
+    const { h, clock, followers } = await followed();
+    const element = (day: number | undefined, memberFollowersCount?: number) => ({ memberFollowersCount, dateRange: day === undefined ? undefined : { start: { year: 2026, month: 12, day } } });
+    h.linkedin.on('/rest/memberFollowersCount', ({ url }) => {
+      if (url.searchParams.get('q') === 'me') return Response.json({ elements: [] });
+      if (url.searchParams.get('start') === '3') return Response.json({ elements: [element(2, -1)], paging: { links: [] } });
+      return Response.json({ elements: [element(4, 5), element(3), element(undefined, 9)], paging: { links: [{ rel: 'next', href: '/rest/memberFollowersCount' }] } });
+    });
+    // More may have left than come.
+    expect((await followers({ from: '2026-12-01', to: '2026-12-05', daily: true })).data).toEqual({ from: '2026-12-01', to: '2026-12-05', gained: 4, days: [{ date: '2026-12-02', gained: -1 }, { date: '2026-12-04', gained: 5 }] });
+    expect(asked(h)).toEqual(expect.arrayContaining([between('2026-12-01', '2026-12-06'), `${between('2026-12-01', '2026-12-06')}&start=3`]));
+    expect(h.linkedin.requests).toHaveLength(3);
+    h.linkedin.reset();
+    clock.time += 60 * 60 * 1000;
+    h.linkedin.on('/rest/memberFollowersCount', () => Response.json({}));
+    expect((await followers({ from: '2026-12-02', daily: true })).data).toEqual({ from: '2026-12-02', to: '2026-12-30', gained: 0, days: [] });
+  });
+
+  it('is offered, and spoken of, only with its own setting, and signs in again when the sign-in predates that', async () => {
+    const off = await harness({ scopes: [...STATISTICS_SCOPES, ...LIST_PAGES_SCOPES] });
+    expect(await offeredTools(off)).not.toHaveProperty('linkedin_get_followers');
+    expect(off.client.getInstructions()).not.toContain('how many people follow the user');
+    const { h, followers } = await followed();
+    const { description, inputSchema, outputSchema } = (await offeredTools(h)).linkedin_get_followers!;
+    expect(await offeredTools(h)).not.toHaveProperty('linkedin_get_page_followers');
+    expect(description).toBe(
+      "Says how many people follow the signed-in member's own profile, not a Page of theirs, and how many new followers it got in a period, or on each day of it. LinkedIn doesn't tell who they are.",
+    );
+    const told = ({ properties }: Record<string, unknown>) => Object.fromEntries(Object.entries(properties as Record<string, { description?: string }>).map(([name, field]) => [name, field.description]));
+    expect(told(inputSchema)).toEqual({
+      from: 'Count new followers from this date on (YYYY-MM-DD). Defaults to 30 days before the last one.',
+      to: 'Count them up to this date, included (YYYY-MM-DD), 92 days at most. Defaults to today.',
+      daily: 'Also give the numbers of each day, to show a trend.',
+    });
+    expect(told(outputSchema!)).toEqual({
+      followers: 'How many follow them now.',
+      from: undefined,
+      to: undefined,
+      gained: 'New followers in that period, as far as LinkedIn has counted: the last days may be missing.',
+      days: 'With daily, those of each day. Days LinkedIn gave no number for are missing.',
+      countedAt: 'When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour.',
+    });
+    expect((outputSchema!.properties as Record<string, object>).days).toMatchObject({ items: { properties: { date: { type: 'string' }, gained: { type: 'number' } } } });
+    expect(h.client.getInstructions()).toContain('and edit or delete them. They also say how many people follow the user, and how many of them are new.\n');
+    h.linkedin.refuse('/rest/memberFollowersCount', 400, 'Bad range');
+    expect((await followers()).text).toBe('LinkedIn rejected the request (HTTP 400): Bad range.');
+    h.linkedin.requests.length = 0;
+    h.auth.scopes = STATISTICS_SCOPES;
+    expect((await followers()).text).toMatch(/^Your LinkedIn sign-in predates turning on "Profile statistics" \(LINKEDIN_PROFILE_STATISTICS\), so LinkedIn doesn't allow this yet\./);
+    expect(h.linkedin.requests).toEqual([]);
   });
 });
 
