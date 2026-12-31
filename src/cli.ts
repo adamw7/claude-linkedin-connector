@@ -21,7 +21,7 @@ import { edits } from './linkedin/text.js';
 import { ApiVersion } from './linkedin/versions.js';
 import { createConnectorServer } from './mcp/server.js';
 import { signedInAs } from './mcp/sign-in.js';
-import { requireModernTls } from './net/tls.js';
+import { requireCertificateChecks, requireModernTls } from './net/tls.js';
 import { HOMEPAGE, NAME, VERSION } from './version.js';
 
 const HELP = `${NAME} ${VERSION} — LinkedIn connector (MCP server) for Claude
@@ -319,6 +319,7 @@ async function main(argv: string[]): Promise<void> {
   const [command = process.stdin.isTTY ? 'help' : 'stdio', ...rest] = argv;
   if (['help', '--help', '-h'].includes(command)) return console.log(HELP);
   if (['version', '--version', '-v'].includes(command)) return console.log(VERSION);
+  requireCertificateChecks(process.env);
   if (command === 'setup') return runSetup(rest);
   const entry = COMMANDS.get(command);
   if (!entry) return usageError(`Unknown command "${command}".`, nearest(command, [...COMMANDS.keys(), 'setup', 'help', 'version']));

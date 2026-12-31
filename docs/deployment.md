@@ -163,7 +163,7 @@ expects a port other than 3000. The server keeps no state, so scaling to zero is
 Have a reverse proxy or load balancer other than the Caddy of [`deploy/`](../deploy)
 
 - pass the original `Host` header through and set `X-Forwarded-For`;
-- accept TLS 1.3 only, as the connector's own outbound connections do;
+- accept TLS 1.3 only, as the connector's own outbound connections do (in nginx: `ssl_protocols TLSv1.3`);
 - let request bodies through uncompressed and with their `Content-Length`, up to 30 MB on `/mcp` (media sent inline) and
   100 MB on `/upload` ([the upload page](#the-upload-page)): without one, the server refuses those on `/upload`, and
   those of more than 256 KB on `/mcp`;
@@ -174,6 +174,9 @@ Have a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
   | nginx, AWS load balancers | 60 s | Nothing |
   | Caddy | 2 minutes | Lower it, as [`deploy/Caddyfile`](../deploy/Caddyfile) does |
   | Google Cloud load balancers | 10 minutes | Set `KEEP_ALIVE_TIMEOUT=620` |
+
+If `PUBLIC_URL` has no port, the server tells browsers to open its domain over HTTPS only, for a year
+(`Strict-Transport-Security`), on all ports. So give it a domain of its own, or have your proxy remove that header.
 
 If the server itself reaches the internet only through a proxy, see
 [Behind a company proxy](../README.md#behind-a-company-proxy).
@@ -193,6 +196,7 @@ It checks that
 - the settings are complete, and LinkedIn accepts the Client ID and Client Secret;
 - the connector answers at `PUBLIC_URL`, with a certificate Claude accepts and over TLS 1.3, and was started with that
   address;
+- your proxy refuses TLS 1.2;
 - your proxy passes on the `Host` header and all paths, and lets a request with a photo in it through;
 - all replicas have the same `SERVER_SECRET` and version;
 - `TRUST_PROXY` is the number of proxies there are: with fewer, all clients share one rate limit, and with more, anyone
