@@ -11,8 +11,9 @@ import { UserInputError } from '../errors.js';
 import type { Sealer } from './crypto.js';
 import { declaredSize } from './large-bodies.js';
 import type { Logger } from './logger.js';
+import type { PageWording } from '../mcp/wording/types.js';
 import type { LinkedInGrant, OAuthServer } from './oauth-server.js';
-import { sendUploadPage } from './pages.js';
+import { pageWords, sendUploadPage } from './pages.js';
 
 /** How long the link works: long enough to look for a photo, and for a second one that was forgotten. */
 const TICKET_TTL_MS = 30 * 60 * 1000;
@@ -79,6 +80,19 @@ function receiptFor(sealer: Sealer, { account, owner }: Ticket, urn: string, { d
   return `${claim}/${sealer.mac(receiptUse(account), claim)}`;
 }
 
+/** Why the server doesn't take a file, by what the page says of it in the user's language; what else goes wrong it has in English only. */
+type Reason = keyof Pick<PageWording['upload'], 'ended' | 'noSize' | 'empty' | 'tooLarge' | 'tooManyPixels'>;
+class Unsuitable extends UserInputError {
+  /** `detail` is what the page fills in. */
+  constructor(
+    message: string,
+    readonly reason: Reason,
+    readonly detail?: number,
+  ) {
+    super(message);
+  }
+}
+
 export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
   sealer: Sealer;
   version: ApiVersion;
@@ -86,6 +100,8 @@ export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
   fetch?: typeof globalThis.fetch;
   mediaBudget: MediaBudget;
   logger: Logger;
+  /** The language of the page, instead of the browser's. */
+  language?: string;
   now?: () => number;
 }
 
@@ -96,26 +112,26 @@ const kindOf = (value: unknown): UploadKind | undefined => (typeof value === 'st
  * The page behind the link Claude gives out where files attached to the chat can't be passed on, as on a phone: the user picks them there,
  * and they go straight on to LinkedIn, one request for each. Nothing is published, and nothing is kept here.
  */
-export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, mediaBudget, logger, now = Date.now }: UploadRouterOptions): Router {
+export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, mediaBudget, logger, language, now = Date.now }: UploadRouterOptions): Router {
   const router = Router();
   const { upload, uploadVideo } = createUploads({ now });
 
   router.get('/upload', (req, res) => {
     const kind = kindOf(req.query.kind) ?? 'image';
-    sendUploadPage(res, { kind, count: Number(req.query.count) > 1 ? UPLOADS[kind].most : 1 });
+    sendUploadPage(res, pageWords(req, language), { kind, count: Number(req.query.count) > 1 ? UPLOADS[kind].most : 1 });
   });
 
   /** Reads the file and passes it on; resolves with its receipt. */
   const accept = async (req: Request, res: Response, ticket: Ticket, size: number, signal: AbortSignal): Promise<string> => {
     const { kind, owner, at } = ticket;
     const limit = maxMediaBytes(kind, {});
-    if (size > limit) throw new UserInputError(`This ${UPLOADS[kind].noun} is larger than ${megabytes(limit)} MB. Choose a smaller one.`);
+    if (size > limit) throw new Unsuitable(`This ${UPLOADS[kind].noun} is larger than ${megabytes(limit)} MB. Choose a smaller one.`, 'tooLarge', megabytes(limit));
     const reservation = await mediaBudget.reserve(size * 2, signal);
     try {
       await new Promise<void>((resolve, reject) => express.raw({ type: () => true, limit, inflate: false })(req, res, (error?: unknown) => (error ? reject(error as Error) : resolve())));
       const filename = decodePercent(req.get('x-file-name') ?? '') || undefined;
       const media = await checkMedia({ data: req.body as Buffer, filename }, filename ?? `This ${UPLOADS[kind].noun}`, kind, { signal });
-      if (kind === 'image' && (imagePixels(media.data) ?? 0) >= MAX_IMAGE_PIXELS) throw new UserInputError('This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.');
+      if (kind === 'image' && (imagePixels(media.data) ?? 0) >= MAX_IMAGE_PIXELS) throw new Unsuitable('This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.', 'tooManyPixels');
       reservation.hold([media.data], 1);
       const client = new LinkedInClient({ accessToken: at, version, apiBaseUrl, fetch, signal });
       const until = now() + PROCESSING_MS;
@@ -128,12 +144,12 @@ export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, media
   };
 
   router.post('/upload', async (req, res) => {
-    const refuse = (status: number, error: string) => void res.status(status).set('Cache-Control', 'no-store').json({ error });
+    const refuse = (status: number, error: string, reason?: Reason, detail?: number) => void res.status(status).set('Cache-Control', 'no-store').json({ error, reason, detail });
     const ticket = sealer.unseal<Ticket>(TICKET, req.get('x-upload-ticket') ?? '');
-    if (!ticket || ticket.exp <= now() || !counts(ticket.connection, ticket)) return refuse(403, 'This link no longer works. Ask Claude for a new one.');
+    if (!ticket || ticket.exp <= now() || !counts(ticket.connection, ticket)) return refuse(403, 'This link no longer works. Ask Claude for a new one.', 'ended');
     const size = declaredSize(req);
-    if (size === undefined) return refuse(411, 'Your browser did not say how large the file is. Try another one.');
-    if (size === 0) return refuse(400, 'This file is empty. Choose another one.');
+    if (size === undefined) return refuse(411, 'Your browser did not say how large the file is. Try another one.', 'noSize');
+    if (size === 0) return refuse(400, 'This file is empty. Choose another one.', 'empty');
     const left = new AbortController();
     res.once('close', () => left.abort());
     const requestId = req.get('x-request-id');
@@ -145,7 +161,8 @@ export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, media
     } catch (error) {
       if (left.signal.aborted) return;
       logger('warn', 'upload_failed', { kind, member, bytes: size, requestId, error: errorKind(error) });
-      refuse(400, describeError(error, 'remote'));
+      const { reason, detail } = error instanceof Unsuitable ? error : {};
+      refuse(400, describeError(error, 'remote'), reason, detail);
     }
   });
 

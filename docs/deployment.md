@@ -207,6 +207,7 @@ sign-in itself to LinkedIn:
 A remote server can't read files on people's devices, and Claude can't pass on what is attached to a chat. So `linkedin_get_upload_link` gives them a
 link to `<PUBLIC_URL>/upload`, where they pick files, which the server checks and passes straight on to LinkedIn.
 
+- **It is in the language of the browser**, as is the consent screen, or the one `LINKEDIN_LANGUAGE` names. Only what is wrong with a file, such as its format, is said in English.
 - **The server keeps nothing.** What it needs, the LinkedIn token among it, is sealed with `SERVER_SECRET` in the link, so any replica can take the files.
   The link works for 30 minutes, unless the client [ends the connection](#how-sign-in-works) or the member is taken off
   `LINKEDIN_ALLOWED_MEMBERS` before that. Whoever has it can upload files to that member's LinkedIn account, but neither publish nor read anything.

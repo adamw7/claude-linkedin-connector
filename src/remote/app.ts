@@ -278,7 +278,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
   const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
   app.use('/upload', perAddress());
-  app.use(uploadRouter({ sealer, counts: oauth.counts, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
+  app.use(uploadRouter({ sealer, counts: oauth.counts, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger, language: config.language }));
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>

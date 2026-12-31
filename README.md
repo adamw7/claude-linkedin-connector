@@ -250,7 +250,7 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_READ_PAGES` | `false` | `true` to read the posts of Pages you administer, and the comments on them (adds `r_organization_social` and `r_organization_social_feed`) |
 | `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The five settings above, which need the Community Management API, add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
-| `LINKEDIN_LANGUAGE` | That of your LinkedIn profile | The language of that question: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
+| `LINKEDIN_LANGUAGE` | That of your LinkedIn profile, and of the browser for the pages of a remote server | The language of that question, and of those pages: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
 
 ### Local mode

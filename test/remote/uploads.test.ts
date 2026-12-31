@@ -1,12 +1,13 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_SCOPES } from '../../src/config.js';
+import { WORDINGS } from '../../src/mcp/wording/index.js';
 import { Sealer } from '../../src/remote/crypto.js';
 import { MEMBER } from '../helpers/fake-linkedin.js';
 import { dataUri, MP4, PDF, PNG } from '../helpers/http.js';
 import { HEIC } from '../helpers/images.js';
 import { mp4Lasting } from '../helpers/media.js';
-import { connect } from '../helpers/oauth-client.js';
+import { Browser, connect } from '../helpers/oauth-client.js';
 import { accessToken, logged, mcp, type Remote, SECRET, signedInClient, startRemote } from '../helpers/remote.js';
 
 describe('the upload page', () => {
@@ -22,10 +23,10 @@ describe('the upload page', () => {
   const upload = async (link: string, data: Buffer, name = 'photo.png', headers: Record<string, string> = {}) => {
     const { origin, hash } = new URL(link);
     const response = await fetch(`${origin}/upload`, { method: 'POST', headers: { 'X-Upload-Ticket': hash.slice(1), 'X-File-Name': encodeURIComponent(name), ...headers }, body: data });
-    return { status: response.status, ...((await response.json()) as { receipt?: string; error?: string }) };
+    return { status: response.status, ...((await response.json()) as { receipt?: string; error?: string; reason?: string; detail?: number }) };
   };
   const PAGE_POSTS = { scopes: [...DEFAULT_SCOPES, 'w_organization_social'] };
-  const expired = { status: 403, error: 'This link no longer works. Ask Claude for a new one.' };
+  const expired = { status: 403, error: 'This link no longer works. Ask Claude for a new one.', reason: 'ended' };
 
   it('gets the user’s own files into a post, without the server keeping anything', async () => {
     const remote = await startRemote({ askApproval: true });
@@ -87,12 +88,12 @@ describe('the upload page', () => {
     const remote = await startRemote();
     const { url } = (await (await connected(remote))('linkedin_get_upload_link')).data!;
     expect(await upload(url, PDF, 'slides.pdf')).toEqual({ status: 400, error: expect.stringMatching(/^"slides\.pdf" is a PDF, not a JPEG, PNG or GIF image\./) });
-    expect(await upload(url, Buffer.alloc(0))).toEqual({ status: 400, error: 'This file is empty. Choose another one.' });
+    expect(await upload(url, Buffer.alloc(0))).toEqual({ status: 400, error: 'This file is empty. Choose another one.', reason: 'empty' });
     const large = Buffer.from(PNG);
     large.writeUInt32BE(9000, 16);
     large.writeUInt32BE(6000, 20);
-    expect(await upload(url, large)).toEqual({ status: 400, error: 'This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.' });
-    expect(await upload(url, Buffer.alloc(20 * 1024 * 1024 + 1))).toEqual({ status: 400, error: 'This image is larger than 20 MB. Choose a smaller one.' });
+    expect(await upload(url, large)).toEqual({ status: 400, error: 'This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.', reason: 'tooManyPixels' });
+    expect(await upload(url, Buffer.alloc(20 * 1024 * 1024 + 1))).toEqual({ status: 400, error: 'This image is larger than 20 MB. Choose a smaller one.', reason: 'tooLarge', detail: 20 });
     const videos = (await (await connected(remote))('linkedin_get_upload_link', { kind: 'video' })).data!.url;
     expect(await upload(videos, mp4Lasting(1), 'IMG_2.MP4')).toEqual({ status: 400, error: '"IMG_2.MP4" lasts less than 3 seconds, and LinkedIn takes videos of 3 seconds to 30 minutes. Use a longer one.' });
     remote.linkedin.refuse('/rest/images', 429, 'Slow down');
@@ -115,6 +116,7 @@ describe('the upload page', () => {
     expect(await upload(`${remote.base}/upload#${await accessToken(remote)}`, PNG)).toEqual(expired);
     const size = await fetch(`${remote.base}/upload`, { method: 'POST', headers: { 'X-Upload-Ticket': new URL(url).hash.slice(1), 'Content-Encoding': 'gzip' }, body: gzipSync(PNG) });
     expect(size.status).toBe(411);
+    expect(await size.json()).toEqual({ error: 'Your browser did not say how large the file is. Try another one.', reason: 'noSize' });
     expect(remote.linkedin.find('PUT', '/')).toEqual([]);
     vi.setSystemTime(Date.now() + 30 * 60 * 1000 - 1);
     expect((await upload(url, PNG)).status).toBe(200);
@@ -208,6 +210,23 @@ describe('the upload page', () => {
     expect(one).not.toContain(' multiple>');
     // A link that was damaged still leads somewhere.
     expect((await open('?kind=%22%3E%3Cscript%3E&count=x')).html).toContain('<h1>Upload an image for your LinkedIn post</h1>');
+  });
+
+  it('is in the language of the browser, unless the settings name another', async () => {
+    const open = async (remote: Remote, languages: string) => (await new Browser(languages).get(`${remote.base}/upload?kind=image&count=2`)).text();
+    const remote = await startRemote();
+    const polish = await open(remote, 'pl-PL,pl;q=0.9,en;q=0.8');
+    const { upload } = WORDINGS.pl.pages;
+    expect(polish).toContain('<html lang="pl">');
+    for (const text of [`<title>${upload.title}</title>`, `<h1>${upload.heading.images}</h1>`, `<p>${upload.goesTo[1]} <strong>${upload.notPublished}</strong></p>`, `aria-label="${upload.choose.images}" multiple>`, `<p>${upload.copyThis}</p>`, `id="copy">${upload.copy}</button>`, `aria-label="${upload.toPaste}"`, upload.noScript]) {
+      expect(polish).toContain(text);
+    }
+    // What the script says, in which it fills in the details.
+    const { title: _title, heading: _heading, goesTo: _goesTo, notPublished: _notPublished, noScript: _noScript, choose: _choose, copyThis: _copyThis, toPaste: _toPaste, copy: _copy, ...said } = upload;
+    expect(JSON.parse(/^const texts = (.*?);$/m.exec(polish)![1]!)).toEqual({ ...said, refused: upload.refused('{}'), tooLarge: upload.tooLarge('{}') });
+    expect(await open(remote, 'ja, de;q=0.5')).toContain('<html lang="de">');
+    for (const none of ['ja', '*']) expect(await open(remote, none)).toContain('<html lang="en">');
+    expect(await open(await startRemote({ language: 'fr' }), 'pl')).toContain('<html lang="fr">');
   });
 
   it('is limited per address like the sign-in', async () => {

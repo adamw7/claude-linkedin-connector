@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
 - Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
 - AVIF images are converted to JPEG or PNG by themselves, as HEIC and WebP ones are, also for link previews. Before, Claude asked you to do that.
+- Remote server: the consent screen and the upload page are in the language of your browser, if that is German, Spanish, French, Italian, Dutch, Polish or
+  Portuguese. `LINKEDIN_LANGUAGE` sets another.
 - Claude can turn comments on your post, or your Page's, off and on again (`linkedin_set_commenting`). As LinkedIn deletes all comments a post has when
   they are turned off, the question whether to do it says so. Like commenting, this needs LinkedIn's Community Management API.
 

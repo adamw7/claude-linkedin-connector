@@ -15,6 +15,9 @@ export interface RemoteServer {
 export class Browser {
   readonly cookies = new Map<string, string>();
 
+  /** `languages` are those it asks for, as in Accept-Language. */
+  constructor(private readonly languages?: string) {}
+
   async get(url: string): Promise<Response> {
     return this.send(url, { method: 'GET' });
   }
@@ -27,6 +30,7 @@ export class Browser {
 
   private async send(url: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
+    if (this.languages !== undefined) headers.set('Accept-Language', this.languages);
     if (this.cookies.size > 0) headers.set('Cookie', [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '));
     const response = await fetch(url, { ...init, headers, redirect: 'manual' });
     for (const cookie of response.headers.getSetCookie()) {

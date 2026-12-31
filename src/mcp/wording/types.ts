@@ -5,7 +5,58 @@ export type Reaction = 'like' | 'celebrate' | 'support' | 'love' | 'insightful' 
 /** The reactions as pictures, which LinkedIn shows the same in every language, unlike their names. */
 export const REACTION_ICONS: Record<Reaction, string> = { like: '👍', celebrate: '👏', support: '🫶', love: '❤️', insightful: '💡', funny: '😄' };
 
-/** What the connector asks the user in one language, before anything on LinkedIn changes. All else it says goes to Claude, which passes it on in the user's. */
+/** What an app may do once it is connected, by what the consent page has to say of it. */
+export type Capability = 'profile' | 'publish' | 'engage' | 'commentsOff' | 'pages' | 'statistics' | 'listPages' | 'readPages';
+
+/** What the pages say that a remote server shows in the browser. What goes into them, such as the name of an app, is HTML already. */
+export interface PageWording {
+  /** Asks whether to connect `app`, which may have no name. */
+  connect: (app: string) => string;
+  anApplication: string;
+  wants: (app: string) => string;
+  capabilities: Record<Capability, string>;
+  signInNext: (host: string) => string;
+  onThisComputer: string;
+  cancel: string;
+  toLinkedIn: string;
+
+  /** Why connecting can't go on: a heading, and what to do. */
+  problems: Record<'incomplete' | 'unknownApp' | 'expired' | 'notAllowed' | 'signInExpired', readonly [heading: string, detail: string]>;
+
+  upload: {
+    title: string;
+    heading: Record<'image' | 'images' | 'document' | 'video', string>;
+    /** What becomes of one file, and of several. */
+    goesTo: readonly [one: string, several: string];
+    notPublished: string;
+    noScript: string;
+    choose: Record<'image' | 'images' | 'document' | 'video', string>;
+    copyThis: string;
+    toPaste: string;
+    copy: string;
+    copied: string;
+    /** What is said of a file, after its name; `status` and `megabytes` are filled in by the page. */
+    waiting: string;
+    passingOn: string;
+    uploaded: string;
+    connectionLost: string;
+    refused: (status: string) => string;
+    /** Before what is wrong with a file, which is said in English; empty in that. */
+    cantUse: string;
+    empty: string;
+    tooLarge: (megabytes: string) => string;
+    tooManyPixels: string;
+    noSize: string;
+    /** Of the link to the page. */
+    incomplete: string;
+    ended: string;
+  };
+}
+
+/**
+ * What the connector asks the user in one language, before anything on LinkedIn changes, and what they read on the pages of a remote server. All else it
+ * says goes to Claude, which passes it on in the user's.
+ */
 export interface Wording {
   /** Its BCP 47 tag, for how numbers are written. */
   language: string;
@@ -70,4 +121,6 @@ export interface Wording {
   imageDescribed: (number: number | undefined, text: string) => string;
   linkDescribed: (text: string) => string;
   issues: Record<TextIssue, string>;
+
+  pages: PageWording;
 }

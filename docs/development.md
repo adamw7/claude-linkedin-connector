@@ -28,7 +28,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 - **Keep to the layering** in [`architecture.md`](architecture.md#module-layering); a test fails otherwise.
 - **To add or change a tool** (`linkedin_*`), follow the checklist in
   [`add-linkedin-tool`](../.claude/skills/add-linkedin-tool/SKILL.md), a skill that Claude Code uses by itself.
-- **To word a question to the user**, add it to `Wording` in `src/mcp/wording/types.ts` and to each language next to it: it doesn't compile until all have
+- **To word a question to the user**, or what a page of the remote server says (`pages`), add it to `Wording` in `src/mcp/wording/types.ts` and to each language next to it: it doesn't compile until all have
   it. A new language is one more file there and a line in `index.ts`; name it in the README and the usage guide too.
 - **Test the exact requests and messages**, not fragments: the mutation tests show what a loose assertion misses.
 - **Add a line to the [changelog](../CHANGELOG.md)** under `## [Unreleased]` for everything users would notice, saying what
