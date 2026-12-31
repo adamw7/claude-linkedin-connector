@@ -40,6 +40,10 @@ All notable changes to this project are documented here. The format follows
 - Claude's app hears from a preview from the start, also while the post's photos and files are loaded. Before, an app that waits a minute for news could
   give up on one with many photos.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
+- Claude finds the people you know at a company also when you leave out its "&" or "and": "Procter Gamble" finds those at Procter & Gamble, and "Ernst Young"
+  those at Ernst & Young. Before, it said that you know nobody there.
+- Once you have Claude turn off the comments on a post, or delete it, your own comments there are no longer listed as if they still existed. Before, those
+  in your data export were, and after a post was deleted, also those made with Claude. Local mode only.
 - When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
   failed at once.
 

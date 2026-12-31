@@ -575,6 +575,14 @@ describe('companyFinder', () => {
     ['at & t', 'AT&T'],
     ['h and m', 'H&M'],
     ['yahoo!', 'Yahoo'],
+    // The "and" between words, however it is written, which many leave out.
+    ['Procter Gamble', 'Procter & Gamble'],
+    ['procter-gamble', 'Procter and Gamble Polska'],
+    ['Ernst Young', 'Ernst & Young LLP'],
+    ['ErnstYoung', 'Ernst & Young Global'],
+    ['Smith Jones Partners', 'Smith, Jones & Partners'],
+    ['att', 'AT&T'],
+    ['Müller Söhne', 'Mueller & Soehne'],
     // Umlauts, and what people write for them.
     ['wuerth', 'Würth Group'],
     ['WÜRTH', 'Wuerth'],
@@ -601,6 +609,11 @@ describe('companyFinder', () => {
     // One word finds the start of another only as it is written, and several only of a single one.
     ['acme!', 'Acmesoft'],
     ['do it al', 'Doi Talent'],
+    // An "and" that was typed counts, and so does one within a word.
+    ['H&M', 'HM Treasury'],
+    ['Procter & Gamble', 'Procter Gamble Works'],
+    ['Srer', 'Sander'],
+    ['s ers', 'Sanders'],
     ['!!!', 'Acme Labs'],
   ])('does not find "%s" in "%s"', (typed, company) => expect(finds(typed, company)).toBe(false));
 
@@ -690,11 +703,14 @@ describe('similarFinder', () => {
     ['katharine smith', ['Catherine Smith-Jones']],
     ['mikrosovt', []],
     ['mikrosooft', ['Microsoft']],
+    // Also without the "and" that a name has.
+    ['Proctor Gamble', ['Procter & Gamble']],
+    ['Proctor & Gamble', ['Procter & Gamble']],
     // Too short to tell.
     ['Ibn', []],
     ['IBMM', ['IBM']],
   ])('suggests for "%s" %j', (typed, similar) => {
-    expect(similarFinder(['IBM', 'Accenture Poland', 'Goldman Sachs', "Sean O'Brien", 'Catherine Smith-Jones', 'Microsoft', '!!'])(typed)).toEqual(similar);
+    expect(similarFinder(['IBM', 'Accenture Poland', 'Goldman Sachs', "Sean O'Brien", 'Catherine Smith-Jones', 'Microsoft', 'Procter & Gamble', '!!'])(typed)).toEqual(similar);
   });
 
   it('suggests the five nearest, each once, in the order given when they are as near', () => {

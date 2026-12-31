@@ -306,7 +306,7 @@ Claude can search the export, and count your connections at each company:
 | By | How it matches |
 |---|---|
 | Name | Every word you give, in any order: "Smith Ann" finds Ann Marie Smith |
-| Company | One or several, however the name is written: "open ai" finds OpenAI, "jpmorgan" J.P. Morgan, and "Acme" and "Acme Inc." the same people. "&" and "and" are the same |
+| Company | One or several, however the name is written: "open ai" finds OpenAI, "jpmorgan" J.P. Morgan, and "Acme" and "Acme Inc." the same people. "&" and "and" are the same, and can be left out: "Procter Gamble" finds Procter & Gamble |
 | Position | Every word you give, in any order: "marketing director" finds Director of Marketing. VP and Vice President, Sr and Senior, or cofounder and co-founder are the same, and "recruiters" finds a Recruiter |
 | Connection date | A period, as in "Who did I connect with this year?" |
 | Profile address | Whether you are connected with that person, as in "Am I connected with linkedin.com/in/ada-lovelace?" |

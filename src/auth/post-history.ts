@@ -63,6 +63,13 @@ export interface TaggedCompany {
   taggedAt: string;
 }
 
+/** A post whose comments were turned off from here, which deleted those it had. */
+interface ClearedPost {
+  postUrn: string;
+  /** ISO 8601, the last time. */
+  clearedAt: string;
+}
+
 type NamedComment = Pick<RememberedComment, 'id' | 'postUrn' | 'url' | 'actor'>;
 
 /** Older posts are forgotten beyond this many, and so are changes to others, and comments: every tool that needs one reads them all. */
@@ -79,6 +86,7 @@ interface Remembered {
   changes: PostChange[];
   comments: RememberedComment[];
   companies: TaggedCompany[];
+  cleared: ClearedPost[];
 }
 
 /** The posts there is room for. What the edited ones among the others say is kept as a change. */
@@ -90,6 +98,10 @@ function trimmed(posts: PublishedPost[], changes: PostChange[]): Pick<Remembered
 /** `changes` with `latest`, which take the place of earlier ones to the same posts. */
 const withChanges = (changes: PostChange[], latest: PostChange[]): PostChange[] =>
   [...latest, ...changes.filter(({ postUrn }) => !latest.some((change) => change.postUrn === postUrn))].slice(0, MAX_REMEMBERED_POSTS);
+
+/** `comments` as they are once all on a post are gone. */
+const withoutThoseOn = (comments: RememberedComment[], postUrn: string): RememberedComment[] =>
+  comments.map((comment) => (comment.postUrn === postUrn ? { ...comment, text: undefined } : comment));
 
 /** `companies` with those `text` tags, the last tagged first. One tagged by another name before gets the new one. */
 function withCompanies(companies: TaggedCompany[], text: string, taggedAt: string): TaggedCompany[] {
@@ -103,6 +115,7 @@ const having = <T>(...keys: Array<keyof T>) => (value: unknown): value is T => k
 const isPublishedPost = having<PublishedPost>('postUrn', 'text', 'publishedAt');
 const isUnconfirmedPost = having<UnconfirmedPost>('id', 'text', 'attemptedAt');
 const isTaggedCompany = having<TaggedCompany>('name', 'organization', 'taggedAt');
+const isClearedPost = having<ClearedPost>('postUrn', 'clearedAt');
 const isPostChange = (value: unknown): value is PostChange =>
   having<PostChange>('postUrn', 'changedAt')(value) && (value.text === undefined || typeof value.text === 'string');
 const isRememberedComment = (value: unknown): value is RememberedComment =>
@@ -145,6 +158,17 @@ export class PostHistory {
     return (await this.read())?.comments ?? [];
   }
 
+  /**
+   * Until when the comments on posts are gone, by the posts' URNs: of those that were deleted from here, or had comments turned off. An
+   * export may still have them.
+   */
+  async commentsGone(): Promise<Map<string, string>> {
+    const { changes = [], cleared = [] } = (await this.read()) ?? {};
+    const deleted = changes.filter(({ text }) => text === undefined);
+    // A post that is deleted has none any more, whatever was done to it before.
+    return new Map([...cleared.map(({ postUrn, clearedAt }) => [postUrn, clearedAt] as const), ...deleted.map(({ postUrn, changedAt }) => [postUrn, changedAt] as const)]);
+  }
+
   /** The companies tagged in posts from here, the last tagged first. */
   async companies(): Promise<TaggedCompany[]> {
     const { posts = [], companies = [] } = (await this.read()) ?? {};
@@ -154,7 +178,7 @@ export class PostHistory {
 
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<Remembered | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown; companies?: unknown } | undefined;
+    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown; companies?: unknown; cleared?: unknown } | undefined;
     if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
     const readable = <T>(items: unknown, isItem: (item: unknown) => item is T): T[] => (Array.isArray(items) ? items.filter(isItem) : []);
     return {
@@ -163,6 +187,7 @@ export class PostHistory {
       changes: readable(data.changes, isPostChange),
       comments: readable(data.comments, isRememberedComment),
       companies: readable(data.companies, isTaggedCompany),
+      cleared: readable(data.cleared, isClearedPost),
     };
   }
 
@@ -220,11 +245,13 @@ export class PostHistory {
     }));
   }
 
+  /** Its comments are gone with it. */
   deleted(postUrn: string): Promise<void> {
-    return this.update(({ posts, changes }) => ({
+    return this.update(({ posts, changes, comments }) => ({
       posts: posts.filter((post) => post.postUrn !== postUrn),
       // Also of one that was published here: an export may have it.
       changes: withChanges(changes, [{ postUrn, changedAt: this.timestamp() }]),
+      comments: withoutThoseOn(comments, postUrn),
     }));
   }
 
@@ -244,7 +271,10 @@ export class PostHistory {
 
   /** Remembers that all comments on a post are gone, as LinkedIn deletes them when they are turned off. */
   commentsDeleted(postUrn: string): Promise<void> {
-    return this.update(({ comments }) => ({ comments: comments.map((comment) => (comment.postUrn === postUrn ? { ...comment, text: undefined } : comment)) }));
+    return this.update(({ comments, cleared }) => ({
+      comments: withoutThoseOn(comments, postUrn),
+      cleared: [{ postUrn, clearedAt: this.timestamp() }, ...cleared.filter((post) => post.postUrn !== postUrn)].slice(0, MAX_REMEMBERED_POSTS),
+    }));
   }
 
   private withComment(id: string, change: (known: RememberedComment | undefined) => RememberedComment): Promise<void> {
@@ -261,9 +291,9 @@ export class PostHistory {
   private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [], companies: [] };
+      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [], companies: [], cleared: [] };
       if (!known) await setAside(this.path, this.now());
-      const { posts, unconfirmed, changes, comments, companies } = { ...before, ...change(before) };
+      const { posts, unconfirmed, changes, comments, companies, cleared } = { ...before, ...change(before) };
       await writePrivateJsonFile(this.path, {
         version: 1,
         posts,
@@ -271,6 +301,7 @@ export class PostHistory {
         ...(changes.length > 0 && { changes }),
         ...(comments.length > 0 && { comments }),
         ...(companies.length > 0 && { companies }),
+        ...(cleared.length > 0 && { cleared }),
       });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));
