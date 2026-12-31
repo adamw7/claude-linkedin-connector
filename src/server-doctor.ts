@@ -6,6 +6,7 @@ import { parseJson } from './json.js';
 import { isBlockedAddress } from './net/safe-fetch.js';
 import { isLoopbackHostname } from './net/loopback.js';
 import { probe, type ProbeAnswer } from './net/probe.js';
+import { isTlsVersionRefused } from './net/tls.js';
 import { Sealer } from './remote/crypto.js';
 import { REPORT_HEADER, REPORT_PATH, reportTicket, type SelfReport } from './remote/self-report.js';
 import { HOMEPAGE, VERSION } from './version.js';
@@ -41,7 +42,7 @@ function unreachable(error: NodeJS.ErrnoException, { hostname, protocol, port }:
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `there is no DNS entry for ${hostname}, or it can't be looked up from here. Point the domain at your server. ${FROM_HERE}`;
   if (code === 'ECONNREFUSED') return `nothing accepts connections there. Check that the proxy with your certificate runs, and that port ${port || (protocol === 'https:' ? 443 : 80)} is open. ${FROM_HERE}`;
   if (name === 'AbortError' || name === 'TimeoutError' || code === 'ETIMEDOUT') return `it does not answer. Check the firewall, and that the domain points at your server. ${FROM_HERE}`;
-  if (/alert protocol version|unsupported protocol/i.test(message)) return 'it offers only TLS versions older than 1.3. Turn on TLS 1.3 in your proxy.';
+  if (isTlsVersionRefused(error)) return 'it offers only TLS versions older than 1.3. Turn on TLS 1.3 in your proxy.';
   if (/CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE/.test(code)) return `its certificate isn't accepted (${message.split(';')[0]}). Claude won't connect either: get one from a public authority for ${hostname}.`;
   return `${message}.`;
 }
@@ -60,6 +61,18 @@ async function answersThere({ publicUrl }: RemoteConfig): Promise<Finding> {
     return problem(`Address: a proxy answers at ${publicUrl.origin}, but can't reach the connector (HTTP ${status}). Check that it runs, and that the proxy passes requests on to its PORT; from another container or computer, that takes HOST=0.0.0.0.`);
   }
   return problem(`Address: something other than the connector answers at ${publicUrl.origin} (HTTP ${status} for /healthz). Check where the domain leads, and that your proxy passes on all paths.`);
+}
+
+/** Whether the server also takes connections with a TLS version older than the connector uses itself, which neither Claude nor a browser of today needs. */
+async function takesOldTls({ publicUrl }: RemoteConfig): Promise<Finding | undefined> {
+  if (publicUrl.protocol !== 'https:') return undefined;
+  try {
+    await probe(new URL('/healthz', publicUrl), { oldTls: true });
+  } catch (error) {
+    // Anything else says nothing about the version.
+    return isTlsVersionRefused(error as Error) ? fine('TLS: the server takes TLS 1.3, and refuses 1.2.') : undefined;
+  }
+  return note('TLS: the server takes TLS 1.3, but 1.2 as well. If you can set that in your proxy, have it take 1.3 only (in nginx: ssl_protocols TLSv1.3).');
 }
 
 /** Whether the server goes by the address it is asked at. */
@@ -166,7 +179,7 @@ export async function examineServer({ loadConfig, fetch }: Server): Promise<Find
     fine(`Redirect URL: your LinkedIn app has to list ${new URL('/oauth/callback', config.publicUrl).href}, exactly as written, on its Auth tab; only LinkedIn can tell whether it does.`),
     address,
     // Without an answer, there is nothing to be said about those.
-    ...(address.result === 'fine' ? [knowsItsAddress(config).catch(interrupted), takesFiles(config)] : []),
+    ...(address.result === 'fine' ? [takesOldTls(config), knowsItsAddress(config).catch(interrupted), takesFiles(config)] : []),
   ]);
   const reports = address.result === 'fine' ? await selfReports(config).catch((error: unknown) => [interrupted(error)]) : [];
   return [...findings, ...reports].filter((finding) => finding !== undefined);

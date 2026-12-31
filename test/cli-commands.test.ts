@@ -77,6 +77,22 @@ describe('any command', () => {
   });
 });
 
+describe('with certificate checks turned off', () => {
+  const off = { ...APP, NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+
+  it.each(['setup', 'login', 'logout', 'status', 'doctor', 'stdio', 'http'])('%s does nothing but say so', async (command) => {
+    storeToken();
+    expect(await finish([command], off)).toEqual({ status: 1, stdout: '', stderr: expect.stringMatching(/^\[claude-linkedin-connector\] NODE_TLS_REJECT_UNAUTHORIZED=0 turns off .*\n$/) });
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(existsSync(tokenFile)).toBe(true);
+  });
+
+  it('still shows the help and the version', async () => {
+    expect(await finish(['version'], off)).toEqual({ status: 0, stdout: `${VERSION}\n`, stderr: '' });
+    expect((await finish(['help'], off)).stdout).toContain('Usage:');
+  });
+});
+
 describe('without a command', () => {
   it('shows help in a terminal', async () => {
     const help = await finish(['help']);

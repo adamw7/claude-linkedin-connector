@@ -19,7 +19,7 @@ import { MediaBudget } from '../mcp/media-budget.js';
 import { createConnectorServer } from '../mcp/server.js';
 import { StatisticsCache } from '../mcp/statistics-cache.js';
 import { clientNetwork } from '../net/address.js';
-import { LOOPBACK_HOSTNAMES } from '../net/loopback.js';
+import { isLoopbackHostname, LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
 import { connectionFromAuthInfo, ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
@@ -126,6 +126,17 @@ const oauthCors = cors(() => ({
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
 }));
 
+/**
+ * Has browsers open the server over https only, for a year, so that nobody on the way can show them a consent or upload page of their
+ * own. They apply it to every port of the host, so it is left out where the server may share that: at a port of its own, or on this machine,
+ * which is also the only place where PUBLIC_URL may be plain http.
+ */
+const httpsOnly: RequestHandler = (_req, res, next) => {
+  res.set('Strict-Transport-Security', 'max-age=31536000');
+  next();
+};
+const hasHostToItself = ({ port, hostname }: URL) => port === '' && !isLoopbackHostname(hostname);
+
 /** The HTTP server for claude.ai custom connectors: OAuth + Streamable HTTP MCP endpoint. */
 export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const { config } = options;
@@ -152,6 +163,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     );
   }
   app.use(requestId, requestLogger(logger, ({ auth }) => grantFromAuthInfo(auth)?.sub));
+  if (hasHostToItself(config.publicUrl)) app.use(httpsOnly);
   // Ahead of the Host check: load balancers and orchestrators probe the container's own address.
   app.get('/healthz', (_req, res) => void res.json({ status: 'ok' }));
   // A loopback bind is usually reached through a tunnel, so accept the public hostname too.

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Remote server: `doctor` says when your proxy still takes connections over TLS 1.2, and how to have it take TLS 1.3 only.
+
+### Security
+
+- The connector no longer runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` in its environment, which has Node.js take any certificate, so that others on the network
+  could read your LinkedIn token and Client Secret. It says so instead. If you set that for a company proxy, remove it and set `NODE_EXTRA_CA_CERTS` to the
+  proxy's certificate, as [the README says](README.md#behind-a-company-proxy).
+- Link previews, images, documents and videos are only fetched over HTTPS, so that nobody on the way can swap them. A link that starts with `http://` is tried
+  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link as you gave it.
+- Remote server: browsers are told to open its domain over HTTPS only, for a year (`Strict-Transport-Security`). If something else on that domain needs plain
+  HTTP, on any port, [have your proxy remove the header](docs/deployment.md#behind-your-own-proxy).
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

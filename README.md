@@ -235,6 +235,7 @@ For a remote server, run [`doctor` in its container](docs/deployment.md#checking
 | Signing in again keeps the same LinkedIn account | LinkedIn takes whoever is signed in to linkedin.com in your browser: sign out there first |
 | Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it. Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
 | `Could not reach LinkedIn`, or link previews and linked files fail, on a company network | See [Behind a company proxy](#behind-a-company-proxy) |
+| `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of certificates` | Remove that variable where the connector is started, or from your computer's environment. On a company network, set `NODE_EXTRA_CA_CERTS` [instead](#behind-a-company-proxy) |
 | Remote connections fail after a restart | Set a fixed `SERVER_SECRET` |
 | Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout ([details](docs/deployment.md#behind-your-own-proxy)) |
 | `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
@@ -326,7 +327,8 @@ NO_PROXY=localhost,127.0.0.1
 Without the first, Node.js ignores the others. Link previews and linked files also need Node.js 24.5 or later, and a
 computer that can look up the sites' names (DNS) itself, as the connector checks that they don't lead into your network.
 A proxy that inspects TLS connections has to support TLS 1.3; add its certificate with
-`NODE_EXTRA_CA_CERTS=/path/to/ca.pem`.
+`NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. The connector doesn't run with `NODE_TLS_REJECT_UNAUTHORIZED=0`, with which
+anyone on the network could read your LinkedIn token.
 
 ## Development
 

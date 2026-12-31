@@ -6,7 +6,8 @@ import { pipeline, type Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate, createZstdDecompress } from 'node:zlib';
 import { USER_AGENT } from '../version.js';
 import { embeddedIPv4 } from './address.js';
-import { MIN_TLS_VERSION } from './tls.js';
+import { isLoopbackUrl } from './loopback.js';
+import { isTlsVersionRefused, MIN_TLS_VERSION } from './tls.js';
 
 /** The URL is malformed, unreachable, too large, or points somewhere it may not. */
 export class FetchError extends Error {
@@ -92,27 +93,44 @@ export interface SafeFetchResult {
   url: string;
 }
 
-function parseHttpUrl(input: string): URL {
+interface Target {
+  url: URL;
+  /** Whether it was an http link, so that the site may have no https at all. */
+  upgraded: boolean;
+}
+
+/**
+ * What to ask for `input`. Nothing is fetched over plain http, where anyone on the way could swap it: such a link is tried over
+ * https instead, as browsers do. Addresses of this machine stay as they are, as nothing sent to them leaves it.
+ */
+function parseTarget(input: string): Target {
   const url = URL.parse(input);
   if (!url) throw new FetchError(`"${input}" is not a valid URL.`);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new FetchError(`Only http(s) URLs can be fetched, got "${url.protocol}".`);
   }
   if (url.username || url.password) throw new FetchError('URLs with embedded credentials are not allowed.');
-  return url;
+  const upgraded = url.protocol === 'http:' && !isLoopbackUrl(url);
+  if (upgraded) url.protocol = 'https:';
+  return { url, upgraded };
 }
 
-/** GETs a public http(s) URL with size, time, redirect and network-range limits. */
+/** GETs a public URL, always over https, with size, time, redirect and network-range limits. */
 export async function safeFetch(input: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
   const deadline = Date.now() + (options.timeoutMs ?? 20_000);
-  let url = parseHttpUrl(input);
+  let target = parseTarget(input);
   for (let redirects = 0; ; redirects++) {
-    const result = await requestOnce(url, options, deadline);
+    const { url } = target;
+    const result = await requestOnce(target, options, deadline);
     if (!('redirect' in result)) return { ...result, url: url.toString() };
     if (redirects >= (options.maxRedirects ?? 5)) throw new FetchError(`Too many redirects fetching ${input}.`);
     const next = URL.parse(result.redirect, url.href);
     if (!next) throw new FetchError(`Fetching ${url.toString()} failed: it redirected to an invalid URL.`);
-    url = parseHttpUrl(next.toString());
+    target = parseTarget(next.toString());
+    // It would go on like this until there are too many.
+    if (target.upgraded && target.url.href === url.href) {
+      throw new FetchError(`Fetching ${url.toString()} failed: the site offers it only over http, which isn't encrypted, so the connector doesn't use it.`);
+    }
   }
 }
 
@@ -139,11 +157,11 @@ const DECODERS = new Map<string, () => Transform>([
 /** The codes of the errors those decoders give (gzip and deflate, Brotli, Zstandard). */
 const UNPACKING_FAILED = /^(Z_|ERR__|ZSTD_)/;
 
-/**
- * Why a request failed, in words. OpenSSL reports a site that only offers TLS versions older than the connector's
- * minimum as a line of error codes ("…:tlsv1 alert protocol version:…" or "…:unsupported protocol:…").
- */
-function reason(error: Error, { hostname }: URL): string {
+/** What may be the matter with a link that was tried over https although it is an http one. */
+const UPGRADED = 'The link starts with http://, but the connector only fetches over https, which the site may not offer.';
+
+/** Why a request failed, in words. */
+function reason(error: Error, { url: { hostname }, upgraded }: Target): string {
   const { code, hostname: missing = hostname, statusCode } = error as NodeJS.ErrnoException & { hostname?: string; statusCode?: number };
   if (code !== undefined && UNPACKING_FAILED.test(code)) return 'the site sent it compressed, and it could not be unpacked. Save the file and use that instead.';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
@@ -154,10 +172,10 @@ function reason(error: Error, { hostname }: URL): string {
   }
   // Node's message has the proxy's address, which is nothing to tell the users of a remote server.
   if (code === 'ERR_PROXY_TUNNEL') return `the proxy didn't let the connector through${statusCode ? ` (HTTP ${statusCode})` : ''}.`;
-  if (/alert protocol version|unsupported protocol/i.test(error.message)) {
-    return `the site doesn't support ${MIN_TLS_VERSION.replace('v', ' ')}, which the connector requires.`;
-  }
-  return error.message;
+  if (isTlsVersionRefused(error)) return `the site doesn't support ${MIN_TLS_VERSION.replace('v', ' ')}, which the connector requires.`;
+  // What OpenSSL makes of an answer in plain http.
+  const message = /wrong version number/i.test(error.message) ? "the site doesn't use https there" : error.message;
+  return upgraded ? `${message}. ${UPGRADED}` : message;
 }
 
 /** What an HTTP status other than success means for whoever gave the link, where that isn't plain from "failed". */
@@ -215,15 +233,16 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
  */
 const proxySettings = () => https.globalAgent.options.proxyEnv;
 
-async function requestOnce(url: URL, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
+async function requestOnce(target: Target, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
+  const { url, upgraded } = target;
   const allowPrivate = options.allowPrivateNetwork ?? false;
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   if (!allowPrivate && isIP(hostname) && isBlockedAddress(hostname)) {
     throw new FetchError(`Refusing to fetch from ${url.host}: it is a private or reserved address.`);
   }
-  const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.`, 'ETIMEDOUT');
+  const timedOut = () => new FetchError(`Timed out fetching ${url.toString()}.${upgraded ? ` ${UPGRADED}` : ''}`, 'ETIMEDOUT');
   const asFetchError = (error: Error) =>
-    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, url)}`, (error as NodeJS.ErrnoException).code);
+    error instanceof FetchError ? error : new FetchError(`Fetching ${url.toString()} failed: ${reason(error, target)}`, (error as NodeJS.ErrnoException).code);
   const { signal } = options;
   signal?.throwIfAborted();
   const proxyEnv = proxySettings();
