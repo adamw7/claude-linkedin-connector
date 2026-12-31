@@ -81,6 +81,7 @@ More to try (¹ in local mode only, ² with [extra LinkedIn access](../README.md
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>" or "Take back my like on \<post URL>" |
 | Read a Page's posts and comments ² | "What did people comment on Acme's last post?", "How many liked it?" or "Which of Acme's posts mention the 2.0 release?" |
 | See how posts and Pages did ² | "Which of my last five posts did best?", "How did reactions to my posts develop last month, day by day?", "How many new followers did Acme get this month, and in which industries do they work?" or "How often was Acme's Page visited last month?" |
+| See how many follow you ² | "How many people follow me, and how many are new this month?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
 
@@ -260,6 +261,9 @@ you get the others.
   you ask for the very latest.
 - **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them. Every number of each of your own
   posts takes one (for a Page, all of them together), so comparing many posts can use them up until midnight UTC.
+- **For your own followers**, turn on **Profile statistics**: Claude says how many there are, and how many are new in a
+  period of up to 92 days or each day, though the last days may be missing. It can't say who they are, nor who looked at
+  your profile.
 
 For a Page you're super admin of, turn on **List my LinkedIn Pages**. Claude can then tell you about
 

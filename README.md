@@ -5,7 +5,7 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with your
 LinkedIn account: read your profile, search your connections, and publish, repost, edit and delete posts (text, link
 previews, images, PDF/Office carousels, videos, polls). With extra LinkedIn API access it also comments, reacts, posts
-as a LinkedIn Page, reads its posts and comments, and gives the statistics of your posts and Page.
+as a LinkedIn Page, reads its posts and comments, and gives the statistics of your posts, followers and Page.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code; some
 other apps [ask for your approval differently](docs/usage.md#approving-a-post).
@@ -61,6 +61,7 @@ as it takes a while to arrive.
 | `linkedin_edit_post`, `linkedin_delete_post` | Replaces the text of a post you authored, or deletes it (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts`, `linkedin_list_comments` | Lists the posts (also those LinkedIn never confirmed) or comments made from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others | no sign-in; local mode |
 | `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts, video plays and more, for one of your posts, several to compare, or all; in all, in a period or day by day. Also for the posts of a Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES`, and for its videos `LINKEDIN_READ_PAGES` too |
+| `linkedin_get_followers` | How many people follow you, and how many are new in a period or day by day | `LINKEDIN_PROFILE_STATISTICS` |
 | `linkedin_comment_on_post` | Comments on a post, or replies to a comment, with an image if you like | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_edit_comment`, `linkedin_delete_comment` | Changes or deletes a comment or reply you made | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment; or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
@@ -85,10 +86,12 @@ sign in again. Claude is only offered the tools of features that are on.
 | **Post as LinkedIn Pages** (and comment and react) | `--pages` | `LINKEDIN_PAGES=true` | `w_organization_social` |
 | **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` | `rw_organization_admin` |
 | **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` | `r_member_postAnalytics` |
+| **Profile statistics** | `--profile-statistics` | `LINKEDIN_PROFILE_STATISTICS=true` | `r_member_profileAnalytics` |
 | **Read my LinkedIn Pages** | `--read-pages` | `LINKEDIN_READ_PAGES=true` | `r_organization_social`, `r_organization_social_feed` |
 
 LinkedIn's permission for **List my LinkedIn Pages** also covers changing your Pages. The connector only reads with it,
 but leave it off if you'd rather not grant that, and [give a Page's ID](docs/usage.md#comments-and-pages) to post as it.
+That for **Profile statistics** also covers who looked at your profile, which the connector doesn't read.
 
 ## Other ways to install locally
 
@@ -230,18 +233,27 @@ For a remote server, run [`doctor` in its container](docs/deployment.md#checking
 | Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout ([details](docs/deployment.md#behind-your-own-proxy)) |
 | `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
 
+If none of this helps, [report the problem](https://github.com/adamw7/claude-linkedin-connector/issues/new/choose). You
+can ask questions there too.
+
 ## Configuration
 
 Settings are environment variables. The Claude Desktop extension's settings and the options of `setup` cover the common
-ones; elsewhere, [`.env.example`](.env.example) is a template.
+ones. Elsewhere, set them where the connector is started, such as under `env` in
+[Claude's configuration](#other-ways-to-install-locally).
+
+[`.env.example`](.env.example) is a template for a `.env` file, which the connector doesn't load by itself. In a clone,
+Node.js does it for the commands you run in a terminal: `node --env-file=.env dist/index.js status`, or `login`,
+`doctor` or `http`. For a remote server, Docker Compose loads
+[one of its own](docs/deployment.md#docker-compose-with-automatic-https).
 
 ### Both modes
 
 | Variable | Default | Description |
 |---|---|---|
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | | Your LinkedIn app's Client ID and Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
-| `LINKEDIN_COMMENTS`, `LINKEDIN_PAGES`, `LINKEDIN_LIST_PAGES`, `LINKEDIN_STATISTICS`, `LINKEDIN_READ_PAGES` | `false` | `true` turns on [what needs the Community Management API](#tools) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The five settings above add to it |
+| `LINKEDIN_COMMENTS`, `LINKEDIN_PAGES`, `LINKEDIN_LIST_PAGES`, `LINKEDIN_STATISTICS`, `LINKEDIN_PROFILE_STATISTICS`, `LINKEDIN_READ_PAGES` | `false` | `true` turns on [what needs the Community Management API](#tools) |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The six settings above add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_LANGUAGE` | That of your LinkedIn profile, and of the browser for the pages of a remote server | The language of that question, and of those pages: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
@@ -313,8 +325,9 @@ A proxy that inspects TLS connections has to support TLS 1.3; add its certificat
 ## Development
 
 `npm ci`, then `npm run check` (typecheck and tests). [`docs/development.md`](docs/development.md) covers tests, merging
-and releasing; [`docs/architecture.md`](docs/architecture.md) has the code layout and C4 diagrams. Report
-vulnerabilities as described in [`SECURITY.md`](SECURITY.md).
+and releasing; [`docs/architecture.md`](docs/architecture.md) has the code layout and C4 diagrams.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says where to report problems and suggest changes. Report vulnerabilities as
+described in [`SECURITY.md`](SECURITY.md).
 
 ## License
 

@@ -6,7 +6,7 @@ import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, EXPIRY_MARGIN_MS, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
-import { COMMENTS, LIST_PAGES, PAGES, READ_PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { linkedInRequestId, LinkedInOAuthError, refusesCredentials } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
@@ -240,6 +240,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     [COMMENTS.scope, 'engage', 'commentsOff'],
     [PAGES.scope, 'pages'],
     [STATISTICS.scope, 'statistics'],
+    [PROFILE_STATISTICS.scope, 'followers'],
     [LIST_PAGES.scope, 'listPages'],
     [READ_PAGES.scope, 'readPages'],
   ];

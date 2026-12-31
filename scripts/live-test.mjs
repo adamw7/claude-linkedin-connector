@@ -29,6 +29,7 @@ Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
   --statistics  also read the statistics of your posts (needs the Community Management API)
+  --profile-statistics  also read how many people follow you (needs the Community Management API)
   --list-pages  also list the Pages you have a role on, and read the statistics, followers and visits of those you are super admin
                of (needs the Community Management API)
   --read-pages <id>  also read the posts of the Page with this organization ID, and the comments and reactions they got (needs the
@@ -52,7 +53,7 @@ Behind a proxy, set NODE_USE_ENV_PROXY=1 so that Node sends its requests through
 let options;
 try {
   const typed = (type, names) => names.map((name) => [name, { type }]);
-  const flags = typed('boolean', ['login', 'upload', 'statistics', 'list-pages', 'publish', 'comments', 'keep', 'remote']);
+  const flags = typed('boolean', ['login', 'upload', 'statistics', 'profile-statistics', 'list-pages', 'publish', 'comments', 'keep', 'remote']);
   const values = typed('string', ['read-pages', 'page', 'video', 'repost', 'tag']);
   ({ values: options } = parseArgs({ options: { ...Object.fromEntries([...flags, ...values]), help: { type: 'boolean', short: 'h' } } }));
 } catch (error) {
@@ -109,7 +110,7 @@ const connectorEnv = {
   LINKEDIN_ASK_APPROVAL: 'false',
 };
 delete connectorEnv.LINKEDIN_ACCESS_TOKEN;
-const FEATURES = { comments: 'COMMENTS', page: 'PAGES', statistics: 'STATISTICS', 'list-pages': 'LIST_PAGES', 'read-pages': 'READ_PAGES' };
+const FEATURES = { comments: 'COMMENTS', page: 'PAGES', statistics: 'STATISTICS', 'profile-statistics': 'PROFILE_STATISTICS', 'list-pages': 'LIST_PAGES', 'read-pages': 'READ_PAGES' };
 for (const [option, name] of Object.entries(FEATURES)) if (options[option]) connectorEnv[`LINKEDIN_${name}`] = 'true';
 
 // ------------------------------------------------------------------ results
@@ -386,6 +387,16 @@ async function main() {
         // LinkedIn doesn't document whether it leaves out days without any, or gives long lists in parts.
         const total = await connector.call('linkedin_get_post_statistics', { from, to, metrics: ['impressions'] });
         note(`Without daily: ${total.structuredContent?.statistics.impressions}. If that is much more, some days are missing.`);
+      });
+    }
+    if (options['profile-statistics']) {
+      await step('LinkedIn counts how many people follow you, and how many are new each day', async () => {
+        const { followers, from, to, gained, days } = await connector.use('linkedin_get_followers', { daily: true });
+        check(followers !== undefined, 'LinkedIn did not say how many follow you');
+        note(`${followers} followers; from ${from} to ${to}, on ${days.length} days: ${gained} new, the last ${JSON.stringify(days.at(-1))}`);
+        // LinkedIn's documentation only calls them the "daily followers count".
+        const totals = days.length > 1 && followers > 0 && days.every((day) => day.gained > followers / 2);
+        check(!totals, 'LinkedIn gives how many followers there were on each day, not how many were new: getOwnFollowerGains in src/linkedin/client.ts has to take the difference', days);
       });
     }
     if (options['list-pages']) {

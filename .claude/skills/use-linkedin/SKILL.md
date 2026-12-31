@@ -35,6 +35,7 @@ long lists of connections. The tools describe their own arguments; this is how t
 | see a trend in that | the same call with `from` and `daily`, not a call for each day |
 | know how a Page's posts did | the same with `organization`, which `linkedin_list_pages` has |
 | know how a video did | the same call with `metrics` `videoPlays`, `videoViewers` and `videoSecondsWatched` and its `post`, without a period; for a Page's, with its `organization` too |
+| know how many follow them, or a trend in that | `linkedin_get_followers`, once, with `daily` for a trend; for more than 92 days, one call for each 92 |
 | know how many follow a Page, or a trend in that | `linkedin_get_page_followers`, once, with `daily` for a trend |
 | know who follows a Page, by industry, job, country and so on | the same call, with all of these at once as `audience` |
 | know how often a Page was visited | `linkedin_get_page_visits`, once, with `daily` for a trend |
@@ -58,13 +59,13 @@ LinkedIn doesn't let the connector do these, so don't look for a way:
   again, which loses the comments and reactions.
 - Changing the user's profile. Give them the text to paste.
 - Tagging people.
-- Naming who follows or visits a Page, or reacted to its posts, or hiding single comments of others.
+- Naming who follows them, or looked at their profile, who follows or visits a Page, or reacted to its posts, or hiding single comments of others.
 
 A tool missing from the list is turned off. Commenting and reacting as the user need **Comments and reactions**
 (`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name,
 their statistics, followers and visits **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), reading their posts and the comments and reactions they get
-**Read my LinkedIn Pages** (`LINKEDIN_READ_PAGES`), the numbers of their videos both of these, and statistics of the user's own posts **Post statistics**
-(`LINKEDIN_STATISTICS`), all with LinkedIn's Community Management API.
+**Read my LinkedIn Pages** (`LINKEDIN_READ_PAGES`), the numbers of their videos both of these, statistics of the user's own posts **Post statistics**
+(`LINKEDIN_STATISTICS`), and how many people follow the user **Profile statistics** (`LINKEDIN_PROFILE_STATISTICS`), all with LinkedIn's Community Management API.
 `linkedin_list_posts`, `linkedin_list_comments`, `linkedin_read_exported_profile` and the drafts don't exist on a remote server: there, the user
 has to give the post's or comment's URL, or paste their profile.
 

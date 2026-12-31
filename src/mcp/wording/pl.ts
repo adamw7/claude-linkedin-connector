@@ -78,6 +78,7 @@ export const pl: Wording = {
       commentsOff: 'Wyłączać komentarze do Twoich postów, co je usuwa, i włączać je ponownie',
       pages: 'Publikować, komentować i reagować jako strony LinkedIn, którymi administrujesz, oraz wyłączać komentarze do ich postów, co je usuwa, i włączać je ponownie',
       statistics: 'Widzieć wyniki Twoich postów',
+      followers: 'Widzieć, ile osób Cię obserwuje',
       listPages: 'Widzieć, na których stronach LinkedIn masz rolę, a w przypadku tych, którymi administrujesz: wyniki ich postów, ile osób je obserwuje i odwiedza oraz czym te osoby się zajmują',
       readPages: 'Czytać posty stron LinkedIn, którymi administrujesz, oraz widzieć, kto je skomentował i na nie zareagował i ile razy odtworzono ich filmy',
     },

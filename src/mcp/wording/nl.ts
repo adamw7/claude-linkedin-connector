@@ -80,6 +80,7 @@ export const nl: Wording = {
       commentsOff: 'Commentaren bij je bijdragen uitschakelen, wat ze verwijdert, en weer inschakelen',
       pages: 'Als LinkedIn-pagina’s die je beheert bijdragen plaatsen, commentaar geven en reageren, en commentaren bij hun bijdragen uitschakelen, wat ze verwijdert, en weer inschakelen',
       statistics: 'Zien hoe je bijdragen het deden',
+      followers: 'Zien hoeveel mensen je volgen',
       listPages: 'Zien op welke LinkedIn-pagina’s je een rol hebt en, van de pagina’s die je beheert, hoe hun bijdragen het deden, hoeveel mensen ze volgen en bezoeken, en wat voor werk die doen',
       readPages: 'De bijdragen lezen van LinkedIn-pagina’s die je beheert, en zien wie er commentaar op gaf en erop reageerde en hoe vaak hun video’s zijn afgespeeld',
     },

@@ -59,6 +59,12 @@
           "default": "false"
         },
         {
+          "name": "LINKEDIN_PROFILE_STATISTICS",
+          "description": "Let Claude see how many people follow you, and how many are new. LinkedIn's permission for this also covers who looked at your profile, which the connector doesn't read. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
           "name": "LINKEDIN_READ_PAGES",
           "description": "Let Claude read the posts of LinkedIn Pages you administer, and the comments and reactions they get. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
           "format": "boolean",

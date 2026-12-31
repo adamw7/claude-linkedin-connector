@@ -1,0 +1,9 @@
+# Ideas and questions don't need a form.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/adamw7/claude-linkedin-connector/security/advisories/new
+    about: Privately, so that it can be fixed before others learn of it.
+  - name: Read the usage guide
+    url: https://github.com/adamw7/claude-linkedin-connector/blob/main/docs/usage.md
+    about: How to install the connector, sign in, post and search your connections.

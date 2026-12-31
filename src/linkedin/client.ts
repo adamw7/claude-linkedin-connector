@@ -482,10 +482,15 @@ export class LinkedInClient {
 
   /** Like {@link getPostStatistic}, day by day, without the days LinkedIn gives no number for. It doesn't count every metric that way. */
   async getDailyPostStatistic(metric: PostMetric, postUrn: string | undefined, period: Period): Promise<DailyCount[]> {
+    return this.dailyCounts((start) => this.postAnalytics(metric, 'DAILY', postUrn, period, start));
+  }
+
+  /** The numbers of each day that `load` gives, one part of them after another, each from the one at `start` on. */
+  private async dailyCounts(load: (start: number) => Promise<{ elements: Array<{ count?: unknown; dateRange?: { start?: LinkedInDate } }>; more: boolean }>): Promise<DailyCount[]> {
     const days: DailyCount[] = [];
     let read = 0;
     for (let request = 0; request < MAX_DAILY_REQUESTS; request++) {
-      const { elements, more } = await this.postAnalytics(metric, 'DAILY', postUrn, period, read);
+      const { elements, more } = await load(read);
       for (const { count, dateRange } of elements) {
         const day = isoDay(dateRange?.start);
         if (day !== undefined && typeof count === 'number') days.push({ day, count });
@@ -536,6 +541,24 @@ export class LinkedInClient {
     const { json } = await this.callForJson<{ elements?: Array<{ value?: number }> }>('GET', `/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`);
     const [total] = json.elements ?? [];
     return total?.value;
+  }
+
+  /** How many follow the member. */
+  async getOwnFollowerCount(): Promise<number | undefined> {
+    const { json } = await this.callForJson<{ elements?: Array<{ memberFollowersCount?: number }> }>('GET', '/rest/memberFollowersCount?q=me');
+    return json.elements?.[0]?.memberFollowersCount;
+  }
+
+  /**
+   * The new followers of the member on each day of a period, without the days LinkedIn gives no number for. Its documentation only says
+   * "daily followers count"; that it isn't how many there were on that day is from others who use it, and scripts/live-test.mjs checks it.
+   */
+  async getOwnFollowerGains(period: Period): Promise<DailyCount[]> {
+    type Element = { memberFollowersCount?: unknown; dateRange?: { start?: LinkedInDate } };
+    return this.dailyCounts(async (start) => {
+      const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/memberFollowersCount?q=dateRange&dateRange=${dateRange(period)}${start > 0 ? `&start=${start}` : ''}`);
+      return { elements: (json.elements ?? []).map(({ memberFollowersCount: count, dateRange }) => ({ count, dateRange })), more: hasNext(json) };
+    });
   }
 
   /** How many follow a Page. */
