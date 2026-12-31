@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import tls from 'node:tls';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
 import { VERSION } from '../src/version.js';
 import { runCli, RunningCli } from './helpers/cli.js';
@@ -60,6 +61,21 @@ const signInAt = async (linkedin: FakeLinkedIn) => {
   const { url } = await serve(overHttp(linkedin));
   return { ...APP, LINKEDIN_OAUTH_BASE_URL: url, LINKEDIN_API_BASE_URL: url, LINKEDIN_REDIRECT_URI: `http://127.0.0.1:${await freePort()}/callback` };
 };
+
+describe('any command', () => {
+  it('runs with TLS 1.3 required of all connections already', async () => {
+    const before = tls.DEFAULT_MIN_VERSION;
+    onTestFinished(() => void (tls.DEFAULT_MIN_VERSION = before));
+    tls.DEFAULT_MIN_VERSION = 'TLSv1.2';
+    let during: string | undefined;
+    vi.mocked(spawnSync).mockImplementation(() => {
+      during = tls.DEFAULT_MIN_VERSION;
+      return { status: 0 } as ReturnType<typeof spawnSync>;
+    });
+    await finish(['setup']);
+    expect(during).toBe('TLSv1.3');
+  });
+});
 
 describe('without a command', () => {
   it('shows help in a terminal', async () => {

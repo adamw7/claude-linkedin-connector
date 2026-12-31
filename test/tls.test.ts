@@ -50,10 +50,6 @@ describe('TLS', () => {
     expect(MIN_TLS_VERSION).toBe('TLSv1.3');
   });
 
-  it('is required at startup, before any command runs', () => {
-    expect(readFileSync('src/cli.ts', 'utf8')).toMatch(/^requireModernTls\(\);\n\/\*\* .* \*\/\nexport const started = main\(/m);
-  });
-
   it('makes the global fetch refuse servers older than TLS 1.3', async () => {
     expect(await fetchErrorCode(urlFor('TLSv1.2'))).toBe('DEPTH_ZERO_SELF_SIGNED_CERT');
     requireModernTls();
