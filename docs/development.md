@@ -42,7 +42,7 @@ Tests run against an in-memory fake of LinkedIn, including an end-to-end OAuth f
 CI reports coverage on every push and pull request; the `Mutation tests` workflow runs nightly and on demand.
 
 **The mutation score** has to be 92% at least (`thresholds.break` in `stryker.config.json`), or the workflow fails. It tests only what changed since the
-night before, and on Sundays everything, for an hour and a half, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
+night before, and on Sundays everything, for more than four hours, as Stryker otherwise keeps some mutants for survived that a new test catches. To have it test
 everything at once, run it by hand with `full`.
 
 **The CLI** runs in two ways in the tests: in a process of its own (`test/cli.test.ts`), as users have it, and in the test's own by `test/helpers/cli.ts`,
