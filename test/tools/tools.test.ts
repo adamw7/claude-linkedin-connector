@@ -301,6 +301,13 @@ describe('tool list', () => {
     expect(all.client.getInstructions()!.split('\n')[1]).toMatch(/^Publishing is public and immediate/);
     expect(all.client.getInstructions()).not.toContain('Turned off');
     expect((await call(all, 'linkedin_auth_status')).data!.turnedOff).toBeUndefined();
+    // Nor does the tool then say anything of it.
+    const status = async (h: Harness) => (await offeredTools(h)).linkedin_auth_status!;
+    const [described, silent] = [await status(off), await status(all)];
+    expect(described.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes, and how to turn on what is turned off.');
+    expect(described.outputSchema!.properties).toHaveProperty('turnedOff', { type: 'string', description: 'How to turn on what there are no tools for. Tell the user only of what they asked for.' });
+    expect(silent.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes.');
+    expect(silent.outputSchema!.properties).not.toHaveProperty('turnedOff');
   });
 
   it('keeps the instructions within what Claude Code passes on to Claude', async () => {
