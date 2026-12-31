@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Remote server: `doctor` says when your proxy still takes connections over TLS 1.2, and how to have it take TLS 1.3 only.
+
 ### Changed
 
 - When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
@@ -20,6 +24,16 @@ All notable changes to this project are documented here. The format follows
 - Claude gives the number of times the video of a Page's post was played also when LinkedIn refuses the post's other numbers. Before, it only gave the error.
 - When you give Claude the address of a Page to tag, such as linkedin.com/company/12, it asks LinkedIn for the name with **List my LinkedIn Pages** on. Before, it
   took the one it had tagged the Page with, even if that was wrong or the Page has another name now.
+
+### Security
+
+- The connector no longer runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` in its environment, which has Node.js take any certificate, so that others on the network
+  could read your LinkedIn token and Client Secret. It says so instead. If you set that for a company proxy, remove it and set `NODE_EXTRA_CA_CERTS` to the
+  proxy's certificate, as [the README says](README.md#behind-a-company-proxy).
+- Link previews, images, documents and videos are only fetched over HTTPS, so that nobody on the way can swap them. A link that starts with `http://` is tried
+  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link as you gave it.
+- Remote server: browsers are told to open its domain over HTTPS only, for a year (`Strict-Transport-Security`). If something else on that domain needs plain
+  HTTP, on any port, [have your proxy remove the header](docs/deployment.md#behind-your-own-proxy).
 
 ## [0.9.0] - 2026-12-31
 

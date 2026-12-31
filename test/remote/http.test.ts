@@ -137,6 +137,16 @@ describe('remote connector discovery', () => {
     expect(await getWithHost(`${remote.base}/`, 'internal-name.example')).toBe(200);
   });
 
+  it('has browsers come back over https only, where no other server can share its host', async () => {
+    const policies = async (publicUrl: string) => {
+      const remote = await startRemote({ publicUrl: new URL(publicUrl), oauthRateLimit: 0 });
+      return Promise.all(['/', '/authorize', '/healthz'].map(async (path) => (await fetch(`${remote.base}${path}`, { redirect: 'manual' })).headers.get('strict-transport-security')));
+    };
+    const year = 'max-age=31536000';
+    expect(await policies('https://linkedin-mcp.example.com')).toEqual([year, year, year]);
+    for (const shared of ['https://linkedin-mcp.example.com:8443', 'https://localhost', 'http://localhost', 'http://localhost:3000']) expect(await policies(shared), shared).toEqual([null, null, null]);
+  });
+
   it('does not say what it runs on', async () => {
     const remote = await startRemote();
     expect((await fetch(remote.base)).headers.has('x-powered-by')).toBe(false);

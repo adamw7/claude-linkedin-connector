@@ -219,6 +219,8 @@ A post takes one kind of attachment:
   - The page works for 30 minutes. Don't pass its link on, as whoever has it can upload files to your LinkedIn account.
   - If the post is for a Page, say so when you ask: what is uploaded for you can't be published as the Page.
   - A video uploaded there can't have captions or a thumbnail of your own. For those, give a link to the video.
+- **Links are only opened over HTTPS**, link previews included. Claude tries one that starts with `http://` over HTTPS,
+  which fails if the site doesn't offer that: save the file and give that, or upload it.
 - **Local files are only read from** your Downloads, Desktop and Pictures folders, whatever your system calls them and
   also if OneDrive keeps them, and the folder the connector runs in, so that a page Claude reads can't get it to post
   other files from your computer.

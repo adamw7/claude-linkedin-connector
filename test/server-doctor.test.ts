@@ -15,6 +15,10 @@ import { freePort, serve } from './helpers/http.js';
 import { SECRET } from './helpers/remote.js';
 
 const HOST = 'linkedin-mcp.test';
+/** The servers that take TLS 1.2 as well, by name. */
+const outdated = vi.hoisted(() => new Set<string>());
+/** What offering a server only older versions of TLS leads to, where it isn't refused for that. */
+const oldTlsFailures = vi.hoisted(() => new Map<string, Error>());
 /** How requests to an address fail. */
 const failures = vi.hoisted(() => new Map<string, Error>());
 /** Stands for the proxy with the certificate: the server's own address, which has to be https, leads to a port here. */
@@ -24,11 +28,22 @@ vi.mock('../src/net/probe.js', async (original) => {
     probe: async (url: URL, options: Parameters<typeof probe>[1] = {}) => {
       const failure = failures.get(url.hostname);
       if (failure) throw failure;
+      if (options.oldTls) {
+        asked.push(url.href);
+        if (!outdated.has(url.hostname)) throw oldTlsFailures.get(url.hostname) ?? new Error('write EPROTO 40:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:');
+      }
       return url.hostname === HOST ? actual.probe(new URL(url.href.replace(`https://${HOST}`, 'http://127.0.0.1')), { ...options, headers: { ...options.headers, Host: url.host } }) : actual.probe(url, options);
     },
   };
 });
-afterEach(() => void vi.restoreAllMocks());
+/** What was asked with an older version of TLS. */
+const asked = vi.hoisted((): string[] => []);
+afterEach(() => {
+  vi.restoreAllMocks();
+  outdated.clear();
+  oldTlsFailures.clear();
+  asked.length = 0;
+});
 
 type Pass = (req: IncomingMessage, res: ServerResponse, headers: Record<string, string | string[] | undefined>) => boolean | void;
 interface Deployment {
@@ -93,6 +108,7 @@ describe('the doctor for servers', () => {
       fine('LinkedIn app: LinkedIn accepts the Client ID and Client Secret.'),
       fine(`Redirect URL: your LinkedIn app has to list ${origin}/oauth/callback, exactly as written, on its Auth tab; only LinkedIn can tell whether it does.`),
       fine(`Address: the connector answers at ${origin}.`),
+      fine('TLS: the server takes TLS 1.3, and refuses 1.2.'),
       fine(`Host names: the server takes requests for ${HOST}, and refuses those for others.`),
       fine('Files: requests with a photo in them get through.'),
       fine('Secret: the server has this SERVER_SECRET.'),
@@ -181,6 +197,20 @@ describe('the doctor for servers', () => {
     expect(await failing(coded('CERT_HAS_EXPIRED', 'certificate has expired'))).toBe("its certificate isn't accepted (certificate has expired). Claude won't connect either: get one from a public authority for down.test.");
     expect(await failing(new Error('Something else'))).toBe('Something else.');
     failures.clear();
+  });
+
+  it('says when the server takes older versions of TLS too, and nothing when that cannot be told', async () => {
+    outdated.add(HOST);
+    const { about, origin } = await visit();
+    expect(about('TLS')).toEqual(note('TLS: the server takes TLS 1.3, but 1.2 as well. If you can set that in your proxy, have it take 1.3 only (in nginx: ssl_protocols TLSv1.3).'));
+    expect(asked).toEqual([`${origin}/healthz`]);
+    outdated.clear();
+    oldTlsFailures.set(HOST, new Error('socket hang up'));
+    expect((await visit()).about('TLS')).toBeUndefined();
+    // Without https, as on this computer, there is no TLS at all.
+    asked.length = 0;
+    expect((await visit({ hostname: 'localhost' })).about('TLS')).toBeUndefined();
+    expect(asked).toEqual([]);
   });
 
   it('tells a Host header that a proxy changes from a name that is missing in the settings', async () => {

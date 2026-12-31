@@ -361,8 +361,7 @@ describe('safeFetch through a proxy', () => {
   const proxied: string[] = [];
   const proxy = createServer((req, res) => {
     proxied.push(`${req.method} ${req.url}`);
-    if (req.url === 'http://site.example/moved') res.writeHead(302, { Location: 'http://intranet.example/' }).end();
-    else res.end('through the proxy');
+    res.end('through the proxy');
   }).on('connect', (req, socket) => {
     proxied.push(`CONNECT ${req.url}`);
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -371,6 +370,7 @@ describe('safeFetch through a proxy', () => {
   beforeAll(() => new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve)));
   afterAll(() => void proxy.close());
   afterEach(() => {
+    vi.restoreAllMocks();
     options.proxyEnv = undefined;
     dnsAnswers.clear();
     proxied.length = 0;
@@ -384,11 +384,15 @@ describe('safeFetch through a proxy', () => {
 
   it('sends requests to it when Node uses one', async () => {
     useProxy();
-    expect((await safeFetch('http://site.example/a', { maxBytes: 1_000 })).data.toString()).toBe('through the proxy');
-    await expect(safeFetch('https://site.example/b', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError("Fetching https://site.example/b failed: the proxy didn't let the connector through (HTTP 403).", 'ERR_PROXY_TUNNEL'),
-    );
-    expect(proxied).toEqual(['GET http://site.example/a', 'CONNECT site.example:443']);
+    // Through a tunnel also for an http link, which the proxy could read and change otherwise.
+    for (const link of ['https://site.example/a', 'http://site.example/a']) {
+      await expect(safeFetch(link, { maxBytes: 1_000 })).rejects.toThrow(
+        new FetchError("Fetching https://site.example/a failed: the proxy didn't let the connector through (HTTP 403).", 'ERR_PROXY_TUNNEL'),
+      );
+    }
+    expect(proxied).toEqual(['CONNECT site.example:443', 'CONNECT site.example:443']);
+    expect((await safeFetch('http://127.0.0.1:1/a', { maxBytes: 1_000, allowPrivateNetwork: true })).data.toString()).toBe('through the proxy');
+    expect(proxied.at(-1)).toBe('GET http://127.0.0.1:1/a');
   });
 
   it('asks it for nothing on a private network, whose addresses it may reach', async () => {
@@ -398,8 +402,9 @@ describe('safeFetch through a proxy', () => {
     await expect(safeFetch('https://localhost/', { maxBytes: 1_000 })).rejects.toThrow(refused('localhost'));
     await expect(safeFetch('http://10.0.0.5/', { maxBytes: 1_000 })).rejects.toThrow('Refusing to fetch from 10.0.0.5: it is a private or reserved address.');
     expect(proxied).toEqual([]);
-    await expect(safeFetch('http://site.example/moved', { maxBytes: 1_000 })).rejects.toThrow(refused('intranet.example'));
-    expect(proxied).toEqual(['GET http://site.example/moved']);
+    const requests = fakeTransport(() => ({ status: 302, headers: { Location: 'http://intranet.example/' } }), ['site.example', 'intranet.example']);
+    await expect(safeFetch('https://site.example/moved', { maxBytes: 1_000 })).rejects.toThrow(refused('intranet.example'));
+    expect(requests.map(({ url }) => url.href)).toEqual(['https://site.example/moved']);
   });
 
   it('needs to look the name up itself, to know that it is not private', async () => {
@@ -407,7 +412,7 @@ describe('safeFetch through a proxy', () => {
     dnsAnswers.set('site.example', Object.assign(new Error('getaddrinfo ENOTFOUND site.example'), { code: 'ENOTFOUND', hostname: 'site.example' }));
     await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
       new FetchError(
-        "Fetching http://site.example/ failed: there is no site at site.example, or this computer can't look it up, which the connector needs even with a proxy. Check the link for typos.",
+        "Fetching https://site.example/ failed: there is no site at site.example, or this computer can't look it up, which the connector needs even with a proxy. Check the link for typos.",
         'ENOTFOUND',
       ),
     );
@@ -429,7 +434,7 @@ describe('safeFetch through a proxy', () => {
   it('names a proxy that cannot be found', async () => {
     useProxy({}, 'http://proxy.invalid:8080');
     await expect(safeFetch('http://site.example/', { maxBytes: 1_000 })).rejects.toThrow(
-      new FetchError("Fetching http://site.example/ failed: the proxy proxy.invalid can't be found. Check HTTPS_PROXY and HTTP_PROXY.", 'ENOTFOUND'),
+      new FetchError("Fetching https://site.example/ failed: the proxy proxy.invalid can't be found. Check HTTPS_PROXY and HTTP_PROXY.", 'ENOTFOUND'),
     );
   });
 
@@ -469,6 +474,62 @@ describe('safeFetch redirects from a public site', () => {
     ]);
     const result = await safeFetch('https://public.example/link', { maxBytes: 1_000 });
     expect(result).toMatchObject({ url: 'https://cdn.example/a.png', data: Buffer.from('ok') });
+  });
+});
+
+describe('safeFetch of an http link', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const HINT = 'The link starts with http://, but the connector only fetches over https, which the site may not offer.';
+  /** Has every connection fail with `error`. */
+  const failing = (error: Error) => {
+    vi.spyOn(https, 'request').mockImplementation((() => {
+      const request = Object.assign(new EventEmitter(), { end: () => queueMicrotask(() => request.emit('error', error)), destroy: () => {} });
+      return request;
+    }) as unknown as typeof https.request);
+  };
+
+  it('asks over https instead, also when it is redirected to one', async () => {
+    const requests = fakeTransport(({ url }) => (url.pathname === '/' ? { status: 302, headers: { Location: 'http://public.example:8080/a.png' } } : { status: 200, body: 'ok' }));
+    expect(await safeFetch('http://public.example/', { maxBytes: 1_000 })).toMatchObject({ url: 'https://public.example:8080/a.png', data: Buffer.from('ok') });
+    expect(requests.map(({ url }) => url.href)).toEqual(['https://public.example/', 'https://public.example:8080/a.png']);
+  });
+
+  it('says when the site sends whoever comes over https back to http', async () => {
+    const requests = fakeTransport(({ url }) => ({ status: 301, headers: { Location: url.href.replace('https:', 'http:') } }));
+    await expect(safeFetch('https://public.example/a', { maxBytes: 1_000 })).rejects.toThrow(
+      new FetchError("Fetching https://public.example/a failed: the site offers it only over http, which isn't encrypted, so the connector doesn't use it."),
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it('counts redirects to the same https address like any others', async () => {
+    const requests = fakeTransport(({ url }) => ({ status: 302, headers: { Location: url.href } }));
+    await expect(safeFetch('http://public.example/a', { maxBytes: 1_000, maxRedirects: 2 })).rejects.toThrow('Too many redirects fetching http://public.example/a.');
+    expect(requests).toHaveLength(3);
+  });
+
+  it('says that the site may have no https when it cannot be reached, unless that was asked for', async () => {
+    failing(Object.assign(new Error('connect ECONNREFUSED 8.8.8.8:443'), { code: 'ECONNREFUSED' }));
+    const refused = 'Fetching https://public.example/ failed: connect ECONNREFUSED 8.8.8.8:443';
+    await expect(safeFetch('http://public.example/', { maxBytes: 1_000 })).rejects.toThrow(new FetchError(`${refused}. ${HINT}`, 'ECONNREFUSED'));
+    await expect(safeFetch('https://public.example/', { maxBytes: 1_000 })).rejects.toThrow(new FetchError(refused, 'ECONNREFUSED'));
+  });
+
+  it('says the same when it does not answer in time', async () => {
+    const late = (link: string) => safeFetch(link, { maxBytes: 1_000, timeoutMs: 0 });
+    await expect(late('http://public.example/')).rejects.toThrow(new FetchError(`Timed out fetching https://public.example/. ${HINT}`, 'ETIMEDOUT'));
+    await expect(late('https://public.example/')).rejects.toThrow(new FetchError('Timed out fetching https://public.example/.', 'ETIMEDOUT'));
+  });
+
+  it('says so instead of quoting OpenSSL when the answer is in plain http', async () => {
+    const { url } = await serve((_req, res) => void res.end('ok'));
+    const address = url.replace('http:', 'https:');
+    await expect(safeFetch(address, { maxBytes: 1_000, allowPrivateNetwork: true })).rejects.toThrow(new FetchError(`Fetching ${address}/ failed: the site doesn't use https there`, 'EPROTO'));
+  });
+
+  it('leaves this computer as it is, where nothing goes over a network', async () => {
+    const { url } = await serve((_req, res) => void res.end('ok'));
+    expect(await safeFetch(url, { maxBytes: 1_000, allowPrivateNetwork: true })).toMatchObject({ url: `${url}/`, data: Buffer.from('ok') });
   });
 });
 
