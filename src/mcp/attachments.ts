@@ -107,7 +107,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
   /** Puts together the preview card of a link from what is given and what its page says, for {@link preparePost}. */
   const prepareCard = async (
     article: NonNullable<PostArguments['article']>,
-    { signal, reserve }: Call,
+    call: Call,
   ): Promise<Required<Pick<PreparedPost, 'article' | 'warnings'>>> => {
     const { url } = article;
     const [title, description, thumbnail] = [article.title, article.description, article.thumbnail].map(given);
@@ -118,21 +118,21 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
     const page: LinkPreview | undefined =
       title && description && thumbnail
         ? {}
-        : await fetchLinkPreview(url, { allowPrivateNetwork: sources.allowPrivateNetwork, signal }).catch((error: unknown) => {
+        : await fetchLinkPreview(url, { fetch: call.download, allowPrivateNetwork: sources.allowPrivateNetwork, signal: call.signal }).catch((error: unknown) => {
             unreadable = error instanceof FetchError ? ` ${sentence(error.message)}` : '';
             return undefined;
           });
-    const loaded = await reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
+    const loaded = await call.reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
     // The page's own preview image is a nice-to-have; post without it if it can't be used.
     let unreachable = '';
     const pageImage =
       !thumbnail && page?.imageUrl
-        ? await load(page.imageUrl, 'image', signal).catch((error: unknown) => {
+        ? await load(page.imageUrl, 'image', call).catch((error: unknown) => {
             if (error instanceof FetchError) unreachable = error.message;
             return undefined;
           })
         : undefined;
-    const image = thumbnail ? await load(thumbnail, 'image', signal) : pageImage;
+    const image = thumbnail ? await load(thumbnail, 'image', call) : pageImage;
     loaded(image ? [image.data] : [], COPIES.image);
     if (image) warnings.push(...pixelWarning(image, "The link preview's image"));
     // Whatever the card shows, the post would send people to a page that may not be there.
@@ -145,7 +145,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       );
     }
     if (!image) {
-      const why = unreachable ? `: the page's own could not be loaded. ${sentence(unreachable)}` : `${page ? ': the page offers none in JPEG, PNG or GIF' : ''}.`;
+      const why = unreachable ? `: the page's own could not be loaded. ${sentence(unreachable)}` : `${page ? ': the page offers none that LinkedIn takes' : ''}.`;
       warnings.push(`The link preview has no image${why} Pass article.thumbnail to add one.`);
     }
     return {
@@ -170,7 +170,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
   };
 
   const prepare = async (args: PostArguments, call: Call): Promise<PreparedPost> => {
-    const { signal, reserve } = call;
+    const { reserve } = call;
     checkOneAttachment(args);
     if (args.organization) {
       pageUrn(args.organization);
@@ -185,7 +185,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       // Together they may exceed what they can add up to by those loading when it is noticed.
       const loaded = await reserve(Math.min(args.images.length * largest * (1 + COPIES.image), MAX_REMOTE_IMAGES_BYTES + (PARALLEL_IMAGES - 1) * largest));
       const images = await mapParallel(args.images, PARALLEL_IMAGES, async ({ source, altText }) => {
-        const media = await load(source, 'image', signal);
+        const media = await load(source, 'image', call);
         size += media.data.length;
         if (mode === 'remote' && size > MAX_REMOTE_IMAGES_BYTES) {
           throw new UserInputError(`The images are larger than ${MAX_REMOTE_IMAGES_BYTES / 1024 / 1024} MB together. Use fewer or smaller ones.`);
@@ -199,7 +199,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
     }
     if (args.document) {
       const loaded = await reserve(maxMediaBytes('document', sources) * (1 + COPIES.document));
-      const media = await load(args.document.source, 'document', signal);
+      const media = await load(args.document.source, 'document', call);
       loaded([media.data], COPIES.document);
       warnings.push(...passwordWarning(media));
       // LinkedIn shows the title above the carousel: "Q3 results", not "Q3 results.pdf".
@@ -214,11 +214,11 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
         (thumbnailSource ? maxMediaBytes('image', sources) * (1 + COPIES.image) : 0);
       const loaded = await reserve(largest);
       // The small ones first, so that a mistake there shows before a large download.
-      const captions = captionsSource ? await load(captionsSource, 'captions', signal) : undefined;
+      const captions = captionsSource ? await load(captionsSource, 'captions', call) : undefined;
       if (captions) captions.data = utf8Captions(captions.data);
-      const thumbnail = thumbnailSource ? await load(thumbnailSource, 'image', signal) : undefined;
+      const thumbnail = thumbnailSource ? await load(thumbnailSource, 'image', call) : undefined;
       if (thumbnail) warnings.push(...pixelWarning(thumbnail, "The video's thumbnail"));
-      const media = await load(args.video.source, 'video', signal);
+      const media = await load(args.video.source, 'video', call);
       if (media.uploaded && (captions || thumbnail)) {
         throw new UserInputError('Captions and a thumbnail have to go to LinkedIn together with the video, which has been uploaded already. Leave them out, or pass a link to the video.');
       }

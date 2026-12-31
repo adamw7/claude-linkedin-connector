@@ -62,12 +62,12 @@ Options:
   --client-secret <secret> LinkedIn app Client Secret (default: $LINKEDIN_CLIENT_SECRET, else asks)
   --comments               Let Claude comment on and react to posts (needs the Community Management API)
   --pages                  Let Claude act as LinkedIn Pages you administer (needs the Community Management API)
-  --list-pages             Let Claude find those Pages by name and say how their posts did and how many follow them (needs
-                           the Community Management API, whose permission for it is to manage your Pages; the connector
-                           only reads)
+  --list-pages             Let Claude find those Pages by name and say how their posts did, who follows them and how often
+                           they are visited (needs the Community Management API, whose permission for it is to manage your
+                           Pages; the connector only reads)
   --statistics             Let Claude see how your posts did (needs the Community Management API)
-  --read-pages             Let Claude read the posts of LinkedIn Pages you administer, and the comments on them (needs
-                           the Community Management API)
+  --read-pages             Let Claude read the posts of LinkedIn Pages you administer, and the comments and reactions they
+                           get (needs the Community Management API)
   --no-comments, --no-pages, --no-list-pages, --no-statistics, --no-read-pages  Turn these off again
   --no-ask-approval        Leave it to Claude to ask you before anything is published, edited or deleted, instead of
                            having the connector ask

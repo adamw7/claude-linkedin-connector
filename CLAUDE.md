@@ -36,7 +36,7 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
 | Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, storage of the token, posts and drafts, `LINKEDIN_*` env vars |
 | MCP | `src/mcp/` | Tools (`tools/`, on the shared `toolkit.ts`; `server.ts` puts them together), transport agnostic |
 | Remote | `src/remote/` | The only code that may use Express; never uses local token storage; keeps no state other replicas would need |
-| Diagnosis | `src/doctor.ts` | The `doctor` command's checks |
+| Diagnosis | `src/doctor.ts`, `src/server-doctor.ts` | The `doctor` command's checks, of a local connector and of a remote server; only the latter may use `src/net/probe.ts`, which has none of `safeFetch`'s guards |
 | Composition root | `src/cli.ts` | CLI; imported only by `src/index.ts` |
 | Entry | `src/index.ts` | Loads the CLI, or says which Node.js it needs; imports nothing statically that an old version can't load |
 
@@ -46,7 +46,7 @@ Each layer imports only from layers below it; `test/architecture.test.ts` enforc
   configured. See `.claude/skills/add-linkedin-tool/SKILL.md` before adding or changing a tool.
 - User-written text sent to LinkedIn goes through `escapePostText` (posts, keeps company tags) or `escapeLittleText`
   (everything else), both in `src/linkedin/text.ts`.
-- What the connector asks the user to approve is worded in `src/mcp/wording/`, in each of its languages; all else is English, for Claude.
+- What the connector asks the user to approve, and what a remote server's consent and upload pages say, is worded in `src/mcp/wording/`, in each of its languages; all else is English, for Claude.
 - Errors the user can fix are `UserInputError`; their message reaches Claude verbatim, so write it for the user.
 - Security is load-bearing: third-party URLs go through `safeFetch`; local files are read only from
   `LINKEDIN_FILE_DIRS` (never in remote mode); media is checked by content, not extension.

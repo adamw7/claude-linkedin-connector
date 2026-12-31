@@ -5,8 +5,9 @@ import { basename, join } from 'node:path';
 import { build } from 'esbuild';
 
 /** The packages, for their licenses, and the files the worker looks for by these names. */
-export const CODEC_PACKAGES = ['@jsquash/jpeg', '@jsquash/png', '@jsquash/resize', '@jsquash/webp', 'libheif-js'].map((name) => `node_modules/${name}`);
+export const CODEC_PACKAGES = ['@jsquash/avif', '@jsquash/jpeg', '@jsquash/png', '@jsquash/resize', '@jsquash/webp', 'libheif-js'].map((name) => `node_modules/${name}`);
 const CODECS = [
+  '@jsquash/avif/codec/dec/avif_dec.wasm',
   '@jsquash/jpeg/codec/dec/mozjpeg_dec.wasm',
   '@jsquash/jpeg/codec/enc/mozjpeg_enc.wasm',
   '@jsquash/png/codec/pkg/squoosh_png_bg.wasm',

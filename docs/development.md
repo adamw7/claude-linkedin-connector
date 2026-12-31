@@ -28,7 +28,7 @@ tests: run it before every push. [`architecture.md`](architecture.md) has the co
 - **Keep to the layering** in [`architecture.md`](architecture.md#module-layering); a test fails otherwise.
 - **To add or change a tool** (`linkedin_*`), follow the checklist in
   [`add-linkedin-tool`](../.claude/skills/add-linkedin-tool/SKILL.md), a skill that Claude Code uses by itself.
-- **To word a question to the user**, add it to `Wording` in `src/mcp/wording/types.ts` and to each language next to it: it doesn't compile until all have
+- **To word a question to the user**, or what a page of the remote server says (`pages`), add it to `Wording` in `src/mcp/wording/types.ts` and to each language next to it: it doesn't compile until all have
   it. A new language is one more file there and a line in `index.ts`; name it in the README and the usage guide too.
 - **Test the exact requests and messages**, not fragments: the mutation tests show what a loose assertion misses.
 - **Add a line to the [changelog](../CHANGELOG.md)** under `## [Unreleased]` for everything users would notice, saying what
@@ -102,9 +102,9 @@ profile and checks that LinkedIn accepts the API version the connector sends, an
 one is retired. The options add:
 
 - `--statistics` reads the statistics of your posts (with `--publish` and `--video`, also those of the test video), and `--list-pages`
-  lists the Pages you have a role on and reads the statistics and followers of those you are super admin of (with `--publish` and
+  lists the Pages you have a role on and reads the statistics, followers and visits of those you are super admin of (with `--publish` and
   `--page`, also the statistics of the Page's test post). `--read-pages <id>` reads the
-  posts of the Page with that ID and the comments on them (with `--page` and `--comments`, also a comment of its own, to see whether
+  posts of the Page with that ID and the comments and reactions they got, and with `--list-pages` how its last video did (with `--page` and `--comments`, also a comment of its own, to see whether
   LinkedIn takes the escaping of posts in comments too). All need the Community Management API and a token with their scopes: sign in
   with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them.
@@ -117,7 +117,20 @@ one is retired. The options add:
 
 The `Live test` workflow runs it without options every Monday, and when the script, `src/linkedin/` or `src/mcp/errors.ts` changes.
 Without a sign-in, it checks only how LinkedIn refuses made-up credentials, and that the API version is less than nine months old, as
-LinkedIn retires one after about a year. When it says that it is time, run the script signed in with `LINKEDIN_API_VERSION` set to a
+LinkedIn retires one after about a year.
+
+**Signed in, every week.** On Mondays, and when you start it by hand, the workflow also signs in, if the repository has a token for it. It then reads your
+profile, and checks that LinkedIn accepts the API version the connector sends. Without one, it says in a warning that it didn't. To set it up:
+
+1. On [the token generator](https://www.linkedin.com/developers/tools/oauth/token-generator) of LinkedIn's developer portal, choose your app and only the scopes
+   `openid` and `profile`: with such a token, nobody could post in your name, should it leak.
+2. Store it: `gh secret set LIVE_TEST_ACCESS_TOKEN`, or under **Settings → Secrets and variables → Actions**.
+3. Store the app's Client ID and Client Secret as `LIVE_TEST_CLIENT_ID` and `LIVE_TEST_CLIENT_SECRET`, by which it finds out until when the token lasts.
+
+A token lasts 60 days, and LinkedIn renews none of these by itself. In the last week, the workflow fails, for which GitHub sends you an email: do steps 1 and 2 again.
+Pushes and pull requests never get the token.
+
+When it says that it is time, run the script signed in with `LINKEDIN_API_VERSION` set to a
 newer version, then make that the default in `src/linkedin/versions.ts`. Until then the connector switches to the closest version
 LinkedIn still has.
 

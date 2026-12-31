@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { escapeHtml, page, type PageOutcome } from '../html.js';
 import { type UploadKind, UPLOADS } from '../mcp/upload-page.js';
+import { en, WORDINGS, wordingFor } from '../mcp/wording/index.js';
+import type { Capability, PageWording, Wording } from '../mcp/wording/types.js';
 import type { OAuthClient } from './clients.js';
 
 const SECURITY_HEADERS = {
@@ -13,47 +15,60 @@ const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-export function sendPage(res: Response, status: number, title: string, body: string, outcome?: PageOutcome, headers: Record<string, string> = {}): void {
-  res.status(status).set({ ...SECURITY_HEADERS, ...headers }).type('html').send(page(title, body, outcome));
+/** The words for whoever opens a page: in the `configured` language or else the one their browser asks for, as nobody is signed in yet. */
+export function pageWords(req: Request, configured: string | undefined): Wording {
+  return wordingFor(configured ?? (req.acceptsLanguages(Object.keys(WORDINGS)) || undefined));
+}
+/** The two letters HTML has for the language of these words. */
+const codeOf = ({ language }: Wording): string => language.slice(0, 2);
+
+interface PageExtras {
+  outcome?: PageOutcome;
+  headers?: Record<string, string>;
+  words?: Wording;
+}
+
+export function sendPage(res: Response, status: number, title: string, body: string, { outcome, headers, words = en }: PageExtras = {}): void {
+  res.status(status).set({ ...SECURITY_HEADERS, ...headers }).type('html').send(page(title, body, outcome, codeOf(words)));
 }
 
 /** Turns down a request made in a browser. */
-export function sendErrorPage(res: Response, title: string, detail: string): void {
-  sendPage(res, 400, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`, 'problem');
+export function sendErrorPage(res: Response, words: Wording, problem: keyof PageWording['problems']): void {
+  const [title, detail] = words.pages.problems[problem];
+  sendPage(res, 400, title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p>`, { outcome: 'problem', words });
 }
 
 export interface ConsentPageInput {
+  words: Wording;
   client: OAuthClient;
   redirectUri: string;
   consent: string;
   csrf: string;
-  capabilities: string[];
+  capabilities: Capability[];
 }
 
-export function sendConsentPage(res: Response, input: ConsentPageInput): void {
-  const redirect = new URL(input.redirectUri);
-  const clientHost = input.client.kind === 'metadata-document' ? new URL(input.client.clientId).host : undefined;
-  const name = input.client.clientName ?? clientHost ?? 'An application';
+export function sendConsentPage(res: Response, { words, client, redirectUri, consent, csrf, capabilities }: ConsentPageInput): void {
+  const { pages } = words;
+  const redirect = new URL(redirectUri);
+  const clientHost = client.kind === 'metadata-document' ? new URL(client.clientId).host : undefined;
+  const name = client.clientName ?? clientHost ?? pages.anApplication;
   const loopback = redirect.protocol === 'http:';
+  // The words themselves need no escaping: only what goes into them is somebody else's.
   const body = `
-<h1>Connect LinkedIn to ${escapeHtml(name)}</h1>
-<p><strong>${escapeHtml(name)}</strong>${clientHost && input.client.clientName ? ` (${escapeHtml(clientHost)})` : ''} wants to use your LinkedIn account through this connector. It will be able to:</p>
-<ul role="list">${input.capabilities.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
-<p>LinkedIn will ask you to sign in and approve access, then send you back to <strong>${escapeHtml(redirect.host)}</strong>.</p>
-${
-  loopback
-    ? '<p class="warning">This application receives the result on your own computer (localhost). Only continue if you started this connection yourself just now.</p>'
-    : ''
-}
+<h1>${pages.connect(escapeHtml(name))}</h1>
+<p>${pages.wants(`<strong>${escapeHtml(name)}</strong>${clientHost && client.clientName ? ` (${escapeHtml(clientHost)})` : ''}`)}</p>
+<ul role="list">${capabilities.map((capability) => `<li>${pages.capabilities[capability]}</li>`).join('')}</ul>
+<p>${pages.signInNext(`<strong>${escapeHtml(redirect.host)}</strong>`)}</p>
+${loopback ? `<p class="warning">${pages.onThisComputer}</p>` : ''}
 <form method="post" action="/authorize">
-  <input type="hidden" name="consent" value="${escapeHtml(input.consent)}">
-  <input type="hidden" name="csrf" value="${escapeHtml(input.csrf)}">
+  <input type="hidden" name="consent" value="${escapeHtml(consent)}">
+  <input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
   <div class="actions">
-    <button type="submit" name="decision" value="deny">Cancel</button>
-    <button class="primary" type="submit" name="decision" value="approve" autofocus>Continue to LinkedIn</button>
+    <button type="submit" name="decision" value="deny">${pages.cancel}</button>
+    <button class="primary" type="submit" name="decision" value="approve" autofocus>${pages.toLinkedIn}</button>
   </div>
 </form>`;
-  sendPage(res, 200, `Connect LinkedIn to ${name}`, body);
+  sendPage(res, 200, pages.connect(name), body, { words });
 }
 
 /** What the upload page does: it sends each file on its own, as they are, with the ticket that follows the # in the address. */
@@ -72,10 +87,10 @@ const send = (file, say) => new Promise((resolve) => {
   request.setRequestHeader('X-Upload-Ticket', ticket);
   request.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
   request.setRequestHeader('Content-Type', 'application/octet-stream');
-  request.upload.onprogress = ({ loaded, total }) => say(loaded < total ? Math.floor((loaded / total) * 100) + ' %' : 'passing it on to LinkedIn …');
-  request.onerror = () => resolve({ error: 'the connection was lost. Choose it again.' });
+  request.upload.onprogress = ({ loaded, total }) => say(loaded < total ? Math.floor((loaded / total) * 100) + ' %' : texts.passingOn);
+  request.onerror = () => resolve({ reason: 'connectionLost' });
   request.onload = () => {
-    try { resolve(JSON.parse(request.responseText)); } catch { resolve({ error: 'it was refused (HTTP ' + request.status + '). It may be too large.' }); }
+    try { resolve(JSON.parse(request.responseText)); } catch { resolve({ reason: 'refused', detail: request.status }); }
   };
   request.send(file);
 });
@@ -85,11 +100,12 @@ input.addEventListener('change', async () => {
   for (const file of files) {
     const show = line();
     const say = (text) => show(file.name + ': ' + text);
-    say('waiting …');
-    const { receipt, error, error_description } = await send(file, say);
-    // The server's messages about a file start with its name.
-    if (receipt) say('uploaded');
-    else if (error[0] === '"') show(error);
+    say(texts.waiting);
+    const { receipt, reason, detail, error, error_description } = await send(file, say);
+    if (receipt) say(texts.uploaded);
+    else if (reason) say(texts[reason].replace('{}', detail));
+    // What the server says of a file in English starts with its name.
+    else if (error[0] === '"') show(texts.cantUse ? file.name + ': ' + texts.cantUse + ' ' + error : error);
     else say(error_description || error);
     if (receipt) receipts.push(receipt);
   }
@@ -103,29 +119,34 @@ input.addEventListener('change', async () => {
 copy.addEventListener('click', async () => {
   codes.select();
   try { await navigator.clipboard.writeText(codes.value); } catch { document.execCommand('copy'); }
-  note.textContent = 'Copied. Now go back to Claude and paste it.';
+  note.textContent = texts.copied;
 });
-if (!ticket) { input.disabled = true; line()('This link is not complete. Ask Claude for a new one, and open it as it is.'); }
+if (!ticket) { input.disabled = true; line()(texts.incomplete); }
 `;
 
 /** The page where the user uploads files for a post. It says nothing about them or their account, as anyone can open it: only the ticket in the link lets them upload. */
-export function sendUploadPage(res: Response, { kind, count }: { kind: UploadKind; count: number }): void {
-  const { noun, accept } = UPLOADS[kind];
+export function sendUploadPage(res: Response, words: Wording, { kind, count }: { kind: UploadKind; count: number }): void {
+  const { accept } = UPLOADS[kind];
+  const { title, heading, goesTo, notPublished, noScript, choose, copyThis, toPaste, copy, refused, tooLarge, ...said } = words.pages.upload;
   const nonce = randomBytes(16).toString('base64');
   const several = count > 1;
+  const what = kind === 'image' && several ? 'images' : kind;
+  // What the script says, in which it fills in the details. Within a script, only a < could end it.
+  const texts = JSON.stringify({ ...said, refused: refused('{}'), tooLarge: tooLarge('{}') }).replaceAll('<', '\\u003c');
   const body = `
-<h1>Upload ${several ? `${noun}s` : `${noun === 'image' ? 'an' : 'a'} ${noun}`} for your LinkedIn post</h1>
-<p>${several ? 'They go' : 'It goes'} to your LinkedIn account, ready for the post. <strong>Nothing is published</strong> until you say so in Claude.</p>
-<noscript><p class="warning">This page needs JavaScript. Turn it on, or give Claude a link to the file instead.</p></noscript>
-<p><input type="file" id="files" accept="${accept}" aria-label="Choose ${several ? `${noun}s` : `the ${noun}`}"${several ? ' multiple' : ''}></p>
+<h1>${heading[what]}</h1>
+<p>${goesTo[several ? 1 : 0]} <strong>${notPublished}</strong></p>
+<noscript><p class="warning">${noScript}</p></noscript>
+<p><input type="file" id="files" accept="${accept}" aria-label="${escapeHtml(choose[what])}"${several ? ' multiple' : ''}></p>
 <div id="list" role="status"></div>
 <div id="done" hidden>
-  <p>Copy this and paste it into your chat with Claude:</p>
-  <textarea class="address" id="codes" rows="4" readonly aria-label="What to paste into Claude"></textarea>
-  <div class="actions"><button class="primary" type="button" id="copy">Copy</button></div>
+  <p>${copyThis}</p>
+  <textarea class="address" id="codes" rows="4" readonly aria-label="${escapeHtml(toPaste)}"></textarea>
+  <div class="actions"><button class="primary" type="button" id="copy">${copy}</button></div>
   <p id="note" role="status"></p>
 </div>
-<script nonce="${nonce}">${UPLOAD_SCRIPT}</script>`;
+<script nonce="${nonce}">
+const texts = ${texts};${UPLOAD_SCRIPT}</script>`;
   const policy = `${SECURITY_HEADERS['Content-Security-Policy']}; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'`;
-  sendPage(res, 200, 'Upload for your LinkedIn post', body, undefined, { 'Content-Security-Policy': policy });
+  sendPage(res, 200, title, body, { headers: { 'Content-Security-Policy': policy }, words });
 }

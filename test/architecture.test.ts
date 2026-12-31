@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 //   auth, config                 — local sign-in and token storage, configuration
 //   mcp                          — the MCP server and its tools, transport agnostic
 //   remote                       — the HTTP transport and connector OAuth server
+//   doctor, server-doctor        — what is wrong with an installation, or a server
 //   cli                          — composition root
 //   index                        — starts the CLI, or explains why this Node.js version can't
 //
@@ -95,6 +96,11 @@ describe('architecture', () => {
 
   it('creates the JSON logger only in the composition root; other modules take a Logger', async () => {
     await everyFile((file) => /src\/(cli|remote\/logger)\.ts$/.test(file.path) || notImporting(/\bjsonLogger\(/)(file), 'only src/cli.ts may call jsonLogger');
+  });
+
+  // It has none of the guards of safeFetch, which are for addresses that Claude, or a page it read, may have chosen.
+  it('asks addresses without the guards of safeFetch only to diagnose a server, for its operator', async () => {
+    await everyFile((file) => file.path.endsWith('src/server-doctor.ts') || notImporting(/\/probe\.js'/)(file), 'only src/server-doctor.ts may import src/net/probe.ts');
   });
 
   it('calls the global fetch only from the LinkedIn clients; other outbound requests go through safeFetch', async () => {

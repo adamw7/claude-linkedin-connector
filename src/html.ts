@@ -84,11 +84,11 @@ const OUTCOME_PATHS: Record<PageOutcome, string> = {
   problem: 'M12 6.5v7M12 17v.01',
 };
 
-/** A minimal standalone page for OAuth screens; `body` must already be escaped. */
-export function page(title: string, body: string, outcome?: PageOutcome): string {
+/** A minimal standalone page for OAuth screens, in the language with this two-letter code; `body` must already be escaped. */
+export function page(title: string, body: string, outcome?: PageOutcome, language = 'en'): string {
   const icon = outcome ? `<svg class="outcome ${outcome}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="${OUTCOME_PATHS[outcome]}"/></svg>` : '';
   return `<!doctype html>
-<html lang="en">
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

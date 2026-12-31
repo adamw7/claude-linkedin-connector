@@ -59,13 +59,13 @@ function instructions(mode: Mode, engagement: boolean, reading: string, history:
 
 /** Says what of the user's Pages can be read, if anything. */
 const readingOf = (scopes: string[]): string =>
-  scopes.includes(READ_PAGES.scope) ? ' They also read the posts of LinkedIn Pages the user administers, and what people comment on them.' : '';
+  scopes.includes(READ_PAGES.scope) ? ' They also read the posts of LinkedIn Pages the user administers, what people comment on them, and how they react.' : '';
 
 /** Says whose posts there are statistics of, if any, and the followers of whom. */
 function statisticsOf(scopes: string[]): string {
   const [own, pages] = [scopes.includes(STATISTICS.scope), scopes.includes(LIST_PAGES.scope)];
-  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of, and how many follow those Pages' : ''}.`;
-  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow those Pages.' : '';
+  if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of, and how many follow and visit those Pages' : ''}.`;
+  return pages ? ' They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow and visit those Pages.' : '';
 }
 
 /** Builds the MCP server exposing the LinkedIn tools. */

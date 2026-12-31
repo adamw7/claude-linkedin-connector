@@ -40,7 +40,8 @@ Commands:
   logout    Delete the locally stored LinkedIn token.
   status    Show whether you are signed in to LinkedIn.
   doctor    Look for what keeps the connector from working, and say how to fix it. Uses the settings of Claude Code or, if
-            you added the connector there by hand, Claude Desktop.
+            you added the connector there by hand, Claude Desktop. With those of a remote server (PUBLIC_URL and the others),
+            it looks at that server, the way Claude reaches it.
   stdio     Run the MCP server over stdio, as Claude Desktop and Claude Code do. The default, except in a terminal,
             where no command shows this help.
   http      Run the remote MCP server (Streamable HTTP + OAuth). For claude.ai custom connectors.
@@ -249,6 +250,8 @@ const SETTINGS_FROM = 'LINKEDIN_CONNECTOR_SETTINGS_FROM';
 
 async function runDoctor(): Promise<void> {
   const { env } = process;
+  // Only a server has one: these are its settings, as in its container.
+  if (env.PUBLIC_URL) return runServerDoctor();
   // Those of this terminal, if it has any, are meant.
   const settings = env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN ? undefined : await claudeSettings();
   if (settings) {
@@ -261,12 +264,23 @@ async function runDoctor(): Promise<void> {
   const updates = updateCheck(config);
   await updates?.refresh();
   const findings = await examine({ config, version, keychain, auth, place: env[SETTINGS_FROM] ?? 'this terminal', updateNotice: updates?.notice });
+  report(findings, 'The connector works. What is marked ! is optional.', `${HOMEPAGE}#troubleshooting`);
+}
+
+/** The same for a remote server. */
+async function runServerDoctor(): Promise<void> {
+  const { examineServer, SERVER_GUIDE } = await import('./server-doctor.js');
+  report(await examineServer({ loadConfig: (warn) => loadRemoteConfig(process.env, warn) }), 'The server works. Look at what is marked !.', SERVER_GUIDE);
+}
+
+/** Prints what a doctor found; `works` is what to say when there is nothing to fix, only something to note, and `guide` where to read on. */
+function report(findings: Finding[], works: string, guide: string): void {
   console.log(`${NAME} ${VERSION}, Node.js ${process.versions.node}\n`);
   for (const { result, message } of findings) console.log(`${MARKS[result]} ${message}`);
   const count = (result: Finding['result']) => findings.filter((finding) => finding.result === result).length;
   const [problems, notes] = [count('problem'), count('note')];
-  const verdict = problems > 0 ? `${problems} problem${problems === 1 ? '' : 's'} to fix (✗).` : notes > 0 ? 'The connector works. What is marked ! is optional.' : 'All is well.';
-  console.log(`\n${verdict}${problems > 0 ? ` If that doesn't help, see ${HOMEPAGE}#troubleshooting` : ''}`);
+  const verdict = problems > 0 ? `${problems} problem${problems === 1 ? '' : 's'} to fix (✗).` : notes > 0 ? works : 'All is well.';
+  console.log(`\n${verdict}${problems > 0 ? ` If that doesn't help, see ${guide}` : ''}`);
   if (problems > 0) process.exitCode = 1;
 }
 

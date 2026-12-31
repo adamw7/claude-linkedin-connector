@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Docker image the way a deployment would (read-only, secret from a file, behind a Host check) and
-# checks that it starts, reports healthy, serves OAuth metadata, refuses unauthenticated MCP requests and
-# shuts down cleanly. Also checks that it refuses to start without SERVER_SECRET.
+# checks that it starts, reports healthy, serves OAuth metadata, refuses unauthenticated MCP requests, can look
+# for what is wrong with itself and shuts down cleanly. Also checks that it refuses to start without SERVER_SECRET.
 #
 # Usage: scripts/smoke-test-image.sh <image>
 set -euo pipefail
@@ -61,6 +61,10 @@ curl -fsS -H "Host: $host" "http://127.0.0.1:$port/.well-known/oauth-authorizati
 [ "$(status "$host" /mcp)" = 401 ] || fail "/mcp did not ask for a token"
 [ "$(status other.example /)" = 403 ] || fail "a request for another host was not refused"
 [ "$(status "127.0.0.1:$port" /healthz)" = 200 ] || fail "/healthz is not served to probes that use an IP address"
+
+echo "Has the doctor, run inside, find its settings and say that the made-up address leads nowhere"
+report="$(docker exec "$name" node dist/index.js doctor || true)"
+grep -q "^✓ Settings: complete, for https://$host\.$" <<<"$report" && grep -q "^✗ Address: https://$host can't be reached" <<<"$report" || fail "unexpected report: $report"
 
 echo "Shuts down cleanly on docker stop"
 docker stop "$name" >/dev/null

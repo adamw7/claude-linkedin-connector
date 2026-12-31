@@ -9,7 +9,7 @@
 //   package: anything `npm pack` takes; default: this checkout, built into npm-package/ (scripts/build-npm-package.mjs).
 //   E.g. claude-linkedin-connector@0.3.0 tests a release.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { FakeLinkedIn, MEMBER, overHttp } from '../test/helpers/fake-linkedin.ts';
-import { HEIC } from '../test/helpers/images.ts';
+import { AVIF, HEIC } from '../test/helpers/images.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const spec = process.argv[2];
@@ -192,8 +192,9 @@ async function main() {
     if (!spec) {
       console.log('Converts a photo with the codecs in the package, and has the doctor look at it all');
       writeFileSync(join(folder, 'IMG_1.HEIC'), HEIC);
-      const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'A photo', images: [{ source: 'IMG_1.HEIC' }] } });
-      check(content.some((item) => item.type === 'image' && item.mimeType === 'image/jpeg'), 'the HEIC photo was not converted', content);
+      writeFileSync(join(folder, 'IMG_2.avif'), AVIF);
+      const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Photos', images: [{ source: 'IMG_1.HEIC' }, { source: 'IMG_2.avif' }] } });
+      check(content.filter((item) => item.type === 'image' && item.mimeType === 'image/jpeg').length === 2, 'the HEIC photo or the AVIF image was not converted', content);
       const doctor = await run(bin, ['doctor'], local);
       check(doctor.status === 0 && doctor.stdout.includes('✓ LinkedIn app') && doctor.stdout.includes('✓ Sign-in: Signed in as Ada Lovelace'), 'the doctor found a problem', doctor);
     }
@@ -222,10 +223,11 @@ async function main() {
     check(signIns.length === 1 && linkedin.posts.length === 1, 'expected one sign-in and one post', linkedin.requests.map(({ method, url }) => `${method} ${url.pathname}`));
     await signedOut.client.close();
 
-    console.log('Starts the remote server, serves OAuth metadata and shuts down on SIGTERM');
+    console.log('Starts the remote server, serves OAuth metadata, has the doctor look at it and shuts down on SIGTERM');
     const port = await freePort();
     const publicUrl = `http://127.0.0.1:${port}`;
-    const server = spawn(bin, ['http'], { cwd: work, env: { ...local, PUBLIC_URL: publicUrl, PORT: String(port), LINKEDIN_ALLOWED_MEMBERS: '*' } });
+    const secret = randomBytes(32).toString('base64');
+    const server = spawn(bin, ['http'], { cwd: work, env: { ...local, PUBLIC_URL: publicUrl, PORT: String(port), LINKEDIN_ALLOWED_MEMBERS: '*', SERVER_SECRET: secret } });
     children.push(server);
     let logs = '';
     server.stderr.on('data', (chunk) => (logs += chunk));
@@ -235,6 +237,10 @@ async function main() {
     check(metadata.issuer === publicUrl, 'unexpected authorization server metadata', metadata);
     const mcp = await fetch(`${publicUrl}/mcp`);
     check(mcp.status === 401, `/mcp answered ${mcp.status} without a token instead of 401`);
+    if (!spec) {
+      const doctor = await run(bin, ['doctor'], { ...local, PUBLIC_URL: publicUrl, PORT: String(port), LINKEDIN_ALLOWED_MEMBERS: '*', SERVER_SECRET: secret });
+      check(doctor.status === 0 && doctor.stdout.includes('✓ Secret: ') && doctor.stdout.includes('\n\nAll is well.'), 'the doctor found a problem with the server', doctor);
+    }
     server.kill('SIGTERM');
     const code = await exited(server, 15_000);
     check(code === 0 && logs.includes('"event":"shutting_down"'), `exited with ${code} on SIGTERM`, logs);

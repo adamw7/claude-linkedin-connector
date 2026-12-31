@@ -80,8 +80,8 @@ More things to try. Those marked ¹ work in local mode only, and those marked ²
 | Search your connections | "Which marketing directors do I know?", "Who did I connect with this year?" or "How many of my connections work at each company? Top 10." |
 | Work on your profile ¹ | "Suggest a better headline and summary for my LinkedIn profile." |
 | Comment and react ² | "Comment 'Congratulations!' on \<post URL>", "Reply 'Thanks, see you there!' to \<comment link>", "Like \<comment link>" or "Take back my like on \<post URL>" |
-| Read a Page's posts and comments ² | "What did people comment on Acme's last post?" or "Which of Acme's posts mention the 2.0 release?" |
-| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" "How did Acme's posts do last week?" or "How many new followers did Acme get this month?" |
+| Read a Page's posts and comments ² | "What did people comment on Acme's last post?", "How many liked it?" or "Which of Acme's posts mention the 2.0 release?" |
+| See how posts did ² | "How did my last post do?", "How did reactions to my posts develop last month, day by day?" "Which of my last five posts did best?" "How did Acme's posts do last week?", "How many new followers did Acme get this month, and in which industries do they work?" or "How often was Acme's Page visited last month?" |
 | Post as a Page ² | "Post this as Acme." |
 | Sign out ¹ | "Sign me out of LinkedIn." |
 
@@ -161,9 +161,9 @@ A post takes one kind of attachment:
 | Poll | A question of up to 140 characters and 2 to 4 options of up to 30, open for 1, 3, 7 or 14 days (a week unless you say otherwise) |
 | Repost | Someone's post, with your text above it |
 
-- **iPhone photos (HEIC) and WebP images are converted** to JPEG, or to PNG if parts of them are see-through, up to 50 megapixels (12 with a remote
-  server). The copy doesn't say where a photo was taken.
-- **Convert other formats first**: AVIF and TIFF images to JPEG or PNG, Keynote and Pages files to PDF, MOV and other videos to MP4.
+- **iPhone photos (HEIC), WebP and AVIF images are converted** to JPEG, or to PNG if parts of them are see-through, up to 50 megapixels (with a
+  remote server 12, or 8 for AVIF). The copy doesn't say where a photo was taken.
+- **Convert other formats first**: TIFF and SVG images to JPEG or PNG, Keynote and Pages files to PDF, MOV and other videos to MP4.
 - **Videos above 50 MB can take too long** on a slow connection: Claude may stop waiting for the upload, and the post may then
   not go out. LinkedIn may still be processing a video when Claude says the post is published, and leaves out captions it can't
   process.
@@ -240,6 +240,8 @@ Both have to be [turned on](../README.md#tools) and need extra access from Linke
   on Acme's last post?" Claude gets the text and date of each comment, but not the name of who wrote it, which LinkedIn doesn't
   tell: its link shows it. The Page has to be one you're super admin of. Anyone can write a comment, so before you approve what
   Claude makes of one, check that it is what you want.
+- **For the reactions to a Page's post or a comment on it**, the same setting does. Claude gets how many there are of each kind, but not the names of who reacted:
+  open the post to see those.
 - **Posting as a Page** works for Pages you're a super admin or content admin of. With **List my LinkedIn Pages** turned on, just
   name the Page. Otherwise give the number in the address of its admin view, `linkedin.com/company/<ID>/admin/`, or that address:
   the public one usually has a name instead. A Page's posts are always public.
@@ -252,11 +254,15 @@ within a period or, for up to 92 days at once, day by day. If LinkedIn refuses o
 
 - **Not counted by day**: members reached, link clicks, new followers and profile views, nor the impressions of a single post.
 - **For a post with a video**, it can also say how often the video was played for 2 seconds or more, by how many people, and for how long in all.
-  LinkedIn has these numbers for a year, only for your own posts, and only the plays by day or for a period.
+  LinkedIn has these numbers for a year, and only the plays by day or for a period. For the videos of a Page, turn on **Read my LinkedIn Pages** as well as
+  **List my LinkedIn Pages**: LinkedIn has their numbers for six months, only in all, and counts a play from 3 seconds on.
 - **For the posts of a Page** you're super admin of, turn on **List my LinkedIn Pages** instead, or both. LinkedIn counts the past 12
   months only, clicks of any kind instead of link clicks, a single post only in all, and members reached by day but not for a period.
 - **For the followers of a Page** you're super admin of, turn on **List my LinkedIn Pages** too. Claude says how many there are, and how many are new
-  in a period or each day, by themselves and through ads. LinkedIn counts them for the past 12 months, up to two days ago, and doesn't tell who they are.
+  in a period or each day, by themselves and through ads. LinkedIn counts them for the past 12 months, up to two days ago. It doesn't tell who they are, but
+  Claude can say what they have in common: the largest groups by industry, job function, seniority, country, area and size of their company.
+- **For the visits to a Page** you're super admin of, the same setting does: how often the Page itself was looked at in a period or each day, and each day by how
+  many members. LinkedIn doesn't tell who they were.
 - **To compare posts**, just ask, for example "Which of my last five posts did best?" Claude can look at up to 20 at once.
 - **The numbers lag behind** and can differ a little from what linkedin.com shows. The connector also keeps them for an hour: ask for the very latest if you
   need those.

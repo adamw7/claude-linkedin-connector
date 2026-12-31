@@ -259,7 +259,7 @@ describe('linkedin_get_post_statistics', () => {
       expect((await ask(h, { metrics: ['videoPlays', 'reactions'] })).data).toEqual({ statistics: { reactions: 8 }, missing: [{ metrics: ['videoPlays'], reason: single }] });
       h.linkedin.requests.length = 0;
       h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
-      const own = "The connector has the numbers of videos only for the user's own posts.";
+      const own = 'The numbers of the videos of a Page need "Read my LinkedIn Pages" (LINKEDIN_READ_PAGES) turned on for this connector.';
       expect((await ask(h, { organization: '5', post })).text).toBe(`${metrics.join(', ')}: ${own}`);
       expect((await ask(h, { organization: '5', posts: [post, 'urn:li:share:7'] })).text).toBe(`${metrics.join(', ')}: ${own}`);
       expect(h.linkedin.requests).toEqual([]);
@@ -268,6 +268,112 @@ describe('linkedin_get_post_statistics', () => {
         statistics: { clicks: 9 },
         missing: [{ metrics: ['videoPlays'], reason: own }, { metrics: ['saves'], reason: "LinkedIn doesn't count this for a Page's posts." }],
       });
+    });
+  });
+
+  describe("of the videos of a Page's posts", () => {
+    const scopes = [...DEFAULT_SCOPES, 'rw_organization_admin', 'r_organization_social'];
+    const metrics = ['videoPlays', 'videoViewers', 'videoSecondsWatched'];
+    const [video, text] = ['urn:li:ugcPost:7', 'urn:li:share:8'];
+    const admin = async () => {
+      const h = await harness({ scopes });
+      h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+      h.linkedin.pageVideos[video!] = { VIDEO_VIEW: 40, VIEWER: 30, TIME_WATCHED_FOR_VIDEO_VIEWS: 90_400 };
+      return h;
+    };
+    const ask = (h: Harness, args: object) => call(h, 'linkedin_get_post_statistics', { organization: '5', ...args });
+    const asked = (h: Harness) => h.linkedin.requests.map(({ url }) => decodeURIComponent(url.pathname + url.search));
+    const none = 'LinkedIn has no numbers for this: the post has no video, or nobody has played it in the past six months.';
+    const noVideo = 'This post has no video: LinkedIn gives the posts of a Page that have one a ugcPost URN.';
+
+    it('gives them with those of the post itself, or alone, each with a request', async () => {
+      const h = await admin();
+      expect((await ask(h, { post: video, metrics: [...metrics, 'reactions'] })).data).toEqual({
+        postUrn: video,
+        url: `https://www.linkedin.com/feed/update/${video}/`,
+        organization: 'urn:li:organization:5',
+        statistics: { videoPlays: 40, videoViewers: 30, videoSecondsWatched: 90, reactions: 5 },
+      });
+      const request = (type: string) => `/rest/videoAnalytics?q=entity&entity=${video}&type=${type}&aggregation=ALL`;
+      expect(asked(h)).toEqual([...['VIDEO_VIEW', 'VIEWER', 'TIME_WATCHED_FOR_VIDEO_VIEWS'].map(request), `/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=urn:li:organization:5&ugcPosts=List(${video})`]);
+      // Alone, they take no request for the others.
+      const alone = await admin();
+      expect((await ask(alone, { post: video, metrics: ['videoPlays'] })).data!.statistics).toEqual({ videoPlays: 40 });
+      expect(asked(alone)).toEqual([request('VIDEO_VIEW')]);
+      // They are kept for an hour.
+      expect((await ask(h, { post: video, metrics })).data).toMatchObject({ statistics: { videoPlays: 40, videoViewers: 30, videoSecondsWatched: 90 }, countedAt: expect.any(String) });
+      expect(h.linkedin.requests).toHaveLength(4);
+    });
+
+    it('says when there are none, or can be none', async () => {
+      const h = await admin();
+      expect((await ask(h, { post: 'urn:li:ugcPost:9', metrics })).data).toMatchObject({ statistics: {}, missing: [{ metrics, reason: none }] });
+      h.linkedin.requests.length = 0;
+      expect((await ask(h, { post: text, metrics })).text).toBe(`${metrics.join(', ')}: ${noVideo}`);
+      const own = await harness({ scopes: [...scopes, 'r_member_postAnalytics'] });
+      expect((await ask(own, { post: text, metrics: ['videoPlays', 'saves'] })).text).toBe(`videoPlays: ${noVideo} saves: LinkedIn doesn't count this for a Page's posts.`);
+      expect((await ask(h, { metrics })).text).toBe(`${metrics.join(', ')}: LinkedIn counts this only for single posts. Pass the one with the video as post, or several as posts.`);
+      expect(h.linkedin.requests).toEqual([]);
+    });
+
+    it('compares posts by them, also with some that have no video', async () => {
+      const h = await admin();
+      const posts = (await ask(h, { posts: [video, text, 'urn:li:ugcPost:9'], metrics: ['videoPlays', 'clicks'] })).data!.posts;
+      expect(posts.map(({ statistics, missing }: any) => [statistics, missing])).toEqual([
+        [{ videoPlays: 40, clicks: 9 }, undefined],
+        [{ clicks: 9 }, [{ metrics: ['videoPlays'], reason: noVideo }]],
+        [{ clicks: 9 }, [{ metrics: ['videoPlays'], reason: none }]],
+      ]);
+      h.linkedin.requests.length = 0;
+      const plays = (await ask(h, { posts: [text, video], metrics: ['videoPlays'], refresh: true })).data!.posts;
+      expect(plays.map(({ statistics }: any) => statistics)).toEqual([{}, { videoPlays: 40 }]);
+      expect(h.linkedin.requests).toHaveLength(1);
+      expect((await ask(h, { posts: [text, 'urn:li:share:10'], metrics: ['videoPlays'] })).text).toBe(`videoPlays: ${noVideo}`);
+    });
+
+    it('gives what it can when LinkedIn refuses some, and says why there is nothing when it refuses all', async () => {
+      const h = await admin();
+      h.linkedin.on('/rest/videoAnalytics', ({ url }) => (url.searchParams.get('type') === 'VIEWER' ? Response.json({ message: 'Not now' }, { status: 400 }) : undefined));
+      expect((await ask(h, { post: video, metrics })).data).toMatchObject({
+        statistics: { videoPlays: 40, videoSecondsWatched: 90 },
+        missing: [{ metrics: ['videoViewers'], reason: expect.stringContaining('Not now') }],
+      });
+      expect(await ask(h, { post: video, metrics: ['videoViewers'] })).toMatchObject({ isError: true, text: expect.stringContaining('Not now') });
+      expect(await ask(h, { posts: [video, 'urn:li:ugcPost:9'], metrics: ['videoViewers'] })).toMatchObject({ isError: true, text: expect.stringContaining('Not now') });
+
+      expect((await ask(h, { post: video, metrics: ['videoViewers', 'clicks'] })).data).toMatchObject({ statistics: { clicks: 9 }, missing: [{ metrics: ['videoViewers'] }] });
+      // Once the day's requests are used up, no more are made.
+      h.linkedin.reset();
+      h.linkedin.refuse('/rest/videoAnalytics', 429, 'Too many');
+      h.linkedin.requests.length = 0;
+      expect((await ask(h, { posts: Array.from({ length: 12 }, (_, index) => `urn:li:ugcPost:${index + 20}`), metrics: ['videoPlays'] })).text).toContain("LinkedIn's rate limit was reached");
+      expect(h.linkedin.requests).toHaveLength(1);
+      h.linkedin.reset();
+      h.linkedin.validTokens.clear();
+      expect((await ask(h, { post: video, metrics })).text).toContain('LinkedIn rejected the access token');
+    });
+
+    it('has the user sign in again when the sign-in predates reading Pages', async () => {
+      const h = await admin();
+      h.auth.scopes = [...DEFAULT_SCOPES, 'rw_organization_admin'];
+      expect((await ask(h, { post: video, metrics })).text).toMatch(/^Your LinkedIn sign-in predates turning on "Read my LinkedIn Pages"/);
+      expect((await ask(h, { post: video })).isError).toBe(false);
+      expect((await ask(h, { post: video, metrics: ['clicks', 'videoPlays'] })).isError).toBe(true);
+    });
+
+    it('is offered with both settings only', async () => {
+      const offered = async (scopes: string[]) => {
+        const { description, inputSchema } = (await offeredTools(await harness({ scopes }))).linkedin_get_post_statistics!;
+        const { items, description: defaults } = (inputSchema.properties as any).metrics;
+        return { description: description!, metrics: items.enum as string[], defaults: defaults as string };
+      };
+      const both = await offered(scopes);
+      expect(both.metrics).toEqual(['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'clicks', ...metrics]);
+      expect(both.defaults).toBe('What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page; those of videos only for single posts.');
+      expect(both.description).toMatch(/a single post's only in all\. The number of plays, viewers and seconds watched of a video takes a request each\.$/);
+      const all = await offered([...scopes, 'r_member_postAnalytics']);
+      expect(all.defaults).toMatch(/Those of videos are of single posts\.$/);
+      expect((await offered([...DEFAULT_SCOPES, 'rw_organization_admin'])).metrics).not.toContain('videoPlays');
     });
   });
 
@@ -517,7 +623,7 @@ describe("statistics of a Page's posts", () => {
       metrics: ['impressions', 'membersReached', 'reactions', 'comments', 'reposts', 'saves', 'sends', 'linkClicks', 'premiumButtonClicks', 'followersGained', 'profileViews', 'videoPlays', 'videoViewers', 'videoSecondsWatched', 'clicks'],
       defaults: 'What to count. Defaults to impressions, membersReached, reactions, comments, reposts, and clicks for a Page; to compare the user\'s own posts, to impressions, reactions, comments. Those of videos are of single posts of the user\'s own.',
     });
-    expect(both.client.getInstructions()).toContain("They also say how the user's own posts did, and those of LinkedIn Pages they are super admin of, and how many follow those Pages.\n");
+    expect(both.client.getInstructions()).toContain("They also say how the user's own posts did, and those of LinkedIn Pages they are super admin of, and how many follow and visit those Pages.\n");
 
     const pages = await admin([...DEFAULT_SCOPES, 'rw_organization_admin']);
     expect(await tool(pages)).toMatchObject({
@@ -525,7 +631,7 @@ describe("statistics of a Page's posts", () => {
       organization: expect.stringMatching(/^The LinkedIn Page: its organization ID, /),
       metrics: Object.keys(LAST_YEAR),
     });
-    expect(pages.client.getInstructions()).toContain('and edit or delete them. They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow those Pages.\n');
+    expect(pages.client.getInstructions()).toContain('and edit or delete them. They also say how the posts of LinkedIn Pages the user is super admin of did, and how many follow and visit those Pages.\n');
     expect((await statistics(pages, {})).data!.statistics).toEqual(LAST_YEAR);
     expect((await call(pages, 'linkedin_get_post_statistics')).text).toBe(
       'Statistics of your own posts need "Post statistics" (LINKEDIN_STATISTICS) turned on for this connector (Community Management API). Pass "organization" for those of a Page.',
@@ -636,11 +742,120 @@ describe('linkedin_get_page_followers', () => {
     expect((await followers()).text).toBe('LinkedIn rejected the request (HTTP 400): Bad URN.');
   });
 
+  it('says what they have in common, by name, the largest groups first', async () => {
+    const { h, followers } = await admin();
+    const group = (field: string, id: string, organicFollowerCount: number) => ({ [field]: id, followerCounts: { organicFollowerCount, paidFollowerCount: 7 } });
+    h.linkedin.audience = {
+      followerCountsByIndustry: [group('industry', 'urn:li:industry:96', 5), group('industry', 'urn:li:industry:4', 33), group('industry', 'urn:li:industry:9999', 2)],
+      followerCountsByFunction: [group('function', 'urn:li:function:22', 12)],
+      followerCountsBySeniority: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((id) => group('seniority', `urn:li:seniority:${id}`, 100 - id)),
+      followerCountsByGeoCountry: [group('geo', 'urn:li:geo:103644278', 60)],
+      followerCountsByGeo: [group('geo', 'urn:li:geo:90009626', 84)],
+      followerCountsByStaffCountRange: [group('staffCountRange', 'SIZE_1', 29), group('staffCountRange', 'SIZE_2_TO_10', 6), group('staffCountRange', 'SIZE_10001_OR_MORE', 3), { staffCountRange: 'SIZE_11_TO_50' }, { followerCounts: { organicFollowerCount: 1 } }],
+    };
+    Object.assign(h.linkedin.names, { industries: { 96: 'IT Services', 4: 'Software Development' }, functions: { 22: 'Quality Assurance', 23: 'Real Estate' }, geo: { 103644278: 'United States', 90009626: 'London Area' } });
+    const by = async (...audience: string[]) => (await followers({ audience })).data!.audience;
+    expect(await by('industry', 'function', 'country', 'area', 'companySize')).toEqual([
+      { by: 'industry', groups: [{ name: 'Software Development', followers: 33 }, { name: 'IT Services', followers: 5 }, { urn: 'urn:li:industry:9999', followers: 2 }] },
+      { by: 'function', groups: [{ name: 'Quality Assurance', followers: 12 }] },
+      { by: 'country', groups: [{ name: 'United States', followers: 60 }] },
+      { by: 'area', groups: [{ name: 'London Area', followers: 84 }] },
+      { by: 'companySize', groups: [{ name: '1 employee', followers: 29 }, { name: '2 to 10 employees', followers: 6 }, { name: '10001 or more employees', followers: 3 }] },
+    ]);
+    const asked = h.linkedin.requests.map(({ url, headers }) => [decodeURIComponent(url.pathname + url.search), headers.has('linkedin-version')]);
+    expect(asked).toEqual(expect.arrayContaining([
+      [`/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${organization}`, true],
+      ['/v2/industryTaxonomyVersions/DEFAULT/industries?ids=List(4,96,9999)', false],
+      ['/v2/functions?start=0&count=100', false],
+      ['/v2/geo?ids=List(103644278)', false],
+      ['/v2/geo?ids=List(90009626)', false],
+    ]));
+    // How many follow the Page, how many are new, and those.
+    expect(asked).toHaveLength(7);
+    // Kept for an hour, and the ten largest; the names of these are LinkedIn's own, which needn't be asked for.
+    h.linkedin.requests.length = 0;
+    expect((await by('seniority', 'seniority'))).toEqual([
+      { by: 'seniority', groups: ['Unpaid', 'Training', 'Entry-level', 'Senior', 'Manager', 'Director', 'Vice President (VP)', 'Chief X Officer (CxO)', 'Partner', 'Owner'].map((name, index) => ({ name, followers: 99 - index })) },
+    ]);
+    expect(h.linkedin.requests).toEqual([]);
+  });
+
+  it('gives the URNs of what LinkedIn does not name, and nothing for a Page without followers', async () => {
+    const { h, followers } = await admin();
+    expect((await followers({ audience: ['industry'] })).data!.audience).toEqual([{ by: 'industry', groups: [] }]);
+    expect(h.linkedin.find('GET', '/v2/')).toEqual([]);
+    const { h: other, followers: ofOther } = await admin();
+    other.linkedin.audience = { followerCountsByGeoCountry: [{ geo: 'urn:li:geo:1', followerCounts: { organicFollowerCount: 3 } }] } as never;
+    other.linkedin.refuse('/v2/geo', 403, 'Not enough permissions');
+    expect((await ofOther({ audience: ['country'] })).data!.audience).toEqual([{ by: 'country', groups: [{ urn: 'urn:li:geo:1', followers: 3 }] }]);
+    expect((await ofOther({ audience: ['age'] })).isError).toBe(true);
+    expect((await ofOther({ audience: [] })).isError).toBe(true);
+  });
+
   it('is offered only with the setting that lists Pages', async () => {
     expect((await offeredTools(await harness({ scopes: LIST_PAGES_SCOPES }))).linkedin_get_page_followers!.description).toBe(
       'Says how many follow a LinkedIn Page the signed-in member is super admin of, and how many new followers it got in a period, or on each day of it. ' +
-        "LinkedIn doesn't tell who they are. It counts new ones for the past 12 months, up to 2 days ago.",
+        "LinkedIn doesn't tell who they are, but with audience, what they do and where. It counts new ones for the past 12 months, up to 2 days ago.",
     );
     expect(await offeredTools(await harness({ scopes: [...STATISTICS_SCOPES, ...PAGE_SCOPES] }))).not.toHaveProperty('linkedin_get_page_followers');
+  });
+});
+
+describe('linkedin_get_page_visits', () => {
+  const organization = 'urn:li:organization:5';
+  const admin = async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-30T01:00:00Z');
+    const h = await harness({ scopes: LIST_PAGES_SCOPES, clock });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR'], ['6', 'CONTENT_ADMINISTRATOR']];
+    return { h, visits: (args: object = {}) => call(h, 'linkedin_get_page_visits', { organization: '5', ...args }) };
+  };
+
+  it('says how often a Page was looked at in a period, and on each day of it by how many', async () => {
+    const { h, visits } = await admin();
+    const period = { from: '2026-10-31', to: '2026-11-02' };
+    expect((await visits(period)).data).toEqual({ organization, ...period, views: 60 });
+    expect(h.linkedin.requests.map(({ url }) => decodeURIComponent(url.pathname + url.search))).toEqual([
+      `/rest/organizationPageStatistics?q=organization&organization=${organization}&timeIntervals=(timeRange:(start:${Date.UTC(2026, 9, 31)},end:${Date.UTC(2026, 10, 3)}),timeGranularityType:DAY)`,
+    ]);
+    expect((await visits({ ...period, daily: true })).data).toEqual({
+      organization,
+      ...period,
+      views: 60,
+      days: [{ date: '2026-10-31', views: 10, visitors: 1 }, { date: '2026-11-01', views: 20, visitors: 2 }, { date: '2026-11-02', views: 30, visitors: 3 }],
+      countedAt: '2026-12-30T01:00:00.000Z',
+    });
+    expect(h.linkedin.requests).toHaveLength(1);
+  });
+
+  it('counts the past month unless it is told which days, and leaves out what LinkedIn does not say', async () => {
+    const { h, visits } = await admin();
+    expect((await visits()).data).toMatchObject({ from: '2026-11-30', to: '2026-12-30' });
+    expect((await visits({ to: '2026-10-31' })).data).toMatchObject({ from: '2026-10-01', to: '2026-10-31' });
+    const element = (day: string | undefined, allPageViews?: object) => ({ ...(day && { timeRange: { start: Date.parse(day) } }), totalPageStatistics: { views: { allPageViews } } });
+    h.linkedin.on('/rest/organizationPageStatistics', () => Response.json({ elements: [element('2026-12-03', { pageViews: 4 }), element('2026-12-01', { pageViews: 5, uniquePageViews: 0 }), element('2026-12-02'), element(undefined, { pageViews: 9 }), {}] }));
+    expect((await visits({ from: '2026-12-01', daily: true })).data).toMatchObject({ views: 9, days: [{ date: '2026-12-01', views: 5, visitors: 0 }, { date: '2026-12-03', views: 4 }] });
+    h.linkedin.reset();
+    h.linkedin.on('/rest/organizationPageStatistics', () => Response.json({}));
+    expect((await visits({ from: '2026-12-02', daily: true })).data).toMatchObject({ views: 0, days: [] });
+  });
+
+  it('refuses periods that make no sense, or too many days, before asking', async () => {
+    const { h, visits } = await admin();
+    expect((await visits({ from: '2026-12-31' })).text).toBe('2026-12-31 is still to come. Pass an earlier day as from.');
+    expect((await visits({ from: '2026-10-02', to: '2026-10-01' })).text).toBe('from (2026-10-02) is later than to (2026-10-01), so nothing can match. Swap the dates.');
+    expect((await visits({ from: '2026-01-01', to: '2026-04-03', daily: true })).text).toBe('That is 93 days; one call gives the numbers of 92 at most. Make several, or leave out daily for the sums.');
+    expect((await visits({ since: '2026-10-01' })).text).toContain('Unrecognized key: "since"');
+    expect(h.linkedin.requests).toEqual([]);
+    expect((await visits({ from: '2026-01-01', to: '2026-04-02', daily: true })).data!.days).toHaveLength(92);
+  });
+
+  it('says who gets them when LinkedIn refuses, and is offered only with the setting that lists Pages', async () => {
+    const { visits } = await admin();
+    expect((await visits({ organization: '6' })).text).toBe(
+      "LinkedIn didn't give the visits of the Page https://www.linkedin.com/company/6/: Not an administrator. Only a Page's super admins get them: " +
+        "check your role on the Page, and that it is the right one. Signing in again won't help with that.",
+    );
+    expect(await offeredTools(await harness({ scopes: [...STATISTICS_SCOPES, ...PAGE_SCOPES] }))).not.toHaveProperty('linkedin_get_page_visits');
   });
 });

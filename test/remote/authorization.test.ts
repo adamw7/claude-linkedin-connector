@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES } from '../../src/config.js';
+import { WORDINGS } from '../../src/mcp/wording/index.js';
 import { FetchError } from '../../src/net/safe-fetch.js';
 import { fetchFailed, MEMBER } from '../helpers/fake-linkedin.js';
 import { approve, authorizeUrl, Browser, destination, obtainCode, postJson, REDIRECT, register, registerClient, token } from '../helpers/oauth-client.js';
@@ -122,9 +123,39 @@ describe('authorization endpoint', () => {
       'Turn comments on your posts off, which deletes them, and on again',
       'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again',
       'See how your posts did',
-      'See which LinkedIn Pages you have a role on, how the posts of those you administer did, and how many follow them',
-      'Read the posts of LinkedIn Pages you administer, and the comments on them',
+      'See which LinkedIn Pages you have a role on and, of those you administer, how their posts did, how many people follow and visit them, and what those do for a living',
+      'Read the posts of LinkedIn Pages you administer, who commented on and reacted to them, and how often their videos were played',
     ]);
+  });
+
+  it('asks in the language of the browser, unless the settings name another', async () => {
+    const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed'];
+    const remote = await startRemote({ scopes });
+    const { html } = await openConsent(remote, new Browser('de-AT,de;q=0.9,en;q=0.8'), {}, { client_name: 'Claude & Co' });
+    const { pages } = WORDINGS.de;
+    expect(html).toContain('<html lang="de">');
+    expect(html).toContain('<title>LinkedIn mit Claude &#38; Co verbinden</title>');
+    expect(html).toContain('<h1>LinkedIn mit Claude &#38; Co verbinden</h1>');
+    expect(html).toContain('<p><strong>Claude &#38; Co</strong> möchte Ihr LinkedIn-Konto über diesen Connector nutzen und kann dann:</p>');
+    expect([...html.matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1])).toEqual((['profile', 'publish', 'engage', 'commentsOff'] as const).map((capability) => pages.capabilities[capability]));
+    expect(html).toContain('<p>LinkedIn bittet Sie, sich anzumelden und den Zugriff zu erlauben, und schickt Sie dann zurück zu <strong>localhost:7777</strong>.</p>');
+    for (const text of [`<p class="warning">${pages.onThisComputer}</p>`, `value="deny">${pages.cancel}</button>`, `autofocus>${pages.toLinkedIn}</button>`]) expect(html).toContain(text);
+    expect((await openConsent(remote, new Browser('ja'))).html).toContain('<html lang="en">');
+    expect((await openConsent(await startRemote({ language: 'it' }), new Browser('de'))).html).toContain('<html lang="it">');
+  });
+
+  it('says in that language too why it goes no further', async () => {
+    const remote = await startRemote();
+    const browser = new Browser('nl');
+    const problem = async (response: Response) => [response.status, /<h1>(.*?)<\/h1><p>(.*?)<\/p>/.exec(await response.text())!.slice(1)];
+    const { problems } = WORDINGS.nl.pages;
+    expect(await problem(await browser.get(`${remote.base}/authorize`))).toEqual([400, problems.incomplete]);
+    expect(await problem(await browser.get(authorizeUrl(remote, { client_id: 'unknown' })))).toEqual([400, problems.unknownApp]);
+    expect(await problem(await browser.post(`${remote.base}/authorize`, {}))).toEqual([400, problems.expired]);
+    expect(await problem(await browser.get(`${remote.base}/oauth/callback?code=x&state=y`))).toEqual([400, problems.signInExpired]);
+    const { form } = await openConsent(remote, browser);
+    await remote.restart({ allowedRedirectUris: ['https://claude.ai/api/mcp/auth_callback'] });
+    expect(await problem(await submit(remote, browser, form))).toEqual([400, problems.notAllowed]);
   });
 
   it('shows a client name as text, whatever it holds, as anyone can register one', async () => {

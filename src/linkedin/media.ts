@@ -8,6 +8,7 @@ import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
 import { foldText, matchesWords } from './connections.js';
 import type { ConvertedImages } from './converted-images.js';
+import type { Download } from './downloads.js';
 import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
 import { mp4Seconds } from './mp4.js';
 import { pdfPages } from './pdf.js';
@@ -63,6 +64,8 @@ export interface MediaSourceOptions {
   allowPrivateNetwork?: boolean;
   /** Keeps the images that were converted, for when the same ones are loaded again. */
   convertedImages?: ConvertedImages;
+  /** Downloads files instead of `safeFetch`, such as by keeping them for when the same ones are loaded again. */
+  fetch?: Download;
   /** Stops a download when aborted. */
   signal?: AbortSignal;
   cwd?: string;
@@ -328,8 +331,8 @@ function readDataUri(source: string, maxBytes: number, noun: string): Buffer | u
   return data;
 }
 
-async function download(url: string, maxBytes: number, { allowPrivateNetwork, signal }: MediaSourceOptions): Promise<SourceFile> {
-  const result = await safeFetch(url, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork, signal });
+async function download(url: string, maxBytes: number, { allowPrivateNetwork, signal, fetch = safeFetch }: MediaSourceOptions): Promise<SourceFile> {
+  const result = await fetch(url, { maxBytes, timeoutMs: 60_000, allowPrivateNetwork, signal });
   const name = basename(new URL(result.url).pathname);
   // A `%` that doesn't start an escape (e.g. `100%.png`) is kept as is rather than failing the download. An escaped
   // slash (%2F), as in links to files in cloud storage, only shows once decoded.
@@ -447,16 +450,21 @@ function checkLength(data: Buffer, name: string, mimeType: string): void {
 
 /** The most pixels an image may have to be converted: that takes about 30 bytes of memory for each, and a remote server has little to spare. */
 const MAX_CONVERTED_PIXELS = 50_000_000;
-const MAX_REMOTE_CONVERTED_PIXELS = 12_500_000;
+/** Decoding AVIF takes half as much again. */
+const MAX_REMOTE_CONVERTED_PIXELS: Record<ConvertibleFormat, number> = { heic: 12_500_000, webp: 12_500_000, avif: 8_300_000 };
 
 const CONVERTIBLE: Record<ConvertibleFormat, { name: string; what: string }> = {
   heic: { name: 'HEIC', what: 'a HEIC image' },
+  avif: { name: 'AVIF', what: 'an AVIF image' },
   webp: { name: 'WebP', what: 'a WebP image' },
 };
 
 /** The format of an image that LinkedIn doesn't accept, but that can be converted. */
 function convertibleFormat(data: Buffer): ConvertibleFormat | undefined {
-  if (HEIC_BRAND.test(isoBrands(data)[0] ?? '')) return 'heic';
+  const [brand = '', ...compatible] = isoBrands(data);
+  // Some files only say that they are an image, and then in which formats it can be read.
+  if (AVIF_BRAND.test(brand) || (/^m[is]f1$/.test(brand) && compatible.some((name) => AVIF_BRAND.test(name)))) return 'avif';
+  if (HEIC_BRAND.test(brand)) return 'heic';
   return data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : undefined;
 }
 
@@ -468,7 +476,7 @@ async function converted(
 ): Promise<Pick<LoadedMedia, 'data' | 'mimeType' | 'convertedFrom'>> {
   const { name: convertedFrom, what } = CONVERTIBLE[format];
   const remote = localFileDirs === undefined;
-  const maxPixels = remote ? MAX_REMOTE_CONVERTED_PIXELS : MAX_CONVERTED_PIXELS;
+  const maxPixels = remote ? MAX_REMOTE_CONVERTED_PIXELS[format] : MAX_CONVERTED_PIXELS;
   const convert = () => convertImage(data, format, maxPixels, { alone: remote, signal });
   const image = await (convertedImages ? convertedImages.of(data, convert) : convert()).catch((error: unknown) => {
     signal?.throwIfAborted();
@@ -509,9 +517,10 @@ const EXPORT_PDF = 'Export it as PDF first.';
 
 /** ISO media files that aren't MP4 videos, by the format they name as their own. */
 const HEIC_BRAND = /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/;
+const AVIF_BRAND = /^avi[fs]$/;
 const OTHER_ISO_FORMATS: Array<{ brand: RegExp; what: string; fix: string }> = [
   { brand: HEIC_BRAND, what: 'a HEIC image', fix: ATTACH_IMAGE },
-  { brand: /^avi[fs]$/, what: 'an AVIF image', fix: CONVERT },
+  { brand: AVIF_BRAND, what: 'an AVIF image', fix: ATTACH_IMAGE },
   { brand: /^qt {2}$/, what: 'a QuickTime (MOV) video', fix: CONVERT_VIDEO },
   { brand: /^3g[p2]/, what: 'a 3GP video', fix: CONVERT_VIDEO },
 ];

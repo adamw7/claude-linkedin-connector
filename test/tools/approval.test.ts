@@ -1,14 +1,19 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeclinedError } from '../../src/errors.js';
+import { KeptMedia } from '../../src/linkedin/kept-media.js';
 import { ADA, ALL_SCOPES, call, changing, failsWith, files, type Harness, harness, localAuth, newHistory, OTHER_PNG, StubLocalAuth, web, withWebAndFiles, writes } from '../helpers/connector.js';
 import { tempDir } from '../helpers/files.js';
 import { dataUri, MP4, PDF, PNG, serve, SRT } from '../helpers/http.js';
 import { HEIC } from '../helpers/images.js';
 
 withWebAndFiles();
+
+afterEach(() => void vi.restoreAllMocks());
+/** Has the user answer when the connector no longer keeps what they were asked about, so that it is downloaded anew. */
+const laterThanKept = () => vi.spyOn(KeptMedia.prototype, 'get').mockReturnValue(undefined);
 
 describe('approval in the app', () => {
   const scopes = ALL_SCOPES;
@@ -561,7 +566,8 @@ describe('approval in the app', () => {
     });
   });
 
-  it('is asked for again when what would be published changed meanwhile', async () => {
+  it('is asked for again when what would be published changed meanwhile, and what the user saw is no longer kept', async () => {
+    laterThanKept();
     const titles = ['First', 'Second', 'Second'];
     const site = await serve((_req, res) => {
       res.setHeader('Content-Type', 'text/html');
@@ -584,6 +590,7 @@ describe('approval in the app', () => {
     ['a video', MP4, (source: string) => ({ video: { source } })],
     ['the image of a link preview', PNG, (thumbnail: string) => ({ article: { url: `${web.url}/article`, thumbnail } })],
   ])('counts only for %s as it was then, though it looks the same in the question', async (_, file, attach) => {
+    laterThanKept();
     const changed = Buffer.concat([file, Buffer.from('x')]);
     const site = await changing(file, changed);
     const { h, questions } = await asking();
@@ -599,6 +606,7 @@ describe('approval in the app', () => {
     ['captions', SRT, 'POST /captions/', async (body: unknown) => Buffer.from(await ((body as FormData).get('file') as File).arrayBuffer())],
     ['thumbnail', PNG, 'PUT /thumbnails/', async (body: unknown) => Buffer.from(body as Uint8Array)],
   ] as const)("counts only for a video's %s as they were then", async (kind, file, sent, content) => {
+    laterThanKept();
     const changed = Buffer.concat([file, Buffer.from('x')]);
     const site = await changing(file, changed);
     const { h, questions } = await asking();
@@ -610,6 +618,7 @@ describe('approval in the app', () => {
   });
 
   it('counts only for the image of a comment as it was then', async () => {
+    laterThanKept();
     const site = await changing(PNG, OTHER_PNG);
     const { h, questions } = await asking();
     expect((await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:42', text: 'Look', image: `${site.url}/a.png` })).isError).toBe(false);
@@ -754,7 +763,8 @@ describe('approval through Claude', () => {
     expect((await call(h, 'linkedin_preview_post', { text: 'Hello' })).data).not.toHaveProperty('confirmation');
   });
 
-  it('counts only for what a link led to then', async () => {
+  it('counts only for what a link led to then, once that is no longer kept', async () => {
+    laterThanKept();
     const site = await changing(PNG, OTHER_PNG);
     const h = await harness({ askApproval: true });
     const post = { text: 'Look', images: [{ source: `${site.url}/a.png` }] };

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ImageJob, ImageResult } from './image-worker.js';
 
-export type ConvertibleFormat = 'webp' | 'heic';
+export type ConvertibleFormat = 'webp' | 'heic' | 'avif';
 
 /** An image has more pixels than may be decoded. */
 export class TooManyPixelsError extends Error {
@@ -86,8 +86,8 @@ function webpPixels(data: Buffer): number | undefined {
   return ((size & 0x3fff) + 1) * (((size >>> 14) & 0x3fff) + 1);
 }
 
-/** Where a HEIC image says how large it and its parts are; the first 64 KB have that, long before the picture. */
-function heicPixels(data: Buffer): number | undefined {
+/** Where a HEIC or AVIF image says how large it and its parts are; the first 64 KB have that, long before the picture. */
+function isoPixels(data: Buffer): number | undefined {
   const head = data.subarray(0, 64 * 1024);
   let largest: number | undefined;
   for (let at = head.indexOf('ispe'); at >= 0 && at + 16 <= head.length; at = head.indexOf('ispe', at + 4)) {
@@ -107,8 +107,9 @@ export async function convertImage(
   { alone = false, signal }: { alone?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ data: Buffer; mimeType: string }> {
   const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  const pixels = format === 'webp' ? webpPixels(bytes) : heicPixels(bytes);
-  if (format === 'webp' && pixels !== undefined && pixels > maxPixels) throw new TooManyPixelsError(pixels);
+  const pixels = format === 'webp' ? webpPixels(bytes) : isoPixels(bytes);
+  // Of a HEIC image, the thread finds out for sure before it decodes it.
+  if (format !== 'heic' && pixels !== undefined && pixels > maxPixels) throw new TooManyPixelsError(pixels);
   const room = alone || pixels === undefined ? ROOM : Math.min(ROOM, Math.max(1, Math.ceil((ROOM * pixels) / maxPixels)));
   return run({ data, format, maxPixels }, room, signal);
 }

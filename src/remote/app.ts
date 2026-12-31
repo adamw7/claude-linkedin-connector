@@ -12,7 +12,7 @@ import { buildOAuthProtectedResourceMetadata, createMcpHandler } from '@modelcon
 import type { RemoteConfig } from '../config.js';
 import { ConfigError, linkedInRequestId } from '../errors.js';
 import { escapeHtml } from '../html.js';
-import { ConvertedImages } from '../linkedin/converted-images.js';
+import { KeptMedia } from '../linkedin/kept-media.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { errorKind } from '../mcp/errors.js';
 import { MediaBudget } from '../mcp/media-budget.js';
@@ -29,6 +29,7 @@ import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './l
 import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
 import { rateLimit } from './rate-limit.js';
+import { REPORT_PATH, selfReport } from './self-report.js';
 import { uploadPageFor, uploadRouter } from './uploads.js';
 
 export interface RemoteAppOptions {
@@ -57,8 +58,8 @@ const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY_MB = 30;
 const MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024;
 
-/** What converted images may take of the server's memory, for everyone together: about those of one post with 20 photos. */
-const MAX_CONVERTED_BYTES = 50 * 1024 * 1024;
+/** What files from links and converted images may take of the server's memory, for everyone together: about those of one post with 20 photos. */
+const MAX_KEPT_BYTES = 50 * 1024 * 1024;
 
 const PASS_A_URL = 'pass large images, documents or videos as an http(s) URL instead of a data: URI.';
 
@@ -193,10 +194,11 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),
   );
   app.use(oauth.router);
+  app.get(REPORT_PATH, perAddress(), selfReport(sealer));
 
   const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
   const statisticsCache = new StatisticsCache();
-  const convertedImages = new ConvertedImages(MAX_CONVERTED_BYTES);
+  const keptMedia = new KeptMedia(MAX_KEPT_BYTES);
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
   const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
   /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
@@ -224,7 +226,8 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         confirmationKey: sealer.mac('confirmation', grant ? accountOf(grant) : ''),
         mediaBudget,
         statisticsCache,
-        convertedImages,
+        keptMedia,
+        account: grant && accountOf(grant),
         ...(grant && {
           uploadPage: uploadPageFor({ sealer, publicUrl: config.publicUrl, account: accountOf(grant), connection: connectionFromAuthInfo(ctx.authInfo!), grant }),
         }),
@@ -277,7 +280,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const unsizedBody = express.json({ limit: SMALL_BODY_BYTES });
   const mcpBody: RequestHandler = (req, res, next) => (declaredSize(req) === undefined ? unsizedBody : sizedBody)(req, res, next);
   app.use('/upload', perAddress());
-  app.use(uploadRouter({ sealer, counts: oauth.counts, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger }));
+  app.use(uploadRouter({ sealer, counts: oauth.counts, version, apiBaseUrl: config.apiBaseUrl, fetch, mediaBudget, logger, language: config.language }));
   const landingPage = (res: Response) =>
     sendPage(res, 200, 'LinkedIn connector for Claude', `<h1>LinkedIn connector for Claude</h1>
 <p>This is an MCP server. In Claude, open <strong>Settings → Connectors → Add custom connector</strong> and enter:</p>

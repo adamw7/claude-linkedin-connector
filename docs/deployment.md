@@ -11,7 +11,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 **Set it up:** [checklist](#checklist) · [the image](#the-image) · [Docker Compose](#docker-compose-with-automatic-https) ·
 [Kubernetes](#kubernetes) · [other platforms](#other-platforms) · [behind your own proxy](#behind-your-own-proxy)
 
-**Run it:** [how sign-in works](#how-sign-in-works) · [rotating the secret](#rotating-server_secret) ·
+**Run it:** [checking it](#checking-it) · [how sign-in works](#how-sign-in-works) · [rotating the secret](#rotating-server_secret) ·
 [updating and scaling](#updating-and-scaling) · [memory](#memory) · [monitoring](#monitoring)
 
 ## Checklist
@@ -176,6 +176,27 @@ With a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
 If the server itself reaches the internet only through a proxy, see
 [Behind a company proxy](../README.md#behind-a-company-proxy).
 
+## Checking it
+
+`doctor` looks at a server the way Claude reaches it, and says what to fix. Run it with the server's own settings, which it has in its container:
+
+```sh
+docker compose exec connector node dist/index.js doctor                 # in deploy/
+kubectl exec deploy/linkedin-connector -- node dist/index.js doctor     # on Kubernetes
+```
+
+It changes nothing and signs nobody in. It checks that
+
+- the settings are complete, and LinkedIn accepts the Client ID and Client Secret;
+- the connector answers at `PUBLIC_URL`, with a certificate Claude accepts and over TLS 1.3, and was started with that address;
+- your proxy passes on the `Host` header and all paths, and lets a request with a photo in it through;
+- all replicas have the same `SERVER_SECRET` and version;
+- `TRUST_PROXY` is the number of proxies there are: with fewer, all clients share one rate limit, and with more, anyone can get around it.
+
+For the last two, it asks the server which version it is and what address it sees, at `/doctor`. The server answers only whoever has its `SERVER_SECRET`; for anybody
+else, there is nothing there. If your network doesn't let the server reach its own public address, run the same image with the same settings on another computer, with
+`node dist/index.js doctor` as its command.
+
 ## How sign-in works
 
 The server is its own small OAuth 2.1 authorization server, as Claude expects of a custom connector, and leaves the
@@ -207,6 +228,7 @@ sign-in itself to LinkedIn:
 A remote server can't read files on people's devices, and Claude can't pass on what is attached to a chat. So `linkedin_get_upload_link` gives them a
 link to `<PUBLIC_URL>/upload`, where they pick files, which the server checks and passes straight on to LinkedIn.
 
+- **It is in the language of the browser**, as is the consent screen, or the one `LINKEDIN_LANGUAGE` names. Only what is wrong with a file, such as its format, is said in English.
 - **The server keeps nothing.** What it needs, the LinkedIn token among it, is sealed with `SERVER_SECRET` in the link, so any replica can take the files.
   The link works for 30 minutes, unless the client [ends the connection](#how-sign-in-works) or the member is taken off
   `LINKEDIN_ALLOWED_MEMBERS` before that. Whoever has it can upload files to that member's LinkedIn account, but neither publish nor read anything.
@@ -235,7 +257,7 @@ rolling updates are fine. On `SIGTERM` the server stops accepting connections an
 - **The [statistics](../README.md#tools) LinkedIn gave in the past hour**, so another may ask LinkedIn for the same again.
 - **Rate limits**, so each allows the full `RATE_LIMIT_OAUTH` and `RATE_LIMIT_MCP`. Over the limit, the server answers `429`
   with `Retry-After`.
-- **The photos it converted in the past ten minutes**, so another converts the same ones again.
+- **The files behind links and the photos it converted of the past ten minutes**, for each account apart, so another downloads and converts the same ones again.
 - **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client has.
 - **Which refresh tokens were replaced.** One that comes back more than a minute after it was used ends the connection, as somebody
   may have copied it, but only on the replica that replaced it.
@@ -248,9 +270,9 @@ twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) limits how m
 Others wait up to 20 seconds for their turn, and are then told that the connector is busy and that nothing was published.
 
 **Give the container about 900 MB more than `MEDIA_MEMORY`**, as Node.js needs memory of its own and frees what it has sent only a
-little later, and converting a HEIC or WebP photo of 12 megapixels, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
-some seconds. That is done for one image at a time. Up to 50 MB of converted photos are kept for ten minutes after they were last used, so that publishing
-a post doesn't convert those of its preview again. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
+little later, and converting a HEIC or WebP photo of 12 megapixels or an AVIF one of 8, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
+some seconds. That is done for one image at a time. Up to 50 MB of files behind links and of converted photos are kept until
+their post is published, or for ten minutes after they were last used, so that publishing a post doesn't download and convert those of its preview again. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
 at once with 90 to 100 MB of media each took up to 540 MB. Raise both if people often post large videos at the same time.
 
 **Files sent inline**, in the request itself, are limited apart from that: requests of more than 256 KB are only read while those

@@ -3,7 +3,7 @@ import { UserInputError } from '../src/errors.js';
 import { convertImage, smallCopy, TooManyPixelsError } from '../src/linkedin/images.js';
 import { formatName, imagePixels, loadMedia } from '../src/linkedin/media.js';
 import { dataUri, PNG } from './helpers/http.js';
-import { HEIC, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
+import { AVIF, HEIC, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
 
 const LIMIT = 1_000_000;
 
@@ -21,6 +21,7 @@ describe('converting images', () => {
   it.each([
     ['HEIC', 'heic', HEIC],
     ['WebP', 'webp', WEBP],
+    ['AVIF', 'avif', AVIF],
   ] as const)('makes a JPEG of a %s image, as large as that', async (_name, format, data) => {
     const { data: jpeg, mimeType } = await convertImage(data, format, LIMIT);
     expect(mimeType).toBe('image/jpeg');
@@ -31,16 +32,19 @@ describe('converting images', () => {
   });
 
   it('makes a PNG of an image that is see-through in places, which a JPEG cannot be', async () => {
-    const { data, mimeType } = await convertImage(SEE_THROUGH_WEBP, 'webp', LIMIT);
-    expect(mimeType).toBe('image/png');
-    expect(sizeOf(data)).toEqual([64, 48]);
-    // RGBA.
-    expect(data[25]).toBe(6);
+    for (const [format, image] of [['webp', SEE_THROUGH_WEBP], ['avif', SEE_THROUGH_AVIF]] as const) {
+      const { data, mimeType } = await convertImage(image, format, LIMIT);
+      expect(mimeType).toBe('image/png');
+      expect(sizeOf(data)).toEqual([64, 48]);
+      // RGBA.
+      expect(data[25]).toBe(6);
+    }
   });
 
   it.each([
     ['heic', HEIC],
     ['webp', WEBP],
+    ['avif', AVIF],
   ] as const)('refuses a %s image with more pixels than allowed', async (format, data) => {
     await expect(convertImage(data, format, 64 * 48 - 1)).rejects.toThrow(new TooManyPixelsError(64 * 48));
     expect((await convertImage(data, format, 64 * 48)).mimeType).toBe('image/jpeg');
@@ -65,6 +69,7 @@ describe('converting images', () => {
     ['heic', HEIC.subarray(0, 60)],
     ['webp', WEBP.subarray(0, 24)],
     ['webp', Buffer.concat([WEBP.subarray(0, 32), Buffer.alloc(20)])],
+    ['avif', AVIF.subarray(0, 200)],
   ] as const)('fails for a damaged %s image, and goes on with the next', async (format, data) => {
     await expect(convertImage(data, format, LIMIT)).rejects.toThrow();
     expect((await convertImage(WEBP, 'webp', LIMIT)).mimeType).toBe('image/jpeg');
@@ -101,11 +106,28 @@ describe('loading images LinkedIn does not take', () => {
     ['HEIC', 'image/heic', HEIC, 'image/jpeg', 'JPEG'],
     ['WebP', 'image/webp', WEBP, 'image/jpeg', 'JPEG'],
     ['WebP', 'image/webp', SEE_THROUGH_WEBP, 'image/png', 'PNG'],
+    ['AVIF', 'image/avif', AVIF, 'image/jpeg', 'JPEG'],
+    ['AVIF', 'image/avif', SEE_THROUGH_AVIF, 'image/png', 'PNG'],
   ])('converts a %s image', async (from, type, data, mimeType, format) => {
     const media = await loadMedia(dataUri(type, data), 'image', {});
     expect(media).toMatchObject({ mimeType, convertedFrom: from });
     expect(formatName(media)).toBe(format);
     expect(imagePixels(media.data)).toBe(64 * 48);
+  });
+
+  it('tells AVIF from HEIC in a file that only says it is an image, by the formats it can be read as', async () => {
+    const saying = (...brands: string[]) => {
+      const image = Buffer.from(AVIF);
+      image.write(brands.join(''), 8, 'latin1');
+      return loadMedia(dataUri('image/avif', image), 'image', {}).then(({ convertedFrom }) => convertedFrom, (error: Error) => /is an? (\w+) image, which LinkedIn doesn't take/.exec(error.message)?.[1]);
+    };
+    // The four bytes after the first brand are a version.
+    expect(await saying('mif1', '\0\0\0\0', 'miaf', 'avif')).toBe('AVIF');
+    expect(await saying('msf1', '\0\0\0\0', 'avis', 'miaf')).toBe('AVIF');
+    expect(await saying('avis', '\0\0\0\0', 'msf1', 'miaf')).toBe('AVIF');
+    expect(await saying('mif1', '\0\0\0\0', 'miaf', 'heic')).toBe('HEIC');
+    // What one that names its own format can be read as besides doesn't count.
+    expect(await saying('heic', '\0\0\0\0', 'mif1', 'avif')).toBe('HEIC');
   });
 
   it('leaves the ones LinkedIn takes as they are', async () => {
@@ -123,6 +145,12 @@ describe('loading images LinkedIn does not take', () => {
     const large = Buffer.from(WEBP);
     large.writeUInt32LE(((7999 | (5999 << 14)) >>> 0), 21);
     await expect(loadMedia(dataUri('image/webp', large), 'image', {})).rejects.toThrow('It has 48 megapixels, and the connector converts images of up to 12. Convert it to JPEG or PNG first');
+    // AVIF takes more memory, so a remote server converts smaller ones only.
+    const avif = Buffer.from(AVIF);
+    avif.writeUInt32BE(4000, avif.indexOf('ispe') + 8);
+    avif.writeUInt32BE(3000, avif.indexOf('ispe') + 12);
+    await expect(loadMedia(dataUri('image/avif', avif), 'image', {})).rejects.toThrow('It has 12 megapixels, and the connector converts images of up to 8. Convert it to JPEG or PNG first');
+    await expect(loadMedia(dataUri('image/avif', avif), 'image', { localFileDirs: [] })).rejects.toThrow("couldn't be converted");
     // As far as the user's own computer is concerned, that is fine.
     await expect(loadMedia(dataUri('image/webp', large), 'image', { localFileDirs: [] })).rejects.toThrow("couldn't be converted");
   });

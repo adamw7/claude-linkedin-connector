@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
-import type { ReactionType } from '../../linkedin/client.js';
 import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes } from '../../linkedin/media.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
@@ -12,18 +11,9 @@ import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } 
 import { placedFile } from '../post-question.js';
 import { activityMixUp } from '../post-refusals.js';
 import { publishing } from '../publishing.js';
+import { REACTIONS } from '../reactions.js';
 import type { Call, Toolkit } from '../toolkit.js';
-import type { Reaction, Wording } from '../wording/index.js';
-
-/** The reactions as LinkedIn's UI names them, which the tool takes, and as its API does. */
-const REACTIONS = {
-  like: 'LIKE',
-  celebrate: 'PRAISE',
-  support: 'APPRECIATION',
-  love: 'EMPATHY',
-  insightful: 'INTEREST',
-  funny: 'ENTERTAINMENT',
-} as const satisfies Record<Reaction, ReactionType>;
+import type { Wording } from '../wording/index.js';
 
 /** The most characters LinkedIn allows in a comment. */
 const MAX_COMMENT_CHARACTERS = 1250;
@@ -128,9 +118,9 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     })) ?? comment;
 
   /** The image to show with a comment, checked and ready to upload. */
-  const commentImage = async (source: string, organization: string | undefined, { signal, reserve }: Call): Promise<LoadedMedia> => {
-    const loaded = await reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
-    const image = await load(source, 'image', signal);
+  const commentImage = async (source: string, organization: string | undefined, call: Call): Promise<LoadedMedia> => {
+    const loaded = await call.reserve(maxMediaBytes('image', sources) * (1 + COPIES.image));
+    const image = await load(source, 'image', call);
     loaded([image.data], COPIES.image);
     checkUploadedFor(organization ? pageUrn(organization) : undefined, [image]);
     // A post with one only gets a warning, in the preview that a comment doesn't have.

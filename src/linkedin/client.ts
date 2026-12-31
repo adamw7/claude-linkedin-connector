@@ -86,6 +86,9 @@ export type PostMetric =
 /** What it counts for a post with a video only; the time is in milliseconds. */
 type VideoMetric = 'VIDEO_PLAY' | 'VIDEO_VIEWER' | 'VIDEO_WATCH_TIME';
 
+/** What it counts for the video of a Page's post, for six months; the time is in milliseconds, and as linkedin.com shows it. */
+export type PageVideoMetric = 'VIDEO_VIEW' | 'VIEWER' | 'TIME_WATCHED_FOR_VIDEO_VIEWS';
+
 /** Days as YYYY-MM-DD, `from` included and `until` not. */
 export interface Period {
   from?: string;
@@ -107,6 +110,40 @@ export interface FollowerGain {
   day: string;
   organic: number;
   paid: number;
+}
+
+/** What LinkedIn sorts the followers of a Page by, with the field of each group that says which it is. */
+const AUDIENCES = {
+  industry: ['followerCountsByIndustry', 'industry'],
+  function: ['followerCountsByFunction', 'function'],
+  seniority: ['followerCountsBySeniority', 'seniority'],
+  country: ['followerCountsByGeoCountry', 'geo'],
+  area: ['followerCountsByGeo', 'geo'],
+  companySize: ['followerCountsByStaffCountRange', 'staffCountRange'],
+} as const;
+export type AudienceKind = keyof typeof AUDIENCES;
+export const AUDIENCE_KINDS = Object.keys(AUDIENCES) as AudienceKind[];
+
+/** Followers of a Page that have something in common: a URN such as urn:li:industry:96, or a size such as SIZE_2_TO_10. */
+export interface AudienceGroup {
+  id: string;
+  followers: number;
+}
+
+/** How often a Page was looked at on one day, YYYY-MM-DD, and by how many members, if LinkedIn says. */
+export interface PageVisits {
+  day: string;
+  views: number;
+  visitors?: number;
+}
+
+/** A reaction to a post of a Page or a comment on one, as far as LinkedIn tells; the time is in milliseconds. */
+export interface PageReaction {
+  /** The member or Page who reacted. */
+  actor?: string;
+  /** As named by the API; it has had others than those that can be given now. */
+  type: string;
+  reactedAt?: number;
 }
 
 /** A role the member has on a Page, such as ADMINISTRATOR. */
@@ -494,6 +531,13 @@ export class LinkedInClient {
     });
   }
 
+  /** What was counted for the video of a Page's post, by its ugcPost URN; undefined when LinkedIn has nothing. */
+  async getPageVideoStatistic(postUrn: string, metric: PageVideoMetric): Promise<number | undefined> {
+    const { json } = await this.callForJson<{ elements?: Array<{ value?: number }> }>('GET', `/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`);
+    const [total] = json.elements ?? [];
+    return total?.value;
+  }
+
   /** How many follow a Page. */
   async getFollowerCount(organization: string): Promise<number | undefined> {
     const { json } = await this.callForJson<{ firstDegreeSize?: number }>('GET', `/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`);
@@ -510,6 +554,48 @@ export class LinkedInClient {
         ? []
         : [{ day: new Date(timeRange.start).toISOString().slice(0, 10), organic: followerGains.organicFollowerGain ?? 0, paid: followerGains.paidFollowerGain ?? 0 }],
     );
+  }
+
+  /** Who follows a Page, by what they have in common, the largest groups first; for its super admins only. LinkedIn gives 100 of each kind at most. */
+  async getAudience(organization: string): Promise<Record<AudienceKind, AudienceGroup[]>> {
+    type Group = { followerCounts?: { organicFollowerCount?: number } } & Record<string, unknown>;
+    const { json } = await this.callForJson<{ elements?: Array<Record<string, Group[] | undefined>> }>(
+      'GET',
+      `/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`,
+    );
+    const [all = {}] = json.elements ?? [];
+    const groups = ([list, field]: readonly [string, string]) =>
+      (all[list] ?? [])
+        // This one has those won through ads too, unlike what its name says.
+        .flatMap((group) => (typeof group[field] === 'string' && group.followerCounts?.organicFollowerCount ? [{ id: group[field], followers: group.followerCounts.organicFollowerCount }] : []))
+        .sort((a, b) => b.followers - a.followers);
+    return Object.fromEntries(Object.entries(AUDIENCES).map(([kind, where]) => [kind, groups(where)])) as Record<AudienceKind, AudienceGroup[]>;
+  }
+
+  /** The names in English of what these numbers stand for; those LinkedIn doesn't know are missing. */
+  async getNames(kind: 'functions' | 'industries' | 'geo', ids: string[]): Promise<Record<string, string | undefined>> {
+    type Named = { id?: number; name?: { localized?: Record<string, string> }; defaultLocalizedName?: { value?: string } };
+    const nameOf = ({ name, defaultLocalizedName }: Named) => defaultLocalizedName?.value ?? Object.values(name?.localized ?? {})[0];
+    if (kind === 'functions') {
+      // It gives all of them, of which there are about 26, or one.
+      const { json } = await this.callForJson<{ elements?: Named[] }>('GET', '/v2/functions?start=0&count=100', { versioned: false });
+      return Object.fromEntries((json.elements ?? []).map((named) => [String(named.id), nameOf(named)]));
+    }
+    const path = kind === 'geo' ? '/v2/geo' : '/v2/industryTaxonomyVersions/DEFAULT/industries';
+    const { json } = await this.callForJson<{ results?: Record<string, Named> }>('GET', `${path}?ids=List(${ids.join(',')})`, { versioned: false });
+    return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, named]) => [id, nameOf(named)]));
+  }
+
+  /** How often a Page was looked at on each day of a period, for its super admins only. */
+  async getPageVisits(organization: string, period: Required<Period>): Promise<PageVisits[]> {
+    type Views = { pageViews?: number; uniquePageViews?: number };
+    type Element = { timeRange?: { start?: number }; totalPageStatistics?: { views?: { allPageViews?: Views } } };
+    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationPageStatistics?q=organization&organization=${encodeURIComponent(organization)}&${timeIntervals(period)}`);
+    return (json.elements ?? []).flatMap(({ timeRange, totalPageStatistics }) => {
+      const { pageViews, uniquePageViews } = totalPageStatistics?.views?.allPageViews ?? {};
+      if (timeRange?.start === undefined || pageViews === undefined) return [];
+      return [{ day: new Date(timeRange.start).toISOString().slice(0, 10), views: pageViews, ...(uniquePageViews !== undefined && { visitors: uniquePageViews }) }];
+    });
   }
 
   /** The member's roles on Pages, which they have accepted. */
@@ -596,6 +682,24 @@ export class LinkedInClient {
     });
     // The end is where there are fewer than asked for, as LinkedIn doesn't always say so.
     return { comments, more: hasNext(json) || elements.length >= count };
+  }
+
+  /** `count` reactions from the one at `start` on, the latest first, to a post of a Page or, by its URN, a comment on one, and whether there may be more. */
+  async getReactions(target: string, start: number, count: number): Promise<{ reactions: PageReaction[]; more: boolean }> {
+    type Element = { reactionType?: string; created?: { actor?: string; time?: number } };
+    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>(
+      'GET',
+      `/rest/reactions/(entity:${encodeKey(target)})?q=entity&sort=(value:REVERSE_CHRONOLOGICAL)&start=${start}&count=${count}`,
+    );
+    const elements = json.elements ?? [];
+    const reactions = elements.flatMap(({ reactionType, created }) => (reactionType === undefined ? [] : [{ actor: created?.actor, type: reactionType, reactedAt: created?.time }]));
+    return { reactions, more: hasNext(json) || elements.length >= count };
+  }
+
+  /** How many reactions of each type, as named by the API, a post of a Page or a comment on one has. */
+  async getReactionCounts(target: string): Promise<Record<string, number>> {
+    const { json } = await this.callForJson<{ reactionSummaries?: Record<string, { count?: number }> }>('GET', `/rest/socialMetadata/${encodeKey(target)}`);
+    return Object.fromEntries(Object.entries(json.reactionSummaries ?? {}).flatMap(([type, { count }]) => (count === undefined ? [] : [[type, count]])));
   }
 
   /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */

@@ -109,6 +109,12 @@ describe('the wording of the questions', () => {
     expect(wordingFor(language)).toBe(WORDINGS[expected]);
   });
 
+  /** The same for the pages of a remote server: every text there is, whatever it is in. */
+  const onPages = (value: unknown, path: string): Array<[string, string]> => {
+    if (typeof value === 'string') return [[path, value]];
+    if (typeof value === 'function') return [[path, (value as (text: string) => string)('<TEXT>')]];
+    return Object.entries(value as object).flatMap(([key, nested]) => onPages(nested, `${path}.${key}`));
+  };
   /** All a wording can say, by what it is for. */
   const said = (words: Wording): Record<string, string> => ({
     ...Object.fromEntries(Object.entries(words).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
@@ -121,16 +127,19 @@ describe('the wording of the questions', () => {
     'one other place': words.otherPlaces(1), 'other places': words.otherPlaces(7), titled: words.titled('<TITLE>'), withImage: words.withImage('<FILE>'), withImages: words.withImages(7, '<PLACES>', '<FILES>'),
     withDocument: words.withDocument('<FILE>'), withVideo: words.withVideo('<FILE>', '<EXTRAS>'), 'video alone': words.withVideo('<FILE>', ''), captions: words.captions('<FILE>'), thumbnail: words.thumbnail('<FILE>'),
     'poll for a day': words.withPoll(1, '<QUESTION>', '<OPTIONS>'), withPoll: words.withPoll(7, '<QUESTION>', '<OPTIONS>'), repost: words.repost('<URL>'), withLink: words.withLink('<LINK>', '<IMAGE>'), 'link without an image': words.withLink('<LINK>', undefined),
+    ...Object.fromEntries(onPages(words.pages, 'pages')),
     'one image described': words.imageDescribed(undefined, '<TEXT>'), imageDescribed: words.imageDescribed(7, '<TEXT>'), linkDescribed: words.linkDescribed('<TEXT>'),
   });
   const english = said(en);
   /** What must not get lost in a translation: what is filled in, and numbers. */
-  const filledIn = (text: string) => (text.match(/<[A-Z]+>|7/g) ?? []).sort();
+  const filledIn = (text: string) => (text.match(/<[A-Z]+>|7|36|client_id|redirect_uri|JavaScript|localhost|HTTP|LinkedIn/g) ?? []).sort();
 
   it.each(Object.entries(WORDINGS).filter(([language]) => language !== 'en'))('says in %s all that the English one does', (code, words) => {
     const translated = said(words);
     expect(Object.keys(translated)).toEqual(Object.keys(english));
     for (const [what, text] of Object.entries(translated)) {
+      // What comes before a sentence in English isn't needed in that.
+      if (what === 'pages.upload.cantUse') expect(english[what]).toBe('');
       expect(text, what).toMatch(/\S/);
       // The issues have nothing to fill in, and the English ones tell Claude how to write a tag.
       if (!what.startsWith('issues.')) expect(filledIn(text), what).toEqual(filledIn(english[what]!));

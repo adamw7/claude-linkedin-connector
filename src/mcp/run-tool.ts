@@ -10,7 +10,8 @@ import {
 } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import { ACCESS_TOKEN_HINT } from '../auth/local-auth.js';
-import { CancelledError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
+import { CancelledError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
+import type { Downloads } from '../linkedin/downloads.js';
 import { type Approval, type Approve, ApprovalNeeded, askedBy, confirmationCode, confirmationField, throughApp, throughClaude } from './approval.js';
 import type { Call } from './call.js';
 import { errorResult } from './errors.js';
@@ -26,7 +27,7 @@ const CONNECTOR_ASKS =
   "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector does that.";
 
 /** What registers the tools on `server`, and runs their calls. */
-export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting }: Sessions) {
+export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting }: Sessions, downloads: Downloads) {
   const { mode, auth, askApproval = true, confirmationKey } = options;
 
   /**
@@ -68,6 +69,7 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       };
       const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
         askApproval && by === 'claude' ? confirmationCode(confirmationKey, called, calledWith, content()) : undefined;
+      const files = downloads.forCall(approval !== undefined);
       const reservations: Reservation[] = [];
       const reserve: Call['reserve'] = async (bytes) => {
         const reservation = await options.mediaBudget?.reserve(bytes, signal);
@@ -77,13 +79,15 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const shown: CallToolResult['content'] = [];
       const show: Call['show'] = (content) => void shown.push(...content);
       try {
-        const structured = (await handler(args, { connect, signal, report: progress.report, approve, confirmation: confirmationFor, show, reserve })) as Record<string, unknown>;
+        const structured = (await handler(args, { connect, signal, download: files.fetch, report: progress.report, approve, confirmation: confirmationFor, show, reserve })) as Record<string, unknown>;
         finished();
+        if (approval !== undefined) files.forget();
         // Not indented: Claude pays for every space, a quarter of a long list of connections.
         return { content: [{ type: 'text', text: JSON.stringify(structured) }, ...shown], structuredContent: structured };
       } catch (error) {
         if (error instanceof ApprovalNeeded) return error.result;
         finished(error);
+        if (error instanceof DeclinedError) files.forget();
         // Signing in again won't replace LINKEDIN_ACCESS_TOKEN, so don't suggest it.
         if (error instanceof LinkedInApiError && error.status === 401 && (await auth.status().catch(() => undefined))?.source === 'environment') {
           return errorResult(

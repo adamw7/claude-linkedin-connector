@@ -73,6 +73,13 @@ export class FakeLinkedIn {
   readonly videoPosts = new Set<string>();
   /** How many follow Pages, by the Page's number. */
   followers: Record<string, number> = {};
+  /** What followers of Pages have in common, as LinkedIn has it, and the names of that, by their numbers. */
+  audience: Record<string, object[]> = {};
+  readonly names: Record<'functions' | 'industries' | 'geo', Record<string, string>> = { functions: {}, industries: {}, geo: {} };
+  /** The reactions to posts of Pages and comments on them, by their URN, the latest first. */
+  reactions: Record<string, Array<{ reactionType: string; actor: string; time: number }>> = {};
+  /** What was counted for the videos of Pages' posts, by the posts' URNs. */
+  pageVideos: Record<string, Partial<Record<'VIDEO_VIEW' | 'VIEWER' | 'TIME_WATCHED_FOR_VIDEO_VIEWS', number>>> = {};
   /** Posts of Pages that nobody has seen, which LinkedIn has no statistics of. */
   readonly unseenPosts = new Set<string>();
   /** The posts of Pages, by the Page's number, newest first, and the comments on posts and other comments, by their URN; both as LinkedIn has them. */
@@ -197,6 +204,18 @@ export class FakeLinkedIn {
 
     if (path === '/v2/userinfo' && method === 'GET') return json(200, MEMBER);
 
+    // Reference data, which has no versions.
+    const listed = /^List\(([\d,]+)\)$/.exec(url.searchParams.get('ids') ?? '')?.[1]!.split(',');
+    const localized = (id: string, name: string) => ({ id: Number(id), name: { localized: { en_US: name } } });
+    if (path === '/v2/functions' && method === 'GET') return json(200, { elements: Object.entries(this.names.functions).map(([id, name]) => localized(id, name)) });
+    if (path === '/v2/industryTaxonomyVersions/DEFAULT/industries' && listed) {
+      return json(200, { statuses: {}, errors: {}, results: Object.fromEntries(listed.flatMap((id) => (this.names.industries[id] ? [[id, localized(id, this.names.industries[id])]] : []))) });
+    }
+    if (path === '/v2/geo' && listed) {
+      const named = (value: string) => ({ defaultLocalizedName: { locale: { country: 'US', language: 'en' }, value } });
+      return json(200, { statuses: {}, errors: {}, results: Object.fromEntries(listed.flatMap((id) => (this.names.geo[id] ? [[id, named(this.names.geo[id])]] : []))) });
+    }
+
     const version = headers.get('linkedin-version');
     if (!version || !this.activeVersions.has(version)) {
       return json(426, { status: 426, code: 'NONEXISTENT_VERSION', message: `Requested version ${version}01 is not active` });
@@ -260,6 +279,36 @@ export class FakeLinkedIn {
     }
     if (/^\/rest\/socialActions\/[^/]+\/comments\/\d+$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (/^\/rest\/socialMetadata\/[^/]+$/.test(path) && method === 'POST' && url.searchParams.has('actor')) return new Response(null, { status: 202 });
+    const reactedTo = /^\/rest\/reactions\/\(entity:([^,:()]+)\)$/.exec(path)?.[1];
+    if (reactedTo && method === 'GET' && url.searchParams.get('q') === 'entity' && url.searchParams.get('sort') === '(value:REVERSE_CHRONOLOGICAL)') {
+      const [start, count] = [Number(url.searchParams.get('start')), Number(url.searchParams.get('count'))];
+      const all = this.reactions[decodeURIComponent(reactedTo)] ?? [];
+      const elements = all.slice(start, start + count).map(({ reactionType, actor, time }) => ({ id: `urn:li:reaction:(${actor},urn:li:activity:7)`, reactionType, created: { actor, time }, lastModified: { actor, time }, root: 'urn:li:activity:7' }));
+      return json(200, { elements, paging: { count, start, total: all.length, links: [] } });
+    }
+    const summarized = /^\/rest\/socialMetadata\/([^/()]+)$/.exec(path)?.[1];
+    if (summarized && method === 'GET') {
+      const types = (this.reactions[decodeURIComponent(summarized)] ?? []).map(({ reactionType }) => reactionType);
+      const reactionSummaries = Object.fromEntries([...new Set(types)].map((reactionType) => [reactionType, { reactionType, count: types.filter((type) => type === reactionType).length }]));
+      return json(200, { reactionSummaries, commentsState: 'OPEN', commentSummary: { count: 0, topLevelCount: 0 }, entity: 'urn:li:activity:7' });
+    }
+    if (path === '/rest/videoAnalytics' && method === 'GET') {
+      const [entity, type] = [url.searchParams.get('entity')!, url.searchParams.get('type')!];
+      if (url.searchParams.get('q') !== 'entity' || !entity.startsWith('urn:li:ugcPost:') || url.searchParams.get('aggregation') !== 'ALL') return json(400, { status: 400, message: 'Invalid query parameters passed to request' });
+      const value = this.pageVideos[entity]?.[type as 'VIEWER'];
+      return json(200, { elements: value === undefined ? [] : [{ entity, statisticsType: type, value }], paging: { count: 10, start: 0, links: [] } });
+    }
+    if (path === '/rest/organizationPageStatistics' && method === 'GET' && url.searchParams.get('q') === 'organization') {
+      const organization = url.searchParams.get('organization')!;
+      if (!this.pageRoles.some(([id, role]) => role === 'ADMINISTRATOR' && organization === `urn:li:organization:${id}`)) return json(403, { status: 403, message: 'Not an administrator' });
+      const [, start, end] = /^\(timeRange:\(start:(\d+),end:(\d+)\),timeGranularityType:DAY\)$/.exec(url.searchParams.get('timeIntervals')!)!;
+      const elements = daysBetween(Number(start), Number(end)).map((day, index) => ({
+        organization,
+        timeRange: { start: day, end: day + DAY_MS },
+        totalPageStatistics: { clicks: { desktopCustomButtonClickCounts: [], mobileCustomButtonClickCounts: [] }, views: { overviewPageViews: { pageViews: 1 }, allPageViews: { uniquePageViews: index + 1, pageViews: 10 * (index + 1) } } },
+      }));
+      return json(200, { elements, paging: { count: 10, start: 0 } });
+    }
     if (path === '/rest/reactions' && method === 'POST') return new Response(null, { status: 201 });
     if (/^\/rest\/reactions\/\(actor:[^,:]+,entity:[^,:]+\)$/.test(path) && method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/rest/memberCreatorPostAnalytics' && method === 'GET') {
@@ -295,6 +344,7 @@ export class FakeLinkedIn {
       if (!this.pageRoles.some(([id, role]) => role === 'ADMINISTRATOR' && organizationalEntity === `urn:li:organization:${id}`)) {
         return json(403, { status: 403, message: 'Not an administrator' });
       }
+      if (!url.searchParams.has('timeIntervals')) return json(200, { elements: [{ ...this.audience, organizationalEntity }], paging: { count: 10, start: 0 } });
       const [, start, end] = /^\(timeRange:\(start:(\d+),end:(\d+)\),timeGranularityType:DAY\)$/.exec(url.searchParams.get('timeIntervals')!)!;
       const elements = daysBetween(Number(start), Number(end)).map((day, index) => ({
         organizationalEntity,

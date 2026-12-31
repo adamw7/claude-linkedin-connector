@@ -14,7 +14,8 @@ import { HOMEPAGE } from '../version.js';
 import { AUTH_METHODS, GRANT_TYPES, redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
 import { pathOf, silentLogger, type Logger } from './logger.js';
-import { sendConsentPage, sendErrorPage } from './pages.js';
+import type { Capability } from '../mcp/wording/types.js';
+import { pageWords, sendConsentPage, sendErrorPage } from './pages.js';
 import { Revocations } from './revocations.js';
 
 /** The LinkedIn credentials an access token carries (encrypted inside it). */
@@ -235,15 +236,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const clearCookie = (res: Response, name: string) =>
     res.clearCookie(cookieName(name), { httpOnly: true, secure: secureCookies, path: '/' });
 
-  const capabilities = [
-    'See your name, email address and profile photo',
-    'Publish posts on your behalf, and edit or delete them',
-    ...(scopes.includes(COMMENTS.scope) ? ['Comment on and react to posts on your behalf, and take that back', 'Turn comments on your posts off, which deletes them, and on again'] : []),
-    ...(scopes.includes(PAGES.scope) ? ['Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again'] : []),
-    ...(scopes.includes(STATISTICS.scope) ? ['See how your posts did'] : []),
-    ...(scopes.includes(LIST_PAGES.scope) ? ['See which LinkedIn Pages you have a role on, how the posts of those you administer did, and how many follow them'] : []),
-    ...(scopes.includes(READ_PAGES.scope) ? ['Read the posts of LinkedIn Pages you administer, and the comments on them'] : []),
+  const optional: Array<[scope: string, ...capabilities: Capability[]]> = [
+    [COMMENTS.scope, 'engage', 'commentsOff'],
+    [PAGES.scope, 'pages'],
+    [STATISTICS.scope, 'statistics'],
+    [LIST_PAGES.scope, 'listPages'],
+    [READ_PAGES.scope, 'readPages'],
   ];
+  const capabilities: Capability[] = ['profile', 'publish', ...optional.flatMap(([scope, ...granted]) => (scopes.includes(scope) ? granted : []))];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */
   const memberAllowed = (grant: Pick<LinkedInGrant, 'sub' | 'email'>): boolean => {
@@ -287,19 +287,20 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const formBody = express.urlencoded({ extended: false, limit: MAX_OAUTH_BODY, inflate: false });
 
   router.get('/authorize', async (req, res) => {
+    const words = pageWords(req, config.language);
     const query = req.query as Record<string, unknown>;
     const clientId = str(query.client_id);
     const redirectUri = str(query.redirect_uri);
     if (!clientId || !redirectUri) {
       refused(req, 'invalid_request', 'client_id or redirect_uri is missing.');
-      return sendErrorPage(res, 'Invalid request', 'The authorization request is missing client_id or redirect_uri.');
+      return sendErrorPage(res, words, 'incomplete');
     }
     const client = await clientFor(req, clientId);
     if (!clientAccepts(client, redirectUri)) {
       if (client) refused(req, 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
       else refused(req, 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
       // Never redirect to an unverified URI: show the error here instead.
-      return sendErrorPage(res, 'Unknown application', 'This application or its redirect address is not registered with this connector. Remove the connector in Claude and add it again.');
+      return sendErrorPage(res, words, 'unknownApp');
     }
     const state = str(query.state);
     const fail = (error: string, description: string) => {
@@ -319,6 +320,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const csrf = randomToken();
     setCookie(res, 'csrf', csrf, 'strict');
     sendConsentPage(res, {
+      words,
       client,
       redirectUri,
       consent: sealer.sign('consent', { req: request, csrf, exp: nowSeconds() + CONSENT_TTL_S } satisfies ConsentPayload),
@@ -328,6 +330,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   });
 
   router.post('/authorize', formBody, async (req, res) => {
+    const words = pageWords(req, config.language);
     const body = formOf(req);
     const csrf = str(body.csrf);
     const cookieCsrf = readCookie(req, cookieName('csrf'));
@@ -341,12 +344,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const expired = !payload || payload.exp < nowSeconds();
     if (expired || !csrf || !cookieCsrf || !safeEqual(csrf, cookieCsrf) || !safeEqual(csrf, payload.csrf) || foreignOrigin) {
       refused(req, 'invalid_request', 'The consent page expired or was not opened in this browser.');
-      return sendErrorPage(res, 'This page has expired', 'Go back to Claude and start connecting LinkedIn again.');
+      return sendErrorPage(res, words, 'expired');
     }
     const request = payload.req;
     if (!clientAccepts(await clientFor(req, request.cid), request.ru)) {
       refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
-      return sendErrorPage(res, 'Unknown application', 'This application is no longer allowed to connect.');
+      return sendErrorPage(res, words, 'notAllowed');
     }
     if (body.decision !== 'approve') return sendBack(res, request, { error: 'access_denied', error_description: 'You declined access.' });
     const linkedInState = randomToken();
@@ -362,7 +365,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     clearCookie(res, 'auth');
     if (!pending || pending.exp < nowSeconds() || !state || !safeEqual(state, pending.ls)) {
       refused(req, 'invalid_request', 'The sign-in expired or was not started in this browser.');
-      return sendErrorPage(res, 'Sign-in session expired', 'Go back to Claude and start connecting LinkedIn again.');
+      return sendErrorPage(res, pageWords(req, config.language), 'signInExpired');
     }
     const request = pending.req;
     const requestId = req.get('x-request-id');

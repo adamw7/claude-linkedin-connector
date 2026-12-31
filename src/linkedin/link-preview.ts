@@ -1,5 +1,6 @@
 import { decodeHtmlEntities } from '../html.js';
 import { FetchError, safeFetch } from '../net/safe-fetch.js';
+import type { Download } from './downloads.js';
 import { markedEncoding, straightApostrophes } from './text.js';
 
 export interface LinkPreview {
@@ -107,14 +108,14 @@ const isBotCheck = ({ title, description, imageUrl }: LinkPreview) =>
   title !== undefined && description === undefined && imageUrl === undefined && BOT_CHECK.test(straightApostrophes(title));
 
 /** Reads what a page says about itself; fails when it can't be read, also when the site shows a check for bots instead. */
-export async function fetchLinkPreview(url: string, options: { allowPrivateNetwork?: boolean; signal?: AbortSignal } = {}): Promise<LinkPreview> {
-  const page = await safeFetch(url, {
+export async function fetchLinkPreview(url: string, { fetch = safeFetch, allowPrivateNetwork, signal }: { fetch?: Download; allowPrivateNetwork?: boolean; signal?: AbortSignal } = {}): Promise<LinkPreview> {
+  const page = await fetch(url, {
     maxBytes: 1024 * 1024,
     truncate: true,
     timeoutMs: 10_000,
     accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
-    allowPrivateNetwork: options.allowPrivateNetwork,
-    signal: options.signal,
+    allowPrivateNetwork,
+    signal,
   });
   if (page.contentType && !/html|xml/i.test(page.contentType)) return {};
   const preview = parseLinkPreview(decodePage(page.data, page.contentType), page.url);

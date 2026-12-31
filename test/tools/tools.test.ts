@@ -66,10 +66,12 @@ describe('tool list', () => {
       linkedin_find_company: ['Find a company to tag', reads],
       linkedin_get_post_statistics: ['Get statistics of your LinkedIn posts', reads],
       linkedin_get_page_followers: ["Get the number of a LinkedIn Page's followers", reads],
+      linkedin_get_page_visits: ['Get the number of visits to a LinkedIn Page', reads],
       linkedin_list_pages: ['List your LinkedIn Pages', reads],
       linkedin_list_page_posts: ["List a LinkedIn Page's posts", reads],
       // Others wrote what it returns.
       linkedin_list_page_comments: ["List the comments on a LinkedIn Page's post", { readOnlyHint: true, openWorldHint: true }],
+      linkedin_list_page_reactions: ["List the reactions to a LinkedIn Page's post", reads],
       linkedin_comment_on_post: ['Comment on a LinkedIn post', publishes],
       linkedin_edit_comment: ['Edit a LinkedIn comment', changes],
       linkedin_react_to_post: ['React to a LinkedIn post', { ...publishes, idempotentHint: true }],
@@ -193,7 +195,7 @@ describe('tool list', () => {
     const size = (value: unknown) => JSON.stringify(value).length;
     // Raise these for a new tool, and not for more words about the ones there are.
     expect(size(await offered())).toBeLessThan(37_500);
-    expect(size(all)).toBeLessThan(61_500);
+    expect(size(all)).toBeLessThan(62_500);
     for (const tool of all) expect(size(tool), tool.name).toBeLessThan(6_500);
 
     // Without what neither Claude nor its app goes by.
@@ -225,7 +227,7 @@ describe('tool list', () => {
       ...[...(schema.items ? [schema.items] : []), ...(schema.anyOf ?? [])].flatMap((nested) => undescribed(path, nested)),
     ];
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(26);
     expect(tools.filter((tool) => !tool.description).map(({ name }) => name)).toEqual([]);
     // Two refer to another one, instead of repeating a page of text.
     const refer = ['linkedin_preview_post', 'linkedin_save_draft'];
