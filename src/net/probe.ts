@@ -31,7 +31,7 @@ export function probe(url: URL, { method = 'GET', headers = {}, body }: Probe = 
     {
       method,
       // Not `Connection: close`: a server that answers before it has read the whole body would then hang up, which can lose the answer.
-      headers: { 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity', Connection: 'keep-alive', ...headers, ...(body && { 'Content-Length': body.length }) },
+      headers: { 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity', Connection: 'keep-alive', ...headers },
       // A connection of its own, so that a load balancer can choose another replica each time.
       agent: https.globalAgent.options.proxyEnv ? new transport.Agent({ proxyEnv: https.globalAgent.options.proxyEnv }) : false,
       minVersion: MIN_TLS_VERSION,

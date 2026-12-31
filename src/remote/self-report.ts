@@ -12,9 +12,9 @@ const VALID_MS = 60_000;
 export interface SelfReport {
   version: string;
   /** The address it takes the client to be at, by TRUST_PROXY. */
-  ip?: string;
+  ip: string;
   /** Who made the connection to it. */
-  peer?: string;
+  peer: string;
   /** The X-Forwarded-For header as it came. */
   forwarded?: string;
 }
@@ -26,6 +26,8 @@ export const reportTicket = (sealer: Sealer, now = Date.now()): string => sealer
 export const selfReport = (sealer: Sealer): RequestHandler => (req, res, next) => {
   const ticket = sealer.unseal<{ exp: number }>(PURPOSE, req.get(REPORT_HEADER) ?? '');
   if (!ticket || ticket.exp < Date.now()) return next();
-  const report: SelfReport = { version: VERSION, ip: req.ip, peer: req.socket.remoteAddress, forwarded: req.get('x-forwarded-for') };
+  // Neither is there once the client has gone, who then needs no answer.
+  const { ip = '', socket: { remoteAddress: peer = '' } } = req;
+  const report: SelfReport = { version: VERSION, ip, peer, forwarded: req.get('x-forwarded-for') };
   res.set('Cache-Control', 'no-store').json(report);
 };

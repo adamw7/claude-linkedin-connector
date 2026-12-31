@@ -296,7 +296,11 @@ describe('linkedin_get_post_statistics', () => {
       });
       const request = (type: string) => `/rest/videoAnalytics?q=entity&entity=${video}&type=${type}&aggregation=ALL`;
       expect(asked(h)).toEqual([...['VIDEO_VIEW', 'VIEWER', 'TIME_WATCHED_FOR_VIDEO_VIEWS'].map(request), `/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=urn:li:organization:5&ugcPosts=List(${video})`]);
-      // They are kept for an hour, and the others aren't needed.
+      // Alone, they take no request for the others.
+      const alone = await admin();
+      expect((await ask(alone, { post: video, metrics: ['videoPlays'] })).data!.statistics).toEqual({ videoPlays: 40 });
+      expect(asked(alone)).toEqual([request('VIDEO_VIEW')]);
+      // They are kept for an hour.
       expect((await ask(h, { post: video, metrics })).data).toMatchObject({ statistics: { videoPlays: 40, videoViewers: 30, videoSecondsWatched: 90 }, countedAt: expect.any(String) });
       expect(h.linkedin.requests).toHaveLength(4);
     });
@@ -334,8 +338,9 @@ describe('linkedin_get_post_statistics', () => {
         statistics: { videoPlays: 40, videoSecondsWatched: 90 },
         missing: [{ metrics: ['videoViewers'], reason: expect.stringContaining('Not now') }],
       });
-      expect((await ask(h, { post: video, metrics: ['videoViewers'] })).text).toContain('Not now');
-      expect((await ask(h, { posts: [video, 'urn:li:ugcPost:9'], metrics: ['videoViewers'] })).text).toContain('Not now');
+      expect(await ask(h, { post: video, metrics: ['videoViewers'] })).toMatchObject({ isError: true, text: expect.stringContaining('Not now') });
+      expect(await ask(h, { posts: [video, 'urn:li:ugcPost:9'], metrics: ['videoViewers'] })).toMatchObject({ isError: true, text: expect.stringContaining('Not now') });
+
       expect((await ask(h, { post: video, metrics: ['videoViewers', 'clicks'] })).data).toMatchObject({ statistics: { clicks: 9 }, missing: [{ metrics: ['videoViewers'] }] });
       // Once the day's requests are used up, no more are made.
       h.linkedin.reset();
@@ -353,6 +358,7 @@ describe('linkedin_get_post_statistics', () => {
       h.auth.scopes = [...DEFAULT_SCOPES, 'rw_organization_admin'];
       expect((await ask(h, { post: video, metrics })).text).toMatch(/^Your LinkedIn sign-in predates turning on "Read my LinkedIn Pages"/);
       expect((await ask(h, { post: video })).isError).toBe(false);
+      expect((await ask(h, { post: video, metrics: ['clicks', 'videoPlays'] })).isError).toBe(true);
     });
 
     it('is offered with both settings only', async () => {

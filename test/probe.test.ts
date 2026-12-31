@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import https from 'node:https';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { probe } from '../src/net/probe.js';
 import { USER_AGENT } from '../src/version.js';
 import { serve } from './helpers/http.js';
@@ -14,6 +15,20 @@ describe('probe', () => {
     const got = await probe(new URL(url), { headers: { 'X-Extra': '1' } });
     expect([got.status, got.headers['x-teapot'], JSON.parse(got.body)]).toEqual([418, 'yes', ['GET', USER_AGENT, '1', null, '']]);
     expect(JSON.parse((await probe(new URL(url), { method: 'POST', body: Buffer.from('żółw') })).body)).toEqual(['POST', USER_AGENT, null, '7', 'żółw']);
+  });
+
+  it('asks for plain text, on a connection the server is not to close before it has read all', async () => {
+    const { url } = await serve((req, res) => void res.end(JSON.stringify([req.headers['accept-encoding'], req.headers.connection])));
+    expect(JSON.parse((await probe(new URL(url))).body)).toEqual(['identity', 'keep-alive']);
+  });
+
+  it('goes through the proxy that Node.js uses, if there is one', async () => {
+    const asked: string[] = [];
+    const proxy = await serve((req, res) => void (asked.push(req.url!), res.end('through the proxy')));
+    https.globalAgent.options.proxyEnv = { HTTP_PROXY: proxy.url };
+    onTestFinished(() => void (https.globalAgent.options.proxyEnv = undefined));
+    expect((await probe(new URL('http://linkedin-mcp.test/healthz'))).body).toBe('through the proxy');
+    expect(asked).toEqual(['http://linkedin-mcp.test/healthz']);
   });
 
   it('gets the answer of a server that does not wait for the whole request', async () => {

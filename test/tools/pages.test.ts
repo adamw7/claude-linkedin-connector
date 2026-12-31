@@ -334,7 +334,12 @@ describe("reading a Page's posts and comments", () => {
         "LinkedIn didn't give the reactions to urn:li:share:1: Not enough permissions. Apps can read them only on the posts of Pages whose super admin the user is: " +
           "check that such a Page published it. Signing in again won't help with that.",
       );
+      h.linkedin.reset();
+      h.linkedin.refuse('/rest/reactions/', 400, 'Syntax exception in path variables');
+      expect((await reactions(h, { post: 'urn:li:activity:7' })).text).toMatch(/^LinkedIn could not read the reactions to urn:li:activity:7\. This needs the post's share or ugcPost URN/);
+      expect((await reactions(h, { post: 'urn:li:activity:7', comment: 'urn:li:comment:(urn:li:activity:7,21)' })).text).toBe('LinkedIn rejected the request (HTTP 400): Syntax exception in path variables.');
       h.linkedin.requests.length = 0;
+      expect((await reactions(h, { post: 'urn:li:activity:7', comment: '21' })).text).toMatch(/To read the reactions to a comment, /);
       expect((await reactions(h, { post: commentLink7('21') })).text).toMatch(/To read the reactions to that comment, pass its link as comment too\./);
       expect((await reactions(h, { post: 'urn:li:activity:8', comment: 'urn:li:comment:(urn:li:activity:7,21)' })).text).toMatch(/^The comment to read the reactions to is on another post than /);
       expect((await reactions(h, { kind: 'like' })).text).toContain('Unrecognized key: "kind"');

@@ -55,7 +55,7 @@ async function answersThere({ publicUrl }: RemoteConfig): Promise<Finding> {
     return problem(`Address: ${publicUrl.origin} can't be reached: ${unreachable(error as Error, publicUrl)}`);
   }
   const { status, body } = answer;
-  if (status === 200 && (parseJson(body) as { status?: unknown } | undefined)?.status === 'ok') return fine(`Address: the connector answers at ${publicUrl.origin}.`);
+  if ((parseJson(body) as { status?: unknown } | undefined)?.status === 'ok') return fine(`Address: the connector answers at ${publicUrl.origin}.`);
   if (status >= 502 && status <= 504) {
     return problem(`Address: a proxy answers at ${publicUrl.origin}, but can't reach the connector (HTTP ${status}). Check that it runs, and that the proxy passes requests on to its PORT; from another container or computer, that takes HOST=0.0.0.0.`);
   }
@@ -74,7 +74,7 @@ async function knowsItsAddress({ publicUrl, allowedHosts, host }: RemoteConfig):
   }
   const resource = (parseJson(body) as { resource?: unknown } | undefined)?.resource;
   const expected = new URL('/mcp', publicUrl).href;
-  if (status !== 200 || typeof resource !== 'string') return problem(`Sign-in: Claude can't find out how to sign in (HTTP ${status} for /.well-known/oauth-protected-resource). Have your proxy pass on all paths, that one included.`);
+  if (typeof resource !== 'string') return problem(`Sign-in: Claude can't find out how to sign in (HTTP ${status} for /.well-known/oauth-protected-resource). Have your proxy pass on all paths, that one included.`);
   if (resource !== expected) return problem(`Sign-in: the server that answers was started with another PUBLIC_URL than these settings have: it takes itself for ${resource}, not ${expected}. Restart it with these.`);
   if (allowedHosts || isLoopbackHostname(host)) return fine(`Host names: the server takes requests for ${publicUrl.hostname}, and refuses those for others.`);
   return note(`Host names: the server takes requests for any. Set ALLOWED_HOSTS=${publicUrl.hostname} to have it refuse those for others.`);
@@ -82,7 +82,7 @@ async function knowsItsAddress({ publicUrl, allowedHosts, host }: RemoteConfig):
 
 /** Whether proxies let through what people post: images and documents in a request, and files on the upload page. */
 async function takesFiles({ publicUrl }: RemoteConfig): Promise<Finding | undefined> {
-  const answer = await probe(new URL('/mcp', publicUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: Buffer.alloc(LARGE_BODY_BYTES, ' ') }).catch(() => undefined);
+  const answer = await probe(new URL('/mcp', publicUrl), { method: 'POST', body: Buffer.alloc(LARGE_BODY_BYTES) }).catch(() => undefined);
   if (answer?.status === 413) {
     return problem(`Files: your proxy refuses requests of ${LARGE_BODY_BYTES / 1024 / 1024} MB, and so most photos. Have it take up to 100 MB (in nginx: client_max_body_size 100m).`);
   }
@@ -93,15 +93,15 @@ async function takesFiles({ publicUrl }: RemoteConfig): Promise<Finding | undefi
 const withoutPrefix = (address: string): string => address.replace(/^::ffff:/i, '');
 
 /** Whether the server tells clients apart, by which its limits go: each proxy adds whom it got the request from to X-Forwarded-For. */
-function clientsTold({ ip = '', peer = '', forwarded = '' }: SelfReport, { publicUrl, trustProxy }: RemoteConfig): Finding | undefined {
+function clientsTold({ ip, peer, forwarded = '' }: SelfReport, { publicUrl, trustProxy }: RemoteConfig): Finding | undefined {
   if (isLoopbackHostname(publicUrl.hostname)) return undefined;
-  const [seen, connected] = [withoutPrefix(ip), withoutPrefix(peer)];
+  const seen = withoutPrefix(ip);
   const entries = forwarded.split(',').map((entry) => withoutPrefix(entry.trim())).filter(Boolean);
   // Some proxies drop what a client claims.
   const added = entries[0] === CLAIMED ? entries.slice(1) : entries;
   const setting = `TRUST_PROXY=${trustProxy}`;
   if (seen === CLAIMED) {
-    if (typeof trustProxy === 'string' && isBlockedAddress(added[0] ?? connected)) {
+    if (typeof trustProxy === 'string' && isBlockedAddress(added[0] ?? withoutPrefix(peer))) {
       return note(`Clients: ${setting} covers this computer too, so whether the server knows where others are can't be told from here. Run this with the same settings on a computer outside your network.`);
     }
     const fix = added.length > 0 ? `Set TRUST_PROXY=${added.length}, the number of proxies there are.` : 'No proxy sets X-Forwarded-For: have yours do so or, if there is none, remove TRUST_PROXY.';
@@ -111,7 +111,7 @@ function clientsTold({ ip = '', peer = '', forwarded = '' }: SelfReport, { publi
     if (seen === added[0]) return fine(`Clients: the server sees where each is, with ${setting}; this computer is at ${seen}.`);
     return problem(`Clients: the server takes all of them for the proxy at ${seen} (${setting}), so they share one limit, and get "Too many requests" together. Set TRUST_PROXY=${added.length}.`);
   }
-  if (seen === connected && isBlockedAddress(seen)) {
+  if (isBlockedAddress(seen)) {
     return note(`Clients: the server takes this one to be at ${seen}. Unless that is this computer's own address, it is your proxy's, and all clients share one limit: have the proxy set X-Forwarded-For, and set TRUST_PROXY=1.`);
   }
   return fine(`Clients: the server sees where each is; this computer is at ${seen}.`);
@@ -124,7 +124,7 @@ async function selfReports(config: RemoteConfig): Promise<Array<Finding | undefi
     // Nothing may answer with what it kept of an earlier request.
     const url = new URL(`${REPORT_PATH}?${randomUUID()}`, config.publicUrl);
     const { status, body } = await probe(url, { headers: { [REPORT_HEADER]: reportTicket(sealer), 'X-Forwarded-For': CLAIMED } });
-    const report = status === 200 ? (parseJson(body) as SelfReport | undefined) : undefined;
+    const report = parseJson(body) as SelfReport | undefined;
     return typeof report?.version === 'string' ? report : status;
   };
   const answers = await Promise.all(Array.from({ length: REPORTS }, ask));

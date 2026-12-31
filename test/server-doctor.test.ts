@@ -15,12 +15,17 @@ import { freePort, serve } from './helpers/http.js';
 import { SECRET } from './helpers/remote.js';
 
 const HOST = 'linkedin-mcp.test';
+/** How requests to an address fail. */
+const failures = vi.hoisted(() => new Map<string, Error>());
 /** Stands for the proxy with the certificate: the server's own address, which has to be https, leads to a port here. */
 vi.mock('../src/net/probe.js', async (original) => {
   const actual = await original<{ probe: typeof probe }>();
   return {
-    probe: (url: URL, options: Parameters<typeof probe>[1] = {}) =>
-      url.hostname === HOST ? actual.probe(new URL(url.href.replace(`https://${HOST}`, 'http://127.0.0.1')), { ...options, headers: { ...options.headers, Host: url.host } }) : actual.probe(url, options),
+    probe: async (url: URL, options: Parameters<typeof probe>[1] = {}) => {
+      const failure = failures.get(url.hostname);
+      if (failure) throw failure;
+      return url.hostname === HOST ? actual.probe(new URL(url.href.replace(`https://${HOST}`, 'http://127.0.0.1')), { ...options, headers: { ...options.headers, Host: url.host } }) : actual.probe(url, options);
+    },
   };
 });
 afterEach(() => void vi.restoreAllMocks());
@@ -144,10 +149,38 @@ describe('the doctor for servers', () => {
     vi.restoreAllMocks();
     const plain = await serve((_req, res) => void res.end('<h1>Welcome to nginx!</h1>'));
     expect(await at(plain.url)).toEqual(problem(`Address: something other than the connector answers at ${plain.url} (HTTP 200 for /healthz). Check where the domain leads, and that your proxy passes on all paths.`));
+    const error = await serve((_req, res) => void res.writeHead(505).end());
+    expect((await at(error.url))!.message).toContain('something other than the connector answers');
+    for (const status of [502, 504]) {
+      const down = await serve((_req, res) => void res.writeHead(status).end('Bad gateway'));
+      expect(await at(down.url)).toEqual(
+        problem(`Address: a proxy answers at ${down.url}, but can't reach the connector (HTTP ${status}). Check that it runs, and that the proxy passes requests on to its PORT; from another container or computer, that takes HOST=0.0.0.0.`),
+      );
+    }
     const down = await serve((_req, res) => void res.writeHead(502).end('Bad gateway'));
     expect(await at(down.url)).toEqual(
       problem(`Address: a proxy answers at ${down.url}, but can't reach the connector (HTTP 502). Check that it runs, and that the proxy passes requests on to its PORT; from another container or computer, that takes HOST=0.0.0.0.`),
     );
+  });
+
+  it('says what each failure means, and which port to open', async () => {
+    const elsewhere = "Some networks don't let a server reach its own public address: if Claude can connect, run this with the same settings on another computer.";
+    const failing = async (error: Error, url = 'https://down.test') => {
+      failures.set('down.test', error);
+      const config = { publicUrl: new URL(url), allowedMembers: ['ada'] } as unknown as RemoteConfig;
+      return (await examineServer({ loadConfig: () => config })).at(-1)!.message.replace(`Address: ${new URL(url).origin} can't be reached: `, '');
+    };
+    const coded = (code: string, message = code) => Object.assign(new Error(message), { code });
+    const named = (name: string) => Object.assign(new Error('no'), { name });
+    const unknown = `there is no DNS entry for down.test, or it can't be looked up from here. Point the domain at your server. ${elsewhere}`;
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN']) expect(await failing(coded(code))).toBe(unknown);
+    const silent = `it does not answer. Check the firewall, and that the domain points at your server. ${elsewhere}`;
+    for (const error of [coded('ETIMEDOUT'), named('TimeoutError'), named('AbortError')]) expect(await failing(error)).toBe(silent);
+    const closed = (port: number) => `nothing accepts connections there. Check that the proxy with your certificate runs, and that port ${port} is open. ${elsewhere}`;
+    for (const [url, port] of [['https://down.test', 443], ['http://down.test', 80], ['https://down.test:8443', 8443]] as const) expect(await failing(coded('ECONNREFUSED'), url)).toBe(closed(port));
+    expect(await failing(coded('CERT_HAS_EXPIRED', 'certificate has expired'))).toBe("its certificate isn't accepted (certificate has expired). Claude won't connect either: get one from a public authority for down.test.");
+    expect(await failing(new Error('Something else'))).toBe('Something else.');
+    failures.clear();
   });
 
   it('tells a Host header that a proxy changes from a name that is missing in the settings', async () => {
@@ -162,6 +195,9 @@ describe('the doctor for servers', () => {
   it('says when the server was started with another address, or a proxy keeps a path to itself', async () => {
     const { about, origin } = await visit({ running: { publicUrl: new URL('https://old.example') } });
     expect(about('Sign-in')).toEqual(problem(`Sign-in: the server that answers was started with another PUBLIC_URL than these settings have: it takes itself for https://old.example/mcp, not ${origin}/mcp. Restart it with these.`));
+    // What isn't the connector's own answer may be JSON all the same.
+    const other = await visit({ proxies: [(req, res) => req.url!.startsWith('/.well-known/') && (res.end('{"resource":1}'), true)] });
+    expect(other.about('Sign-in')!.message).toContain('(HTTP 200 for /.well-known/oauth-protected-resource)');
     const kept = await visit({ proxies: [(req, res) => req.url!.startsWith('/.well-known/') && (res.writeHead(404).end(), true)] });
     expect(kept.about('Sign-in')).toEqual(problem("Sign-in: Claude can't find out how to sign in (HTTP 404 for /.well-known/oauth-protected-resource). Have your proxy pass on all paths, that one included."));
   });
@@ -169,6 +205,8 @@ describe('the doctor for servers', () => {
   it('says when a proxy lets no files through', async () => {
     const small: Pass = (req, res) => Number(req.headers['content-length']) > 1024 * 1024 && (res.writeHead(413).end(), true);
     expect((await visit({ proxies: [small] })).about('Files')).toEqual(problem('Files: your proxy refuses requests of 2 MB, and so most photos. Have it take up to 100 MB (in nginx: client_max_body_size 100m).'));
+    const hangsUp: Pass = (req) => req.method === 'POST' && (req.socket.destroy(), true);
+    expect((await visit({ proxies: [hangsUp] })).about('Files')).toBeUndefined();
     // Refused for another reason, which says nothing about the size.
     expect((await visit({ proxies: [(req, res) => req.method === 'POST' && (res.writeHead(500).end(), true)] })).about('Files')).toBeUndefined();
   });

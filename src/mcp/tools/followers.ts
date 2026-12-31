@@ -87,7 +87,7 @@ export function registerFollowerTools({ listsPages, statisticsCache, now, pageUr
         audience: z
           .array(z.object({ by: z.string(), groups: z.array(z.object({ name: z.string().optional(), urn: z.string().optional().describe("Only when LinkedIn doesn't tell the name."), followers: z.number() })) }))
           .optional()
-          .describe('Not all followers say what they do and where, so these can be fewer than there are.'),
+          .describe('These can add up to fewer than there are, as only the largest groups are given.'),
         countedAt,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
