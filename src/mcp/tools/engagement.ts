@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
-import type { ReactionType } from '../../linkedin/client.js';
 import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes } from '../../linkedin/media.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
@@ -12,18 +11,9 @@ import { checkSamePost, given, limitedText, publishedWarnings, shownLiterally } 
 import { placedFile } from '../post-question.js';
 import { activityMixUp } from '../post-refusals.js';
 import { publishing } from '../publishing.js';
+import { REACTIONS } from '../reactions.js';
 import type { Call, Toolkit } from '../toolkit.js';
-import type { Reaction, Wording } from '../wording/index.js';
-
-/** The reactions as LinkedIn's UI names them, which the tool takes, and as its API does. */
-const REACTIONS = {
-  like: 'LIKE',
-  celebrate: 'PRAISE',
-  support: 'APPRECIATION',
-  love: 'EMPATHY',
-  insightful: 'INTEREST',
-  funny: 'ENTERTAINMENT',
-} as const satisfies Record<Reaction, ReactionType>;
+import type { Wording } from '../wording/index.js';
 
 /** The most characters LinkedIn allows in a comment. */
 const MAX_COMMENT_CHARACTERS = 1250;

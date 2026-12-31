@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   with **Post statistics**.
 - Claude can say how many follow a LinkedIn Page you are super admin of, and how many new followers it got in a period or on each day, by themselves and
   through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
+- Claude can say what the followers of a Page have in common, by industry, job function, seniority, country, area and size of their company, and how often the Page
+  itself was visited, in a period or day by day (`linkedin_get_page_visits`). Both come with **List my LinkedIn Pages**.
+- Claude can say how people reacted to a post of a Page you administer, or to a comment on it: how many reactions of each kind there are, and the latest
+  (`linkedin_list_page_reactions`). LinkedIn doesn't tell their names. This comes with **Read my LinkedIn Pages**.
+- Claude can say how often the video of a Page's post was played, by how many people and for how long. This takes both of these settings.
 - Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
 - AVIF images are converted to JPEG or PNG by themselves, as HEIC and WebP ones are, also for link previews. Before, Claude asked you to do that.
 - Remote server: `doctor`, run with the server's settings as in its container, [looks for what is wrong with it](docs/deployment.md#checking-it): whether `PUBLIC_URL`

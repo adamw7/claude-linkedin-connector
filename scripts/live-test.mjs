@@ -29,10 +29,10 @@ Options:
   --login      sign in through the browser first (needs LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET); the token is
                kept in a temporary folder, apart from yours
   --statistics  also read the statistics of your posts (needs the Community Management API)
-  --list-pages  also list the Pages you have a role on, and read the statistics and followers of those you are super admin of
-               (needs the Community Management API)
-  --read-pages <id>  also read the posts of the Page with this organization ID, and the comments on them (needs the
-               Community Management API, and that you are the Page's super admin)
+  --list-pages  also list the Pages you have a role on, and read the statistics, followers and visits of those you are super admin
+               of (needs the Community Management API)
+  --read-pages <id>  also read the posts of the Page with this organization ID, and the comments and reactions they got (needs the
+               Community Management API, and that you are the Page's super admin); with --list-pages, also how its last video did
   --upload     also upload an image and a document without posting them, which nobody sees
   --publish    also publish test posts visible to your connections (text, images, a document, a link, a poll), edit
                and delete them
@@ -388,21 +388,41 @@ async function main() {
         const { followers, from, to: last, gained, days } = await connector.use('linkedin_get_page_followers', { organization: own.organization, daily: true });
         check(followers !== undefined, 'LinkedIn did not say how many follow the Page');
         note(`${followers} followers; from ${from} to ${last}, on ${days.length} days: ${JSON.stringify(gained)}`);
+        const kinds = ['industry', 'function', 'seniority', 'country', 'area', 'companySize'];
+        const { audience } = await connector.use('linkedin_get_page_followers', { organization: own.organization, audience: kinds }, 'linkedin_get_page_followers failed with audience');
+        for (const { by, groups } of audience) note(`By ${by}: ${groups.slice(0, 3).map(({ name, urn, followers }) => `${name ?? urn} ${followers}`).join(', ') || 'none'}`);
+        // LinkedIn's documentation doesn't say whether apps with this product may look those up.
+        const unnamed = audience.filter(({ groups }) => groups.some(({ urn }) => urn));
+        if (unnamed.length > 0) note(`LinkedIn doesn't name all of these to the app: ${unnamed.map(({ by }) => by).join(', ')}`);
+        const visits = await connector.use('linkedin_get_page_visits', { organization: own.organization, daily: true });
+        note(`${visits.views} visits from ${visits.from} to ${visits.to}, on ${visits.days.length} days, the last ${JSON.stringify(visits.days.at(-1))}`);
       });
     }
 
     if (options['read-pages']) {
-      await step(`LinkedIn gives the posts of the Page ${options['read-pages']}, and the comments on them`, async () => {
+      await step(`LinkedIn gives the posts of the Page ${options['read-pages']}, and the comments and reactions they got`, async () => {
         const { posts, nextOffset } = await connector.use('linkedin_list_page_posts', { organization: options['read-pages'], limit: 5 });
         note(`${posts.length} posts${nextOffset === undefined ? '' : ', and more'}: ${posts.map(({ text, attachment = 'text' }) => `${attachment} ${JSON.stringify(text.slice(0, 40))}`).join(', ')}`);
         for (const { postUrn } of posts) {
           const { comments } = await connector.use('linkedin_list_page_comments', { post: postUrn }, `linkedin_list_page_comments failed for ${postUrn}`);
-          note(`${postUrn}: ${comments.length} comments`);
+          const { counts, reactions } = await connector.use('linkedin_list_page_reactions', { post: postUrn, limit: 5 }, `linkedin_list_page_reactions failed for ${postUrn}`);
+          note(`${postUrn}: ${comments.length} comments, reactions ${JSON.stringify(counts)}, the latest ${JSON.stringify(reactions[0])}`);
           const answered = comments.find(({ replies }) => replies);
           if (!answered) continue;
           const replies = await connector.use('linkedin_list_page_comments', { post: postUrn, comment: answered.commentId }, `linkedin_list_page_comments failed for the replies to ${answered.commentId}`);
           note(`${answered.commentId}: ${replies.comments.length} of ${answered.replies} replies`);
         }
+      });
+    }
+
+    if (options['list-pages'] && options['read-pages']) {
+      await step(`LinkedIn counts how the videos of the Page ${options['read-pages']} did`, async () => {
+        const { posts } = await connector.use('linkedin_list_page_posts', { organization: options['read-pages'], limit: 50 });
+        const video = posts.find(({ attachment }) => attachment === 'video');
+        if (!video) skip('None of its last 50 posts has a video.');
+        const args = { organization: options['read-pages'], post: video.postUrn, metrics: ['videoPlays', 'videoViewers', 'videoSecondsWatched'] };
+        const { statistics, missing } = await connector.use('linkedin_get_post_statistics', args, `linkedin_get_post_statistics failed for ${video.postUrn}`);
+        note(`${video.postUrn}: ${JSON.stringify(statistics)}${missing ? `, without ${JSON.stringify(missing)}` : ''}`);
       });
     }
 

@@ -34,8 +34,11 @@ long lists of connections. The tools describe their own arguments; this is how t
 | compare posts | one `linkedin_get_post_statistics` with all of them as `posts`, not a call for each |
 | see a trend in that | the same call with `from` and `daily`, not a call for each day |
 | know how a Page's posts did | the same with `organization`, which `linkedin_list_pages` has |
-| know how a video did | the same call with `metrics` `videoPlays`, `videoViewers` and `videoSecondsWatched` and its `post`, without a period |
+| know how a video did | the same call with `metrics` `videoPlays`, `videoViewers` and `videoSecondsWatched` and its `post`, without a period; for a Page's, with its `organization` too |
 | know how many follow a Page, or a trend in that | `linkedin_get_page_followers`, once, with `daily` for a trend |
+| know who follows a Page, by industry, job, country and so on | the same call, with all of these at once as `audience` |
+| know how often a Page was visited | `linkedin_get_page_visits`, once, with `daily` for a trend |
+| know how people reacted to a Page's post | `linkedin_list_page_reactions`, with `limit` 1 if only the numbers matter |
 | improve their profile or CV, or write about their work | `linkedin_read_exported_profile`, with only the `sections` it takes |
 | read or answer the comments on a Page's post | `linkedin_list_page_posts` with `limit` 3, `linkedin_list_page_comments` with its `postUrn`, then `linkedin_comment_on_post` with a comment's `url` as `replyTo` and the Page as `organization` |
 | do something as a Page they name | `linkedin_list_pages`, unless you have its ID already, then the tool with its `organization` |
@@ -55,12 +58,12 @@ LinkedIn doesn't let the connector do these, so don't look for a way:
   again, which loses the comments and reactions.
 - Changing the user's profile. Give them the text to paste.
 - Tagging people.
-- Saying who follows a Page, or hiding single comments of others.
+- Naming who follows or visits a Page, or reacted to its posts, or hiding single comments of others.
 
 A tool missing from the list is turned off. Commenting and reacting as the user need **Comments and reactions**
 (`LINKEDIN_COMMENTS`), doing anything as a Page **Post as LinkedIn Pages** (`LINKEDIN_PAGES`), finding Pages by name,
-their statistics and followers **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), reading their posts and the comments on them **Read my
-LinkedIn Pages** (`LINKEDIN_READ_PAGES`), and statistics of the user's own posts **Post statistics**
+their statistics, followers and visits **List my LinkedIn Pages** (`LINKEDIN_LIST_PAGES`), reading their posts and the comments and reactions they get
+**Read my LinkedIn Pages** (`LINKEDIN_READ_PAGES`), the numbers of their videos both of these, and statistics of the user's own posts **Post statistics**
 (`LINKEDIN_STATISTICS`), all with LinkedIn's Community Management API.
 `linkedin_list_posts`, `linkedin_list_comments`, `linkedin_read_exported_profile` and the drafts don't exist on a remote server: there, the user
 has to give the post's or comment's URL, or paste their profile.

@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import type { LinkedInSession } from '../../auth/types.js';
-import type { LinkedInClient, PageStatistics, Period, PostMetric } from '../../linkedin/client.js';
+import type { LinkedInClient, PageStatistics, PageVideoMetric, Period, PostMetric } from '../../linkedin/client.js';
 import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
-import { LIST_PAGES, STATISTICS } from '../../linkedin/scopes.js';
+import { LIST_PAGES, READ_PAGES, STATISTICS } from '../../linkedin/scopes.js';
 import { parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { describeError } from '../errors.js';
@@ -25,7 +25,7 @@ const METRICS = {
   premiumButtonClicks: ['PREMIUM_CTA_CLICKS', "Clicks on the custom button of the user's Premium profile."],
   followersGained: ['FOLLOWER_GAINED_FROM_CONTENT', undefined],
   profileViews: ['PROFILE_VIEW_FROM_CONTENT', "How often it led somebody to the user's profile."],
-  videoPlays: ['VIDEO_PLAY', 'How often its video was played for 2 seconds or more. LinkedIn has the numbers of videos for a year.'],
+  videoPlays: ['VIDEO_PLAY', "How often its video was played for 2 seconds or more, or 3 for a Page's. LinkedIn has the numbers of videos for a year, or six months for a Page's."],
   videoViewers: ['VIDEO_VIEWER', 'How many different members played it.'],
   videoSecondsWatched: ['VIDEO_WATCH_TIME', 'How many seconds they all watched it for together.'],
 } as const satisfies Record<string, readonly [PostMetric, string | undefined]>;
@@ -40,7 +40,15 @@ const PAGE_METRICS = {
   clicks: 'clickCount',
 } as const satisfies Record<string, keyof PageStatistics>;
 
+/** What it counts for the video of a Page's post, each with a request of its own. */
+const PAGE_VIDEO_METRICS = {
+  videoPlays: 'VIDEO_VIEW',
+  videoViewers: 'VIEWER',
+  videoSecondsWatched: 'TIME_WATCHED_FOR_VIDEO_VIEWS',
+} as const satisfies Record<string, PageVideoMetric>;
+
 type OwnMetric = keyof typeof METRICS;
+type VideoMetric = keyof typeof PAGE_VIDEO_METRICS;
 type PageMetric = keyof typeof PAGE_METRICS;
 type Metric = OwnMetric | PageMetric;
 type Counts = Partial<Record<Metric, number>>;
@@ -55,13 +63,17 @@ const DEFAULT_METRICS: OwnMetric[] = ['impressions', 'membersReached', 'reaction
 const COMPARED_METRICS: OwnMetric[] = ['impressions', 'reactions', 'comments'];
 const isOwn = (name: Metric): name is OwnMetric => Object.hasOwn(METRICS, name);
 const isOfPages = (name: Metric): name is PageMetric => Object.hasOwn(PAGE_METRICS, name);
+const isOfVideos = (name: Metric): name is VideoMetric => Object.hasOwn(PAGE_VIDEO_METRICS, name);
+const VIDEO_METRICS = Object.keys(PAGE_VIDEO_METRICS) as VideoMetric[];
 
 /** What LinkedIn counts for the member's own posts only in all or for a period; for a single post, neither its impressions by day. */
 const NOT_BY_DAY = new Set<Metric>(['membersReached', 'linkClicks', 'followersGained', 'profileViews']);
 
-/** What it counts only for a single post, with a video; and what of that not for a period either. */
-const OF_VIDEOS = new Set<Metric>(['videoPlays', 'videoViewers', 'videoSecondsWatched']);
+/** What of the numbers of videos, which it counts only for single posts, it doesn't count for a period either. */
 const ONLY_IN_ALL = new Set<Metric>(['videoViewers', 'videoSecondsWatched']);
+
+/** LinkedIn counts how long videos were watched in milliseconds. */
+const inSeconds = (name: Metric, count: number): number => (name === 'videoSecondsWatched' ? Math.round(count / 1000) : count);
 
 const PARALLEL_REQUESTS = 4;
 
@@ -132,10 +144,50 @@ function countable<Known extends Metric>(names: Metric[], isKnown: (name: Metric
   return names.filter(isKnown);
 }
 
-/** Those of the metrics that a Page's posts have numbers of. */
-function ofPages(names: Metric[], findings: Findings): PageMetric[] {
-  const others = countable(names, (name): name is Metric => !OF_VIDEOS.has(name), "The connector has the numbers of videos only for the user's own posts.", findings);
-  return countable(others, isOfPages, "LinkedIn doesn't count this for a Page's posts.", findings);
+const SINGLE_POSTS_ONLY = 'LinkedIn counts this only for single posts. Pass the one with the video as post, or several as posts.';
+
+/** What is asked of a Page's posts, with what their videos have apart, as LinkedIn has that elsewhere. */
+interface OfPage {
+  counts: PageMetric[];
+  videos: VideoMetric[];
+}
+
+/** Sorts out what can be counted for a Page's post, or for all of them together, and notes why the rest can't. `videosOff` says why no videos can. */
+function ofPage(names: Metric[], postUrn: string | undefined, videosOff: string | undefined, findings: Findings): OfPage {
+  const noVideo =
+    videosOff ??
+    (postUrn === undefined
+      ? SINGLE_POSTS_ONLY
+      : postUrn.startsWith('urn:li:ugcPost:')
+        ? undefined
+        : 'This post has no video: LinkedIn gives the posts of a Page that have one a ugcPost URN.');
+  const videos = names.filter(isOfVideos);
+  if (noVideo !== undefined) findings.lacks(videos, noVideo);
+  findings.lacks(names.filter((name) => !isOfVideos(name) && !isOfPages(name)), "LinkedIn doesn't count this for a Page's posts.");
+  return { counts: names.filter(isOfPages), videos: noVideo === undefined ? videos : [] };
+}
+const isEmpty = ({ counts, videos }: OfPage): boolean => counts.length + videos.length === 0;
+/** Why nothing that was asked for can be counted. */
+const nothingToCount = ({ missing = [] }: Findings) => new UserInputError(missing.map(({ metrics, reason }) => `${metrics.join(', ')}: ${reason}`).join(' '));
+
+/** Adds the numbers of the video of a Page's post; returns the failures, which don't take the other numbers with them. */
+async function addPageVideo(source: Source, postUrn: string, videos: VideoMetric[], findings: Findings, describe: (error: unknown) => string): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  await mapParallel(videos, PARALLEL_REQUESTS, async (name) => {
+    try {
+      if (source.limit !== undefined) throw source.limit;
+      const metric = PAGE_VIDEO_METRICS[name];
+      const count = await source.ask(['page video', metric, postUrn], () => source.client.getPageVideoStatistic(postUrn, metric));
+      if (count === undefined) findings.lacks([name], 'LinkedIn has no numbers for this: the post has no video, or nobody has played it in the past six months.');
+      else findings.add(name, inSeconds(name, count));
+    } catch (error) {
+      if (!concernsOne(error)) throw error;
+      if (error instanceof LinkedInApiError && error.status === 429) source.limit = error;
+      failures.push(error);
+      findings.lacks([name], describe(error));
+    }
+  });
+  return failures;
 }
 
 /** How the member's own posts did, each metric with a request of its own: one that fails doesn't take the others with it. */
@@ -143,8 +195,8 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
   const findings = new Findings();
   const own = countable(names, isOwn, "LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.", findings);
   const inPeriod = period.from !== undefined || period.until !== undefined;
-  const ofPost = (name: Metric): name is OwnMetric => postUrn !== undefined || !OF_VIDEOS.has(name);
-  const single = countable(own, ofPost, 'LinkedIn counts this only for single posts. Pass the one with the video as post, or several as posts.', findings);
+  const ofPost = (name: Metric): name is OwnMetric => postUrn !== undefined || !isOfVideos(name);
+  const single = countable(own, ofPost, SINGLE_POSTS_ONLY, findings);
   const ever = (name: Metric): name is OwnMetric => !inPeriod || !ONLY_IN_ALL.has(name);
   const counted = countable(single, ever, 'LinkedIn counts this only in all. Leave out from, to and daily.', findings);
   const byDay = (name: Metric): name is OwnMetric => !daily || !(NOT_BY_DAY.has(name) || (name === 'impressions' && postUrn !== undefined));
@@ -161,7 +213,7 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
         }
       } else {
         const count = await source.ask(['sum', metric, postUrn, period], () => source.client.getPostStatistic(metric, postUrn, period));
-        if (count !== undefined) findings.add(name, name === 'videoSecondsWatched' ? Math.round(count / 1000) : count);
+        if (count !== undefined) findings.add(name, inSeconds(name, count));
       }
     } catch (error) {
       if (!concernsOne(error)) throw error;
@@ -176,21 +228,28 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
 }
 
 /** How a Page's posts did. */
-async function pageStatistics(source: Source, organization: string, { names, postUrn, period, daily }: Question): Promise<Findings> {
+async function pageStatistics(source: Source, organization: string, { names, postUrn, period, daily }: Question, videosOff: string | undefined, describe: (error: unknown) => string): Promise<Findings> {
   const findings = new Findings();
-  const asked = ofPages(names, findings);
+  const asked = ofPage(names, postUrn, videosOff, findings);
+  if (isEmpty(asked)) throw nothingToCount(findings);
+  const { counts: countable, videos } = asked;
+  const failures = postUrn === undefined ? [] : await addPageVideo(source, postUrn, videos, findings, describe);
+  if (countable.length === 0) {
+    if (failures.length === videos.length) throw failures[0];
+    return findings;
+  }
   // Numbers by day are always of a period.
   const inPeriod = period.from !== undefined || period.until !== undefined;
   const which = { ...(postUrn !== undefined && { postUrns: [postUrn] }), ...(inPeriod && { period }) };
   const answers = await source.ask(['page', organization, which], () => source.client.getPageStatistics(organization, which));
   if (inPeriod && !daily) {
     findings.lacks(
-      asked.filter((name) => name === 'membersReached'),
+      countable.filter((name) => name === 'membersReached'),
       'LinkedIn counts the members reached in a period only by day, and adding the days up would count people more than once. daily has each day\'s, and without from and to it is counted for the past 12 months.',
     );
   }
   for (const { day, counts } of answers) {
-    for (const name of asked) {
+    for (const name of countable) {
       const count = counts[PAGE_METRICS[name]];
       if (count === undefined) continue;
       if (day !== undefined) findings.addDay(day, name, count);
@@ -198,7 +257,7 @@ async function pageStatistics(source: Source, organization: string, { names, pos
     }
   }
   // LinkedIn leaves out a post that nobody has seen.
-  if (postUrn !== undefined && answers.length === 0) for (const name of asked) findings.add(name, 0);
+  if (postUrn !== undefined && answers.length === 0) for (const name of countable) findings.add(name, 0);
   return findings;
 }
 
@@ -225,20 +284,31 @@ async function compareOwn(source: Source, postUrns: string[], question: Omit<Que
   return compared;
 }
 
-/** How each of a Page's posts did. LinkedIn takes those of one kind together. */
-async function comparePage(source: Source, organization: string, postUrns: string[], names: Metric[], describe: (postUrn: string) => (error: unknown) => string): Promise<Compared[]> {
+/** How each of a Page's posts did. LinkedIn takes those of one kind together, except for what their videos have. */
+async function comparePage(
+  source: Source,
+  organization: string,
+  postUrns: string[],
+  names: Metric[],
+  videosOff: string | undefined,
+  describe: (postUrn: string) => (error: unknown) => string,
+): Promise<Compared[]> {
   const compared = new Map(postUrns.map((postUrn) => [postUrn, new Findings()]));
+  const asked = new Map(postUrns.map((postUrn) => [postUrn, ofPage(names, postUrn, videosOff, compared.get(postUrn)!)]));
+  if ([...asked.values()].every(isEmpty)) throw nothingToCount(compared.get(postUrns[0]!)!);
   const failures: unknown[] = [];
-  const kinds = Object.values(Object.groupBy(postUrns, (postUrn) => postUrn.split(':')[2]!)) as string[][];
+  let requests = 0;
+  // The same for each post.
+  const { counts: countable } = asked.get(postUrns[0]!)!;
+  const kinds = countable.length === 0 ? [] : (Object.values(Object.groupBy(postUrns, (postUrn) => postUrn.split(':')[2]!)) as string[][]);
   for (const urns of kinds) {
-    // What can't be counted is the same for each post, and has to be known before LinkedIn is asked.
-    const asked = urns.map((postUrn) => ofPages(names, compared.get(postUrn)!))[0]!;
+    requests += 1;
     try {
       const answers = await source.ask(['page', organization, { postUrns: urns }], () => source.client.getPageStatistics(organization, { postUrns: urns }));
       for (const postUrn of urns) {
         // LinkedIn leaves out a post that nobody has seen.
         const counts = answers.find((answer) => answer.postUrn === postUrn)?.counts;
-        for (const name of asked) {
+        for (const name of countable) {
           const count = counts === undefined ? 0 : counts[PAGE_METRICS[name]];
           if (count !== undefined) compared.get(postUrn)!.add(name, count);
         }
@@ -246,10 +316,14 @@ async function comparePage(source: Source, organization: string, postUrns: strin
     } catch (error) {
       if (!concernsOne(error)) throw error;
       failures.push(error);
-      for (const postUrn of urns) compared.get(postUrn)!.lacks(asked, describe(postUrn)(error));
+      for (const postUrn of urns) compared.get(postUrn)!.lacks(countable, describe(postUrn)(error));
     }
   }
-  if (failures.length === kinds.length) throw failures[0];
+  for (const [postUrn, { videos }] of asked) {
+    requests += videos.length;
+    failures.push(...(await addPageVideo(source, postUrn, videos, compared.get(postUrn)!, describe(postUrn))));
+  }
+  if (failures.length === requests) throw failures[0];
   return [...compared].map(([postUrn, findings]) => ({ postUrn, findings }));
 }
 
@@ -290,11 +364,13 @@ function statisticsUrn(post: string): string {
 }
 
 /** How the member's own posts did, and those of Pages, which need the Community Management API. */
-export function registerStatisticsTools({ mode, statistics, statisticsCache, listsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
+export function registerStatisticsTools({ mode, statistics, statisticsCache, listsPages, readsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
   if (!statistics && !listsPages) return;
 
+  const pageVideos = listsPages && readsPages;
   // Those that both have come once in the schemas made of them.
-  const names: Metric[] = [...(statistics ? OWN_METRICS : []), ...(listsPages ? METRICS_OF_PAGES : [])];
+  const names: Metric[] = [...(statistics ? OWN_METRICS : []), ...(listsPages ? METRICS_OF_PAGES : []), ...(pageVideos ? VIDEO_METRICS : [])];
+  const videosOff = pageVideos ? undefined : `The numbers of the videos of a Page need ${settingName(READ_PAGES)} turned on for this connector.`;
   const counts = (describe: boolean) =>
     Object.fromEntries(
       names.map((name) => {
@@ -318,7 +394,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
     to: isoDate.optional().describe('Count only up to this date, included (YYYY-MM-DD). Defaults to today.'),
     daily: z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend. Needs from, at most ${MAX_DAYS} days before to.`),
     metrics: z.array(z.enum(names)).min(1).optional().describe(
-      `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}. Those of videos are of single posts of the user's own` : ''}.`,
+      `What to count. Defaults to ${DEFAULT_METRICS.join(', ')}${listsPages ? ', and clicks for a Page' : ''}${statistics ? `; to compare the user's own posts, to ${COMPARED_METRICS.join(', ')}. Those of videos are of single posts${pageVideos ? '' : " of the user's own"}` : pageVideos ? '; those of videos only for single posts' : ''}.`,
     ),
     refresh: z.boolean().default(false).describe('Ask LinkedIn again for numbers it gave in the past hour. Only when the user wants the very latest.'),
   };
@@ -337,7 +413,8 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
             `LinkedIn has these only for the member's own posts${listsPages ? ' and those of Pages they are super admin of' : ", not a Page's or anyone else's"}. ` +
             'Each metric of each post is a request of its own, of which LinkedIn allows some apps only 100 a day: ask only for the metrics that matter. To compare posts, pass them all as posts.'
           : 'Says how the posts of a LinkedIn Page did that the signed-in member is super admin of, one, several to compare or all of them together: impressions, members reached, reactions, comments, reposts and clicks; in all, in a period or by day.') +
-        (listsPages ? " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all." : ''),
+        (listsPages ? " For a Page, one request gets them all, LinkedIn counts the past 12 months only, and a single post's only in all." : '') +
+        (pageVideos ? ' The number of plays, viewers and seconds watched of a video takes a request each.' : ''),
       inputSchema,
       outputSchema: z.object({
         postUrn: z.string().optional(),
@@ -388,13 +465,15 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? own : METRICS_OF_PAGES))];
       // LinkedIn's periods don't include their last day.
       const question: Question = { names, postUrn, period: { from, until: to && daysAfter(to, 1) }, daily };
+      // First, as signing in again for either gives both.
+      if (organization !== undefined && pageVideos && names.some(isOfVideos)) await connect(READ_PAGES);
       const { client, session } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
       const source = new Source(client, session, statisticsCache, new Freshness(args.refresh));
       const explain = (error: unknown, urn = postUrn) => explainRefusal(error, urn, organization && describePage(organization), listsPages);
       if (postUrns !== undefined) {
         const describe = (urn: string) => (error: unknown) => describeError(explain(error, urn), mode);
         const compared = await (
-          organization === undefined ? compareOwn(source, postUrns, question, describe) : comparePage(source, organization, postUrns, names, describe)
+          organization === undefined ? compareOwn(source, postUrns, question, describe) : comparePage(source, organization, postUrns, names, videosOff, describe)
         ).catch((error: unknown) => {
           throw explain(error, postUrns[0]);
         });
@@ -404,7 +483,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       const findings = await (
         organization === undefined
           ? ownStatistics(source, question, (error) => describeError(explain(error), mode))
-          : pageStatistics(source, organization, question)
+          : pageStatistics(source, organization, question, videosOff, (error) => describeError(explain(error), mode))
       ).catch((error: unknown) => {
         throw explain(error);
       });

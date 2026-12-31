@@ -102,9 +102,9 @@ profile and checks that LinkedIn accepts the API version the connector sends, an
 one is retired. The options add:
 
 - `--statistics` reads the statistics of your posts (with `--publish` and `--video`, also those of the test video), and `--list-pages`
-  lists the Pages you have a role on and reads the statistics and followers of those you are super admin of (with `--publish` and
+  lists the Pages you have a role on and reads the statistics, followers and visits of those you are super admin of (with `--publish` and
   `--page`, also the statistics of the Page's test post). `--read-pages <id>` reads the
-  posts of the Page with that ID and the comments on them (with `--page` and `--comments`, also a comment of its own, to see whether
+  posts of the Page with that ID and the comments and reactions they got, and with `--list-pages` how its last video did (with `--page` and `--comments`, also a comment of its own, to see whether
   LinkedIn takes the escaping of posts in comments too). All need the Community Management API and a token with their scopes: sign in
   with `--login`.
 - `--upload` uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them.
