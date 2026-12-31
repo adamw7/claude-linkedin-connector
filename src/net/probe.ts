@@ -1,0 +1,60 @@
+import http from 'node:http';
+import https from 'node:https';
+import { USER_AGENT } from '../version.js';
+import { MIN_TLS_VERSION } from './tls.js';
+
+/** More than any answer the connector itself gives a request without a sign-in. */
+const MAX_ANSWER_BYTES = 256 * 1024;
+const TIMEOUT_MS = 15_000;
+
+export interface Probe {
+  method?: 'GET' | 'POST';
+  headers?: Record<string, string>;
+  body?: Buffer;
+}
+
+export interface ProbeAnswer {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: string;
+}
+
+/**
+ * Asks an address the operator of a server gave for their own, and says how it answers, whatever the status. Never for one that Claude or a page
+ * gives, for which there is `safeFetch`: this also asks private addresses, as a public name can lead to one within the server's own network.
+ */
+export function probe(url: URL, { method = 'GET', headers = {}, body }: Probe = {}): Promise<ProbeAnswer> {
+  const transport = url.protocol === 'https:' ? https : http;
+  const { promise, resolve, reject } = Promise.withResolvers<ProbeAnswer>();
+  const request = transport.request(
+    url,
+    {
+      method,
+      // Not `Connection: close`: a server that answers before it has read the whole body would then hang up, which can lose the answer.
+      headers: { 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity', Connection: 'keep-alive', ...headers, ...(body && { 'Content-Length': body.length }) },
+      // A connection of its own, so that a load balancer can choose another replica each time.
+      agent: https.globalAgent.options.proxyEnv ? new transport.Agent({ proxyEnv: https.globalAgent.options.proxyEnv }) : false,
+      minVersion: MIN_TLS_VERSION,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    },
+    async (response) => {
+      try {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of response as AsyncIterable<Buffer>) {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size > MAX_ANSWER_BYTES) break;
+        }
+        // It isn't needed any more, whatever was left unread.
+        request.destroy();
+        resolve({ status: response.statusCode!, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') });
+      } catch (error) {
+        reject(error as Error);
+      }
+    },
+  );
+  request.on('error', reject);
+  request.end(body);
+  return promise;
+}

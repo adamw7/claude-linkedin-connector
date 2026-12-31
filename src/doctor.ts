@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Keychain } from './auth/keychain.js';
 import { ACCESS_TOKEN_HINT, type LocalAuth } from './auth/local-auth.js';
 import { checkCallback } from './auth/loopback-login.js';
-import type { LocalConfig } from './config.js';
+import type { CommonConfig, LocalConfig } from './config.js';
 import { LinkedInApiError, LinkedInOAuthError, sentence } from './errors.js';
 import { parseJson } from './json.js';
 import { LinkedInClient } from './linkedin/client.js';
@@ -26,9 +26,9 @@ export interface Finding {
   /** What was found and, unless all is fine, what to do. */
   message: string;
 }
-const fine = (message: string): Finding => ({ result: 'fine', message });
-const note = (message: string): Finding => ({ result: 'note', message });
-const problem = (message: string): Finding => ({ result: 'problem', message });
+export const fine = (message: string): Finding => ({ result: 'fine', message });
+export const note = (message: string): Finding => ({ result: 'note', message });
+export const problem = (message: string): Finding => ({ result: 'problem', message });
 
 /** The settings a Claude app starts the connector with. */
 export interface ClaudeSettings {
@@ -89,7 +89,8 @@ function settingsFound({ config, place }: Patient): Finding {
   );
 }
 
-async function credentialsAccepted({ config, fetch }: Patient): Promise<Finding | undefined> {
+/** Whether LinkedIn takes the Client ID and Client Secret, of a local connector or a server. */
+export async function credentialsAccepted({ config, fetch }: { config: CommonConfig; fetch?: typeof globalThis.fetch }): Promise<Finding | undefined> {
   const { clientId, clientSecret, scopes, oauthBaseUrl } = config;
   if (!clientId || !clientSecret) return undefined;
   try {

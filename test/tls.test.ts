@@ -9,6 +9,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } 
 import { safeFetch } from '../src/net/safe-fetch.js';
 import { MIN_TLS_VERSION, requireModernTls } from '../src/net/tls.js';
 import { publishing } from '../src/mcp/publishing.js';
+import type { RemoteConfig } from '../src/config.js';
+import { examineServer } from '../src/server-doctor.js';
 import { serve } from './helpers/http.js';
 
 // Real HTTPS servers on loopback with a throwaway self-signed certificate. A client that gets past version
@@ -72,6 +74,15 @@ describe('TLS', () => {
     const tls12 = urlFor('TLSv1.2');
     await expect(safeFetch(tls12, open)).rejects.toThrow(`Fetching ${tls12} failed: the site doesn't support TLS 1.3, which the connector requires.`);
     await expect(safeFetch(urlFor('TLSv1.3'), open)).rejects.toThrow(`Fetching ${urlFor('TLSv1.3')} failed: self-signed certificate`);
+  });
+
+  it('has the doctor say what is wrong with the certificate or TLS version of a server', async () => {
+    const address = async (version: SecureVersion) => {
+      const config = { publicUrl: new URL(urlFor(version)), allowedMembers: ['ada'] } as unknown as RemoteConfig;
+      return (await examineServer({ loadConfig: () => config })).at(-1)!.message;
+    };
+    expect(await address('TLSv1.2')).toContain("can't be reached: it offers only TLS versions older than 1.3. Turn on TLS 1.3 in your proxy.");
+    expect(await address('TLSv1.3')).toContain("can't be reached: its certificate isn't accepted (self-signed certificate). Claude won't connect either: get one from a public authority for 127.0.0.1.");
   });
 
   it('makes safeFetch hold servers behind a proxy to the same', async () => {

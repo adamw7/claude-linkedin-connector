@@ -189,7 +189,7 @@ in. To try it on your own computer, run `PUBLIC_URL=http://localhost:3000 node d
 `http://localhost:3000/mcp`.
 
 The [deployment guide](docs/deployment.md) covers production: a checklist, Docker Compose with automatic HTTPS,
-Kubernetes, how sign-in works, logs, rate limits and rotating the secret.
+Kubernetes, checking that all is well, how sign-in works, logs, rate limits and rotating the secret.
 
 ## Limitations
 
@@ -218,7 +218,8 @@ The connector's error messages say how to fix what they report. If you use Claud
 npx claude-linkedin-connector@latest doctor
 ```
 
-It checks your settings, your LinkedIn app, the sign-in, the folders Claude may read and your data export, and says what to do. For the rest:
+It checks your settings, your LinkedIn app, the sign-in, the folders Claude may read and your data export, and says what to do. For a remote server, run
+[`doctor` with its settings](docs/deployment.md#checking-it), as in its container. For the rest:
 
 | Problem | Fix |
 |---|---|

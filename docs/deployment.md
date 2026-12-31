@@ -11,7 +11,7 @@ How to run the connector in production as a remote MCP server (a Claude custom c
 **Set it up:** [checklist](#checklist) · [the image](#the-image) · [Docker Compose](#docker-compose-with-automatic-https) ·
 [Kubernetes](#kubernetes) · [other platforms](#other-platforms) · [behind your own proxy](#behind-your-own-proxy)
 
-**Run it:** [how sign-in works](#how-sign-in-works) · [rotating the secret](#rotating-server_secret) ·
+**Run it:** [checking it](#checking-it) · [how sign-in works](#how-sign-in-works) · [rotating the secret](#rotating-server_secret) ·
 [updating and scaling](#updating-and-scaling) · [memory](#memory) · [monitoring](#monitoring)
 
 ## Checklist
@@ -175,6 +175,27 @@ With a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
 
 If the server itself reaches the internet only through a proxy, see
 [Behind a company proxy](../README.md#behind-a-company-proxy).
+
+## Checking it
+
+`doctor` looks at a server the way Claude reaches it, and says what to fix. Run it with the server's own settings, which it has in its container:
+
+```sh
+docker compose exec connector node dist/index.js doctor                 # in deploy/
+kubectl exec deploy/linkedin-connector -- node dist/index.js doctor     # on Kubernetes
+```
+
+It changes nothing and signs nobody in. It checks that
+
+- the settings are complete, and LinkedIn accepts the Client ID and Client Secret;
+- the connector answers at `PUBLIC_URL`, with a certificate Claude accepts and over TLS 1.3, and was started with that address;
+- your proxy passes on the `Host` header and all paths, and lets a request with a photo in it through;
+- all replicas have the same `SERVER_SECRET` and version;
+- `TRUST_PROXY` is the number of proxies there are: with fewer, all clients share one rate limit, and with more, anyone can get around it.
+
+For the last two, it asks the server which version it is and what address it sees, at `/doctor`. The server answers only whoever has its `SERVER_SECRET`; for anybody
+else, there is nothing there. If your network doesn't let the server reach its own public address, run the same image with the same settings on another computer, with
+`node dist/index.js doctor` as its command.
 
 ## How sign-in works
 

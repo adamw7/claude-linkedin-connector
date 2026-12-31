@@ -29,6 +29,7 @@ import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './l
 import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
 import { rateLimit } from './rate-limit.js';
+import { REPORT_PATH, selfReport } from './self-report.js';
 import { uploadPageFor, uploadRouter } from './uploads.js';
 
 export interface RemoteAppOptions {
@@ -193,6 +194,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     express.json({ limit: MAX_OAUTH_BODY, inflate: false }),
   );
   app.use(oauth.router);
+  app.get(REPORT_PATH, perAddress(), selfReport(sealer));
 
   const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
   const statisticsCache = new StatisticsCache();

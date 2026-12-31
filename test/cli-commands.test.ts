@@ -124,6 +124,18 @@ describe('doctor', () => {
     expect(stdout.split('\n').slice(0, 2)).toEqual([`claude-linkedin-connector ${VERSION}, Node.js ${process.versions.node}`, '']);
   });
 
+  it('looks at the server instead with the settings of one, as in its container', async () => {
+    const env = { ...APP, PUBLIC_URL: 'https://linkedin-mcp.example.com', SERVER_SECRET: 'x'.repeat(32) };
+    const { status, stdout, stderr } = await finish(['doctor'], env);
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect([status, stderr]).toEqual([1, '']);
+    expect(stdout).toBe(
+      `claude-linkedin-connector ${VERSION}, Node.js ${process.versions.node}\n\n` +
+        '✗ Settings: LINKEDIN_ALLOWED_MEMBERS is required unless PUBLIC_URL is localhost: list the LinkedIn emails or member IDs allowed to connect, or set it to * to allow anyone.\n\n' +
+        "1 problem to fix (✗). If that doesn't help, see https://github.com/adamw7/claude-linkedin-connector/blob/main/docs/deployment.md\n",
+    );
+  });
+
   it('marks what it finds, and sums it up', async () => {
     const linkedin = new FakeLinkedIn();
     const env = { ...(await signInAt(linkedin)), LINKEDIN_FILE_DIRS: home, LINKEDIN_CONNECTOR_SETTINGS_FROM: 'the test' };
