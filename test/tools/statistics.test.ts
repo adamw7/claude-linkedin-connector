@@ -342,6 +342,16 @@ describe('linkedin_get_post_statistics', () => {
       expect(await ask(h, { posts: [video, 'urn:li:ugcPost:9'], metrics: ['videoViewers'] })).toMatchObject({ isError: true, text: expect.stringContaining('Not now') });
 
       expect((await ask(h, { post: video, metrics: ['videoViewers', 'clicks'] })).data).toMatchObject({ statistics: { clicks: 9 }, missing: [{ metrics: ['videoViewers'] }] });
+      // Nor do the other numbers of the post take those of its video with them.
+      h.linkedin.refuse('/rest/organizationalEntityShareStatistics', 400, 'Bad parameter');
+      const { data } = await ask(h, { post: video, metrics: ['videoPlays', 'clicks', 'reactions'], refresh: true });
+      expect(data).toMatchObject({ statistics: { videoPlays: 40 } });
+      expect(data!.missing).toEqual([{
+        metrics: ['clicks', 'reactions'],
+        reason: `LinkedIn didn't give the statistics of ${video}: Bad parameter. It may have none of a Page's single posts whose URN is a ugcPost. Leave out post to get those of all the Page's posts.`,
+      }]);
+      expect(await ask(h, { post: video, metrics: ['videoViewers', 'clicks'], refresh: true })).toMatchObject({ isError: true, text: expect.stringContaining('Bad parameter') });
+      expect(await ask(h, { post: video, metrics: ['clicks'], refresh: true })).toMatchObject({ isError: true, text: expect.stringContaining('Bad parameter') });
       // Once the day's requests are used up, no more are made.
       h.linkedin.reset();
       h.linkedin.refuse('/rest/videoAnalytics', 429, 'Too many');

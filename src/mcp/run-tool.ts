@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import { ACCESS_TOKEN_HINT } from '../auth/local-auth.js';
+import type { LinkedInSession } from '../auth/types.js';
 import { CancelledError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
 import type { Downloads } from '../linkedin/downloads.js';
 import { type Approval, type Approve, ApprovalNeeded, askedBy, confirmationCode, confirmationField, throughApp, throughClaude } from './approval.js';
@@ -27,7 +28,7 @@ const CONNECTOR_ASKS =
   "Only call this when the user has asked for it, but don't ask for their approval in the chat first: the connector does that.";
 
 /** What registers the tools on `server`, and runs their calls. */
-export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting }: Sessions, downloads: Downloads) {
+export function createToolRunner(server: McpServer, options: ConnectorOptions, { connecting, currentSession }: Sessions, downloads: Downloads) {
   const { mode, auth, askApproval = true, confirmationKey } = options;
 
   /**
@@ -57,18 +58,29 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const { signal } = cancellation;
       const progress = startProgress(ctx);
       const askedAlready = approval !== undefined && (!askApproval || confirmation !== undefined);
-      const connect = connecting({ name, signal, report: progress.report, askedAlready });
+      const open = connecting({ name, signal, report: progress.report, askedAlready });
+      /** Whom the call acts as, once it has connected. */
+      let session: LinkedInSession | undefined;
+      const connect: Call['connect'] = async (feature) => {
+        const opened = await open(feature);
+        ({ session } = opened);
+        return opened;
+      };
       // What the client can do comes with each request, or in older protocol versions once, when it connects.
       const envelope = ctx.mcpReq.envelope as { [CLIENT_CAPABILITIES_META_KEY]?: ClientCapabilities } | undefined;
       const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? server.server.getClientCapabilities();
       const by = askedBy(capabilities);
       const approve: Approve = async (words, question, content) => {
         if (!confirms) return;
-        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation))(words, question, content);
+        await (by === 'app' ? throughApp(ctx, name, args) : throughClaude(name, args, confirmationKey, confirmation, () => session?.memberId))(words, question, content);
         approved = by;
       };
-      const confirmationFor: Call['confirmation'] = (called, calledWith, content) =>
-        askApproval && by === 'claude' ? confirmationCode(confirmationKey, called, calledWith, content()) : undefined;
+      const confirmationFor: Call['confirmation'] = async (called, calledWith, content) => {
+        if (!askApproval || by !== 'claude') return undefined;
+        // A sign-in that can't be had now is no reason not to check a post.
+        const account = (await currentSession().catch(() => undefined))?.memberId;
+        return confirmationCode(confirmationKey, called, calledWith, content(), account);
+      };
       const files = downloads.forCall(approval !== undefined);
       const reservations: Reservation[] = [];
       const reserve: Call['reserve'] = async (bytes) => {

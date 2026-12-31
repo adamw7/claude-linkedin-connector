@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 
 type JsonSchema = Record<string, unknown>;
@@ -10,6 +11,9 @@ function isIdle(key: string, value: unknown, part: JsonSchema, io: 'input' | 'ou
   if (key === 'pattern') return part.format === 'date';
   // That a whole number can't be larger than JavaScript's largest.
   if (key === 'maximum') return value === Number.MAX_SAFE_INTEGER;
+  // That names are text, as all are in JSON, and that there may be anything, as wherever a schema says nothing.
+  if (key === 'propertyNames') return isDeepStrictEqual(value, { type: 'string' });
+  if (key === 'additionalProperties' && isDeepStrictEqual(value, {})) return true;
   // That there is nothing else in a result. In the arguments, it keeps Claude from making some up.
   return key === 'additionalProperties' && value === false && io === 'output';
 }

@@ -4,6 +4,7 @@ import { foldField, foldText, matchesWords } from '../../linkedin/connections.js
 import { LIST_PAGES } from '../../linkedin/scopes.js';
 import { companyTag } from '../../linkedin/text.js';
 import { companyAddress, organizationId, pageUrl } from '../../linkedin/urn.js';
+import { isSignedOut } from '../errors.js';
 import { given } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -46,7 +47,9 @@ export function registerCompanyTools({ history, listsPages, settingName, tool }:
       const known = remembered.filter(({ name, organization }) =>
         address === undefined ? matchesWords(foldField(name), foldText(company ?? '')) : organizationId(organization) === address,
       );
-      if (known.length > 0 || company === undefined) return { companies: known.map(({ name, organization, taggedAt }) => described(name, organization, taggedAt)) };
+      const before = { companies: known.map(({ name, organization, taggedAt }) => described(name, organization, taggedAt)) };
+      // LinkedIn is asked for the name of a Page given by its address, as it may have another since, or the tag was wrong.
+      if (company === undefined || (known.length > 0 && (address === undefined || !listsPages))) return before;
       const elsewhere =
         "Ask the user for the exact name of its LinkedIn Page and its ID: the number after currentCompany in the address of the search that opens when they click the number of employees on the Page.";
       if (address === undefined) {
@@ -57,9 +60,14 @@ export function registerCompanyTools({ history, listsPages, settingName, tool }:
         throw new UserInputError(`Looking up a Page by its address needs ${settingName(LIST_PAGES)} turned on for this connector (Community Management API). ${elsewhere}`);
       }
       const { client } = await connect(LIST_PAGES);
-      const page = /^\d+$/.test(address) ? { id: address, name: (await client.getPageNames([address]))[address] } : await client.findPage(address);
+      const lookUp = async () => (/^\d+$/.test(address) ? { id: address, name: (await client.getPageNames([address]))[address] } : client.findPage(address));
+      const page = await lookUp().catch((error: unknown) => {
+        if (known.length === 0 || isSignedOut(error)) throw error;
+        return undefined;
+      });
+      if (page?.name === undefined && known.length > 0) return before;
       if (page?.name === undefined) throw new UserInputError(`LinkedIn has no Page at linkedin.com/company/${address}, or doesn't tell its name. Check the address. ${elsewhere}`);
-      return { companies: [described(page.name, `urn:li:organization:${page.id}`)] };
+      return { companies: [described(page.name, `urn:li:organization:${page.id}`, known[0]?.taggedAt)] };
     },
   );
 }

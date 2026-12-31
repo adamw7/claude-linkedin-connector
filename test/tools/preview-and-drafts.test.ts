@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Drafts } from '../../src/auth/drafts.js';
 import { call, COMMENT_SCOPES, failsWith, FakeClock, files, harness, localAuth, offeredTools, PAGE_SCOPES, pageFetches, photo, TAG_FORMAT, web, withWebAndFiles } from '../helpers/connector.js';
 import { tempDir } from '../helpers/files.js';
@@ -384,7 +384,8 @@ describe('drafts', () => {
     const h = await drafting();
     const { draft } = (await call(h, 'linkedin_save_draft', { text: 'First', day: '2027-01-05' })).data!;
     h.clock.time += 60_000;
-    expect((await call(h, 'linkedin_save_draft', { draft, text: 'Second' })).data).toEqual({ draft });
+    // What was replaced may have had something the new one lacks by mistake.
+    expect((await call(h, 'linkedin_save_draft', { draft, text: 'Second' })).data).toEqual({ draft, previous: { day: '2027-01-05', post: { ...DEFAULTS, text: 'First' } } });
     expect(await h.drafts.list()).toEqual([{ id: draft, post: { ...DEFAULTS, text: 'Second' }, createdAt: '2026-12-30T12:00:00.000Z', changedAt: '2026-12-30T12:01:00.000Z' }]);
     expect((await call(h, 'linkedin_delete_draft', { draft })).data).toEqual({ deleted: true, post: { ...DEFAULTS, text: 'Second' } });
     expect((await call(h, 'linkedin_list_drafts')).data).toEqual({ today: '2026-12-30', drafts: [] });
@@ -408,11 +409,38 @@ describe('drafts', () => {
     expect((await call(h, 'linkedin_create_post', { ...post, draft })).isError).toBe(true);
     expect(await h.drafts.list()).toHaveLength(1);
     h.linkedin.reset();
-    expect((await call(h, 'linkedin_create_post', { ...post, draft })).data).toMatchObject({ postUrn: expect.any(String) });
+    expect((await call(h, 'linkedin_create_post', { ...post, draft })).data).toEqual({
+      postUrn: expect.any(String), url: expect.any(String), author: 'urn:li:person:abc123', visibility: 'PUBLIC', attachment: 'none', draft: { deleted: true },
+    });
     expect(h.linkedin.posts.at(-1)).toMatchObject({ commentary: 'Out now' });
     expect(await h.drafts.list()).toEqual([]);
     // One deleted meanwhile doesn't keep a post from being published.
-    expect((await call(h, 'linkedin_create_post', { text: 'Again', draft })).isError).toBe(false);
+    expect(await call(h, 'linkedin_create_post', { text: 'Again', draft })).toMatchObject({
+      isError: false,
+      data: { draft: { deleted: false, problem: `There is no draft "${draft}": it may have been published or deleted. linkedin_list_drafts has those there are.` } },
+    });
+    // Claude may leave the ID blank.
+    for (const none of ['', ' ']) expect((await call(h, 'linkedin_create_post', { text: 'Once more', draft: none })).data).not.toHaveProperty('draft');
+  });
+
+  it('are returned when what was published in their place is not the same, as with the ID of another', async () => {
+    const h = await drafting();
+    const { draft: other } = (await call(h, 'linkedin_save_draft', { text: 'Mine to keep', day: '2026-12-30', images: [photo()] })).data!;
+    expect((await call(h, 'linkedin_create_post', { text: 'Out now', draft: other })).data!.draft).toEqual({ deleted: true, day: '2026-12-30', post: { ...DEFAULTS, text: 'Mine to keep', images: [photo()] } });
+    // Also when only the images got lost.
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'Look', images: [photo()] })).data!;
+    expect((await call(h, 'linkedin_create_post', { text: 'Look', draft })).data!.draft).toEqual({ deleted: true, post: { ...DEFAULTS, text: 'Look', images: [photo()] } });
+    const { draft: whole } = (await call(h, 'linkedin_save_draft', { text: 'Look', images: [photo()] })).data!;
+    expect((await call(h, 'linkedin_create_post', { images: [photo()], text: 'Look', draft: whole })).data!.draft).toEqual({ deleted: true });
+  });
+
+  it('are said to be still there when they cannot be deleted, as the post is out', async () => {
+    const h = await drafting();
+    const { draft } = (await call(h, 'linkedin_save_draft', { text: 'Out now' })).data!;
+    vi.spyOn(h.drafts, 'delete').mockRejectedValueOnce(new Error('disk full'));
+    expect(await call(h, 'linkedin_create_post', { text: 'Out now', draft })).toMatchObject({ isError: false, data: { postUrn: expect.any(String), draft: { deleted: false, problem: 'Unexpected error: disk full' } } });
+    expect(h.linkedin.posts).toHaveLength(1);
+    expect(await h.drafts.list()).toHaveLength(1);
   });
 
   it('take only what a post can have', async () => {
@@ -435,5 +463,23 @@ describe('drafts', () => {
     const without = await offeredTools(await harness());
     expect(without).not.toHaveProperty('linkedin_save_draft');
     expect(without.linkedin_create_post!.inputSchema.properties).not.toHaveProperty('draft');
+    // Claude's app refuses a result with a field that isn't declared.
+    expect((tools.linkedin_create_post!.outputSchema!.properties as Record<string, object>).draft).toEqual({
+      type: 'object',
+      properties: {
+        deleted: { type: 'boolean' },
+        problem: { type: 'string', description: 'Why not: tell the user, or it may go out twice.' },
+        day: { type: 'string' },
+        post: { type: 'object', description: 'What it was, if not the same: save it again if it was the wrong one.' },
+      },
+      required: ['deleted'],
+    });
+    expect((tools.linkedin_save_draft!.outputSchema!.properties as Record<string, object>).previous).toEqual({
+      type: 'object',
+      description: 'What it was before, in case its day or images got lost.',
+      properties: { day: { type: 'string' }, post: { type: 'object' } },
+      required: ['post'],
+    });
+    expect(without.linkedin_create_post!.outputSchema!.properties).not.toHaveProperty('draft');
   });
 });

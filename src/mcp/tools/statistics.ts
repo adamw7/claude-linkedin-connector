@@ -227,7 +227,7 @@ async function ownStatistics(source: Source, { names, postUrn, period, daily }: 
   return findings;
 }
 
-/** How a Page's posts did. */
+/** How a Page's posts did. What LinkedIn refuses doesn't take the numbers of a post's video with it, nor the other way round. */
 async function pageStatistics(source: Source, organization: string, { names, postUrn, period, daily }: Question, videosOff: string | undefined, describe: (error: unknown) => string): Promise<Findings> {
   const findings = new Findings();
   const asked = ofPage(names, postUrn, videosOff, findings);
@@ -241,7 +241,13 @@ async function pageStatistics(source: Source, organization: string, { names, pos
   // Numbers by day are always of a period.
   const inPeriod = period.from !== undefined || period.until !== undefined;
   const which = { ...(postUrn !== undefined && { postUrns: [postUrn] }), ...(inPeriod && { period }) };
-  const answers = await source.ask(['page', organization, which], () => source.client.getPageStatistics(organization, which));
+  const answers = await source.ask(['page', organization, which], () => source.client.getPageStatistics(organization, which)).catch((error: unknown) => {
+    // Without any of its video, there is nothing to give.
+    if (!concernsOne(error) || failures.length === videos.length) throw error;
+    findings.lacks(countable, describe(error));
+    return undefined;
+  });
+  if (answers === undefined) return findings;
   if (inPeriod && !daily) {
     findings.lacks(
       countable.filter((name) => name === 'membersReached'),
