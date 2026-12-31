@@ -37,6 +37,8 @@ const FEATURES = {
 };
 const COMMUNITY_OPTIONS = '--comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages';
 const APPS = 'https://www.linkedin.com/developers/apps';
+/** What needs which LinkedIn product, and what to know before applying for the Community Management API. */
+const TOOLS = 'https://github.com/adamw7/claude-linkedin-connector#tools';
 /** Where members request their data export, which has their connections (src/mcp/tools/connections.ts). */
 const DATA_EXPORT = 'https://www.linkedin.com/mypreferences/d/download-my-data';
 /** The Claude Desktop extension of the latest release. */
@@ -92,6 +94,9 @@ Options:
 ${IS_CLONE ? '  --skip-build             Use the existing dist/ instead of running npm\n' : ''}\
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
+
+The Community Management API is a LinkedIn product that LinkedIn grants on application, and only to an app without
+other products. Before you apply, see ${TOOLS}
 
 Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL. Without a
 Client ID, setup shows how, step by step.
@@ -305,7 +310,7 @@ function checkFolders(dirs) {
 function appGuide(redirectUri, communityManagement) {
   const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
   const extra = communityManagement
-    ? `\n     ${COMMUNITY_OPTIONS} also need\n     "Community Management API", which LinkedIn grants on application: until you have it, run setup without them, or signing in fails.`
+    ? `\n     ${COMMUNITY_OPTIONS} need\n     "Community Management API", which LinkedIn grants on application, and only to an app without other products, so not\n     to this one: run setup without them, or signing in fails. See ${TOOLS}`
     : '';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 

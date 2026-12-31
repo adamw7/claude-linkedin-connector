@@ -430,12 +430,13 @@ describe('authorization endpoint', () => {
   });
 
   it('tells the client, and the operator, when the LinkedIn app lacks the product for a scope', async () => {
-    const remote = await startRemote({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed', 'r_ads'] });
+    const scopes = [...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_ads'];
+    const remote = await startRemote({ scopes });
     const clientId = await registerClient(remote);
     const params = { client_id: clientId, state: 'abc' };
     const refuse = async (scope: string) => {
       const back = await approve(new Browser(), authorizeUrl(remote, params), {
-        scope: 'openid profile email w_member_social w_member_social_feed r_ads',
+        scope: scopes.join(' '),
         // As LinkedIn sends it, quotes HTML-escaped.
         linkedInQuery: { error: 'unauthorized_scope_error', error_description: `Scope &quot;${scope}&quot; is not authorized for your application` },
       });
@@ -444,9 +445,12 @@ describe('authorization endpoint', () => {
       return back.searchParams.get('error_description');
     };
     expect(await refuse('w_member_social_feed')).toBe(
-      "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to add it or turn off LINKEDIN_COMMENTS.",
+      "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to turn off LINKEDIN_COMMENTS, as LinkedIn only grants that product to an app without others.",
     );
-    expect(await refuse('w_member_social')).toBe("This connector's LinkedIn app doesn't have the Share on LinkedIn product. Ask whoever runs the connector to add it.");
+    expect(await refuse('w_member_social')).toBe(
+      "This connector's LinkedIn app doesn't have the Share on LinkedIn product. Ask whoever runs the connector to add it or, " +
+        "if the app has the Community Management API and so can't have others, to turn off LINKEDIN_COMMENTS, LINKEDIN_PAGES and use another app.",
+    );
     expect(await refuse('r_ads')).toBe("This connector's LinkedIn app doesn't have the product that grants r_ads. Ask whoever runs the connector to add it.");
     expect(logged(remote, 'linkedin_scope_not_authorized')).toEqual(
       ['w_member_social_feed', 'w_member_social', 'r_ads'].map((scope) => ({ level: 'warn', event: 'linkedin_scope_not_authorized', scope, clientId, requestId: expect.any(String) })),

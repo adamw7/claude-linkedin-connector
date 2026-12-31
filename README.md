@@ -79,9 +79,18 @@ Before anything is published, edited, commented, reacted to or deleted, you are 
 connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post). Some apps also
 have a menu of [ready-made requests](docs/usage.md#3-ask-claude).
 
-**Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product, which LinkedIn
-grants on application; with any of them on, signing in fails without it. Once you have it, turn on what you want and
-sign in again. Claude is only offered the tools of features that are on, but can tell you how to turn on the others.
+**Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product; with any of them on,
+signing in fails without it. LinkedIn grants it on application, and
+[only to an app without other products](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide).
+So the app from the quick start can't get it: it takes a second one, whose Client ID and Client Secret you enter instead.
+
+**Before you apply:** it isn't confirmed yet that signing in works with such an app. The connector also asks it for the
+permissions of the quick start's two products, which LinkedIn may refuse.
+[Issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) has what is known; if you have such an app,
+please say there whether it works.
+
+Once you have the product, turn on what you want and sign in again. Claude is only offered the tools of features that
+are on, but can tell you how to turn on the others.
 
 | In the Claude Desktop extension's settings | For `setup` | Elsewhere | Adds the scope |
 |---|---|---|---|

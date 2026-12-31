@@ -18,12 +18,22 @@ describe('refusedScope', () => {
     expect(refused('r_organization_social_feed')).toEqual({ scope: 'r_organization_social_feed', product: 'Community Management API', feature: READ_PAGE_COMMENTS });
     expect([READ_PAGE_COMMENTS.setting, READ_PAGE_COMMENTS.variable]).toEqual([READ_PAGES.setting, READ_PAGES.variable]);
     // Part of w_member_social_feed's name, but a scope of its own.
-    expect(refused('w_member_social')).toEqual({ scope: 'w_member_social', product: 'Share on LinkedIn', feature: undefined });
+    expect(refused('w_member_social')).toMatchObject({ scope: 'w_member_social', product: 'Share on LinkedIn' });
     for (const scope of ['openid', 'profile', 'email']) {
-      expect(refused(scope)).toEqual({ scope, product: 'Sign In with LinkedIn using OpenID Connect', feature: undefined });
+      expect(refused(scope)).toMatchObject({ scope, product: 'Sign In with LinkedIn using OpenID Connect' });
     }
-    expect(refused('r_ads')).toEqual({ scope: 'r_ads', product: undefined, feature: undefined });
+    // Of an unknown product, nobody can say what goes with it.
+    expect(refused('r_ads')).toStrictEqual({ scope: 'r_ads', product: undefined });
     expect(refusedScope('unauthorized_scope_error', 'Scope "w_member_social_feed" is not authorized', requested)?.scope).toBe('w_member_social_feed');
+  });
+
+  it('names the settings an app with the refused product would have to do without', () => {
+    // One setting asks for two of the scopes.
+    const conflicting = ['LINKEDIN_COMMENTS', 'LINKEDIN_PAGES', 'LINKEDIN_STATISTICS', 'LINKEDIN_PROFILE_STATISTICS', 'LINKEDIN_LIST_PAGES', 'LINKEDIN_READ_PAGES'];
+    expect(refused('w_member_social')).toStrictEqual({ scope: 'w_member_social', product: 'Share on LinkedIn', conflicting });
+    const alone = refusedScope('unauthorized_scope_error', 'Scope "openid" is not authorized', ['openid', 'w_member_social', 'r_ads']);
+    expect(alone).toStrictEqual({ scope: 'openid', product: 'Sign In with LinkedIn using OpenID Connect' });
+    expect(refused('w_member_social_feed')).not.toHaveProperty('conflicting');
   });
 
   it('ignores other errors, and scopes the connector did not ask for', () => {

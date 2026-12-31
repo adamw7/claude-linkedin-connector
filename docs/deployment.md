@@ -323,7 +323,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `linkedin_sign_in_failed` | warn, info if the user cancelled | LinkedIn sent someone back without signing them in: its error code, e.g. `user_cancelled_login`, or `missing_code` if it gave none |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often for a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`) |
 | `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in (the error has its HTTP status or the network failure), so they are refused, even if listed, unless `LINKEDIN_ALLOWED_MEMBERS` is `*` |
-| `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: add the product or turn the feature off |
+| `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: turn the feature off, as LinkedIn [only grants that product to an app without others](../README.md#tools). For another scope, add the product |
 | `mcp_error` | warn | A malformed or unsupported MCP request |
 | `unhandled_error`, `uncaught_exception`, `unhandled_rejection` | error | Bugs; please [report them](https://github.com/adamw7/claude-linkedin-connector/issues) |
 | `shutting_down`, `shutdown_timeout` | info, warn | Stopping; requests still running after `SHUTDOWN_TIMEOUT` were cancelled |
