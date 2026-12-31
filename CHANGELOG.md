@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
+  place of a draft that said something else, it learns what was in that too, as the draft is then deleted. Local mode only.
+
+### Fixed
+
+- In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held
+  after you switched to another account.
+- The question whether to publish a post shows the description of an image or a link on one line, so that text in it can't pass for a part of the question.
+- When a post is published but its draft can't be deleted, Claude says so, so that you don't publish it twice.
+- Claude gives the number of times the video of a Page's post was played also when LinkedIn refuses the post's other numbers. Before, it only gave the error.
+- When you give Claude the address of a Page to tag, such as linkedin.com/company/12, it asks LinkedIn for the name with **List my LinkedIn Pages** on. Before, it
+  took the one it had tagged the Page with, even if that was wrong or the Page has another name now.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

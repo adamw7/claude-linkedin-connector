@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import type { LinkedInClient } from '../../linkedin/client.js';
@@ -8,7 +9,8 @@ import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.j
 import { withNotes } from '../approval.js';
 import { attachedContent, ATTACHMENTS, createAttachments, hasLink } from '../attachments.js';
 import { describeChanges } from '../changes.js';
-import { characters, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
+import { describeError } from '../errors.js';
+import { characters, given, limitedText, MAX_POST_CHARACTERS, nonEmpty, publishedWarnings, shownLiterally } from '../inputs.js';
 import { picturesOf } from '../pictures.js';
 import { postInput, tagging } from '../post-input.js';
 import { describeAttachment, descriptions } from '../post-question.js';
@@ -35,6 +37,16 @@ export function registerPostTools(toolkit: Toolkit): void {
     const post = postInput(toolkit, { brief });
     const draft = z.string().optional();
     return drafts ? post.extend({ draft: brief ? draft : draft.describe('The ID of the draft from linkedin_list_drafts that this publishes, which is then deleted.') }) : post;
+  };
+
+  /** Deletes the draft with this ID, of which `post` was published. That is on LinkedIn whatever happens here, so a failure is only told. */
+  const deleteDraft = async (id: string, post: object) => {
+    try {
+      const deleted = await drafts!.delete(id);
+      return { deleted: true, ...(!isDeepStrictEqual(deleted.post, post) && { day: deleted.day, post: deleted.post }) };
+    } catch (error) {
+      return { deleted: false, problem: describeError(error, mode) };
+    }
   };
 
   tool(
@@ -82,7 +94,7 @@ export function registerPostTools(toolkit: Toolkit): void {
       call.report('Checking the post');
       const post = await preparePost(args, call);
       const { attachment, images, document, video, poll, repostOf, article, warnings } = post;
-      const confirmation = call.confirmation('linkedin_create_post', args, () => attachedContent(post));
+      const confirmation = await call.confirmation('linkedin_create_post', args, () => attachedContent(post));
       const tags = companyTags(args.text);
       if (images) call.show(await picturesOf(images.map(({ media }) => media), mode === 'remote', call, now));
       return {
@@ -137,11 +149,19 @@ export function registerPostTools(toolkit: Toolkit): void {
           'The preview card published with an article, so the user can be told if it came out bare.',
         ),
         warnings: publishedWarnings('linkedin_edit_post can change the text.'),
+        ...(drafts && {
+          draft: z.object({
+            deleted: z.boolean(),
+            problem: z.string().optional().describe('Why not: tell the user, or it may go out twice.'),
+            day: z.string().optional(),
+            post: z.record(z.string(), z.unknown()).optional().describe('What it was, if not the same: save it again if it was the wrong one.'),
+          }).optional(),
+        }),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       approval: 'Only call this after the user has approved the exact text and attachments.',
     },
-    async (args, call) => {
+    async ({ draft, ...args }: z.output<ReturnType<typeof inputOf>> & { draft?: string }, call) => {
       const { connect, report } = call;
       // From the start, like the client's timeout: loading and uploading the media take time too.
       const deadline = now() + PROCESSING_DEADLINE_MS;
@@ -188,9 +208,17 @@ export function registerPostTools(toolkit: Toolkit): void {
       });
       const url = postUrl(postUrn);
       await remember((history) => history.add({ postUrn, url, ...details }));
-      // Published all the same if the draft can't be deleted, or is gone already.
-      if ('draft' in args && typeof args.draft === 'string') await drafts?.delete(args.draft).catch(() => {});
-      return { postUrn, url, author, visibility: args.visibility, attachment, linkPreview, ...shownLiterally(args.text, 'post') };
+      const published = given(draft);
+      return {
+        postUrn,
+        url,
+        author,
+        visibility: args.visibility,
+        attachment,
+        linkPreview,
+        ...shownLiterally(args.text, 'post'),
+        ...(published !== undefined && { draft: await deleteDraft(published, args) }),
+      };
     },
   );
 

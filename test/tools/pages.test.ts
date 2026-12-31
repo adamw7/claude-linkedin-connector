@@ -44,6 +44,27 @@ describe('linkedin_find_company', () => {
     );
   });
 
+  it('takes the name LinkedIn has for an address over that of a tag before, which may be wrong or old', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES, history: await newHistory() });
+    const old = { ...acme, name: 'Acme Inc', tag: '@[Acme Inc](urn:li:organization:12)', lastTaggedAt: expect.any(String) };
+    await call(h, 'linkedin_create_post', { text: `With ${old.tag}` });
+    const byAddress = async () => await call(h, 'linkedin_find_company', { company: 'linkedin.com/company/12' });
+    // Without a name from LinkedIn, the one before is better than none.
+    expect((await byAddress()).data).toEqual({ companies: [old] });
+    h.linkedin.pageNames = { 12: 'Acme Ltd' };
+    expect((await byAddress()).data).toEqual({ companies: [{ ...acme, lastTaggedAt: expect.any(String) }] });
+    h.linkedin.refuse('/rest/organizationsLookup', 403, 'Not enough permissions');
+    expect((await byAddress()).data).toEqual({ companies: [old] });
+    // By name, it takes no request.
+    const requests = h.linkedin.requests.length;
+    expect((await call(h, 'linkedin_find_company', { company: 'acme' })).data).toEqual({ companies: [old] });
+    expect(h.linkedin.requests).toHaveLength(requests);
+    // Whoever has to sign in again is told so, as nothing else would work either.
+    h.linkedin.reset();
+    h.linkedin.validTokens.clear();
+    expect((await byAddress()).text).toMatch(/^LinkedIn rejected the access token/);
+  });
+
   it('is there wherever it can find anything, and then the first thing to try for a tag', async () => {
     const remote = await harness({ mode: 'remote', scopes: LIST_PAGES_SCOPES });
     const description = "Finds the exact name and the ID of a company's LinkedIn Page, which tagging it in a post takes: any, by the address of its Page, such as linkedin.com/company/acme. Use it before you ask the user for them. Returns the tag to put in the text of the post.";

@@ -58,7 +58,7 @@ describe('tool list', () => {
       linkedin_create_post: ['Publish a LinkedIn post', publishes],
       linkedin_edit_post: ['Edit a LinkedIn post', changes],
       linkedin_delete_post: ['Delete a LinkedIn post', changes],
-      linkedin_save_draft: ['Save a draft of a LinkedIn post', { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }],
+      linkedin_save_draft: ['Save a draft of a LinkedIn post', { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }],
       linkedin_list_drafts: ['List your LinkedIn drafts', reads],
       linkedin_delete_draft: ['Delete a LinkedIn draft', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }],
       linkedin_list_posts: ['List your LinkedIn posts', reads],
@@ -205,6 +205,13 @@ describe('tool list', () => {
     expect(inputSchema.properties!.connectedAfter).toEqual({ type: 'string', format: 'date', description: 'Only connections made on or after this date (YYYY-MM-DD).' });
     expect(inputSchema.properties!.offset).toEqual({ type: 'integer', minimum: 0, default: 0, description: 'How many to skip: pass nextOffset for the next page.' });
     expect(JSON.stringify(all.map((tool) => tool.outputSchema))).not.toContain('"additionalProperties":false');
+    const { counts } = all.find(({ name }) => name === 'linkedin_list_page_reactions')!.outputSchema!.properties as Record<string, object>;
+    expect(counts).toEqual({ type: 'object', additionalProperties: { type: 'number' }, description: 'How many there are of each kind.' });
+    expect((all.find(({ name }) => name === 'linkedin_delete_draft')!.outputSchema!.properties as Record<string, object>).post).toEqual({
+      type: 'object', description: 'What it was, in case the user wants it back: linkedin_save_draft takes it.',
+    });
+    // The names of the sections of a profile are.
+    expect(JSON.stringify(all.find(({ name }) => name === 'linkedin_read_exported_profile')!.outputSchema)).toContain('"propertyNames":{"type":"string","enum":[');
     expect(outputSchema!.required).toEqual(['total', 'matched', 'offset', 'connections']);
     // Which arguments there are, and what they may be, still counts.
     expect(inputSchema.additionalProperties).toBe(false);

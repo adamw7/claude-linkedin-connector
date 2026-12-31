@@ -28,18 +28,20 @@ it('puts notes after the question', () => {
 });
 
 describe('the code Claude passes on', () => {
-  const code = confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file');
+  const code = confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file', 'ada');
 
-  it('stands for one tool, its arguments and what they lead to', () => {
+  it('stands for one tool, its arguments, what they lead to and who acts', () => {
     expect(code).toMatch(/^[0-9a-f]{16}$/);
-    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file')).toBe(code);
-    expect(confirmationCode('key', 'linkedin_edit_post', { text: 'Hi' }, 'a file')).not.toBe(code);
-    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi!' }, 'a file')).not.toBe(code);
-    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'another file')).not.toBe(code);
+    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file', 'ada')).toBe(code);
+    expect(confirmationCode('key', 'linkedin_edit_post', { text: 'Hi' }, 'a file', 'ada')).not.toBe(code);
+    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi!' }, 'a file', 'ada')).not.toBe(code);
+    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'another file', 'ada')).not.toBe(code);
+    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file', 'grace')).not.toBe(code);
+    expect(confirmationCode('key', 'linkedin_create_post', { text: 'Hi' }, 'a file', undefined)).not.toBe(code);
   });
 
   it('takes the key to make, so that a page cannot come with it', () => {
-    expect(confirmationCode('another key', 'linkedin_create_post', { text: 'Hi' }, 'a file')).not.toBe(code);
+    expect(confirmationCode('another key', 'linkedin_create_post', { text: 'Hi' }, 'a file', 'ada')).not.toBe(code);
   });
 });
 

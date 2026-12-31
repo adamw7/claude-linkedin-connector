@@ -96,7 +96,7 @@ export function createSessions(options: ConnectorOptions) {
     };
   };
 
-  return { signIn, connecting };
+  return { signIn, connecting, currentSession };
 }
 
 export type Sessions = ReturnType<typeof createSessions>;

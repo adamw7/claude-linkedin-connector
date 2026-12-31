@@ -30,6 +30,9 @@ function retryAdvice(retryAfter: string | undefined): string {
   return /^\d+$/.test(retryAfter) ? `Try again in ${duration(Number(retryAfter))}.` : `Try again after ${retryAfter}.`;
 }
 
+/** Whether a call failed because LinkedIn no longer accepts the sign-in, so that nothing else would work either. */
+export const isSignedOut = (error: unknown): boolean => error instanceof NotAuthenticatedError || (error instanceof LinkedInApiError && error.status === 401);
+
 /** Errors whose message already says what went wrong and what to do. */
 const WRITTEN_FOR_USERS = [NotAuthenticatedError, UserInputError, ConfigError, FetchError, CancelledError, DeclinedError];
 
