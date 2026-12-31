@@ -455,6 +455,41 @@ describe('comments in the history', () => {
     expect((await list()).matched).toBe(1);
   });
 
+  it('of an export are gone too once comments on the post are turned off, but not those made since', async () => {
+    const rows = [
+      `2026-09-30 10:00:00,${commentLink('share:9', '71')},Before`,
+      `2026-10-01 09:00:00,${commentLink('share:9', '72')},Just then`,
+      `2026-10-01 09:00:01,${commentLink('share:9', '73')},Since`,
+      `2026-09-30 10:00:00,${commentLink('share:10', '74')},Elsewhere`,
+      `,${commentLink('share:9', '75')},Undated`,
+      '2026-09-29 10:00:00,https://www.linkedin.com/pulse/on-engines,On an article',
+    ];
+    const { h, list, texts } = await remembering({ 'Comments.csv': ['Date,Link,Message', ...rows].join('\n') });
+    await call(h, 'linkedin_edit_comment', { comment: commentLink('share:9', '71'), text: 'Before, edited' });
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'on' });
+    expect(await texts()).toEqual(['Since', 'Just then', 'Before, edited', 'Elsewhere', 'On an article', 'Undated']);
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'off' });
+    expect(await texts()).toEqual(['Since', 'Elsewhere', 'On an article']);
+    // When the newest comment in the export was made, whatever became of it.
+    expect((await list()).export.latestCommentAt).toBe('2026-10-01T09:00:01.000Z');
+    at('2026-10-02T09:00:00Z');
+    await call(h, 'linkedin_set_commenting', { post: postUrn, comments: 'off' });
+    expect(await texts()).toEqual(['Elsewhere', 'On an article']);
+  });
+
+  it('are gone with the post they are on, those of an export too', async () => {
+    const { h, texts } = await remembering({ 'Comments.csv': `Date,Link,Message\n2026-09-30 10:00:00,${commentLink('share:9', '71')},Exported\n2026-09-30 10:00:00,${commentLink('share:10', '72')},Elsewhere` });
+    await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Made here' });
+    await call(h, 'linkedin_edit_post', { post: postUrn, text: 'New text' });
+    expect(await texts()).toEqual(['Made here', 'Exported', 'Elsewhere']);
+    h.linkedin.refuse('DELETE /rest/posts/', 403, 'Forbidden');
+    await call(h, 'linkedin_delete_post', { post: postUrn });
+    expect(await texts()).toEqual(['Made here', 'Exported', 'Elsewhere']);
+    h.linkedin.reset();
+    await call(h, 'linkedin_delete_post', { post: postUrn });
+    expect(await texts()).toEqual(['Elsewhere']);
+  });
+
   it('have the address of a reply, which names the comment it answers too, so that another goes under that one', async () => {
     const { h, list } = await remembering();
     const reply = async (args: object) => (await call(h, 'linkedin_comment_on_post', { post: postUrn, text: 'Reply', ...args })).data!;

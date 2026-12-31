@@ -324,6 +324,12 @@ function takeApart(text: string): Spelling {
   return { text, joined: words.join(''), bounds: [0, ...words.map(({ length }) => (end += length))], key: companyKey(text) };
 }
 
+/** The "and" or "&" between the words of a folded name. */
+const AND = /(?<=\S)(?: and |&)(?=\S)/g;
+
+/** A name (folded) taken apart as it is and without its "and", which many leave out: "procter and gamble" also as "procter gamble". */
+const withAndWithoutAnd = (folded: string): Spelling[] => Array.from(new Set([folded, folded.replace(AND, ' ')]), (text) => takeApart(text));
+
 /**
  * Whether words of `name` that follow each other make up `typed` once neither has spaces or marks: "open ai" finds "openai", and
  * "jpmorgan" finds "j.p. morgan chase". They have to end where it does, or "ing" would find "in general". Text of several
@@ -339,11 +345,11 @@ function matchesJoined(name: Spelling, typed: Spelling): boolean {
 
 /** Gives a function that finds the companies among these connections that a text may mean, as the export writes them. */
 export function companyFinder(connections: Connection[]): (typed: string) => Set<string> {
-  const spellings = (name: string, fold: (text: string) => string) => Array.from(new Set([name, writtenOut(name)]), (spelling) => takeApart(fold(spelling)));
+  const spellings = (name: string, fold: (text: string) => string) => Array.from(new Set([name, writtenOut(name)]), (spelling) => fold(spelling));
   const names = new Set(connections.flatMap(({ company }) => company || []));
-  const companies = Array.from(names, (name) => ({ name, written: spellings(name, foldField) }));
+  const companies = Array.from(names, (name) => ({ name, written: spellings(name, foldField).flatMap(withAndWithoutAnd) }));
   return (typed) => {
-    const wanted = spellings(typed, foldText);
+    const wanted = spellings(typed, foldText).map(takeApart);
     const means = (name: Spelling) => wanted.some((text) => matchesWordStart(name.text, text.text) || name.key === text.key || matchesJoined(name, text));
     return new Set(companies.filter(({ written }) => written.some(means)).map(({ name }) => name));
   };
@@ -361,7 +367,7 @@ const MAX_COMPARED = 20_000;
  * those that do in `names`.
  */
 export function similarFinder(names: string[]): (typed: string) => string[] {
-  const candidates = Array.from(new Set(names), (name) => ({ name, ...takeApart(foldText(name)) }));
+  const candidates = Array.from(new Set(names), (name) => ({ name, forms: withAndWithoutAnd(foldText(name)) }));
   return (typed) => {
     const wanted = companyKey(foldText(typed));
     // One letter makes another word of a short one.
@@ -371,13 +377,15 @@ export function similarFinder(names: string[]): (typed: string) => string[] {
     const size = Math.ceil(wanted.length / (most + 1));
     const parts = Array.from({ length: most + 1 }, (_, index) => wanted.slice(index * size, (index + 1) * size));
     let compared = 0;
-    const similar = candidates.flatMap(({ name, joined, bounds }) => {
-      if (compared >= MAX_COMPARED || !parts.some((part) => joined.includes(part))) return [];
-      const starts = bounds.filter((start) => joined.length - start >= wanted.length - most);
-      compared += starts.length;
-      const counts = starts.map((start) => {
-        const row = edits(wanted, joined.slice(start, start + wanted.length + most), most);
-        return Math.min(...bounds.map((end) => row[end - start] ?? Infinity));
+    const similar = candidates.flatMap(({ name, forms }) => {
+      const counts = forms.flatMap(({ joined, bounds }) => {
+        if (compared >= MAX_COMPARED || !parts.some((part) => joined.includes(part))) return [];
+        const starts = bounds.filter((start) => joined.length - start >= wanted.length - most);
+        compared += starts.length;
+        return starts.map((start) => {
+          const row = edits(wanted, joined.slice(start, start + wanted.length + most), most);
+          return Math.min(...bounds.map((end) => row[end - start] ?? Infinity));
+        });
       });
       const count = Math.min(...counts);
       return count <= most ? [{ name, count }] : [];

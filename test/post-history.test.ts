@@ -131,6 +131,39 @@ describe('PostHistory', () => {
     expect([organizations[0], organizations.at(-1)]).toEqual(['urn:li:organization:0', 'urn:li:organization:2']);
   });
 
+  it('knows until when the comments on a post are gone, by the last thing that was done to it', async () => {
+    let now = '2026-10-01T09:00:00.000Z';
+    const history = new PostHistory(path, () => Date.parse(now));
+    expect(await history.commentsGone()).toEqual(new Map());
+    const comment = (n: number) => ({ id: `${n}`, postUrn: `urn:li:share:${n}`, url: `https://www.linkedin.com/${n}`, actor: 'urn:li:person:abc123' });
+    for (const n of [1, 2, 3]) await history.commented({ ...comment(n), text: 'Hi' });
+    await history.commentsDeleted('urn:li:share:1');
+    await history.commentsDeleted('urn:li:share:2');
+    await history.edited('urn:li:share:3', 'Still there');
+    now = '2026-10-02T09:00:00.000Z';
+    await history.commentsDeleted('urn:li:share:1');
+    await history.deleted('urn:li:share:2');
+    expect(await history.commentsGone()).toEqual(new Map([['urn:li:share:1', now], ['urn:li:share:2', now]]));
+    expect((await history.comments()).map(({ id, text }) => [id, text])).toEqual([['3', 'Hi'], ['2', undefined], ['1', undefined]]);
+    expect(JSON.parse(await readFile(path, 'utf8')).cleared).toEqual([
+      { postUrn: 'urn:li:share:1', clearedAt: now },
+      { postUrn: 'urn:li:share:2', clearedAt: '2026-10-01T09:00:00.000Z' },
+    ]);
+  });
+
+  it(`remembers when comments were turned off for ${MAX_REMEMBERED_POSTS} posts, and ignores what it cannot read of that`, async () => {
+    const clearedAt = '2026-10-01T09:00:00.000Z';
+    const cleared = (n: number) => ({ postUrn: `urn:li:share:${n}`, clearedAt });
+    await remembered({ cleared: upTo(MAX_REMEMBERED_POSTS, cleared) });
+    const history = new PostHistory(path);
+    await history.commentsDeleted(`urn:li:share:${MAX_REMEMBERED_POSTS + 1}`);
+    const gone = await history.commentsGone();
+    expect(gone.size).toBe(MAX_REMEMBERED_POSTS);
+    expect([gone.has('urn:li:share:1'), gone.has('urn:li:share:2'), gone.has(`urn:li:share:${MAX_REMEMBERED_POSTS + 1}`)]).toEqual([false, true, true]);
+    await remembered({ cleared: [null, { postUrn: 'urn:li:share:1' }, { clearedAt }, cleared(2)] });
+    expect(await history.commentsGone()).toEqual(new Map([['urn:li:share:2', clearedAt]]));
+  });
+
   it('leaves out comments it cannot make sense of', async () => {
     const history = new PostHistory(path);
     await history.add(post(1));

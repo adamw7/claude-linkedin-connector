@@ -78,7 +78,12 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
       checkPeriod(args, 'commentedAfter', 'commentedBefore');
       const query = foldText(args.query ?? '');
       const { found, ...passedOver } = await searchExports(await findCommentsExports(localFileDirs), async (file) => parseComments(await loadExport(file, signal)));
-      const exported = found?.content ?? [];
+      const gone = await history.commentsGone();
+      // Without those on a post that has lost its comments since. One without a date is taken to be from before that.
+      const exported = (found?.content ?? []).filter(({ postUrn, commentedAt = '' }) => {
+        const until = postUrn && gone.get(postUrn);
+        return !until || commentedAt > until;
+      });
       // Newest first; the sort is stable, and comments without a time go last.
       const matches = merged(await history.comments(), exported)
         .filter(({ text, commentedAt }) => matchesWords(foldField(text), query) && inPeriod(commentedAt && localDay(commentedAt), args.commentedAfter, args.commentedBefore))
@@ -86,7 +91,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
       return {
         comments: matches.slice(0, args.limit),
         matched: matches.length,
-        export: found && { file: found.file, latestCommentAt: latest(exported.map(({ commentedAt }) => commentedAt)) },
+        export: found && { file: found.file, latestCommentAt: latest(found.content.map(({ commentedAt }) => commentedAt)) },
         unreadableExports: unreadableExports(passedOver),
       };
     },
