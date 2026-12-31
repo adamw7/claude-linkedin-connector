@@ -121,7 +121,7 @@ jobs:
       - name: Publish to the MCP Registry
         run: |
           # Built from source, which Go checks against its public checksum database.
-          GOBIN="$RUNNER_TEMP" go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.60
+          GOBIN="$RUNNER_TEMP" go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.63
           "$RUNNER_TEMP/publisher" validate server.json
           "$RUNNER_TEMP/publisher" login github-oidc
           "$RUNNER_TEMP/publisher" publish server.json
