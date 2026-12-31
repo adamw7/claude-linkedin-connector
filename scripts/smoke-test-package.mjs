@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { FakeLinkedIn, MEMBER, overHttp } from '../test/helpers/fake-linkedin.ts';
-import { HEIC } from '../test/helpers/images.ts';
+import { AVIF, HEIC } from '../test/helpers/images.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const spec = process.argv[2];
@@ -192,8 +192,9 @@ async function main() {
     if (!spec) {
       console.log('Converts a photo with the codecs in the package, and has the doctor look at it all');
       writeFileSync(join(folder, 'IMG_1.HEIC'), HEIC);
-      const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'A photo', images: [{ source: 'IMG_1.HEIC' }] } });
-      check(content.some((item) => item.type === 'image' && item.mimeType === 'image/jpeg'), 'the HEIC photo was not converted', content);
+      writeFileSync(join(folder, 'IMG_2.avif'), AVIF);
+      const { content } = await client.callTool({ name: 'linkedin_preview_post', arguments: { text: 'Photos', images: [{ source: 'IMG_1.HEIC' }, { source: 'IMG_2.avif' }] } });
+      check(content.filter((item) => item.type === 'image' && item.mimeType === 'image/jpeg').length === 2, 'the HEIC photo or the AVIF image was not converted', content);
       const doctor = await run(bin, ['doctor'], local);
       check(doctor.status === 0 && doctor.stdout.includes('✓ LinkedIn app') && doctor.stdout.includes('✓ Sign-in: Signed in as Ada Lovelace'), 'the doctor found a problem', doctor);
     }

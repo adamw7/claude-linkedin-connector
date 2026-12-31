@@ -248,7 +248,7 @@ twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) limits how m
 Others wait up to 20 seconds for their turn, and are then told that the connector is busy and that nothing was published.
 
 **Give the container about 900 MB more than `MEDIA_MEMORY`**, as Node.js needs memory of its own and frees what it has sent only a
-little later, and converting a HEIC or WebP photo of 12 megapixels, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
+little later, and converting a HEIC or WebP photo of 12 megapixels or an AVIF one of 8, or making a small copy of a large one for Claude to look at, takes up to 375 MB for
 some seconds. That is done for one image at a time. Up to 50 MB of converted photos are kept for ten minutes after they were last used, so that publishing
 a post doesn't convert those of its preview again. [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts
 at once with 90 to 100 MB of media each took up to 540 MB. Raise both if people often post large videos at the same time.

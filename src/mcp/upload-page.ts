@@ -5,7 +5,7 @@ export type UploadKind = Exclude<MediaKind, 'captions'>;
 
 /** `accept` is what the browser offers to choose from: as HEIC isn't in it, an iPhone turns its photos into JPEGs by itself. `most` is how many a post can have. */
 export const UPLOADS: Record<UploadKind, { noun: string; accept: string; most: number }> = {
-  image: { noun: 'image', accept: 'image/jpeg,image/png,image/gif,image/webp', most: 20 },
+  image: { noun: 'image', accept: 'image/jpeg,image/png,image/gif,image/webp,image/avif', most: 20 },
   document: { noun: 'document', accept: '.pdf,.ppt,.pptx,.doc,.docx', most: 1 },
   video: { noun: 'video', accept: 'video/mp4', most: 1 },
 };

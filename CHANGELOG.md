@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 - Claude can say how many follow a LinkedIn Page you are super admin of, and how many new followers it got in a period or on each day, by themselves and
   through ads (`linkedin_get_page_followers`). This comes with **List my LinkedIn Pages**.
 - Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
+- AVIF images are converted to JPEG or PNG by themselves, as HEIC and WebP ones are, also for link previews. Before, Claude asked you to do that.
 - Claude can turn comments on your post, or your Page's, off and on again (`linkedin_set_commenting`). As LinkedIn deletes all comments a post has when
   they are turned off, the question whether to do it says so. Like commenting, this needs LinkedIn's Community Management API.
 

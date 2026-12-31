@@ -201,7 +201,7 @@ describe('the upload page', () => {
     );
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(html).toContain('<h1>Upload images for your LinkedIn post</h1>');
-    expect(html).toContain('accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Choose images" multiple>');
+    expect(html).toContain('accept="image/jpeg,image/png,image/gif,image/webp,image/avif" aria-label="Choose images" multiple>');
     expect((await open('?kind=image&count=3')).html).not.toContain(nonce);
     const one = (await open('?kind=document&count=3')).html;
     expect(one).toContain('<h1>Upload a document for your LinkedIn post</h1>');

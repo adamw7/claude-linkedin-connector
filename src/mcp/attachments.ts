@@ -145,7 +145,7 @@ export function createAttachments({ mode, sources, load, pageUrn, upload, upload
       );
     }
     if (!image) {
-      const why = unreachable ? `: the page's own could not be loaded. ${sentence(unreachable)}` : `${page ? ': the page offers none in JPEG, PNG or GIF' : ''}.`;
+      const why = unreachable ? `: the page's own could not be loaded. ${sentence(unreachable)}` : `${page ? ': the page offers none that LinkedIn takes' : ''}.`;
       warnings.push(`The link preview has no image${why} Pass article.thumbnail to add one.`);
     }
     return {

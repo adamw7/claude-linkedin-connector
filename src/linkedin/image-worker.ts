@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
+import decodeAvif, { init as initAvifDecoder } from '@jsquash/avif/decode.js';
 import decodeJpeg, { init as initJpegDecoder } from '@jsquash/jpeg/decode.js';
 import encodeJpeg, { init as initJpegEncoder } from '@jsquash/jpeg/encode.js';
 import decodePng, { init as initPngDecoder } from '@jsquash/png/decode.js';
@@ -17,7 +18,7 @@ import decodeWebp, { init as initWebpDecoder } from '@jsquash/webp/decode.js';
 /** What to do with an image: `convert` it to a format LinkedIn takes, or make a `small` JPEG of it for Claude to look at. */
 export interface ImageJob {
   data: Uint8Array;
-  format: 'webp' | 'heic' | 'jpeg' | 'png';
+  format: 'webp' | 'heic' | 'avif' | 'jpeg' | 'png';
   /** Refuses HEIC images with more pixels, before they fill the memory: how many one has only shows here for sure. */
   maxPixels: number;
   /** The most pixels the longer side of a small copy has; without it, the image is converted in full. */
@@ -83,6 +84,31 @@ async function decodeHeic(data: Uint8Array, maxPixels: number): Promise<Decoded>
   });
 }
 
+/** The pixels of an image in another order: the one at (x, y) of the new image is the one `from` gives the place of. */
+function rearranged({ data }: Decoded, width: number, height: number, from: (x: number, y: number) => number): Decoded {
+  const [before, after] = [new Uint32Array(data.buffer, data.byteOffset, data.length / 4), new Uint32Array(width * height)];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) after[y * width + x] = before[from(x, y)]!;
+  return new Pixels(new Uint8ClampedArray(after.buffer), width, height);
+}
+
+/** Turns an AVIF image the way up that the file says, which its decoder, unlike that for HEIC, leaves to others: first anticlockwise, then as in a mirror. */
+function upright(image: Decoded, file: Uint8Array): Decoded {
+  const said = Buffer.from(file.buffer, file.byteOffset, file.byteLength);
+  // What the file says comes before the picture itself, in which these letters could turn up by chance.
+  const head = said.subarray(0, said.indexOf('mdat'));
+  /** The byte with the setting in the box of this name; 0, as in most files, without one. */
+  const setting = (box: string, otherwise: number) => (head.includes(box) ? head[head.indexOf(box) + 4]! : otherwise);
+  let shown = image;
+  for (let quarters = setting('irot', 0) & 3; quarters > 0; quarters--) {
+    const { width, height } = shown;
+    shown = rearranged(shown, height, width, (x, y) => x * width + (width - 1 - y));
+  }
+  const { width, height } = shown;
+  const mirror = setting('imir', 2);
+  if (mirror === 0) return rearranged(shown, width, height, (x, y) => (height - 1 - y) * width + x);
+  return mirror === 1 ? rearranged(shown, width, height, (x, y) => y * width + (width - 1 - x)) : shown;
+}
+
 async function decode({ data, format, maxPixels }: ImageJob): Promise<Decoded> {
   if (format === 'heic') return decodeHeic(data, maxPixels);
   // Of these bytes alone: a small file shares its buffer with others.
@@ -91,6 +117,12 @@ async function decode({ data, format, maxPixels }: ImageJob): Promise<Decoded> {
   if (format === 'webp') {
     await initWebpDecoder(await compiled('@jsquash/webp/codec/dec/webp_dec.wasm'));
     return decodeWebp(buffer);
+  }
+  if (format === 'avif') {
+    await initAvifDecoder(await compiled('@jsquash/avif/codec/dec/avif_dec.wasm'));
+    const image = await decodeAvif(buffer);
+    if (!image) throw new Error('Decoding error');
+    return upright(image, data);
   }
   if (format === 'png') {
     await initPngDecoder(await compiled('@jsquash/png/codec/pkg/squoosh_png_bg.wasm'));

@@ -250,11 +250,11 @@ export const PAGES: Record<string, string> = {
   '/bot-check': '<html><head><title>Client Challenge</title></head></html>',
   '/broken-card': '<title>Broken</title><meta property="og:image" content="/gone.png">',
   '/webp-card': '<html><head><title>Modern</title><meta property="og:image" content="/card.webp"></head></html>',
-  '/avif-card': '<html><head><title>Newest</title><meta property="og:image" content="/card.avif"></head></html>',
+  '/svg-card': '<html><head><title>Newest</title><meta property="og:image" content="/card.svg"></head></html>',
 };
 export const FILES: Record<string, string | Buffer> = {
   '/card.webp': WEBP,
-  '/card.avif': Buffer.from('\0\0\0\x1cftypavif\0\0\0\0'),
+  '/card.svg': Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
   '/card.png': PNG,
   '/talk.pdf': PDF,
   '/Connections.csv': CONNECTIONS_CSV,

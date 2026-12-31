@@ -161,9 +161,9 @@ A post takes one kind of attachment:
 | Poll | A question of up to 140 characters and 2 to 4 options of up to 30, open for 1, 3, 7 or 14 days (a week unless you say otherwise) |
 | Repost | Someone's post, with your text above it |
 
-- **iPhone photos (HEIC) and WebP images are converted** to JPEG, or to PNG if parts of them are see-through, up to 50 megapixels (12 with a remote
-  server). The copy doesn't say where a photo was taken.
-- **Convert other formats first**: AVIF and TIFF images to JPEG or PNG, Keynote and Pages files to PDF, MOV and other videos to MP4.
+- **iPhone photos (HEIC), WebP and AVIF images are converted** to JPEG, or to PNG if parts of them are see-through, up to 50 megapixels (with a
+  remote server 12, or 8 for AVIF). The copy doesn't say where a photo was taken.
+- **Convert other formats first**: TIFF and SVG images to JPEG or PNG, Keynote and Pages files to PDF, MOV and other videos to MP4.
 - **Videos above 50 MB can take too long** on a slow connection: Claude may stop waiting for the upload, and the post may then
   not go out. LinkedIn may still be processing a video when Claude says the post is published, and leaves out captions it can't
   process.

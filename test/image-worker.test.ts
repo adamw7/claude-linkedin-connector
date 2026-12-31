@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ImageJob, ImageResult } from '../src/linkedin/image-worker.js';
-import { HEIC, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
+import { AVIF, HEIC, MIRRORED_AVIF, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, TURNED_AVIF, WEBP } from './helpers/images.js';
 
 // Runs the thread's code in the test's own, where the coverage and the mutation tests see what it does; test/images.test.ts has it in a thread.
 
@@ -67,7 +67,7 @@ const WHITE = [8, 8, 8, 8];
 const [SOFT_RED, SOFT_BLUE] = [[6, 1, 1, 8], [1, 2, 6, 8]];
 
 describe('the thread that converts images', () => {
-  it.each([['heic', HEIC], ['webp', WEBP]] as const)('makes a JPEG of %s, which shows the same', async (format, data) => {
+  it.each([['heic', HEIC], ['webp', WEBP], ['avif', AVIF]] as const)('makes a JPEG of %s, which shows the same', async (format, data) => {
     const { result, transferred } = await work({ data, format });
     expect(result).toMatchObject({ mimeType: 'image/jpeg' });
     // Handed over rather than copied.
@@ -90,6 +90,26 @@ describe('the thread that converts images', () => {
     // Also when it is only the last pixel.
     const last = await codec.webpOut(picture(16, 16, (x, y) => [200, 0, 0, x === 15 && y === 15 ? 0 : 255]), { lossless: 1, exact: 1 });
     expect((await work({ data: new Uint8Array(last), format: 'webp' })).result).toMatchObject({ mimeType: 'image/png' });
+  });
+
+  it('turns an AVIF image the way up that it says, and keeps what is see-through in one', async () => {
+    const turned = await decoded((await work({ data: TURNED_AVIF, format: 'avif' })).result);
+    expect([turned.width, turned.height]).toEqual([48, 64]);
+    // Its upper left quarter goes to the upper right, and from there to the lower right.
+    expect([[8, 8], [40, 8], [8, 56], [40, 56]].map(([x, y]) => near(turned, x!, y!))).toEqual([SOFT_RED, SOFT_RED, SOFT_RED, SOFT_BLUE]);
+    const mirrored = await decoded((await work({ data: MIRRORED_AVIF, format: 'avif' })).result);
+    expect([mirrored.width, mirrored.height]).toEqual([64, 48]);
+    expect([[8, 8], [56, 8], [8, 40], [56, 40]].map(([x, y]) => near(mirrored, x!, y!))).toEqual([SOFT_RED, SOFT_BLUE, SOFT_RED, SOFT_RED]);
+    const { result } = await work({ data: SEE_THROUGH_AVIF, format: 'avif' });
+    expect(result).toMatchObject({ mimeType: 'image/png' });
+    const image = await decoded(result);
+    expect([near(image, 8, 8), image.data.at(-1)]).toEqual([SOFT_BLUE, 0]);
+  });
+
+  it('takes nothing in the picture itself for what the file says about which way up it is', async () => {
+    const data = Buffer.concat([AVIF, Buffer.from('irot\x01imir\x01')]);
+    const image = await decoded((await work({ data, format: 'avif' })).result);
+    expect([image.width, image.height, near(image, 8, 8)]).toEqual([64, 48, SOFT_BLUE]);
   });
 
   it('makes small copies, of which the longer side has as many pixels as asked for', async () => {
@@ -142,5 +162,6 @@ describe('the thread that converts images', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await work({ data: HEIC.subarray(0, 60), format: 'heic' })).toEqual({ result: { failed: 'no image in it' }, transferred: [] });
     expect((await work({ data: WEBP.subarray(0, 24), format: 'webp' })).result).toEqual({ failed: 'Decoding error' });
+    expect((await work({ data: AVIF.subarray(0, 200), format: 'avif' })).result).toEqual({ failed: 'Decoding error' });
   });
 });

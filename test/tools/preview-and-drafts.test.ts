@@ -57,15 +57,15 @@ describe('linkedin_preview_post', () => {
     expect(bare.data!.linkPreview).toEqual({ url: `${web.url}/bare`, title: hostname, thumbnail: false });
     expect(bare.data!.warnings).toEqual([
       `The link preview's title is just "${hostname}": the page has none. Pass article.title (and description) to set it.`,
-      'The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.',
+      'The link preview has no image: the page offers none that LinkedIn takes. Pass article.thumbnail to add one.',
     ]);
 
     const webp = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/webp-card` } });
     expect(webp.data).toMatchObject({ linkPreview: { url: `${web.url}/webp-card`, title: 'Modern', thumbnail: true, imageUrl: `${web.url}/card.webp` }, warnings: [] });
 
-    const avif = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/avif-card` } });
-    expect(avif.data!.linkPreview).toEqual({ url: `${web.url}/avif-card`, title: 'Newest', thumbnail: false });
-    expect(avif.data!.warnings).toEqual(['The link preview has no image: the page offers none in JPEG, PNG or GIF. Pass article.thumbnail to add one.']);
+    const svg = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/svg-card` } });
+    expect(svg.data!.linkPreview).toEqual({ url: `${web.url}/svg-card`, title: 'Newest', thumbnail: false });
+    expect(svg.data!.warnings).toEqual(['The link preview has no image: the page offers none that LinkedIn takes. Pass article.thumbnail to add one.']);
 
     // The page has an image, so the format isn't what's wrong with it.
     const broken = await call(h, 'linkedin_preview_post', { text: 'Look', article: { url: `${web.url}/broken-card` } });
