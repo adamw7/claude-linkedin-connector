@@ -9,6 +9,7 @@ import { HEIC } from '../helpers/images.js';
 import { mp4Lasting } from '../helpers/media.js';
 import { Browser, connect } from '../helpers/oauth-client.js';
 import { accessToken, logged, mcp, type Remote, SECRET, signedInClient, startRemote } from '../helpers/remote.js';
+import { openUploadPage } from '../helpers/upload-page.js';
 
 describe('the upload page', () => {
   /** A connected client that calls tools. */
@@ -103,6 +104,40 @@ describe('the upload page', () => {
     ]);
     remote.linkedin.reset();
     expect((await upload(url, PNG)).status).toBe(200);
+  });
+
+  it('has another file take the place of the first where there can be only one, and says nothing more of those refused before', async () => {
+    const remote = await startRemote();
+    const call = await connected(remote);
+    const open = async (args: object) => openUploadPage((await call('linkedin_get_upload_link', args as Record<string, unknown>)).data!.url);
+    const refused = '"slides.pdf" is a PDF, not a JPEG, PNG or GIF image. Attach it as the post\'s document instead.';
+    const one = await open({});
+    expect(one.shown()).toEqual({ lines: [], codes: undefined, note: '' });
+    await one.choose(['slides.pdf', PDF]);
+    expect(one.shown()).toEqual({ lines: [refused], codes: undefined, note: '' });
+    await one.choose(['wrong.png', PNG]);
+    await one.copy();
+    expect(one.shown()).toEqual({ lines: ['wrong.png: uploaded'], codes: ['wrong.png'], note: 'Copied. Now go back to Claude and paste it.' });
+    // One that is refused doesn't.
+    await one.choose(['slides.pdf', PDF]);
+    expect(one.shown()).toEqual({ lines: ['wrong.png: uploaded', refused], codes: ['wrong.png'], note: 'Copied. Now go back to Claude and paste it.' });
+    // What was copied is no longer what is there.
+    await one.choose(['right.png', PNG]);
+    expect(one.shown()).toEqual({ lines: ['right.png: uploaded'], codes: ['right.png'], note: '' });
+    await one.copy();
+    expect(one.clipboard.map((text) => text.split('/')[4])).toEqual(['wrong.png', 'right.png']);
+    expect((await call('linkedin_preview_post', { text: 'Hi', images: [{ source: one.clipboard[1] }] })).data).toMatchObject({ attachment: 'image' });
+
+    const document = await open({ kind: 'document' });
+    await document.choose(['old.pdf', PDF]);
+    await document.choose(['new.pdf', PDF]);
+    expect(document.shown()).toEqual({ lines: ['new.pdf: uploaded'], codes: ['new.pdf'], note: '' });
+
+    const several = await open({ count: 2 });
+    await several.choose(['1.png', PNG], ['slides.pdf', PDF], ['2.png', PNG]);
+    expect(several.shown()).toEqual({ lines: ['1.png: uploaded', refused, '2.png: uploaded'], codes: ['1.png', '2.png'], note: '' });
+    await several.choose(['3.png', PNG]);
+    expect(several.shown()).toEqual({ lines: ['1.png: uploaded', '2.png: uploaded', '3.png: uploaded'], codes: ['1.png', '2.png', '3.png'], note: '' });
   });
 
   it('takes files only with a link that was made for this, for half an hour', async () => {

@@ -39,14 +39,16 @@ Commands:
             accounts, sign out of linkedin.com in the browser first.
   logout    Delete the locally stored LinkedIn token.
   status    Show whether you are signed in to LinkedIn.
-  doctor    Look for what keeps the connector from working, and say how to fix it. Uses the settings of Claude Code or, if
-            you added the connector there by hand, Claude Desktop. With those of a remote server (PUBLIC_URL and the others),
-            it looks at that server, the way Claude reaches it.
+  doctor    Look for what keeps the connector from working, and say how to fix it. With the settings of a remote server
+            (PUBLIC_URL and the others), it looks at that server, the way Claude reaches it.
   stdio     Run the MCP server over stdio, as Claude Desktop and Claude Code do. The default, except in a terminal,
             where no command shows this help.
   http      Run the remote MCP server (Streamable HTTP + OAuth). For claude.ai custom connectors.
   help      Show this help.
   version   Show the version.
+
+login, logout, status and doctor use the settings of Claude Code or, if you added the connector there by hand, Claude
+Desktop, unless this terminal has a Client ID or access token of its own.
 
 Configuration is read from environment variables; see the README:
   ${HOMEPAGE}#configuration`;
@@ -194,6 +196,8 @@ async function runHttp(): Promise<void> {
 }
 
 async function runLogin(browser: boolean): Promise<void> {
+  const place = process.env[SETTINGS_FROM];
+  if (place) console.log(`Using the settings of ${place}.\n`);
   const { config, auth } = localSetup(browser);
   if (config.accessToken) {
     log('Note: LINKEDIN_ACCESS_TOKEN is set and takes precedence over the token stored by this login.');
@@ -245,23 +249,31 @@ async function runStatus(): Promise<void> {
 
 const MARKS: Record<Finding['result'], string> = { fine: '✓', note: '!', problem: '✗' };
 
-/** Tells the doctor that it runs with the settings of a Claude app, and which. */
+/** Tells a command that it runs with the settings of a Claude app, and which. */
 const SETTINGS_FROM = 'LINKEDIN_CONNECTOR_SETTINGS_FROM';
+
+/** Whether this terminal has settings of its own, which are then the ones that are meant. */
+const hasOwnSettings = ({ LINKEDIN_CLIENT_ID, LINKEDIN_ACCESS_TOKEN }: NodeJS.ProcessEnv): boolean => Boolean(LINKEDIN_CLIENT_ID || LINKEDIN_ACCESS_TOKEN);
+
+/**
+ * Runs this same command with the settings a Claude app has for the connector, if this terminal has none; resolves with whether it did.
+ * In a process of its own, as Claude starts the connector: Node.js looks at some, such as those for a proxy, only when it starts.
+ */
+async function ranWithClaudeSettings(): Promise<boolean> {
+  const { env, argv, execPath } = process;
+  const settings = hasOwnSettings(env) ? undefined : await claudeSettings();
+  if (!settings) return false;
+  const child = spawnSync(execPath, argv.slice(1), { stdio: 'inherit', env: { ...env, ...settings.env, [SETTINGS_FROM]: settings.place } });
+  process.exitCode = child.status ?? 1;
+  return true;
+}
 
 async function runDoctor(): Promise<void> {
   const { env } = process;
   // Only a server has one: these are its settings, as in its container.
   if (env.PUBLIC_URL) return runServerDoctor();
-  // Those of this terminal, if it has any, are meant.
-  const own = Boolean(env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN);
-  const settings = own ? undefined : await claudeSettings();
-  if (settings) {
-    // In a process of its own, as Claude starts the connector: Node.js looks at some, such as those for a proxy, only when it starts.
-    const child = spawnSync(process.execPath, [process.argv[1]!, 'doctor'], { stdio: 'inherit', env: { ...env, ...settings.env, [SETTINGS_FROM]: settings.place } });
-    process.exitCode = child.status ?? 1;
-    return;
-  }
-  const hiding = own ? [] : await hiddenSettings();
+  if (await ranWithClaudeSettings()) return;
+  const hiding = hasOwnSettings(env) ? [] : await hiddenSettings();
   const { config, version, keychain, auth } = localSetup(false);
   const updates = updateCheck(config);
   await updates?.refresh();
@@ -305,12 +317,19 @@ interface Command {
   run: (values: Record<string, unknown>) => void | Promise<void>;
 }
 
+/** What `run` does, with the settings of a Claude app where this terminal has none: else a sign-in would ask for the app the user has given Claude already. */
+const asInClaude =
+  (run: Command['run']): Command['run'] =>
+  async (values) => {
+    if (!(await ranWithClaudeSettings())) await run(values);
+  };
+
 const COMMANDS = new Map<string, Command>([
   ['stdio', { run: runStdio }],
   ['http', { run: runHttp }],
-  ['login', { options: { 'no-browser': { type: 'boolean' } }, run: (values) => runLogin(!values['no-browser']) }],
-  ['logout', { run: runLogout }],
-  ['status', { run: runStatus }],
+  ['login', { options: { 'no-browser': { type: 'boolean' } }, run: asInClaude((values) => runLogin(!values['no-browser'])) }],
+  ['logout', { run: asInClaude(runLogout) }],
+  ['status', { run: asInClaude(runStatus) }],
   ['doctor', { run: runDoctor }],
 ]);
 

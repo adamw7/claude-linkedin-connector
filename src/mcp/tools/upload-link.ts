@@ -19,7 +19,7 @@ export function registerUploadTools({ uploadPage, withOrganization, organization
         `The files can be published only as the one the link was made for: the user${organizations ? ', or the Page given as organization' : ''}.`,
       inputSchema: withOrganization({
         kind: z.enum(Object.keys(UPLOADS) as [UploadKind, ...UploadKind[]]).default('image').describe('What they want to upload.'),
-        count: z.number().int().min(1).max(UPLOADS.image.most).default(1).describe('How many, as far as is known. Only images can be several.'),
+        count: z.number().int().min(1).max(UPLOADS.image.most).default(1).describe('How many at most: on a page for one, another file takes the place of the first. Only images can be several.'),
       }),
       outputSchema: z.object({ url: z.string(), expiresInMinutes: z.number() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

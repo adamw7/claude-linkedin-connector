@@ -19,14 +19,17 @@ import { registerProfileTools } from './tools/profile.js';
 import { registerSignInTools } from './tools/sign-in.js';
 import { registerStatisticsTools } from './tools/statistics.js';
 import { registerUploadTools } from './tools/upload-link.js';
+import { mentionOff } from './turned-off.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './options.js';
 
-function instructions(mode: Mode, engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean, update: string | undefined, drafts: boolean, uploads: boolean): string {
+function instructions(mode: Mode, scopes: string[], engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean, update: string | undefined, drafts: boolean, uploads: boolean): string {
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
       (engagement ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
       reading,
+    // Near the start: Claude Code cuts instructions off after 4,096 characters, and before version 2.1.296 after 2,048.
+    ...mentionOff(scopes),
     askApproval
       ? "Publishing is public and immediate, so the connector has the user approve everything it publishes, edits or deletes: when you call the tool, it shows them exactly what will happen or, in an app that can't show that, does nothing and tells you what to ask them. " +
         "Don't ask for their approval in the chat first, as they would have to give it twice: once they have asked for something and it is clear what exactly, call the tool. If they only want a draft, or to go over the text, do that in the chat and publish nothing yet."
@@ -77,7 +80,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, statisticsOf(options.scopes) + followersOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.(), options.drafts !== undefined, options.uploadPage !== undefined) },
+    { instructions: instructions(mode, options.scopes, engagement, statisticsOf(options.scopes) + followersOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.(), options.drafts !== undefined, options.uploadPage !== undefined) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);

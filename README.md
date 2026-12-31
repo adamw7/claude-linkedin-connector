@@ -69,7 +69,7 @@ as it takes a while to arrive.
 | `linkedin_list_pages` | The Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
 | `linkedin_get_page_followers`, `linkedin_get_page_visits` | How many follow a Page you're super admin of, how many are new and [what they have in common](docs/usage.md#followers-and-page-visits); how often it was looked at, and by how many; in a period or day by day | `LINKEDIN_LIST_PAGES` |
 | `linkedin_list_page_posts`, `linkedin_list_page_comments`, `linkedin_list_page_reactions` | The posts of a Page you administer; the comments on one, or the replies to a comment; the reactions to either, and how many there are of each kind | `LINKEDIN_READ_PAGES` |
-| `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when | no sign-in |
+| `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when, and how to turn on what is off | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode |
 
 "Local mode" means that the connector runs on your own computer, for Claude Desktop or Claude Code. The usage guide
@@ -81,7 +81,7 @@ have a menu of [ready-made requests](docs/usage.md#3-ask-claude).
 
 **Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product, which LinkedIn
 grants on application; with any of them on, signing in fails without it. Once you have it, turn on what you want and
-sign in again. Claude is only offered the tools of features that are on.
+sign in again. Claude is only offered the tools of features that are on, but can tell you how to turn on the others.
 
 | In the Claude Desktop extension's settings | For `setup` | Elsewhere | Adds the scope |
 |---|---|---|---|
@@ -142,9 +142,11 @@ All of these need Node.js 24 or later.
 **Setup options:** `npx claude-linkedin-connector@latest setup --help` lists them. To change one later, run setup again
 with `--yes` and that option, e.g. `--yes --comments`: it keeps the others.
 
-**Signing in from a terminal** works too, with the same environment variables set: `claude-linkedin-connector login` (or
-`node dist/index.js login`), `status` and `logout`. `login --no-browser` prints the link instead of opening it. To skip
-signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
+**Signing in from a terminal** works too: `npx claude-linkedin-connector@latest login` (or `node dist/index.js login`),
+`status` and `logout`. They use the settings of Claude Code or, if you added the connector there by hand, Claude
+Desktop, unless the terminal has a Client ID or access token of its own. With the extension or the plugin, which keep
+their settings to themselves, set the environment variables for `login`. `login --no-browser` prints the link instead
+of opening it. To skip signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
 
 ## Updating and uninstalling
 
