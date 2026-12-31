@@ -45,11 +45,11 @@ jobs:
       - run: npm run build
       - name: Smoke test the npm package
         run: node scripts/smoke-test-package.mjs
-      - name: Bundle the Claude Desktop extension
+      - name: Pack and smoke test the Claude Desktop extension
         run: |
-          npm run bundle
-          node mcpb/server/index.cjs --version
+          npm run pack:mcpb
           npx --no-install mcpb validate mcpb/manifest.json
+          node scripts/smoke-test-extension.mjs
 
   # On a runner of its own: it takes longer than all of the above, and nothing else should run beside it.
   bench:
@@ -93,3 +93,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build -t claude-linkedin-connector:ci .
       - run: scripts/smoke-test-image.sh claude-linkedin-connector:ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # In the Google Chrome that the runner has.
+      - run: node scripts/smoke-test-sign-in.mjs claude-linkedin-connector:ci
