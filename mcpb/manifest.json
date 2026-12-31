@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.8.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, keep drafts for later, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments and reactions they get, and say how your posts did, who follows a Page and how often it is visited: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, keep drafts for later, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments and reactions they get, and say how your posts did, how many people follow you, who follows a Page and how often it is visited: turn those on in the settings.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -32,6 +32,7 @@
         "LINKEDIN_PAGES": "${user_config.pages}",
         "LINKEDIN_LIST_PAGES": "${user_config.list_pages}",
         "LINKEDIN_STATISTICS": "${user_config.statistics}",
+        "LINKEDIN_PROFILE_STATISTICS": "${user_config.profile_statistics}",
         "LINKEDIN_READ_PAGES": "${user_config.read_pages}",
         "LINKEDIN_ASK_APPROVAL": "${user_config.ask_approval}",
         "LINKEDIN_FILE_DIRS": "${user_config.file_dirs}",
@@ -54,6 +55,7 @@
     { "name": "linkedin_list_posts", "description": "Find the posts you published from Claude, and your others in LinkedIn's data export, to edit or delete them." },
     { "name": "linkedin_list_comments", "description": "Find the comments you made from Claude, and your others in LinkedIn's data export." },
     { "name": "linkedin_get_post_statistics", "description": "See how your posts, or a LinkedIn Page's, did, in all or day by day (needs Community Management API access)." },
+    { "name": "linkedin_get_followers", "description": "See how many people follow you, and how many are new (needs Community Management API access)." },
     { "name": "linkedin_get_page_followers", "description": "See how many follow a LinkedIn Page, how many are new and what they have in common (needs Community Management API access)." },
     { "name": "linkedin_get_page_visits", "description": "See how often a LinkedIn Page was looked at (needs Community Management API access)." },
     { "name": "linkedin_comment_on_post", "description": "Comment on a post or reply to a comment, with an image if you like (needs Community Management API access)." },
@@ -122,6 +124,13 @@
       "type": "boolean",
       "title": "Post statistics",
       "description": "Let Claude see how your posts did: impressions, reactions, comments and more. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
+      "default": false,
+      "required": false
+    },
+    "profile_statistics": {
+      "type": "boolean",
+      "title": "Profile statistics",
+      "description": "Let Claude see how many people follow you, and how many are new. LinkedIn's permission for this also covers who looked at your profile, which the connector doesn't read. Needs LinkedIn's Community Management API product on your app (without it, signing in fails); sign in again after turning it on.",
       "default": false,
       "required": false
     },

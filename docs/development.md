@@ -101,7 +101,8 @@ Without options it changes nothing on LinkedIn: it checks how LinkedIn refuses m
 profile and checks that LinkedIn accepts the API version the connector sends, and that the connector moves to a live version when
 one is retired. The options add:
 
-- `--statistics` reads the statistics of your posts (with `--publish` and `--video`, also those of the test video), and `--list-pages`
+- `--statistics` reads the statistics of your posts (with `--publish` and `--video`, also those of the test video), `--profile-statistics`
+  how many people follow you, and whether LinkedIn's numbers for each day are of new followers, which it doesn't document, and `--list-pages`
   lists the Pages you have a role on and reads the statistics, followers and visits of those you are super admin of (with `--publish` and
   `--page`, also the statistics of the Page's test post). `--read-pages <id>` reads the
   posts of the Page with that ID and the comments and reactions they got, and with `--list-pages` how its last video did (with `--page` and `--comments`, also a comment of its own, to see whether

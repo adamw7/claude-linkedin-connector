@@ -8,7 +8,7 @@ import { MAX_EXPORT_BYTES } from '../linkedin/data-export.js';
 import { Downloads } from '../linkedin/downloads.js';
 import { KeptMedia } from '../linkedin/kept-media.js';
 import { type LoadedMedia, loadMedia, type MediaKind, readSource } from '../linkedin/media.js';
-import { COMMENTS, type Feature, LIST_PAGES, PAGES, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, type Feature, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { createActors } from './actors.js';
 import type { Call } from './call.js';
 import { strictWithOrganization } from './inputs.js';
@@ -116,6 +116,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     organizations,
     memberEngagement: scopes.has(COMMENTS.scope),
     statistics: scopes.has(STATISTICS.scope),
+    profileStatistics: scopes.has(PROFILE_STATISTICS.scope),
     listsPages,
     readsPages: scopes.has(READ_PAGES.scope),
     readsPageComments: scopes.has(READ_PAGE_COMMENTS.scope),

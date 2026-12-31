@@ -5,7 +5,8 @@
 An unofficial [Model Context Protocol](https://modelcontextprotocol.io) connector that lets Claude work with your
 LinkedIn account: read your profile, search your connections, and publish, repost, edit and delete posts (text, link
 previews, images, PDF/Office carousels, videos, polls). With extra LinkedIn API access it also comments, reacts, posts
-as a LinkedIn Page, reads its posts and comments, and says how your posts did, who follows the Page and how often it is visited.
+as a LinkedIn Page, reads its posts and comments, and says how your posts did, how many people follow you, who
+follows the Page and how often it is visited.
 
 **[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code; some
 other apps [ask for your approval differently](docs/usage.md#approving-a-post).
@@ -67,6 +68,7 @@ as it takes a while to arrive.
 | `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment (by its link); or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_set_commenting` | Turns comments on your post off, which [deletes those it has](docs/usage.md#comments-and-pages), or on again | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
 | `linkedin_list_pages` | Lists the Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
+| `linkedin_get_followers` | How many people follow you, and how many are new in a period or day by day | `LINKEDIN_PROFILE_STATISTICS` |
 | `linkedin_get_page_followers` | How many follow a Page you're super admin of, how many are new in a period or day by day, and what they have in common: industry, job, seniority, country, area and company size | `LINKEDIN_LIST_PAGES` |
 | `linkedin_get_page_visits` | How often a Page you're super admin of was looked at in a period or day by day, and by how many | `LINKEDIN_LIST_PAGES` |
 | `linkedin_list_page_posts`, `linkedin_list_page_comments`, `linkedin_list_page_reactions` | Lists the posts of a Page you administer, with their text; the comments on one of them, or the replies to a comment; the reactions to either, and how many there are of each kind | `LINKEDIN_READ_PAGES` |
@@ -89,11 +91,13 @@ fails with any of them on. Claude isn't offered the tools of features that are o
 | **Post as LinkedIn Pages** | `--pages` | `LINKEDIN_PAGES=true` |
 | **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` |
 | **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` |
+| **Profile statistics** | `--profile-statistics` | `LINKEDIN_PROFILE_STATISTICS=true` |
 | **Read my LinkedIn Pages** | `--read-pages` | `LINKEDIN_READ_PAGES=true` |
 
 **List my LinkedIn Pages** lets you name a [Page to post as](docs/usage.md#comments-and-pages) instead of giving its ID, and
 ask how its posts did, who follows it and how often it is visited. LinkedIn's permission for it also covers changing your Pages. The connector only reads with it, but
-leave it off if you'd rather not grant that.
+leave it off if you'd rather not grant that. In the same way, LinkedIn's permission for **Profile statistics** also covers who looked at your profile, which
+the connector doesn't read.
 
 ## Other ways to install locally
 
@@ -249,8 +253,9 @@ ones; elsewhere, [`.env.example`](.env.example) is a template.
 | `LINKEDIN_PAGES` | `false` | `true` to post, comment and react as LinkedIn Pages you administer (adds `w_organization_social`) |
 | `LINKEDIN_LIST_PAGES` | `false` | `true` to find those Pages by name and see how their posts did, who follows them and how often they are visited (adds `rw_organization_admin`) |
 | `LINKEDIN_STATISTICS` | `false` | `true` to see how your posts did (adds `r_member_postAnalytics`) |
+| `LINKEDIN_PROFILE_STATISTICS` | `false` | `true` to see how many people follow you (adds `r_member_profileAnalytics`) |
 | `LINKEDIN_READ_PAGES` | `false` | `true` to read the posts of Pages you administer, and the comments and reactions they get (adds `r_organization_social` and `r_organization_social_feed`) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The five settings above, which need the Community Management API, add to it |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The six settings above, which need the Community Management API, add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_LANGUAGE` | That of your LinkedIn profile, and of the browser for the pages of a remote server | The language of that question, and of those pages: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |

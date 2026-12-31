@@ -73,6 +73,9 @@ export class FakeLinkedIn {
   readonly videoPosts = new Set<string>();
   /** How many follow Pages, by the Page's number. */
   followers: Record<string, number> = {};
+  /** How many follow the member. Each day of a period has one new one more than the day before; without its end, it goes on until `today`. */
+  ownFollowers: number | undefined;
+  today = 0;
   /** What followers of Pages have in common, as LinkedIn has it, and the names of that, by their numbers. */
   audience: Record<string, object[]> = {};
   readonly names: Record<'functions' | 'industries' | 'geo', Record<string, string>> = { functions: {}, industries: {}, geo: {} };
@@ -334,6 +337,14 @@ export class FakeLinkedIn {
       const day = (n: number) => ({ day: n, month: 5, year: 2024 });
       const elements = daily ? [4, 5].map((n) => ({ ...element, dateRange: { start: day(n), end: day(n + 1) } })) : [element];
       return json(200, { elements, paging: { count: 10, start: 0, links: [] } });
+    }
+    if (path === '/rest/memberFollowersCount' && method === 'GET') {
+      const paging = { count: 10, start: 0, links: [] };
+      if (url.searchParams.get('q') === 'me') return json(200, { elements: [{ memberFollowersCount: this.ownFollowers }], paging });
+      if (url.searchParams.get('q') !== 'dateRange') return json(400, { status: 400, message: 'Invalid query parameters passed to request' });
+      const [start, end = this.today] = [...url.searchParams.get('dateRange')!.matchAll(/day:(\d+),month:(\d+),year:(\d+)/g)].map(([, day, month, year]) => Date.UTC(Number(year), Number(month) - 1, Number(day)));
+      const date = (time: number) => ({ year: new Date(time).getUTCFullYear(), month: new Date(time).getUTCMonth() + 1, day: new Date(time).getUTCDate() });
+      return json(200, { elements: daysBetween(start!, end).map((day, index) => ({ memberFollowersCount: index + 1, dateRange: { start: date(day), end: date(day + DAY_MS) } })), paging });
     }
     const followed = /^\/rest\/networkSizes\/(.+)$/.exec(path)?.[1];
     if (followed && method === 'GET' && url.searchParams.get('edgeType') === 'COMPANY_FOLLOWED_BY_MEMBER') {

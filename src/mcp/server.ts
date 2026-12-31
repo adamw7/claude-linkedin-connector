@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { COMMENTS, LIST_PAGES, PAGES, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import type { Mode } from './errors.js';
 import { type ConnectorOptions, localFolders } from './options.js';
@@ -61,7 +61,10 @@ function instructions(mode: Mode, engagement: boolean, reading: string, history:
 const readingOf = (scopes: string[]): string =>
   scopes.includes(READ_PAGES.scope) ? ' They also read the posts of LinkedIn Pages the user administers, what people comment on them, and how they react.' : '';
 
-/** Says whose posts there are statistics of, if any, and the followers of whom. */
+/** Says whether there is how many follow the user. */
+const followersOf = (scopes: string[]): string => (scopes.includes(PROFILE_STATISTICS.scope) ? ' They also say how many people follow the user, and how many of them are new.' : '');
+
+/** Says whose posts there are statistics of, if any, and the followers of which Pages. */
 function statisticsOf(scopes: string[]): string {
   const [own, pages] = [scopes.includes(STATISTICS.scope), scopes.includes(LIST_PAGES.scope)];
   if (own) return ` They also say how the user's own posts did${pages ? ', and those of LinkedIn Pages they are super admin of, and how many follow and visit those Pages' : ''}.`;
@@ -74,7 +77,7 @@ export function createConnectorServer(options: ConnectorOptions): McpServer {
   const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
   const server = new McpServer(
     { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, engagement, statisticsOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.(), options.drafts !== undefined, options.uploadPage !== undefined) },
+    { instructions: instructions(mode, engagement, statisticsOf(options.scopes) + followersOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.(), options.drafts !== undefined, options.uploadPage !== undefined) },
   );
   const toolkit = createToolkit(server, options);
   registerProfileTools(toolkit);

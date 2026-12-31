@@ -80,6 +80,7 @@ export const it: Wording = {
       commentsOff: 'Disattivare i commenti ai tuoi post, il che li elimina, e riattivarli',
       pages: 'Pubblicare, commentare e reagire come le Pagine LinkedIn che amministri, e disattivare i commenti ai loro post, il che li elimina, e riattivarli',
       statistics: 'Vedere come sono andati i tuoi post',
+      followers: 'Vedere quante persone ti seguono',
       listPages: 'Vedere su quali Pagine LinkedIn hai un ruolo e, per quelle che amministri, come sono andati i loro post, quante persone le seguono e le visitano, e che lavoro fanno',
       readPages: 'Leggere i post delle Pagine LinkedIn che amministri, e vedere chi li ha commentati e vi ha reagito, e quante volte sono stati riprodotti i loro video',
     },

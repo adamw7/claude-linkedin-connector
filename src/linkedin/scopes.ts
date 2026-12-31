@@ -10,6 +10,8 @@ export interface Feature {
 export const COMMENTS: Feature = { scope: 'w_member_social_feed', setting: 'Comments and reactions', variable: 'LINKEDIN_COMMENTS' };
 export const PAGES: Feature = { scope: 'w_organization_social', setting: 'Post as LinkedIn Pages', variable: 'LINKEDIN_PAGES' };
 export const STATISTICS: Feature = { scope: 'r_member_postAnalytics', setting: 'Post statistics', variable: 'LINKEDIN_STATISTICS' };
+/** For how many follow the member. Apart from {@link STATISTICS}, as it would also let an app see who looked at their profile and how they were found. */
+export const PROFILE_STATISTICS: Feature = { scope: 'r_member_profileAnalytics', setting: 'Profile statistics', variable: 'LINKEDIN_PROFILE_STATISTICS' };
 /**
  * For finding Pages by name, and for the statistics of their posts. Apart from {@link PAGES}, as LinkedIn has no narrower scope for
  * it in this product: this one would also let an app change the Pages, which the connector never does.
@@ -18,7 +20,7 @@ export const LIST_PAGES: Feature = { scope: 'rw_organization_admin', setting: 'L
 /** For reading the posts of Pages. One setting turns on this and {@link READ_PAGE_COMMENTS}, for which LinkedIn has a scope of its own. */
 export const READ_PAGES: Feature = { scope: 'r_organization_social', setting: 'Read my LinkedIn Pages', variable: 'LINKEDIN_READ_PAGES' };
 export const READ_PAGE_COMMENTS: Feature = { ...READ_PAGES, scope: 'r_organization_social_feed' };
-export const FEATURES = [COMMENTS, PAGES, STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
+export const FEATURES = [COMMENTS, PAGES, STATISTICS, PROFILE_STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
 
 const SIGN_IN = 'Sign In with LinkedIn using OpenID Connect';
 /** The product a LinkedIn app needs for each scope the connector asks for by default; for those of a feature, it is the Community Management API. */
