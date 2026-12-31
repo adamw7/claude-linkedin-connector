@@ -463,7 +463,23 @@ describe('drafts', () => {
     const without = await offeredTools(await harness());
     expect(without).not.toHaveProperty('linkedin_save_draft');
     expect(without.linkedin_create_post!.inputSchema.properties).not.toHaveProperty('draft');
-    expect(tools.linkedin_create_post!.outputSchema!.properties).toHaveProperty('draft');
+    // Claude's app refuses a result with a field that isn't declared.
+    expect((tools.linkedin_create_post!.outputSchema!.properties as Record<string, object>).draft).toEqual({
+      type: 'object',
+      properties: {
+        deleted: { type: 'boolean' },
+        problem: { type: 'string', description: 'Why not: tell the user, or it may go out twice.' },
+        day: { type: 'string' },
+        post: { type: 'object', description: 'What it was, if not the same: save it again if it was the wrong one.' },
+      },
+      required: ['deleted'],
+    });
+    expect((tools.linkedin_save_draft!.outputSchema!.properties as Record<string, object>).previous).toEqual({
+      type: 'object',
+      description: 'What it was before, in case its day or images got lost.',
+      properties: { day: { type: 'string' }, post: { type: 'object' } },
+      required: ['post'],
+    });
     expect(without.linkedin_create_post!.outputSchema!.properties).not.toHaveProperty('draft');
   });
 });

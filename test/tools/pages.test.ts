@@ -39,6 +39,14 @@ describe('linkedin_find_company', () => {
         failsWith(`LinkedIn has no Page at linkedin.com/company/${address}, or doesn't tell its name. Check the address. ${ASK}`),
       );
     }
+    // Digits in a name of its own don't make it a number.
+    for (const address of ['3com', 'studio54']) {
+      await call(h, 'linkedin_find_company', { company: `linkedin.com/company/${address}` });
+      expect(h.linkedin.requests.at(-1)!.url.search).toBe(`?q=vanityName&vanityName=${address}`);
+    }
+    // Why it can't be looked up, rather than that there is none.
+    h.linkedin.refuse('/rest/organizationsLookup', 429, 'Too many');
+    expect((await call(h, 'linkedin_find_company', { company: 'linkedin.com/company/34' })).text).toMatch(/^LinkedIn's rate limit was reached/);
     expect((await call(h, 'linkedin_find_company', { company: 'Acme' })).text).toBe(
       `No company like "Acme" was tagged from this computer yet. ${ASK} Or ask for the address of its Page, such as linkedin.com/company/acme, and pass that.`,
     );
