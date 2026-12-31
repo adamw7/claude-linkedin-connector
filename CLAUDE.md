@@ -17,7 +17,9 @@ npm run build        # tsc -p tsconfig.build.json -> dist/
 npm run test:mutation  # Stryker; slow, fails below a score of 92%; CI runs it incrementally
 npm run bench        # benchmarks in bench/ against the fake LinkedIn, about a minute; CI runs them
 npm run pack:mcpb    # bundle the Claude Desktop extension
+node scripts/smoke-test-extension.mjs  # unpacks that and runs it; CI runs both
 docker build -t connector . && scripts/smoke-test-image.sh connector  # the remote image; CI runs both
+node scripts/smoke-test-sign-in.mjs connector  # signs in to that image in Chrome and posts, against the fake LinkedIn; CI runs it
 npm run build:npm    # what is published to npm, in npm-package/: dist/ with the dependencies bundled
 node scripts/smoke-test-package.mjs  # builds that, installs and runs it; CI runs it
 npm audit --omit=dev --audit-level=high  # known vulnerabilities in what ships; the Audit workflow runs it daily, Release before publishing

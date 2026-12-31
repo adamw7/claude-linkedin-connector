@@ -393,10 +393,11 @@ async function main() {
       await step('LinkedIn counts how many people follow you, and how many are new each day', async () => {
         const { followers, from, to, gained, days } = await connector.use('linkedin_get_followers', { daily: true });
         check(followers !== undefined, 'LinkedIn did not say how many follow you');
-        note(`${followers} followers; from ${from} to ${to}, on ${days.length} days: ${gained} new, the last ${JSON.stringify(days.at(-1))}`);
+        note(`${followers} followers; from ${from} to ${to}, on ${days.length} days: ${gained} new`);
         // LinkedIn's documentation only calls them the "daily followers count".
-        const totals = days.length > 1 && followers > 0 && days.every((day) => day.gained > followers / 2);
-        check(!totals, 'LinkedIn gives how many followers there were on each day, not how many were new: getOwnFollowerGains in src/linkedin/client.ts has to take the difference', days);
+        if (days.length < 2 || followers === 0) skip("Too little to tell whether LinkedIn's numbers for each day are of new followers, as the connector says, or of all there were.");
+        note(`The last day: ${JSON.stringify(days.at(-1))}`);
+        check(!days.every((day) => day.gained > followers / 2), 'LinkedIn gives how many followers there were on each day, not how many were new: getOwnFollowerGains in src/linkedin/client.ts has to take the difference', days);
       });
     }
     if (options['list-pages']) {

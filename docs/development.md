@@ -19,9 +19,11 @@ C4 diagrams.
 | `npm run bench` | [Benchmarks](#benchmarks), about a minute |
 | `npm run build` | Compiles `src/` to `dist/` |
 | `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
+| `node scripts/smoke-test-extension.mjs` | Unpacks that and [runs it](#tests) as Claude Desktop does |
 | `npm run build:npm` | Builds the [npm package](#tests) in `npm-package/` |
 | `node scripts/smoke-test-package.mjs` | Builds that, installs it and runs it |
 | `docker build -t connector . && scripts/smoke-test-image.sh connector` | Builds the Docker image and checks that it runs |
+| `node scripts/smoke-test-sign-in.mjs connector` | [Signs in](#tests) to that image in Chrome and posts, against a fake LinkedIn |
 | `node scripts/live-test.mjs` | Runs `dist/` against the [real LinkedIn API](#testing-against-the-real-linkedin-api) |
 
 ## Making a change
@@ -60,6 +62,15 @@ As the tests run `src/`, `scripts/smoke-test-package.mjs`, which CI runs, checks
 it, then runs `setup` with a stand-in for Claude Code and, against a fake LinkedIn, sign-in, posting an image over stdio
 and the remote server. It fails on a file left out, a dependency that doesn't work bundled or a broken `bin`. To test a
 release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
+
+**The Claude Desktop extension** is checked by `scripts/smoke-test-extension.mjs`, which CI runs too: it unpacks what
+`npm run pack:mcpb` made and starts it as its manifest says, with the settings a user fills in. It then signs in and posts
+two photos to a fake LinkedIn, so it fails on a codec left out or a setting the manifest doesn't pass on.
+
+**The Docker image** is checked by two scripts in CI. `scripts/smoke-test-image.sh` starts and stops it, and
+`scripts/smoke-test-sign-in.mjs` connects to it as Claude does: it approves the consent screen in Chrome, whose rules for
+cookies and forms the tests only imitate, posts to a fake LinkedIn and looks for secrets in the logs. It runs on Linux, with
+Google Chrome or the Chromium in `CHROME_PATH`.
 
 **Images** are converted by `src/linkedin/image-worker.ts`, a thread with WebAssembly codecs, which
 `scripts/image-worker.mjs` puts into a bundle as files of their own. `libheif`, which reads HEIC, is under the LGPL, so
