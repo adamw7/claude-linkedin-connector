@@ -43,6 +43,12 @@ writeFileSync(join(downloads, 'Complete_LinkedInDataExport_12-20-2026.zip'), zip
 
 const linkedin = new FakeLinkedIn();
 linkedin.app.id = '86abcdefgh1234';
+/** What LinkedIn counted for the post, made up too. */
+const COUNTS = { IMPRESSION: 2184, MEMBERS_REACHED: 1367, REACTION: 86, COMMENT: 14, RESHARE: 9 };
+linkedin.on('GET /rest/memberCreatorPostAnalytics', ({ url }) => {
+  const metricType = url.searchParams.get('queryType');
+  return Response.json({ elements: [{ count: COUNTS[metricType], metricType }], paging: { count: 10, start: 0, links: [] } });
+});
 const server = createServer(overHttp(linkedin));
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -83,6 +89,26 @@ async function recordSetup(env) {
   return { printed: printed.replaceAll('\r\n', '\n').replaceAll(home, '~'), signedInPage: page };
 }
 
+/** Signs in again, as turning on a feature that needs another scope takes. */
+async function signIn(env) {
+  const login = spawn(process.execPath, [join(ROOT, 'dist', 'index.js'), 'login', '--no-browser'], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let printed = '';
+  let opened = false;
+  const read = (chunk) => {
+    printed += chunk;
+    const link = /(http\S+\/oauth\/v2\/authorization\S+)\s/.exec(printed)?.[1];
+    if (!link || opened) return;
+    opened = true;
+    fetch(link).then((answer) => answer.text(), (error) => (printed += error));
+  };
+  login.stdout.on('data', read);
+  login.stderr.on('data', read);
+  const timer = setTimeout(() => login.kill(), 20_000);
+  const [code] = await once(login, 'close');
+  clearTimeout(timer);
+  if (code !== 0) throw new Error(`login ended with ${code}:\n${printed}`);
+}
+
 const env = {
   PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
   HOME: home,
@@ -94,25 +120,26 @@ const env = {
 try {
   const setup = await recordSetup(env);
 
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [join(ROOT, 'dist', 'index.js')],
-    env: { ...env, LINKEDIN_CLIENT_ID: linkedin.app.id, LINKEDIN_CLIENT_SECRET: linkedin.app.secret },
-    cwd: home,
-  });
-  const client = new Client({ name: 'demo', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });
+  const settings = { ...env, LINKEDIN_CLIENT_ID: linkedin.app.id, LINKEDIN_CLIENT_SECRET: linkedin.app.secret };
   let question;
-  client.setRequestHandler('elicitation/create', ({ params }) => {
-    question = params.message;
-    return { action: 'accept', content: { approve: true } };
-  });
-  await client.connect(transport);
-  /** A tool call as the video shows it: the arguments, what the connector asked the user first, and its answer. */
+  let yes;
+  const connect = async (env) => {
+    const client = new Client({ name: 'demo', version: '1.0.0' }, { capabilities: { elicitation: { form: {} } } });
+    client.setRequestHandler('elicitation/create', ({ params }) => {
+      question = params.message;
+      yes = params.requestedSchema.properties.approve.title;
+      return { action: 'accept', content: { approve: true } };
+    });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'dist', 'index.js')], env, cwd: home }));
+    return client;
+  };
+  let client = await connect(settings);
+  /** A tool call as the video shows it: the arguments, what the connector asked the user first, with what to turn on for a yes, and its answer. */
   const call = async (tool, args) => {
-    question = undefined;
+    question = yes = undefined;
     const result = await client.callTool({ name: tool, arguments: args });
     if (result.isError) throw new Error(`${tool} failed: ${JSON.stringify(result.content)}`);
-    return JSON.parse(JSON.stringify({ tool, args, question, result: result.structuredContent }).replaceAll(home, '~'));
+    return JSON.parse(JSON.stringify({ tool, args, question, yes, result: result.structuredContent }).replaceAll(home, '~'));
   };
 
   const text =
@@ -137,6 +164,13 @@ try {
     text: 'How we taught the Engine to loop.',
     article: { url: 'https://example.com/blog/loops', title: 'Teaching the Engine to loop', description: 'A year of punched cards.', thumbnail: 'cover.png' },
   });
+  await client.close();
+
+  const withStatistics = { ...settings, LINKEDIN_STATISTICS: 'true' };
+  linkedin.grantedScope += ',r_member_postAnalytics';
+  await signIn(withStatistics);
+  client = await connect(withStatistics);
+  calls.statistics = await call('linkedin_get_post_statistics', { post: calls.create.result.postUrn });
   await client.close();
 
   writeFileSync(join(HERE, 'recording.json'), `${JSON.stringify({ ...setup, calls }, null, 2)}\n`);

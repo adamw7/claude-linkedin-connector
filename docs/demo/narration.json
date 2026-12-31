@@ -6,6 +6,7 @@
   { "id": "approve", "text": "You see the exact words, and nothing goes out until you accept." },
   { "id": "published", "text": "Now it's on LinkedIn." },
   { "id": "edit", "text": "Got a detail wrong? Just say so. Claude finds the post, and corrects it, once you approve." },
+  { "id": "statistics", "text": "Later, ask how it did. Once LinkedIn grants your app extra access, Claude can tell you how many people saw it." },
   { "id": "more", "text": "It can also publish documents as carousels, run polls, and share links with a preview card." },
   { "id": "end", "text": "It's free and open source. Install it in Claude Desktop or Claude Code, or run your own server, to use it on the web and on your phone. You'll find it on GitHub." }
 ]

@@ -43,6 +43,8 @@ All notable changes to this project are documented here. The format follows
   knows what a remote server can't do. In Claude Code, `npx claude-linkedin-connector@latest setup --yes --skill` or a plugin update gets it; elsewhere,
   upload it again.
 - The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it.
+- The [demo video](docs/demo/claude-linkedin-connector-demo.mp4) shows the question whether to publish as it is now, with **Yes, go ahead** to turn on, and how to
+  ask how a post did.
 - The [usage guide](docs/usage.md) shows the question you approve a post with, compares [local mode with a remote server](docs/usage.md#local-mode-or-a-remote-server),
   says what [LinkedIn counts](docs/usage.md#how-your-posts-did) for your own posts and for a Page's, and [what to do](docs/usage.md#if-something-goes-wrong) when something
   doesn't work. It no longer says that Claude reads your data export from a link in local mode, which it doesn't.
