@@ -6,10 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
 ### Added
 
 - Claude can say how often the video of one of your posts was played, by how many people and for how long, or compare those of several posts. This comes
-  with **Post statistics**.
+  with **Post statistics**. For the video of a Page's post, it takes **List my LinkedIn Pages** and **Read my LinkedIn Pages**.
 - Claude can say how many people follow you, and how many new followers you got in a period or on each day (`linkedin_get_followers`): "How many people follow
   me, and how many are new this month?" Turn on **Profile statistics** (`--profile-statistics` for `setup`, or `LINKEDIN_PROFILE_STATISTICS=true`) and sign in
   again. It needs LinkedIn's Community Management API.
@@ -19,7 +21,6 @@ All notable changes to this project are documented here. The format follows
   itself was visited, in a period or day by day (`linkedin_get_page_visits`). Both come with **List my LinkedIn Pages**.
 - Claude can say how people reacted to a post of a Page you administer, or to a comment on it: how many reactions of each kind there are, and the latest
   (`linkedin_list_page_reactions`). LinkedIn doesn't tell their names. This comes with **Read my LinkedIn Pages**.
-- Claude can say how often the video of a Page's post was played, by how many people and for how long. This takes both of these settings.
 - Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
 - AVIF images are converted to JPEG or PNG by themselves, as HEIC and WebP ones are, also for link previews. Before, Claude asked you to do that.
 - Remote server: `doctor`, run with the server's settings as in its container, [looks for what is wrong with it](docs/deployment.md#checking-it): whether `PUBLIC_URL`
@@ -42,14 +43,14 @@ All notable changes to this project are documented here. The format follows
   people follow you, or for help with your profile. It looks for a comment that timed out before it has you check, says how to turn on what is missing, and
   knows what a remote server can't do. In Claude Code, `npx claude-linkedin-connector@latest setup --yes --skill` or a plugin update gets it; elsewhere,
   upload it again.
-- The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it.
+- The [README](README.md#configuration) and `.env.example` say that the connector doesn't load a `.env` file by itself, and how to have Node.js do it. The README also says
+  where to [report a problem](README.md#troubleshooting), with a form that asks for what it takes to look into it, and [`CONTRIBUTING.md`](CONTRIBUTING.md) how to
+  suggest or make a change.
 - The [demo video](docs/demo/claude-linkedin-connector-demo.mp4) shows the question whether to publish as it is now, with **Yes, go ahead** to turn on, and how to
   ask how a post did.
 - The [usage guide](docs/usage.md) shows the question you approve a post with, compares [local mode with a remote server](docs/usage.md#local-mode-or-a-remote-server),
   says what [LinkedIn counts](docs/usage.md#how-your-posts-did) for your own posts and for a Page's, and [what to do](docs/usage.md#if-something-goes-wrong) when something
   doesn't work. It no longer says that Claude reads your data export from a link in local mode, which it doesn't.
-- The README says where to [report a problem](README.md#troubleshooting), and the form there asks for what it takes to look into it. [`CONTRIBUTING.md`](CONTRIBUTING.md)
-  says how to suggest or make a change.
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
   was refused. `http_request` names the `member`, so you can tell who reached the rate limit. For a link that couldn't be fetched, `tool_call` has the HTTP
@@ -71,8 +72,8 @@ All notable changes to this project are documented here. The format follows
   and what to do instead. Before, it also told users of the plugin to run `setup`, after which Claude Code had the connector twice.
 - Claude finds the people you know at a company also when you leave out its "&" or "and": "Procter Gamble" finds those at Procter & Gamble, and "Ernst Young"
   those at Ernst & Young. Before, it said that you know nobody there.
-- Once you have Claude turn off the comments on a post, or delete it, your own comments there are no longer listed as if they still existed. Before, those
-  in your data export were, and after a post was deleted, also those made with Claude. Local mode only.
+- Once you have Claude delete a post, your own comments there are no longer listed as if they still existed, neither those in your data export nor those made
+  with Claude. Local mode only.
 - When LinkedIn is down for a moment and names the time to try again at, instead of the seconds to wait, the connector tries again by itself. Before, that
   failed at once.
 
@@ -875,7 +876,8 @@ First release.
   IP, `RATE_LIMIT_MCP` per connected account, `TRUST_PROXY` to see client IPs behind a proxy); and a
   graceful shutdown that lets in-flight requests finish for up to `SHUTDOWN_TIMEOUT` seconds.
 
-[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/adamw7/claude-linkedin-connector/compare/v0.5.0...v0.6.0

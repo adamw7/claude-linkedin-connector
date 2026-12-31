@@ -1,4 +1,4 @@
 export const NAME = 'claude-linkedin-connector';
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 export const HOMEPAGE = 'https://github.com/adamw7/claude-linkedin-connector';
 export const USER_AGENT = `${NAME}/${VERSION} (+${HOMEPAGE})`;
