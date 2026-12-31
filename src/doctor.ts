@@ -37,6 +37,14 @@ export interface ClaudeSettings {
   env: Record<string, string>;
 }
 
+const readJson = async (path: string): Promise<unknown> => parseJson(await readFile(path, 'utf8').catch(() => ''));
+
+/** Where Claude Desktop may keep its files. */
+const desktopFolders = (env: NodeJS.ProcessEnv, home: string): string[] =>
+  env.APPDATA
+    ? [join(env.APPDATA, 'Claude')]
+    : [join(home, 'Library', 'Application Support', 'Claude'), join(env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude')];
+
 /**
  * The settings the connector is registered with in Claude Code or, by hand, in Claude Desktop: a terminal doesn't have them, and
  * what works with others says nothing. Undefined when there are none, or only in the Claude Desktop extension or the plugin, which keep the
@@ -45,16 +53,13 @@ export interface ClaudeSettings {
 export async function claudeSettings(env: NodeJS.ProcessEnv = process.env, home = homedir(), cwd = process.cwd()): Promise<ClaudeSettings | undefined> {
   type Servers = Record<string, { env?: Record<string, string> } | undefined>;
   type Config = { mcpServers?: Servers; projects?: Record<string, { mcpServers?: Servers } | undefined> } | null | undefined;
-  const read = async (path: string) => parseJson(await readFile(path, 'utf8').catch(() => '')) as Config;
+  const read = async (path: string) => (await readJson(path)) as Config;
   const code = await read(join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'));
-  const desktop = env.APPDATA
-    ? [join(env.APPDATA, 'Claude')]
-    : [join(home, 'Library', 'Application Support', 'Claude'), join(env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude')];
   const registered: Array<[app: string, servers: Servers | undefined]> = [
     // One for this folder alone comes before one for all. On Windows, Claude Code may write its path with slashes.
     ['Claude Code', (code?.projects?.[cwd] ?? code?.projects?.[cwd.replaceAll('\\', '/')])?.mcpServers],
     ['Claude Code', code?.mcpServers],
-    ...(await Promise.all(desktop.map(async (folder): Promise<[string, Servers | undefined]> => ['Claude Desktop', (await read(join(folder, 'claude_desktop_config.json')))?.mcpServers]))),
+    ...(await Promise.all(desktopFolders(env, home).map(async (folder): Promise<[string, Servers | undefined]> => ['Claude Desktop', (await read(join(folder, 'claude_desktop_config.json')))?.mcpServers]))),
   ];
   for (const [app, servers] of registered) {
     for (const [name, server] of Object.entries(servers ?? {})) {
@@ -64,6 +69,28 @@ export async function claudeSettings(env: NodeJS.ProcessEnv = process.env, home 
   return undefined;
 }
 
+/** The ways to install the connector that keep its settings to themselves, as messages call them. */
+const PLUGIN = 'the Claude Code plugin' as const;
+const EXTENSION = 'the Claude Desktop extension' as const;
+export type Hiding = typeof PLUGIN | typeof EXTENSION;
+
+/** Which of those are in use: what {@link claudeSettings} doesn't find may then be there all the same. */
+export async function hiddenSettings(env: NodeJS.ProcessEnv = process.env, home = homedir(), cwd = process.cwd()): Promise<Hiding[]> {
+  type Settings = { enabledPlugins?: Record<string, unknown> } | null | undefined;
+  // Those of the project count for more than the user's, and the user's own for the project for the most.
+  const files = [join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json'), join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')];
+  const plugins: Record<string, unknown> = Object.assign({}, ...(await Promise.all(files.map(async (file) => ((await readJson(file)) as Settings)?.enabledPlugins))));
+  // By what each extension says it is, as Claude Desktop doesn't document how it names their folders.
+  const extensions = await Promise.all(
+    desktopFolders(env, home).map(async (desktop) => {
+      const folder = join(desktop, 'Claude Extensions');
+      const names = await readdir(folder).catch(() => []);
+      return Promise.all(names.map(async (name) => ((await readJson(join(folder, name, 'manifest.json'))) as { name?: unknown } | null | undefined)?.name));
+    }),
+  );
+  return [...(plugins[`linkedin@${NAME}`] ? [PLUGIN] : []), ...(extensions.flat().includes(NAME) ? [EXTENSION] : [])];
+}
+
 export interface Patient {
   config: LocalConfig;
   auth: LocalAuth;
@@ -71,6 +98,8 @@ export interface Patient {
   keychain?: Keychain;
   /** Where the settings come from. */
   place: string;
+  /** What may have the settings, when they are nowhere else. */
+  hiding?: Hiding[];
   /** What there is to say about a newer version, if anything. */
   updateNotice?: string;
   env?: NodeJS.ProcessEnv;
@@ -80,11 +109,20 @@ export interface Patient {
 /** Why something failed, for the user. */
 const reason = (error: unknown): string => describeNetworkFailure(error) ?? sentence(error instanceof Error ? error.message : String(error));
 
-function settingsFound({ config, place }: Patient): Finding {
+function settingsFound({ config, place, hiding = [] }: Patient): Finding {
   if (config.accessToken) return fine(`Settings: from ${place}, with an access token of your own (LINKEDIN_ACCESS_TOKEN), so you need not sign in.`);
   if (config.clientId && config.clientSecret) return fine(`Settings: from ${place}, with a Client ID and a Client Secret.`);
+  const setup = `run "npx ${NAME}@latest setup"`;
+  if (hiding.length > 0) {
+    // With the plugin, setup would have Claude Code start the connector twice.
+    const forClaudeCode = hiding.includes(PLUGIN) ? '' : ` To use the connector in Claude Code too, ${setup}.`;
+    return note(
+      `Settings: not checked, as only ${hiding.join(' and ')} can read those entered there. Ask Claude "Am I connected to LinkedIn?" instead. ` +
+        `The rest was checked without them.${forClaudeCode}`,
+    );
+  }
   return problem(
-    `Settings: no Client ID and Client Secret, neither in this terminal nor in Claude Code. For Claude Code, run "npx ${NAME}@latest setup". ` +
+    `Settings: no Client ID and Client Secret, neither in this terminal nor in Claude Code. For Claude Code, ${setup}. ` +
       'If you use the Claude Desktop extension or the Claude Code plugin, nothing may be wrong: those keep their settings to themselves, so ask Claude "Am I connected to LinkedIn?" instead.',
   );
 }

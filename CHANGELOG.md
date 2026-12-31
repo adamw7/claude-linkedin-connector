@@ -58,6 +58,8 @@ All notable changes to this project are documented here. The format follows
 - Claude's app hears from a preview from the start, also while the post's photos and files are loaded. Before, an app that waits a minute for news could
   give up on one with many photos.
 - `doctor` no longer shows an error of its own when something on your network answers in LinkedIn's place, but says so.
+- `doctor` no longer reports a problem because it can't read the settings of the Claude Code plugin or the Claude Desktop extension. It says that it can't,
+  and what to do instead. Before, it also told users of the plugin to run `setup`, after which Claude Code had the connector twice.
 - Claude finds the people you know at a company also when you leave out its "&" or "and": "Procter Gamble" finds those at Procter & Gamble, and "Ernst Young"
   those at Ernst & Young. Before, it said that you know nobody there.
 - Once you have Claude turn off the comments on a post, or delete it, your own comments there are no longer listed as if they still existed. Before, those

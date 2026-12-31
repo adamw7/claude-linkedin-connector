@@ -14,7 +14,7 @@ import { PostHistory } from './auth/post-history.js';
 import { TokenStore } from './auth/token-store.js';
 import { UpdateCheck } from './auth/updates.js';
 import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
-import { claudeSettings, examine, type Finding } from './doctor.js';
+import { claudeSettings, examine, type Finding, hiddenSettings } from './doctor.js';
 import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
@@ -253,18 +253,21 @@ async function runDoctor(): Promise<void> {
   // Only a server has one: these are its settings, as in its container.
   if (env.PUBLIC_URL) return runServerDoctor();
   // Those of this terminal, if it has any, are meant.
-  const settings = env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN ? undefined : await claudeSettings();
+  const own = Boolean(env.LINKEDIN_CLIENT_ID || env.LINKEDIN_ACCESS_TOKEN);
+  const settings = own ? undefined : await claudeSettings();
   if (settings) {
     // In a process of its own, as Claude starts the connector: Node.js looks at some, such as those for a proxy, only when it starts.
     const child = spawnSync(process.execPath, [process.argv[1]!, 'doctor'], { stdio: 'inherit', env: { ...env, ...settings.env, [SETTINGS_FROM]: settings.place } });
     process.exitCode = child.status ?? 1;
     return;
   }
+  const hiding = own ? [] : await hiddenSettings();
   const { config, version, keychain, auth } = localSetup(false);
   const updates = updateCheck(config);
   await updates?.refresh();
-  const findings = await examine({ config, version, keychain, auth, place: env[SETTINGS_FROM] ?? 'this terminal', updateNotice: updates?.notice });
-  report(findings, 'The connector works. What is marked ! is optional.', `${HOMEPAGE}#troubleshooting`);
+  const findings = await examine({ config, version, keychain, auth, place: env[SETTINGS_FROM] ?? 'this terminal', hiding, updateNotice: updates?.notice });
+  const works = hiding.length > 0 ? "No problem was found, but the settings couldn't be checked." : 'The connector works. What is marked ! is optional.';
+  report(findings, works, `${HOMEPAGE}#troubleshooting`);
 }
 
 /** The same for a remote server. */

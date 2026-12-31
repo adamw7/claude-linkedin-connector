@@ -219,6 +219,9 @@ settings, LinkedIn app, sign-in, folders and data export, which changes nothing:
 npx claude-linkedin-connector@latest doctor
 ```
 
+It can't read the settings of the Claude Code plugin or the Claude Desktop extension, which keep them to themselves. If you
+use one of those, ask Claude "Am I connected to LinkedIn?" instead.
+
 For a remote server, run [`doctor` in its container](docs/deployment.md#checking-it). For the rest:
 
 | Problem | Fix |

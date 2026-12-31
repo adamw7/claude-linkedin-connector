@@ -5,7 +5,7 @@ import type { Keychain } from '../src/auth/keychain.js';
 import { ACCESS_TOKEN_HINT, LocalAuth } from '../src/auth/local-auth.js';
 import { TokenStore } from '../src/auth/token-store.js';
 import { loadLocalConfig } from '../src/config.js';
-import { claudeSettings, examine, type Patient } from '../src/doctor.js';
+import { claudeSettings, examine, hiddenSettings, type Patient } from '../src/doctor.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import { CONNECTIONS_CSV } from './helpers/connections.js';
 import { API_BASE, FakeLinkedIn, fetchFailed, OAUTH_BASE } from './helpers/fake-linkedin.js';
@@ -79,12 +79,44 @@ describe('the doctor', () => {
 
   it('says how to get settings when there are none, and leaves out what takes them', async () => {
     const { findings, about } = await visit({ LINKEDIN_CLIENT_ID: '', LINKEDIN_CLIENT_SECRET: '' });
-    expect(about('Settings')).toEqual({ result: 'problem', message: expect.stringContaining('For Claude Code, run "npx claude-linkedin-connector@latest setup".') });
+    const missing = {
+      result: 'problem',
+      message:
+        'Settings: no Client ID and Client Secret, neither in this terminal nor in Claude Code. For Claude Code, run "npx claude-linkedin-connector@latest setup". ' +
+        'If you use the Claude Desktop extension or the Claude Code plugin, nothing may be wrong: those keep their settings to themselves, so ask Claude "Am I connected to LinkedIn?" instead.',
+    };
+    expect(about('Settings')).toEqual(missing);
+    expect((await visit({ LINKEDIN_CLIENT_SECRET: '' })).about('Settings')).toEqual(missing);
     expect(findings.map(({ message }) => message.split(':')[0])).toEqual(['Settings', 'Keychain', 'Folders', 'Data export']);
     expect((await visit({ LINKEDIN_ACCESS_TOKEN: 'li-token' })).about('Settings')).toEqual({
       result: 'fine',
       message: 'Settings: from this terminal, with an access token of your own (LINKEDIN_ACCESS_TOKEN), so you need not sign in.',
     });
+  });
+
+  it('takes it for no problem that it cannot read the settings of the plugin or the extension', async () => {
+    const none = { LINKEDIN_CLIENT_ID: '', LINKEDIN_CLIENT_SECRET: '' };
+    const { findings, about } = await visit(none, { hiding: ['the Claude Code plugin'] });
+    // Not to run setup, after which Claude Code would have the connector twice.
+    expect(about('Settings')).toEqual({
+      result: 'note',
+      message: 'Settings: not checked, as only the Claude Code plugin can read those entered there. Ask Claude "Am I connected to LinkedIn?" instead. The rest was checked without them.',
+    });
+    expect(findings.map(({ message }) => message.split(':')[0])).toEqual(['Settings', 'Keychain', 'Folders', 'Data export']);
+    expect((await visit(none, { hiding: ['the Claude Desktop extension'] })).about('Settings')).toEqual({
+      result: 'note',
+      message:
+        'Settings: not checked, as only the Claude Desktop extension can read those entered there. Ask Claude "Am I connected to LinkedIn?" instead. The rest was checked without them. ' +
+        'To use the connector in Claude Code too, run "npx claude-linkedin-connector@latest setup".',
+    });
+    expect((await visit(none, { hiding: ['the Claude Code plugin', 'the Claude Desktop extension'] })).about('Settings')).toEqual({
+      result: 'note',
+      message:
+        'Settings: not checked, as only the Claude Code plugin and the Claude Desktop extension can read those entered there. Ask Claude "Am I connected to LinkedIn?" instead. The rest was checked without them.',
+    });
+    expect((await visit(none, { hiding: [] })).about('Settings')!.result).toBe('problem');
+    // Those it can read count.
+    expect((await visit({}, { hiding: ['the Claude Code plugin'] })).about('Settings')!.result).toBe('fine');
   });
 
   it('says what LinkedIn has against the app, or that it cannot be reached', async () => {
@@ -176,12 +208,13 @@ describe('the doctor', () => {
   });
 });
 
+const save = async (path: string[], config: object | string) => {
+  await mkdir(join(home, ...path.slice(0, -1)), { recursive: true });
+  await writeFile(join(home, ...path), typeof config === 'string' ? config : JSON.stringify(config));
+};
+
 describe('the settings of the Claude apps', () => {
   const server = (id: string) => ({ env: { LINKEDIN_CLIENT_ID: id } });
-  const save = async (path: string[], config: object | string) => {
-    await mkdir(join(home, ...path.slice(0, -1)), { recursive: true });
-    await writeFile(join(home, ...path), typeof config === 'string' ? config : JSON.stringify(config));
-  };
   const found = (env: Record<string, string> = {}, cwd = '/work') => claudeSettings(env, home, cwd);
 
   it('are those of the project, then of all projects, then of Claude Desktop', async () => {
@@ -214,6 +247,55 @@ describe('the settings of the Claude apps', () => {
     for (const config of ['damaged', 'null', '{"mcpServers":{"linkedin":{"command":"npx"},"none":null}}']) {
       await save(['.claude.json'], config);
       expect(await found()).toBeUndefined();
+    }
+  });
+});
+
+describe('what keeps its settings to itself', () => {
+  const PLUGIN = 'the Claude Code plugin';
+  const EXTENSION = 'the Claude Desktop extension';
+  const hiding = (env: Record<string, string> = {}) => hiddenSettings(env, home, join(home, 'work'));
+  const enabled = (on: unknown) => ({ enabledPlugins: { 'other@market': true, 'linkedin@claude-linkedin-connector': on } });
+
+  it('is the plugin, when it is turned on where Claude Code looks', async () => {
+    expect(await hiding()).toEqual([]);
+    await save(['.claude', 'settings.json'], { enabledPlugins: { 'other@market': true, 'linkedin@elsewhere': true } });
+    expect(await hiding()).toEqual([]);
+    await save(['.claude', 'settings.json'], enabled(true));
+    expect(await hiding()).toEqual([PLUGIN]);
+    // Another folder for Claude Code's settings takes the place of the usual one.
+    expect(await hiding({ CLAUDE_CONFIG_DIR: join(home, 'config') })).toEqual([]);
+    await save(['config', 'settings.json'], enabled(true));
+    expect(await hiding({ CLAUDE_CONFIG_DIR: join(home, 'config') })).toEqual([PLUGIN]);
+  });
+
+  it('goes by the settings of the project before those of the user, and by the user\'s own for it first', async () => {
+    await save(['.claude', 'settings.json'], enabled(true));
+    await save(['work', '.claude', 'settings.json'], enabled(false));
+    expect(await hiding()).toEqual([]);
+    await save(['work', '.claude', 'settings.local.json'], enabled(true));
+    expect(await hiding()).toEqual([PLUGIN]);
+  });
+
+  it('is the extension, which is known by its manifest, where each system has it', async () => {
+    const extension = (id: string) => ['Claude', 'Claude Extensions', id, 'manifest.json'];
+    await save(['.config', ...extension('one')], { name: 'another-extension' });
+    await save(['.config', ...extension('two')], 'damaged');
+    await save(['.config', ...extension('three')], 'null');
+    expect(await hiding()).toEqual([]);
+    await save(['.config', ...extension('four')], { name: 'claude-linkedin-connector' });
+    expect(await hiding()).toEqual([EXTENSION]);
+    expect(await hiding({ APPDATA: join(home, 'Roaming') })).toEqual([]);
+    await save(['Roaming', ...extension('one')], { name: 'claude-linkedin-connector' });
+    expect(await hiding({ APPDATA: join(home, 'Roaming') })).toEqual([EXTENSION]);
+    await save(['.claude', 'settings.json'], enabled(true));
+    expect(await hiding()).toEqual([PLUGIN, EXTENSION]);
+  });
+
+  it('is nothing when the settings are damaged, or have no plugins', async () => {
+    for (const settings of ['damaged', 'null', '{}', '{"enabledPlugins":null}']) {
+      await save(['.claude', 'settings.json'], settings);
+      expect(await hiding()).toEqual([]);
     }
   });
 });

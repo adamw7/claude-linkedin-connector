@@ -225,7 +225,9 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
     async (args, { connect }) => {
       checkPeriod(args, 'from', 'to');
       const organization = pageUrn(args.organization);
-      const to = args.to ?? isoDay(now());
+      const today = isoDay(now());
+      // Of days that are still to come, no visits would read as if nobody had come.
+      const to = args.to !== undefined && args.to < today ? args.to : today;
       const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
       if (from > to) throw new UserInputError(`${from} is still to come. Pass an earlier day as from.`);
       const count = daysBetween(from, to);
