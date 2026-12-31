@@ -22,6 +22,8 @@ model, voices, out = map(Path, sys.argv[1:4])
 voice = sys.argv[4] if len(sys.argv) > 4 else "af_heart"
 styles = np.fromfile(voices / f"{voice}.bin", dtype=np.float32).reshape(-1, 1, 256)
 session = onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+# What the model calls the phonemes, which differs between its ONNX versions.
+TOKENS = session.get_inputs()[0].name
 tokenizer = Tokenizer()
 out.mkdir(parents=True, exist_ok=True)
 
@@ -41,7 +43,7 @@ def speak(text: str) -> tuple[str, np.ndarray]:
         phonemes = phonemes.replace(espeak, kokoro)
     tokens = tokenizer.tokenize(phonemes)
     inputs = {
-        "input_ids": np.array([[0, *tokens, 0]], dtype=np.int64),
+        TOKENS: np.array([[0, *tokens, 0]], dtype=np.int64),
         "style": styles[len(tokens)],
         "speed": np.array([SPEED], dtype=np.float32),
     }

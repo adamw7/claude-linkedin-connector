@@ -7,7 +7,7 @@ LinkedIn account: read your profile, search your connections, and publish, repos
 previews, images, PDF/Office carousels, videos, polls). With extra LinkedIn API access it also comments, reacts, posts
 as a LinkedIn Page, reads its posts and comments, and gives the statistics of your posts, followers and Page.
 
-**[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (75 seconds, narrated). It shows Claude Code; some
+**[▶ Watch the demo](docs/demo/claude-linkedin-connector-demo.mp4)** (84 seconds, narrated). It shows Claude Code; some
 other apps [ask for your approval differently](docs/usage.md#approving-a-post).
 
 [Quick start](#quick-start) · [Tools](#tools) · [Other ways to install](#other-ways-to-install-locally) ·

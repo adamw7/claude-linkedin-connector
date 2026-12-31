@@ -1,6 +1,6 @@
 {
-  "printed": "The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.\n\n  1. Open https://www.linkedin.com/developers/apps and choose \"Create app\".\n     LinkedIn asks for a Page: pick one you administer, or create one (type \"Company\") at\n     https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as\n     yourself, not as the Page.\n  2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n  3. On its Auth tab, add this redirect URL, exactly as written:\n     http://localhost:8723/callback\n  4. Copy the Client ID and the Primary Client Secret from the Auth tab, and paste them here.\n\nPress Ctrl+C to stop; nothing is changed until you have entered both.\n\nLinkedIn Client ID: 86abcdefgh1234\r\nLinkedIn Client Secret (stays hidden as you paste it): \n\n==> Registering \"linkedin\" with Claude Code (user scope)\nAdded. `claude mcp get linkedin` shows it.\n\n==> Signing in to LinkedIn\nOpen this link to sign in to LinkedIn:\n\n  http://127.0.0.1:35185/oauth/v2/authorization?response_type=code&client_id=86abcdefgh1234&redirect_uri=http%3A%2F%2Flocalhost%3A8723%2Fcallback&state=3azz2JTvL-wMNGxHTGX2UazyYZHNf4lxfoV3NBZa6ik&scope=openid+profile+email+w_member_social\n\nIf LinkedIn shows an error instead of asking you to approve access, add http://localhost:8723/callback to the authorized redirect URLs on the Auth tab of your LinkedIn app at https://www.linkedin.com/developers/apps, exactly as written, and check that the connector's Client ID is the app's.\nWaiting for LinkedIn to redirect to http://localhost:8723/callback ...\n\nIf your browser is on another computer than the connector, for example because you use Claude over SSH, first run \"ssh -L 8723:localhost:8723 <server>\" there and leave it open. Otherwise approving access ends on a page at localhost:8723 that can't be reached, and you stay signed out.\nSigned in to LinkedIn as Ada Lovelace. Token saved to ~/.config/claude-linkedin-connector/token.json\n\nDone. Start `claude` (if it is open, restart it) and ask it to, for example, \"show my LinkedIn profile\".\n",
-  "signedInPage": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Connected to LinkedIn</title>\n<style>\n  :root { color-scheme: light dark; --fg: #1d2226; --muted: #56636d; --bg: #f4f2ee; --card: #fff; --accent: #0a66c2; --accent-strong: #004182; --border: #d9dde1; --success: #057642; --problem: #a85d00; }\n  @media (prefers-color-scheme: dark) { :root { --fg: #e9edf0; --muted: #a6b0b8; --bg: #1b1f23; --card: #262b31; --accent: #70b5f9; --accent-strong: #a8d4ff; --border: #3a4148; --success: #6cc792; --problem: #f0b35a; } }\n  * { box-sizing: border-box; }\n  body { margin: 0; min-height: 100vh; padding: 1.5rem 1rem; display: grid; grid-template-columns: minmax(0, 32rem); place-content: center; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif; }\n  main { padding: clamp(1.5rem, 6vw, 2.25rem); background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px #0000000f, 0 8px 24px #0000000f; overflow-wrap: anywhere; }\n  main > :last-child { margin-bottom: 0; }\n  h1 { margin: 0 0 .75rem; font-size: 1.5rem; line-height: 1.25; text-wrap: balance; }\n  h1 strong { font-weight: inherit; }\n  p { margin: 0 0 1rem; color: var(--muted); }\n  strong { color: var(--fg); }\n  a { color: var(--accent); text-underline-offset: .15em; }\n  a:hover { color: var(--accent-strong); }\n  .outcome { display: block; width: 3rem; height: 3rem; margin-bottom: 1.25rem; }\n  .outcome circle { fill: currentColor; }\n  .outcome path { fill: none; stroke: var(--card); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }\n  .success { color: var(--success); }\n  .problem { color: var(--problem); }\n  ul { margin: 0 0 1.25rem; padding: 0; list-style: none; border-block: 1px solid var(--border); }\n  li { position: relative; padding: .65rem 0 .65rem 1.75rem; }\n  li + li { border-top: 1px solid var(--border); }\n  li::before { content: \"\"; position: absolute; left: .4rem; top: 1rem; width: .35rem; height: .7rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }\n  .address { display: block; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: .95rem; user-select: all; -webkit-user-select: all; }\n  .warning { padding: .75rem 1rem; border-radius: 8px; border: 1px solid var(--problem); color: var(--fg); }\n  .actions { display: flex; flex-wrap: wrap-reverse; gap: .75rem; justify-content: flex-end; margin-top: 1.5rem; }\n  button { min-height: 2.75rem; padding: .5rem 1.25rem; border: 1px solid var(--muted); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }\n  button:hover { border-color: var(--fg); background: var(--bg); }\n  button.primary { border-color: var(--accent); background: var(--accent); color: var(--card); }\n  button.primary:hover { border-color: var(--accent-strong); background: var(--accent-strong); }\n  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n  @media (max-width: 26rem) { button { flex: 1 1 100%; } }\n</style>\n</head>\n<body><main><svg class=\"outcome success\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"12\"/><path d=\"M7 12.5l3.5 3.5L17 9\"/></svg><h1>Connected to LinkedIn as <strong>Ada Lovelace</strong></h1><p>You can close this tab and return to Claude.</p></main></body>\n</html>",
+  "printed": "The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.\n\n  1. Press Enter below. It opens https://www.linkedin.com/developers/apps\n     and copies the redirect URL for step 3. Choose \"Create app\" there, or your app if you have one already.\n     LinkedIn asks for a Page: pick one you administer, or create one (type \"Company\") at\n     https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as\n     yourself, not as the Page. It also asks for a logo: any square picture will do.\n  2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n  3. On its Auth tab, add this redirect URL, exactly as written:\n     http://localhost:8723/callback\n  4. Copy the Client ID and the Primary Client Secret from the Auth tab, and paste them here.\n\nPress Ctrl+C to stop; nothing is changed until you have entered both.\n\nLinkedIn Client ID: 86abcdefgh1234\r\nLinkedIn Client Secret (stays hidden as you paste it): \n\n==> Registering \"linkedin\" with Claude Code (user scope)\nAdded. `claude mcp get linkedin` shows it.\n\n==> Signing in to LinkedIn\nTo correct the Client ID or Client Secret, or to start over, press Ctrl+C here.\n\nOpen this link to sign in to LinkedIn:\n\n  http://127.0.0.1:42169/oauth/v2/authorization?response_type=code&client_id=86abcdefgh1234&redirect_uri=http%3A%2F%2Flocalhost%3A8723%2Fcallback&state=XSggZEqWa2IpLkFKOmQPGN2fHiNKtvhKvrDi1btxR9c&scope=openid+profile+email+w_member_social\n\nIf LinkedIn shows an error instead of asking you to approve access, add http://localhost:8723/callback to the authorized redirect URLs on the Auth tab of your LinkedIn app at https://www.linkedin.com/developers/apps, exactly as written, and check that the connector's Client ID is the app's.\nWaiting for LinkedIn to redirect to http://localhost:8723/callback ...\n\nIf your browser is on another computer than the connector, for example because you use Claude over SSH, approving access ends on a page at localhost:8723 that can't be reached. That is fine: copy the whole address of that page from the address bar, and paste it here, then press Enter.\nSigned in to LinkedIn as Ada Lovelace. Token saved to ~/.config/claude-linkedin-connector/token.json\n\nDone. Start `claude` (if it is open, restart it) and ask it to, for example, \"show my LinkedIn profile\".\n\"Draft a LinkedIn post about ...\" works too: nothing is published before you approve it.\nTo ask who you know at a company, or for a post you wrote before, request your data from LinkedIn first, which takes a while.\nChoose the larger archive: the quick one with only the connections has no posts.\n  https://www.linkedin.com/mypreferences/d/download-my-data\nSave the zip archive LinkedIn emails you in your Downloads folder, where Claude finds it.\nTo have Claude do all this in fewer steps, add the connector's skill: claude-linkedin-connector setup --yes --skill\n",
+  "signedInPage": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Connected to LinkedIn</title>\n<style>\n  :root { color-scheme: light dark; --fg: #1d2226; --muted: #56636d; --bg: #f4f2ee; --card: #fff; --accent: #0a66c2; --accent-strong: #004182; --border: #d9dde1; --success: #057642; --problem: #a85d00; }\n  @media (prefers-color-scheme: dark) { :root { --fg: #e9edf0; --muted: #a6b0b8; --bg: #1b1f23; --card: #262b31; --accent: #70b5f9; --accent-strong: #a8d4ff; --border: #3a4148; --success: #6cc792; --problem: #f0b35a; } }\n  * { box-sizing: border-box; }\n  body { margin: 0; min-height: 100vh; padding: 1.5rem 1rem; display: grid; grid-template-columns: minmax(0, 32rem); place-content: center; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif; }\n  main { padding: clamp(1.5rem, 6vw, 2.25rem); background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px #0000000f, 0 8px 24px #0000000f; overflow-wrap: anywhere; }\n  main > :last-child { margin-bottom: 0; }\n  h1 { margin: 0 0 .75rem; font-size: 1.5rem; line-height: 1.25; text-wrap: balance; }\n  h1 strong { font-weight: inherit; }\n  p { margin: 0 0 1rem; color: var(--muted); }\n  strong { color: var(--fg); }\n  a { color: var(--accent); text-underline-offset: .15em; }\n  a:hover { color: var(--accent-strong); }\n  .outcome { display: block; width: 3rem; height: 3rem; margin-bottom: 1.25rem; }\n  .outcome circle { fill: currentColor; }\n  .outcome path { fill: none; stroke: var(--card); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }\n  .success { color: var(--success); }\n  .problem { color: var(--problem); }\n  ul { margin: 0 0 1.25rem; padding: 0; list-style: none; border-block: 1px solid var(--border); }\n  li { position: relative; padding: .65rem 0 .65rem 1.75rem; }\n  li + li { border-top: 1px solid var(--border); }\n  li::before { content: \"\"; position: absolute; left: .4rem; top: 1rem; width: .35rem; height: .7rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }\n  .address { display: block; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: .95rem; user-select: all; -webkit-user-select: all; }\n  textarea.address { width: 100%; resize: vertical; font: .85rem/1.4 ui-monospace, monospace; }\n  input[type=file] { max-width: 100%; font: inherit; color: var(--fg); }\n  input[type=file]::file-selector-button { min-height: 2.75rem; margin-right: 1rem; padding: .5rem 1.25rem; border: 0; border-radius: 999px; background: var(--accent); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }\n  #list p { margin: 0 0 .5rem; }\n  #note { margin-top: 1rem; }\n  .warning { padding: .75rem 1rem; border-radius: 8px; border: 1px solid var(--problem); color: var(--fg); }\n  .actions { display: flex; flex-wrap: wrap-reverse; gap: .75rem; justify-content: flex-end; margin-top: 1.5rem; }\n  button { min-height: 2.75rem; padding: .5rem 1.25rem; border: 1px solid var(--muted); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }\n  button:hover { border-color: var(--fg); background: var(--bg); }\n  button.primary { border-color: var(--accent); background: var(--accent); color: var(--card); }\n  button.primary:hover { border-color: var(--accent-strong); background: var(--accent-strong); }\n  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n  @media (max-width: 26rem) { button { flex: 1 1 100%; } }\n</style>\n</head>\n<body><main><svg class=\"outcome success\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"12\"/><path d=\"M7 12.5l3.5 3.5L17 9\"/></svg><h1>Connected to LinkedIn as <strong>Ada Lovelace</strong></h1><p>You can close this tab and return to Claude.</p></main></body>\n</html>",
   "calls": {
     "connections": {
       "tool": "linkedin_read_connections",
@@ -58,6 +58,7 @@
       },
       "result": {
         "characters": 191,
+        "opening": "Analytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!",
         "visibility": "PUBLIC",
         "attachment": "image",
         "images": 1,
@@ -75,7 +76,8 @@
           }
         ]
       },
-      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nAnalytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Tuesday at 10:00 in London.\n\n#engineering #launch\n\nWith the image \"launch.png\".",
+      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith the image \"launch.png\" (PNG, 49 KB) from ~/Downloads.\n\nAnalytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Tuesday at 10:00 in London.\n\n#engineering #launch\n\nNote: The image is described to screen readers as \"Analytical Engine 2.0 launch card\".",
+      "yes": "Yes, go ahead",
       "result": {
         "postUrn": "urn:li:share:700000000000000002",
         "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000002/",
@@ -98,7 +100,7 @@
             "text": "Analytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Tuesday at 10:00 in London.\n\n#engineering #launch",
             "visibility": "PUBLIC",
             "attachment": "image",
-            "publishedAt": "2026-12-26T13:46:56.764Z"
+            "publishedAt": "2026-12-31T16:51:10.237Z"
           }
         ],
         "matched": 1
@@ -110,11 +112,13 @@
         "post": "urn:li:share:700000000000000002",
         "text": "Analytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Wednesday at 10:00 in London.\n\n#engineering #launch"
       },
-      "question": "Replace the text of this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:700000000000000002/\n\nAnalytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Wednesday at 10:00 in London.\n\n#engineering #launch",
+      "question": "Replace the text of this LinkedIn post now?\nhttps://www.linkedin.com/feed/update/urn:li:share:700000000000000002/\n\nChanges to the text last published here: \"Tuesday\" → \"Wednesday\".\n\nAnalytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Wednesday at 10:00 in London.\n\n#engineering #launch",
+      "yes": "Yes, go ahead",
       "result": {
         "updated": true,
         "postUrn": "urn:li:share:700000000000000002",
-        "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000002/"
+        "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000002/",
+        "previousText": "Analytical Engine 2.0 is here.\n\nIt works through your punched cards three times faster, and it can now repeat them: loops!\n\nSee it running on Tuesday at 10:00 in London.\n\n#engineering #launch"
       }
     },
     "document": {
@@ -126,7 +130,8 @@
           "title": "Operator handbook"
         }
       },
-      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nOur operator handbook, as a carousel.\n\nWith the document \"Operator handbook\".",
+      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith the document \"handbook.pdf\" (PDF, 37 KB) from ~/Downloads, titled \"Operator handbook\".\n\nOur operator handbook, as a carousel.",
+      "yes": "Yes, go ahead",
       "result": {
         "postUrn": "urn:li:share:700000000000000004",
         "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000004/",
@@ -149,7 +154,8 @@
           "days": 3
         }
       },
-      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nSettling this once and for all.\n\nWith a poll for 3 days: Tabs or spaces? (Tabs / Spaces / Whatever the linter says)",
+      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith a poll for 3 days: Tabs or spaces? (Tabs / Spaces / Whatever the linter says)\n\nSettling this once and for all.",
+      "yes": "Yes, go ahead",
       "result": {
         "postUrn": "urn:li:share:700000000000000005",
         "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000005/",
@@ -169,7 +175,8 @@
           "thumbnail": "cover.png"
         }
       },
-      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nHow we taught the Engine to loop.\n\nWith a link to https://example.com/blog/loops, titled \"Teaching the Engine to loop\".",
+      "question": "Publish this on LinkedIn now, as Ada Lovelace? Anyone can see it.\n\nWith a link to https://example.com/blog/loops, titled \"Teaching the Engine to loop\", and the preview image \"cover.png\" (PNG, 46 KB) from ~/Downloads.\n\nHow we taught the Engine to loop.\n\nNote: The link preview is described as \"A year of punched cards.\".",
+      "yes": "Yes, go ahead",
       "result": {
         "postUrn": "urn:li:share:700000000000000007",
         "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000007/",
@@ -180,6 +187,23 @@
           "title": "Teaching the Engine to loop",
           "description": "A year of punched cards.",
           "thumbnail": true
+        }
+      }
+    },
+    "statistics": {
+      "tool": "linkedin_get_post_statistics",
+      "args": {
+        "post": "urn:li:share:700000000000000002"
+      },
+      "result": {
+        "postUrn": "urn:li:share:700000000000000002",
+        "url": "https://www.linkedin.com/feed/update/urn:li:share:700000000000000002/",
+        "statistics": {
+          "impressions": 2184,
+          "membersReached": 1367,
+          "reactions": 86,
+          "comments": 14,
+          "reposts": 9
         }
       }
     }

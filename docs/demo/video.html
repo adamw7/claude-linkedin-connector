@@ -40,7 +40,10 @@
   .cursor { display: inline-block; width: .56em; height: 1.1em; margin-right: -.56em; vertical-align: -.2em; background: var(--t-fg); }
   .approval { margin-top: 16px; padding: 20px 26px 24px; overflow-wrap: anywhere; border: 2px solid var(--t-blue); border-radius: 12px; font-size: 23px; line-height: 33px; }
   .approval .who { color: var(--t-blue); font-weight: 700; }
-  .buttons { display: flex; gap: 14px; margin-top: 18px; }
+  .yes { display: flex; align-items: center; gap: 16px; margin-top: 16px; color: var(--t-fg); }
+  .yes i { position: relative; width: 52px; height: 28px; border-radius: 14px; background: var(--t-line); }
+  .yes i::before { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--t-fg); transform: translateX(calc(var(--on, 0) * 24px)); }
+  .buttons { display: flex; gap: 14px; margin-top: 16px; }
   .buttons span { padding: 6px 24px; border: 2px solid var(--t-line); border-radius: 8px; color: var(--t-fg); }
 
   #prompt { left: 40px; right: 40px; top: 0; bottom: 0; display: flex; align-items: center; font: 700 40px "JetBrains Mono", monospace; color: var(--t-fg); }
@@ -67,6 +70,7 @@
   .post .text { padding: 0 26px 20px; font-size: 24px; line-height: 33px; white-space: pre-wrap; }
   .post .tag { color: var(--accent); font-weight: 600; }
   .post img { display: block; width: 100%; }
+  #counts { padding: 14px 26px; font-size: 21px; color: var(--muted); }
   #day { position: relative; display: inline-block; white-space: nowrap; border-radius: 5px; }
   #published { position: absolute; top: 48px; left: 0; width: 610px; }
 
@@ -129,7 +133,7 @@
   </div>
   <div id="repo">github.com/adamw7/claude-linkedin-connector</div>
 </div>
-<div class="abs" id="note">Unofficial: not affiliated with, endorsed by, or sponsored by LinkedIn. Shown with made-up people and a stand-in for LinkedIn: the connector’s answers are recorded and shortened, Claude’s replies are scripted, and the voice is synthetic.</div>
+<div class="abs" id="note">Unofficial: not affiliated with, endorsed by, or sponsored by LinkedIn. Shown with made-up people and numbers, and a stand-in for LinkedIn: the connector’s answers are recorded and shortened, Claude’s replies are scripted, and the voice is synthetic.</div>
 
 <script type="module">
   // The whole video as a function of time: window.seek(seconds) draws one frame, and render.mjs photographs them all.
@@ -142,7 +146,7 @@
   const $ = (selector) => document.querySelector(selector);
 
   // ---- When each line of the narration starts: after the one before, and a pause ----
-  const PAUSES = { title: 0.7, setup: 1.1, connections: 1.3, draft: 1.9, approve: 1.0, published: 1.2, edit: 2.0, more: 2.6, end: 1.7 };
+  const PAUSES = { title: 0.7, setup: 1.1, connections: 1.3, draft: 1.9, approve: 1.0, published: 1.2, edit: 2.0, statistics: 2.7, more: 2.4, end: 1.7 };
   const START = {};
   let clock = 0;
   for (const [id, pause] of Object.entries(PAUSES)) {
@@ -251,19 +255,23 @@
         });
         add(`<div class="got">${result}</div>`, resultAt);
       },
-      /** The connector's question to the user, in its own words, answered at `accepted`. */
-      approval: ({ question }, at, accepted, mark = (text) => text) => {
+      /** The connector's question to the user, in its own words, answered at `accepted`, after turning on its yes. */
+      approval: ({ question, yes }, at, accepted, mark = (text) => text) => {
         const element = add(
-          `<div class="approval"><div class="who">linkedin asks</div><div>${mark(escape(question))}</div><div class="buttons"><span class="yes">Accept</span><span>Decline</span></div></div>`,
+          `<div class="approval"><div class="who">linkedin asks</div><div>${mark(escape(question))}</div><div class="yes"><i></i>${escape(yes)}</div><div class="buttons"><span class="accept">Accept</span><span>Decline</span></div></div>`,
           at,
         );
-        const yes = element.querySelector('.yes');
+        const toggle = element.querySelector('.yes i');
+        const accept = element.querySelector('.accept');
+        const turnedOn = accepted - 0.75;
         draw((t) => {
-          const focused = t >= at + 0.3;
-          yes.style.borderColor = focused ? 'var(--t-green)' : '';
-          yes.style.background = t >= accepted ? 'var(--t-green)' : '';
-          yes.style.color = t >= accepted ? 'var(--t-bg)' : '';
-          yes.style.transform = `scale(${1 - 0.06 * Math.sin(Math.PI * clamp((t - accepted) / 0.22))})`;
+          const on = inOut((t - turnedOn) / 0.2);
+          toggle.style.setProperty('--on', on);
+          toggle.style.background = on > 0.5 ? 'var(--t-green)' : '';
+          accept.style.borderColor = on === 1 ? 'var(--t-green)' : '';
+          accept.style.background = t >= accepted ? 'var(--t-green)' : '';
+          accept.style.color = t >= accepted ? 'var(--t-bg)' : '';
+          accept.style.transform = `scale(${1 - 0.06 * Math.sin(Math.PI * clamp((t - accepted) / 0.22))})`;
         });
       },
     };
@@ -377,29 +385,44 @@
   const editAccepted = ends('edit') + 0.3;
   const edited = editAccepted + 0.45;
   headline('Fix it later, from any conversation', postEnds + 0.1, editEnds);
-  const edit = session({ from: postEnds, to: editEnds + 0.6, box: NARROW, app: 'Claude Code' });
+  const edit = session({ from: postEnds, to: editEnds, box: NARROW, app: 'Claude Code' });
   const wished = edit.ask('In my post about Analytical Engine, change Tuesday to Wednesday.', START.edit - 0.2, { until: said('edit', 'so') + 0.2, cursorUntil: said('edit', 'Claude') });
   edit.gap(wished);
   edit.tool(calls.list, '', said('edit', 'Claude') - 0.05, said('edit', 'post'), `${calls.list.result.matched} post found`);
-  edit.approval(calls.edit, said('edit', 'corrects') - 0.1, editAccepted, (text) => text.replace('Wednesday', '<b class="green">Wednesday</b>'));
+  edit.approval(calls.edit, said('edit', 'corrects') - 0.1, editAccepted, (text) => text.replaceAll('Wednesday', '<b class="green">Wednesday</b>'));
   edit.gap(editAccepted + 0.2);
   edit.tool(calls.edit, '', editAccepted + 0.2, edited, 'Updated');
+
+  // ---- 6. How it did, in yet another ----
+  const statisticsEnds = ends('statistics') + 1.6;
+  headline('Ask how it did', editEnds + 0.1, statisticsEnds);
+  const later = session({ from: editEnds, to: statisticsEnds + 0.6, box: NARROW, app: 'Claude Code' });
+  const wondered = later.ask('How did my post about Analytical Engine do?', START.statistics - 0.3, { until: said('statistics', 'did'), cursorUntil: said('statistics', 'Once') });
+  later.gap(wondered);
+  later.tool(calls.list, '', said('statistics', 'Once') - 0.1, said('statistics', 'grants'), `${calls.list.result.matched} post found`);
+  const counts = Object.fromEntries(Object.entries(calls.statistics.result.statistics).map(([name, count]) => [name, count.toLocaleString('en-US')]));
+  const counted = said('statistics', 'tell');
+  later.gap(said('statistics', 'extra'));
+  later.tool(calls.statistics, '', said('statistics', 'extra'), counted, `${counts.impressions} impressions, ${counts.membersReached} members reached`);
+  later.gap(counted + 0.35);
+  later.says(`<b>${counts.membersReached} people</b> saw it, ${counts.impressions} times in all. It got ${counts.reactions} reactions, ${counts.comments} comments and ${counts.reposts} reposts.`, counted + 0.35);
 
   const side = $('#side');
   const card = $('#published');
   const author = (when) => `<header><div class="avatar">AL</div><div><strong>Ada Lovelace</strong><small>${when} · Anyone</small></div></header>`;
   const tagged = (text) => escape(text).replace(/#\w+/g, '<span class="tag">$&</span>');
-  card.innerHTML = `${author('Now')}<div class="text">${tagged(calls.create.args.text).replace('Tuesday', '<span id="day">Tuesday</span>')}</div><img src="assets/launch.png" alt="">`;
-  show(side, connectionsEnds + 0.35, editEnds, { rise: 0 });
+  card.innerHTML = `${author('Now')}<div class="text">${tagged(calls.create.args.text).replace('Tuesday', '<span id="day">Tuesday</span>')}</div><img src="assets/launch.png" alt=""><div id="counts">${counts.reactions} reactions · ${counts.comments} comments · ${counts.reposts} reposts</div>`;
+  show(side, connectionsEnds + 0.35, statisticsEnds, { rise: 0 });
   show(side.querySelector('.empty'), connectionsEnds + 0.35, live - 0.15, { rise: 0, leave: 0.15 });
   show(card, live, Infinity, { rise: 70, enter: 0.7 });
   draw((t) => {
+    $('#counts').style.display = t < editEnds ? 'none' : 'block';
     const word = $('#day');
     word.textContent = t < edited ? 'Tuesday' : 'Wednesday';
-    const flash = t < edited ? 0 : 1 - 0.55 * clamp((t - edited - 0.9) / 0.6);
+    const flash = t < edited || t >= editEnds ? 0 : 1 - 0.55 * clamp((t - edited - 0.9) / 0.6);
     word.style.background = `rgb(108 199 146 / ${flash * 0.55})`;
     word.style.boxShadow = `0 0 0 4px rgb(108 199 146 / ${flash * 0.55})`;
-    $('#published small').textContent = t < postEnds ? 'Now · Anyone' : t < edited ? '1d · Anyone' : '1d · Edited · Anyone';
+    $('#published small').textContent = t < postEnds ? 'Now · Anyone' : t < edited ? '1d · Anyone' : t < editEnds ? '1d · Edited · Anyone' : '1w · Edited · Anyone';
   });
 
   // ---- The terminal's place on the stage ----
@@ -414,16 +437,16 @@
       const x = inOut((t - at) / seconds);
       box = Object.fromEntries(Object.keys(from).map((key) => [key, mix(from[key], to[key], x)]));
     }
-    const leaving = inOut((t - editEnds) / 0.5);
+    const leaving = inOut((t - statisticsEnds) / 0.5);
     Object.assign(terminal.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     terminal.style.transform = `translateX(${-leaving * 1200}px)`;
     terminal.style.visibility = leaving === 1 ? 'hidden' : 'visible';
     terminal.querySelector('.bar').style.opacity = clamp((t - opens - 0.1) / 0.3);
   });
 
-  // ---- 6. More kinds of posts ----
+  // ---- 7. More kinds of posts ----
   const moreEnds = ends('more') + 1.05;
-  headline('Carousels, polls and link previews', editEnds + 0.25, moreEnds);
+  headline('Carousels, polls and link previews', statisticsEnds + 0.25, moreEnds);
   const { poll } = calls.poll.args;
   const { article } = calls.link.args;
   const kinds = [
@@ -434,7 +457,7 @@
   kinds.forEach(([at, request, body], index) => {
     const element = html(`<div class="abs more" style="left:${120 + index * 572}px"><div class="req">${request}</div><div class="post">${author('Now')}${body}</div></div>`);
     document.body.append(element);
-    show(element.firstElementChild, editEnds + 0.4 + index * 0.1, moreEnds, { rise: 24 });
+    show(element.firstElementChild, statisticsEnds + 0.4 + index * 0.1, moreEnds, { rise: 24 });
     show(element.lastElementChild, at, moreEnds, { rise: 60, enter: 0.65 });
   });
   const pages = [...document.querySelectorAll('.pages img')];
@@ -443,7 +466,7 @@
     pages.forEach((page, index) => (page.style.transform = `translateX(${109 + (index - turned) * 342}px)`));
   });
 
-  // ---- 7. Where to get it ----
+  // ---- 8. Where to get it ----
   show($('#end h2'), moreEnds + 0.2, Infinity, { rise: 24 });
   const ways = [...document.querySelectorAll('.ways > div')];
   ['Desktop', 'Code', 'run'].forEach((word, index) => show(ways[index], said('end', word) - 0.25, Infinity, { rise: 24 }));

@@ -75,25 +75,37 @@ Claude finds the post, and corrects it,
 once you approve.
 
 20
-00:00:54,292 --> 00:00:57,082
-It can also publish documents as carousels,
+00:00:54,392 --> 00:00:56,102
+Later, ask how it did.
 
 21
-00:00:57,132 --> 00:01:00,272
-run polls, and share links with a preview card.
+00:00:56,332 --> 00:00:58,992
+Once LinkedIn grants your app extra access,
 
 22
-00:01:01,726 --> 00:01:03,546
-It's free and open source.
+00:00:59,022 --> 00:01:01,442
+Claude can tell you how many people saw it.
 
 23
-00:01:03,756 --> 00:01:06,956
-Install it in Claude Desktop or Claude Code,
+00:01:03,591 --> 00:01:06,381
+It can also publish documents as carousels,
 
 24
-00:01:06,956 --> 00:01:10,616
-or run your own server, to use it on the web and on your phone.
+00:01:06,431 --> 00:01:09,571
+run polls, and share links with a preview card.
 
 25
-00:01:10,886 --> 00:01:12,536
+00:01:11,025 --> 00:01:12,845
+It's free and open source.
+
+26
+00:01:13,055 --> 00:01:16,255
+Install it in Claude Desktop or Claude Code,
+
+27
+00:01:16,255 --> 00:01:19,915
+or run your own server, to use it on the web and on your phone.
+
+28
+00:01:20,185 --> 00:01:21,835
 You'll find it on GitHub.
