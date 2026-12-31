@@ -946,6 +946,11 @@ describe('linkedin_get_page_visits', () => {
     const { h, visits } = await admin();
     expect((await visits()).data).toMatchObject({ from: '2026-11-30', to: '2026-12-30' });
     expect((await visits({ to: '2026-10-31' })).data).toMatchObject({ from: '2026-10-01', to: '2026-10-31' });
+    // None of the days still to come, on which nobody can have come yet.
+    expect((await visits({ to: '2027-01-31' })).data).toMatchObject({ from: '2026-11-30', to: '2026-12-30' });
+    expect((await visits({ from: '2026-12-29', to: '2027-01-31' })).data).toEqual({ organization, from: '2026-12-29', to: '2026-12-30', views: 30 });
+    expect((await visits({ from: '2026-12-30' })).data).toEqual({ organization, from: '2026-12-30', to: '2026-12-30', views: 10 });
+    expect(h.linkedin.requests.at(-1)!.url.search).toContain(`end:${Date.UTC(2026, 11, 31)}`);
     const element = (day: string | undefined, allPageViews?: object) => ({ ...(day && { timeRange: { start: Date.parse(day) } }), totalPageStatistics: { views: { allPageViews } } });
     h.linkedin.on('/rest/organizationPageStatistics', () => Response.json({ elements: [element('2026-12-03', { pageViews: 4 }), element('2026-12-01', { pageViews: 5, uniquePageViews: 0 }), element('2026-12-02'), element(undefined, { pageViews: 9 }), {}] }));
     expect((await visits({ from: '2026-12-01', daily: true })).data).toMatchObject({ views: 9, days: [{ date: '2026-12-01', views: 5, visitors: 0 }, { date: '2026-12-03', views: 4 }] });
@@ -957,6 +962,7 @@ describe('linkedin_get_page_visits', () => {
   it('refuses periods that make no sense, or too many days, before asking', async () => {
     const { h, visits } = await admin();
     expect((await visits({ from: '2026-12-31' })).text).toBe('2026-12-31 is still to come. Pass an earlier day as from.');
+    expect((await visits({ from: '2026-12-31', to: '2027-01-31' })).text).toBe('2026-12-31 is still to come. Pass an earlier day as from.');
     expect((await visits({ from: '2026-10-02', to: '2026-10-01' })).text).toBe('from (2026-10-02) is later than to (2026-10-01), so nothing can match. Swap the dates.');
     expect((await visits({ from: '2026-01-01', to: '2026-04-03', daily: true })).text).toBe('That is 93 days; one call gives the numbers of 92 at most. Make several, or leave out daily for the sums.');
     expect((await visits({ since: '2026-10-01' })).text).toContain('Unrecognized key: "since"');
