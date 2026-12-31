@@ -18,6 +18,22 @@ describe('GitHub Actions', () => {
   });
 });
 
+describe('Automerge', () => {
+  const read = (file: string) => readFileSync(join(WORKFLOWS, file), 'utf8');
+
+  it('hears of a draft that is marked ready, by a workflow that runs then and wakes it', () => {
+    const wakes = /^ {2}workflow_run:\n {4}workflows: \[(.*)\]$/m.exec(read('automerge.yml'))![1]!.split(', ');
+    const audit = read('audit.yml');
+    expect(wakes).toContain(/^name: (.*)$/m.exec(audit)![1]);
+    // Naming any replaces the defaults, which are the first three.
+    expect(/^ {2}pull_request:\n(?: {4}#.*\n)* {4}types: \[(.*)\]$/m.exec(audit)![1]!.split(', ')).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
+  });
+
+  it('and all others do without pull_request_target, which GitHub blocks by default in public repositories', () => {
+    for (const file of readdirSync(WORKFLOWS)) expect(read(file), file).not.toMatch(/^\s*pull_request_target:/m);
+  });
+});
+
 describe('Renovate', () => {
   it("finds the version of the MCP Registry's publisher, which no manager of its own looks for", () => {
     const { customManagers, enabledManagers } = JSON.parse(readFileSync(join(WORKFLOWS, '..', 'renovate.json'), 'utf8')) as { customManagers: Array<{ managerFilePatterns: string[]; matchStrings: string[] }>; enabledManagers: string[] };
