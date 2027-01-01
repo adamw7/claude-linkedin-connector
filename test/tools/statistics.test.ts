@@ -300,7 +300,7 @@ describe('linkedin_get_post_statistics', () => {
     const admin = async () => {
       const h = await harness({ scopes });
       h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
-      h.linkedin.pageVideos[video!] = { VIDEO_VIEW: 40, VIEWER: 30, TIME_WATCHED_FOR_VIDEO_VIEWS: 90_400 };
+      h.linkedin.pageVideos[video] = { VIDEO_VIEW: 40, VIEWER: 30, TIME_WATCHED_FOR_VIDEO_VIEWS: 90_400 };
       return h;
     };
     const ask = (h: Harness, args: object) => call(h, 'linkedin_get_post_statistics', { organization: '5', ...args });
@@ -932,7 +932,7 @@ describe('linkedin_get_page_followers', () => {
     expect((await followers({ audience: ['industry'] })).data!.audience).toEqual([{ by: 'industry', groups: [] }]);
     expect(h.linkedin.find('GET', '/v2/')).toEqual([]);
     const { h: other, followers: ofOther } = await admin();
-    other.linkedin.audience = { followerCountsByGeoCountry: [{ geo: 'urn:li:geo:1', followerCounts: { organicFollowerCount: 3 } }] } as never;
+    other.linkedin.audience = { followerCountsByGeoCountry: [{ geo: 'urn:li:geo:1', followerCounts: { organicFollowerCount: 3 } }] };
     other.linkedin.refuse('/v2/geo', 403, 'Not enough permissions');
     expect((await ofOther({ audience: ['country'] })).data!.audience).toEqual([{ by: 'country', groups: [{ urn: 'urn:li:geo:1', followers: 3 }] }]);
     expect((await ofOther({ audience: ['age'] })).isError).toBe(true);

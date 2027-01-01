@@ -1,8 +1,6 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { decrypt, encrypt, IV_BYTES, KEY_BYTES, TAG_BYTES } from '../encryption.js';
 import { parseJson } from '../json.js';
-
-const IV_BYTES = 12;
-const TAG_BYTES = 16;
 
 interface Keys {
   encryption: Buffer;
@@ -10,23 +8,12 @@ interface Keys {
 }
 
 function deriveKeys(secret: string): Keys {
-  const derive = (use: string) => Buffer.from(hkdfSync('sha256', secret, 'claude-linkedin-connector', use, 32));
+  const derive = (use: string) => Buffer.from(hkdfSync('sha256', secret, 'claude-linkedin-connector', use, KEY_BYTES));
   return { encryption: derive('encryption'), signing: derive('signing') };
 }
 
 function hmac(key: Buffer, purpose: string, value: string): string {
   return createHmac('sha256', key).update(purpose).update('\0').update(value).digest('base64url');
-}
-
-function decrypt(key: Buffer, purpose: string, raw: Buffer): string | undefined {
-  try {
-    const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, IV_BYTES));
-    decipher.setAAD(Buffer.from(purpose));
-    decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
-    return Buffer.concat([decipher.update(raw.subarray(IV_BYTES, raw.length - TAG_BYTES)), decipher.final()]).toString('utf8');
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -46,18 +33,18 @@ export class Sealer {
 
   /** Encrypts and authenticates a JSON payload (AES-256-GCM). */
   seal(purpose: string, payload: unknown): string {
-    const iv = randomBytes(IV_BYTES);
-    const cipher = createCipheriv('aes-256-gcm', this.keys[0].encryption, iv);
-    cipher.setAAD(Buffer.from(purpose));
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, ciphertext, cipher.getAuthTag()]).toString('base64url');
+    const { iv, tag, data } = encrypt(JSON.stringify(payload), this.keys[0].encryption, purpose);
+    // In this order, as all that was issued before.
+    return Buffer.concat([iv, data, tag]).toString('base64url');
   }
 
   unseal<T>(purpose: string, token: string): T | undefined {
     const raw = Buffer.from(token, 'base64url');
     if (raw.length <= IV_BYTES + TAG_BYTES) return undefined;
+    const end = raw.length - TAG_BYTES;
+    const encrypted = { iv: raw.subarray(0, IV_BYTES), data: raw.subarray(IV_BYTES, end), tag: raw.subarray(end) };
     for (const { encryption } of this.keys) {
-      const plaintext = decrypt(encryption, purpose, raw);
+      const plaintext = decrypt(encrypted, encryption, purpose);
       if (plaintext !== undefined) return parseJson(plaintext) as T | undefined;
     }
     return undefined;

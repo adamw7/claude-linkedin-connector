@@ -1,7 +1,7 @@
 # Development
 
-With Node.js 24 or later, `npm ci` installs the dependencies and builds `dist/`, and `npm run check` runs the typecheck
-and tests: run it before every push. [`architecture.md`](architecture.md) has the code layout, its module layering and
+With Node.js 24 or later, `npm ci` installs the dependencies and builds `dist/`, and `npm run check` runs the typecheck,
+linter and tests: run it before every push. [`architecture.md`](architecture.md) has the code layout, its module layering and
 C4 diagrams.
 
 [Commands](#commands) · [Making a change](#making-a-change) · [Tests](#tests) · [Benchmarks](#benchmarks) ·
@@ -12,7 +12,8 @@ C4 diagrams.
 
 | Command | What it does |
 |---|---|
-| `npm run check` | `npm run typecheck` and `npm test`; there is no separate linter. The typecheck covers `scripts/` too, against the types of `dist/`: build first if `src/` has changed |
+| `npm run check` | `npm run typecheck`, `npm run lint` and `npm test`. The typecheck covers `scripts/` too, against the types of `dist/`: build first if `src/` has changed |
+| `npm run lint` | [oxlint](https://oxc.rs/docs/guide/usage/linter), which knows the types: it finds promises nobody waits for, `any` in `src/` and other likely mistakes, and leaves style alone. `.oxlintrc.json` has the rules, and why some are off |
 | `npx vitest run test/text.test.ts` | Runs one test file |
 | `npm run test:coverage` | Tests, with a coverage report in `coverage/` |
 | `npm run test:mutation` | [Mutation tests](#tests) with Stryker, reported in `reports/mutation/` (slow) |

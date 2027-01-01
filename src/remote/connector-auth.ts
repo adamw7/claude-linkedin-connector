@@ -4,7 +4,7 @@ import type { AuthStatus, LinkedInAuth, LinkedInSession, MemberInfo } from '../a
 import { NotAuthenticatedError } from '../errors.js';
 import { isExpired } from '../linkedin/oauth.js';
 import { RECONNECT_HINT } from '../mcp/errors.js';
-import type { LinkedInGrant } from './oauth-server.js';
+import type { LinkedInGrant } from './oauth-context.js';
 
 export function grantFromAuthInfo(authInfo: AuthInfo | undefined): LinkedInGrant | undefined {
   const grant = authInfo?.extra?.linkedin as LinkedInGrant | undefined;

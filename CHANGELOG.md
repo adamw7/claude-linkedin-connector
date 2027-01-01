@@ -58,6 +58,9 @@ All notable changes to this project are documented here. The format follows
 - `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
 - Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
 - Remote server: it keeps running when nobody reads its log any more, as when a log collector crashed. Before, the next request ended it.
+- Remote server: someone who uploads a large file over a slow connection, on the upload page or in a request, no longer keeps everybody else from using images,
+  documents and videos. Before, a video of 50 MB or more had the others told that the connector is busy, for as long as it took to come in. An upload of which
+  nothing comes for 30 seconds, as when a phone lost its connection, is given up. See [what the server needs memory for](docs/deployment.md#memory).
 
 ### Security
 

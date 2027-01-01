@@ -287,6 +287,11 @@ documents twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) li
 Others wait up to 20 seconds for their turn, and are then told that the connector is busy and that nothing was
 published.
 
+**Files on their way from [the upload page](#the-upload-page)** have 150 MB of their own, as they can take minutes over a
+slow connection: posts made in Claude never wait for them, and only the copy of an image or document that is made to send
+it on counts for `MEDIA_MEMORY`. One account can have 100 MB of them under way, so that there is always some left for
+others. A file of which nothing comes for 30 seconds is given up.
+
 **Give the container about 900 MB more than `MEDIA_MEMORY`**, and raise both if people often post large videos at the
 same time. The rest is for
 
@@ -298,11 +303,11 @@ same time. The rest is for
   after their last use, so that publishing doesn't download and convert those of the preview again.
 
 [`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts at
-once with 90 to 100 MB of media each, and 25 accounts sending 25 MB inline, took up to 540 MB.
+once with a video of 95 MB each, 25 accounts sending 25 MB inline and 6 uploading 95 MB on the page took up to 760 MB.
 
 **Files sent inline**, in the request itself, have a limit of their own: requests of more than 256 KB are only read
-while those under way have at most 30 MB together. Others wait up to 20 seconds and then get `503`, and an account that
-has 30 MB under way or waiting gets `429` for more.
+while those under way have at most 40 MB together. Others wait up to 20 seconds and then get `503`, and an account that
+has 30 MB under way or waiting gets `429` for more, so that one that sends slowly leaves room for others.
 
 ## Monitoring
 

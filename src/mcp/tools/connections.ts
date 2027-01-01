@@ -7,14 +7,13 @@ import {
   countCompanies,
   findConnectionsExports,
   foldPosition,
-  foldText,
-  matchesWordStart,
   parseConnections,
   searchConnections,
   similarFinder,
   titleWords,
 } from '../../linkedin/connections.js';
 import { MAX_TABLE_BYTES } from '../../linkedin/data-export.js';
+import { foldText, matchesWordStart } from '../../linkedin/search-text.js';
 import { unsearchedFolders } from '../../paths.js';
 import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports } from '../exports.js';

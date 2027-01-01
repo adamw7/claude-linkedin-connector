@@ -2,8 +2,7 @@ import { request, type ClientRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MediaBudget } from '../src/mcp/media-budget.js';
-import { largeBodies, SMALL_BODY_BYTES } from '../src/remote/large-bodies.js';
+import { largeBodies, Room, SMALL_BODY_BYTES } from '../src/remote/large-bodies.js';
 
 const LARGEST = 1024 * 1024;
 const closing: Array<() => void> = [];
@@ -17,7 +16,7 @@ async function start(maxWaitMs = 10_000) {
   app.use(
     largeBodies({
       largest: LARGEST,
-      budget: new MediaBudget(LARGEST, maxWaitMs),
+      room: new Room(LARGEST, LARGEST, maxWaitMs),
       account: (req) => req.get('x-account'),
       tooMany: (_req, res) => void res.status(429).send('too many'),
       busy: (_req, res, error) => void res.status(503).send(error.message),
@@ -64,15 +63,19 @@ const size = (bytes: number) => ({ 'Content-Length': bytes });
 const soon = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 describe('requests with a large body', () => {
-  it('take turns, from whichever account they are, until each is answered', async () => {
+  it('take turns once two accounts have all they can under way, until each is answered', async () => {
     const { send, started, finish } = await start();
     const first = send('first', 'ada', size(LARGEST));
-    await vi.waitFor(() => expect(started).toEqual(['first']));
+    // However long that takes, there is the spare room for somebody else.
     const second = send('second', 'bob', size(LARGEST));
+    await vi.waitFor(() => expect(started.toSorted()).toEqual(['first', 'second']));
+    const third = send('third', 'cleo', size(LARGEST));
     await soon();
-    expect(started).toEqual(['first']);
+    expect(started).toHaveLength(2);
     await finish('first');
     expect(await first).toBe('200 done');
+    await finish('third');
+    expect(await third).toBe('200 done');
     await finish('second');
     expect(await second).toBe('200 done');
   });
@@ -105,31 +108,36 @@ describe('requests with a large body', () => {
   });
 
   it('are told when it takes too long, and leave their place', async () => {
-    const { send, finish } = await start(30);
-    const first = send('first', 'ada', size(LARGEST));
-    expect(await send('second', 'bob', size(LARGEST))).toBe('503 The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.');
+    const { send, started, finish } = await start(30);
+    const answers = [send('first', 'ada', size(LARGEST)), send('second', 'bob', size(LARGEST))];
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(await send('third', 'cleo', size(LARGEST))).toBe('503 The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.');
     await finish('first');
-    await first;
-    const third = send('third', 'bob', size(LARGEST));
-    await finish('third');
-    expect(await third).toBe('200 done');
+    await answers[0];
+    // The one that waited in vain doesn't count for its account any more.
+    const fourth = send('fourth', 'cleo', size(LARGEST));
+    await finish('fourth');
+    expect(await fourth).toBe('200 done');
   });
 
-  it.each(['first', 'second'])('give their place to the next when their client leaves (%s)', async (leaving) => {
+  it.each(['first', 'third'])('give their place to the next when their client leaves (%s)', async (leaving) => {
     const { send, started, finish, leave } = await start();
-    const answers = [send('first', 'ada', size(LARGEST)), send('second', 'bob', size(LARGEST))];
-    await vi.waitFor(() => expect(started).toEqual(['first']));
+    const first = send('first', 'ada', size(LARGEST));
+    void send('second', 'bob', size(LARGEST));
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    const third = send('third', 'cleo', size(LARGEST));
     await soon();
     leave(leaving);
-    expect(await answers[leaving === 'first' ? 0 : 1]).toBe('hung up');
-    if (leaving === 'first') await finish('second');
+    expect(await (leaving === 'first' ? first : third)).toBe('hung up');
+    if (leaving === 'first') await finish('third');
     else {
       await soon();
-      expect(started).toEqual(['first']);
-      const third = send('third', 'bob', size(LARGEST));
+      expect(started).toHaveLength(2);
+      // Nor does it count for its account any more.
+      const fourth = send('fourth', 'cleo', size(LARGEST));
       await finish('first');
-      await finish('third');
-      expect(await third).toBe('200 done');
+      await finish('fourth');
+      expect(await fourth).toBe('200 done');
     }
   });
 

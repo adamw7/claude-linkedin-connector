@@ -130,7 +130,7 @@ describe('logging', () => {
 
   it('tags request-scoped events with the request ID', () => {
     // Everything the app and the OAuth server log is about a request; the rest is about the process.
-    const scoped = calls.filter(({ file, event }) => /remote.(app|oauth-server)\.ts$/.test(file) || event === 'http_request');
+    const scoped = calls.filter(({ file, event }) => /remote.(app|oauth-[\w-]+)\.ts$/.test(file) || event === 'http_request');
     expect(scoped.length).toBeGreaterThanOrEqual(10);
     for (const { file, event, fields } of scoped) expect(fields, `${file}: ${event}`).toContain('requestId');
   });

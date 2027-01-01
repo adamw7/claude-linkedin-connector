@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { smallCopy } from '../linkedin/images.js';
-import { imagePixels, type LoadedMedia } from '../linkedin/media.js';
+import { imagePixels } from '../linkedin/formats.js';
+import type { LoadedMedia } from '../linkedin/media.js';
 import { imageName } from './attachments.js';
 import type { Call } from './call.js';
 

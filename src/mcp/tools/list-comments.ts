@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { RememberedComment } from '../../auth/post-history.js';
 import { type ExportedComment, findCommentsExports, parseComments } from '../../linkedin/comments.js';
-import { foldText, hasWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/search-text.js';
 import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, listLimit, localDay } from '../inputs.js';

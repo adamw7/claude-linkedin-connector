@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // What the compiler doesn't find, above all promises nobody waits for. Style is left to whoever writes. See docs/development.md.
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/only-throw-error": "error",
+    "eslint/eqeqeq": "error",
+    // Taken out of an object to leave them out of the rest of it.
+    "eslint/no-unused-vars": ["error", { "ignoreRestSiblings": true, "argsIgnorePattern": "^_" }],
+    // [...text] counts and cuts characters rather than UTF-16 units, on purpose.
+    "typescript/no-misused-spread": "off",
+    // `return void answer()` ends a handler.
+    "typescript/no-meaningless-void-operator": "off"
+  },
+  "ignorePatterns": ["docs/**"],
+  "overrides": [
+    {
+      // They wait for findings of which only some take asking somebody.
+      "files": ["src/doctor.ts", "src/server-doctor.ts"],
+      "rules": { "typescript/await-thenable": "off" }
+    },
+    {
+      // It replaces a method of WebAssembly.Memory for a while, and calls the original on the same memory.
+      "files": ["src/linkedin/image-worker.ts"],
+      "rules": { "typescript/unbound-method": "off" }
+    },
+    {
+      // They read answers of any shape, and a failure there fails the test.
+      "files": ["test/**", "bench/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-misused-promises": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/restrict-template-expressions": "off",
+        "typescript/switch-exhaustiveness-check": "off",
+        "typescript/unbound-method": "off"
+      }
+    },
+    {
+      // JavaScript, whose types tsconfig.scripts.json checks; here they are only known in part.
+      "files": ["scripts/**"],
+      "rules": { "typescript/no-explicit-any": "off", "typescript/require-array-sort-compare": "off" }
+    }
+  ]
+}

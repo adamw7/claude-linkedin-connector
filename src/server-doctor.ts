@@ -82,7 +82,7 @@ async function knowsItsAddress({ publicUrl, allowedHosts, host }: RemoteConfig):
     const configured = !allowedHosts || allowedHosts.includes(publicUrl.hostname);
     return problem(
       `Host names: the server refuses requests for ${publicUrl.hostname}. ` +
-        (configured ? 'Your proxy sends another name as the Host header: have it pass on the original one. The log has it, as host_refused.' : `Add it to ALLOWED_HOSTS, which is ${allowedHosts!.join(', ')}.`),
+        (configured ? 'Your proxy sends another name as the Host header: have it pass on the original one. The log has it, as host_refused.' : `Add it to ALLOWED_HOSTS, which is ${allowedHosts.join(', ')}.`),
     );
   }
   const resource = (parseJson(body) as { resource?: unknown } | undefined)?.resource;

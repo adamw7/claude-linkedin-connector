@@ -1,8 +1,9 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { decrypt, encrypt, IV_BYTES, KEY_BYTES, TAG_BYTES } from '../encryption.js';
 import { parseJson } from '../json.js';
 import type { LinkedInTokens } from '../linkedin/oauth.js';
 import type { MemberInfo } from './types.js';
@@ -38,27 +39,19 @@ function isSealedToken(value: unknown): value is SealedToken {
   return sealed?.version === 2 && typeof sealed.key === 'string' && typeof sealed.token === 'string';
 }
 
-const CIPHER = 'aes-256-gcm';
-const [KEY_BYTES, IV_BYTES, TAG_BYTES] = [32, 12, 16];
-
 function seal(token: StoredToken, key: Buffer): string {
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(CIPHER, key, iv, { authTagLength: TAG_BYTES });
-  const data = Buffer.concat([cipher.update(JSON.stringify(token), 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64url');
+  const { iv, tag, data } = encrypt(JSON.stringify(token), key);
+  // In this order, as in the files there are.
+  return Buffer.concat([iv, tag, data]).toString('base64url');
 }
 
 /** Undefined when `sealed` is damaged, or was made with another key. */
 function unseal(sealed: string, key: Buffer): StoredToken | undefined {
   const bytes = Buffer.from(sealed, 'base64url');
-  try {
-    const decipher = createDecipheriv(CIPHER, key, bytes.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES });
-    decipher.setAuthTag(bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
-    const token = parseJson(Buffer.concat([decipher.update(bytes.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8'));
-    return isStoredToken(token) ? token : undefined;
-  } catch {
-    return undefined;
-  }
+  const start = IV_BYTES + TAG_BYTES;
+  const text = decrypt({ iv: bytes.subarray(0, IV_BYTES), tag: bytes.subarray(IV_BYTES, start), data: bytes.subarray(start) }, key);
+  const token = text === undefined ? undefined : parseJson(text);
+  return isStoredToken(token) ? token : undefined;
 }
 
 /** There is a token, but the system's keychain doesn't give the key to it. */

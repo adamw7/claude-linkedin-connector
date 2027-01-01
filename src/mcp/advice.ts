@@ -24,7 +24,7 @@ export function advise<Schema extends z.ZodType>(schema: Schema, text: string, a
 function partsOf(schema: z.ZodType, name: string): Array<[name: string, part: z.ZodType]> {
   if (schema instanceof z.ZodOptional) return [[name, schema.unwrap() as z.ZodType]];
   if (schema instanceof z.ZodArray) return [[name, schema.element as z.ZodType]];
-  return schema instanceof z.ZodObject ? Object.entries(schema.shape as z.ZodRawShape) as Array<[string, z.ZodType]> : [];
+  return schema instanceof z.ZodObject ? Object.entries(schema.shape) as Array<[string, z.ZodType]> : [];
 }
 
 const hasAdvice = (schema: z.ZodType): boolean => ADVICE.has(schema) || partsOf(schema, '').some(([, part]) => hasAdvice(part));

@@ -42,8 +42,8 @@ export function probe(url: URL, { method = 'GET', headers = {}, body, oldTls = f
       ...(oldTls ? { minVersion: OLD_TLS_VERSION, maxVersion: OLD_TLS_VERSION } : { minVersion: MIN_TLS_VERSION }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     },
-    async (response) => {
-      try {
+    (response) => {
+      const read = async (): Promise<ProbeAnswer> => {
         const chunks: Buffer[] = [];
         let size = 0;
         for await (const chunk of response as AsyncIterable<Buffer>) {
@@ -53,10 +53,9 @@ export function probe(url: URL, { method = 'GET', headers = {}, body, oldTls = f
         }
         // It isn't needed any more, whatever was left unread.
         request.destroy();
-        resolve({ status: response.statusCode!, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') });
-      } catch (error) {
-        reject(error as Error);
-      }
+        return { status: response.statusCode!, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') };
+      };
+      read().then(resolve, reject);
     },
   );
   request.on('error', reject);

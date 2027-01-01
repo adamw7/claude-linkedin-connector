@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { foldText, hasWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/search-text.js';
 import { advise } from '../advice.js';
 import { checkOneAttachment } from '../attachments.js';
 import { given, isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';

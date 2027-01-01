@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NotAuthenticatedError } from '../src/errors.js';
 import { ConnectorAuth, grantFromAuthInfo } from '../src/remote/connector-auth.js';
-import type { LinkedInGrant } from '../src/remote/oauth-server.js';
+import type { LinkedInGrant } from '../src/remote/oauth-context.js';
 
 const NOW = 1_700_000_000_000;
 const grant: LinkedInGrant = { at: 'li-token', exp: NOW + 3_600_000, sc: ['openid', 'w_member_social'], sub: 'abc123', name: 'Ada', email: 'ada@example.com' };

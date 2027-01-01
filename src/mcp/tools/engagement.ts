@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
-import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes } from '../../linkedin/media.js';
+import { imagePixels, MAX_IMAGE_PIXELS } from '../../linkedin/formats.js';
+import { type LoadedMedia, maxMediaBytes } from '../../linkedin/media.js';
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
 import { type CommentThread, commentUrl, findComment, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';

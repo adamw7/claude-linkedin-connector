@@ -1,7 +1,8 @@
 import { sentence, UserInputError } from '../errors.js';
 import type { LinkedInClient, PostContent } from '../linkedin/client.js';
 import { fetchLinkPreview, type LinkPreview } from '../linkedin/link-preview.js';
-import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes, sizeOf, utf8Captions } from '../linkedin/media.js';
+import { imagePixels, MAX_IMAGE_PIXELS, utf8Captions } from '../linkedin/formats.js';
+import { type LoadedMedia, maxMediaBytes, megabytes, sizeOf } from '../linkedin/media.js';
 import { isEncryptedPdf } from '../linkedin/pdf.js';
 import { textWarnings } from '../linkedin/text.js';
 import { isOrganizationUrn, pageUrl, parseWholePost } from '../linkedin/urn.js';

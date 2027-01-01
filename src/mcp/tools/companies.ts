@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UserInputError } from '../../errors.js';
-import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
+import { foldField, foldText, matchesWords } from '../../linkedin/search-text.js';
 import { LIST_PAGES } from '../../linkedin/scopes.js';
 import { companyTag } from '../../linkedin/text.js';
 import { companyAddress, organizationId, pageUrl } from '../../linkedin/urn.js';

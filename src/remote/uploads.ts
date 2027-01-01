@@ -1,24 +1,33 @@
-import express, { type Request, type Response, Router } from 'express';
+import { type Request, Router } from 'express';
 import { decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
-import { checkMedia, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes } from '../linkedin/media.js';
+import { imagePixels, MAX_IMAGE_PIXELS } from '../linkedin/formats.js';
+import { checkMedia, type LoadedMedia, maxMediaBytes, megabytes } from '../linkedin/media.js';
 import type { ApiVersion } from '../linkedin/versions.js';
+import { COPIES } from '../mcp/attachments.js';
 import { describeError, errorKind } from '../mcp/errors.js';
 import type { MediaBudget } from '../mcp/media-budget.js';
 import { type UploadKind, UPLOADS, type UploadPage } from '../mcp/upload-page.js';
 import { createUploads } from '../mcp/uploads.js';
 import { UserInputError } from '../errors.js';
 import type { Sealer } from './crypto.js';
-import { declaredSize } from './large-bodies.js';
+import { declaredSize, Room } from './large-bodies.js';
 import type { Logger } from './logger.js';
 import type { PageWording } from '../mcp/wording/types.js';
-import type { LinkedInGrant, OAuthServer } from './oauth-server.js';
+import type { LinkedInGrant } from './oauth-context.js';
+import type { Tokens } from './oauth-tokens.js';
 import { pageWords, sendUploadPage } from './pages.js';
 
 /** How long the link works: long enough to look for a photo, and for a second one that was forgotten. */
 const TICKET_TTL_MS = 30 * 60 * 1000;
 /** How long LinkedIn gets to process a file before the page says that it is done all the same: publishing waits for that again. */
 const PROCESSING_MS = 20_000;
+/** How long nothing of a file may come before it is given up: then the connection was lost, and its room is of use to others. */
+const STALLED_MS = 30_000;
+/** The size of the largest file of any kind. */
+const LARGEST = Math.max(...(Object.keys(UPLOADS) as UploadKind[]).map((kind) => maxMediaBytes(kind, {})));
+/** What is left for the files of others while somebody sends the largest. */
+const SPARE_BYTES = 50 * 1024 * 1024;
 
 /** What the link to the page carries, encrypted: the server keeps nothing itself, so any replica can take the file. */
 interface Ticket {
@@ -93,11 +102,12 @@ class Unsuitable extends UserInputError {
   }
 }
 
-export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
+export interface UploadRouterOptions extends Pick<Tokens, 'counts'> {
   sealer: Sealer;
   version: ApiVersion;
   apiBaseUrl: string;
   fetch?: typeof globalThis.fetch;
+  /** For the copies made to send a file on, as for those of a post. */
   mediaBudget: MediaBudget;
   logger: Logger;
   /** The language of the page, instead of the browser's. */
@@ -108,6 +118,21 @@ export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
 /** Whether the `kind` or `count` of a link is one that can be; anything else says that the link was damaged. */
 const kindOf = (value: unknown): UploadKind | undefined => (typeof value === 'string' && Object.hasOwn(UPLOADS, value) ? (value as UploadKind) : undefined);
 
+/** Reads a request's body into `file`, which has its size, however slowly it comes. Joining its parts at the end would take twice the memory. */
+async function receive(req: Request, file: Buffer): Promise<void> {
+  const stalled = setTimeout(() => req.destroy(), STALLED_MS);
+  try {
+    let at = 0;
+    // Node's parser never hands on more than the size says, and fails when it ends before that.
+    for await (const part of req as AsyncIterable<Buffer>) {
+      at += part.copy(file, at);
+      stalled.refresh();
+    }
+  } finally {
+    clearTimeout(stalled);
+  }
+}
+
 /**
  * The page behind the link Claude gives out where files attached to the chat can't be passed on, as on a phone: the user picks them there,
  * and they go straight on to LinkedIn, one request for each. Nothing is published, and nothing is kept here.
@@ -115,6 +140,9 @@ const kindOf = (value: unknown): UploadKind | undefined => (typeof value === 'st
 export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, mediaBudget, logger, language, now = Date.now }: UploadRouterOptions): Router {
   const router = Router();
   const { upload, uploadVideo } = createUploads({ now });
+  // Apart from the media of posts, for which nobody should have to wait until someone else's file has come in. Those never wait for room
+  // here, so a file that has it can wait for them.
+  const room = new Room(LARGEST, SPARE_BYTES);
 
   router.get('/upload', (req, res) => {
     const kind = kindOf(req.query.kind) ?? 'image';
@@ -122,24 +150,32 @@ export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, media
   });
 
   /** Reads the file and passes it on; resolves with its receipt. */
-  const accept = async (req: Request, res: Response, ticket: Ticket, size: number, signal: AbortSignal): Promise<string> => {
-    const { kind, owner, at } = ticket;
+  const accept = async (req: Request, ticket: Ticket, size: number, signal: AbortSignal): Promise<string> => {
+    const { account, kind, owner, at } = ticket;
     const limit = maxMediaBytes(kind, {});
     if (size > limit) throw new Unsuitable(`This ${UPLOADS[kind].noun} is larger than ${megabytes(limit)} MB. Choose a smaller one.`, 'tooLarge', megabytes(limit));
-    const reservation = await mediaBudget.reserve(size * 2, signal);
+    const place = await room.take(account, size, signal);
+    if (!place) throw new UserInputError('Other files of yours are still on their way. Choose this one again once they are done, or in a minute if the connection was lost.');
+    const reservations = [place];
     try {
-      await new Promise<void>((resolve, reject) => express.raw({ type: () => true, limit, inflate: false })(req, res, (error?: unknown) => (error ? reject(error as Error) : resolve())));
+      const data = Buffer.allocUnsafeSlow(size);
+      // Right away, so that its memory is free again whatever becomes of it.
+      place.hold([data], 0);
+      await receive(req, data);
       const filename = decodePercent(req.get('x-file-name') ?? '') || undefined;
-      const media = await checkMedia({ data: req.body as Buffer, filename }, filename ?? `This ${UPLOADS[kind].noun}`, kind, { signal });
+      const media = await checkMedia({ data, filename }, filename ?? `This ${UPLOADS[kind].noun}`, kind, { signal });
       if (kind === 'image' && (imagePixels(media.data) ?? 0) >= MAX_IMAGE_PIXELS) throw new Unsuitable('This image has more than 36 megapixels, which LinkedIn may refuse. Choose a smaller copy.', 'tooManyPixels');
-      reservation.hold([media.data], 1);
+      // With what it was converted to, if it was.
+      place.hold([data, media.data], 0);
+      // Only now, as sending it on takes the server moments. A video, which takes the longest to come in, has none to wait for.
+      if (COPIES[kind] > 0) reservations.push(await mediaBudget.reserve(media.data.length * COPIES[kind], signal));
       const client = new LinkedInClient({ accessToken: at, version, apiBaseUrl, fetch, signal });
       const until = now() + PROCESSING_MS;
       const urn =
         kind === 'video' ? (await uploadVideo(client, owner, { media }, until, () => {})).urn : await upload(client, kind === 'image' ? 'images' : 'documents', owner, media, until);
       return receiptFor(sealer, ticket, urn, media);
     } finally {
-      reservation.release();
+      for (const { release } of reservations) release();
     }
   };
 
@@ -155,11 +191,12 @@ export function uploadRouter({ sealer, counts, version, apiBaseUrl, fetch, media
     const requestId = req.get('x-request-id');
     const { kind, sub: member } = ticket;
     try {
-      const receipt = await accept(req, res, ticket, size, left.signal);
+      const receipt = await accept(req, ticket, size, left.signal);
       logger('info', 'file_uploaded', { kind, member, bytes: size, requestId });
       res.set('Cache-Control', 'no-store').json({ receipt });
     } catch (error) {
-      if (left.signal.aborted) return;
+      // Nobody is there to be told once the browser has left, which reading the file may notice before the response does.
+      if (req.socket.destroyed) return;
       logger('warn', 'upload_failed', { kind, member, bytes: size, requestId, error: errorKind(error) });
       const { reason, detail } = error instanceof Unsuitable ? error : {};
       refuse(400, describeError(error, 'remote'), reason, detail);
