@@ -658,7 +658,8 @@ async function main() {
   // Settings without an option, such as LINKEDIN_API_VERSION or a proxy, are kept as well.
   const { LINKEDIN_REDIRECT_URI: _redirectUri, LINKEDIN_FILE_DIRS: _fileDirs, ...kept } = current;
   if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
-  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || DEFAULT_SCOPES)).trim();
+  // Blank ones mean the defaults, as they do for the connector.
+  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || '')).trim() || DEFAULT_SCOPES;
   for (const [feature, { scopes: needed, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
     if (options[feature]) scopes = [scopes, ...needed.filter((scope) => !listed.includes(scope))].join(' ');
