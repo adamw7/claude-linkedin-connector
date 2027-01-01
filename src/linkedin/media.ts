@@ -6,12 +6,12 @@ import { UserInputError } from '../errors.js';
 import { decodePercent } from '../html.js';
 import { safeFetch } from '../net/safe-fetch.js';
 import { DENIED_HINT, expandHome, isDenied, isInside, isNetworkPath, newestFiles, unsearchedFolders } from '../paths.js';
-import { foldText, matchesWords } from './connections.js';
 import type { ConvertedImages } from './converted-images.js';
 import type { Download } from './downloads.js';
 import { convertImage, type ConvertibleFormat, TooManyPixelsError } from './images.js';
 import { mp4Seconds } from './mp4.js';
 import { pdfPages } from './pdf.js';
+import { foldText, matchesWords } from './search-text.js';
 import { markedEncoding, straightApostrophes } from './text.js';
 import { zipPaths } from './zip.js';
 

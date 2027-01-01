@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PostHistory } from '../../auth/post-history.js';
-import { foldText, hasWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/search-text.js';
 import { type ExportedPost, findSharesExports, parseShares } from '../../linkedin/shares.js';
 import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
