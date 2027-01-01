@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { afterAll, beforeAll } from 'vitest';
 import { Drafts } from '../../src/auth/drafts.js';
-import { otherComputerHint, signInPageHint } from '../../src/auth/local-auth.js';
+import { otherComputerHint, signInPageHint } from '../../src/auth/hints.js';
 import { PostHistory } from '../../src/auth/post-history.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from '../../src/auth/types.js';
 import { NotAuthenticatedError } from '../../src/errors.js';

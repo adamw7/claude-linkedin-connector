@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Drafts } from '../../src/auth/drafts.js';
-import { ACCESS_TOKEN_HINT } from '../../src/auth/local-auth.js';
+import { ACCESS_TOKEN_HINT } from '../../src/auth/hints.js';
 import { PostHistory } from '../../src/auth/post-history.js';
 import { howToUpdate } from '../../src/auth/updates.js';
 import { CancelledError, ConfigError } from '../../src/errors.js';

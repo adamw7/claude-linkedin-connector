@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { SIGN_IN_HINT } from '../auth/local-auth.js';
+import { SIGN_IN_HINT } from '../auth/hints.js';
 import type { LinkedInSession } from '../auth/types.js';
 import { NotAuthenticatedError } from '../errors.js';
 import { LinkedInClient } from '../linkedin/client.js';

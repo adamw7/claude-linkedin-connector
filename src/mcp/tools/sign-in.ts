@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACCESS_TOKEN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/local-auth.js';
+import { ACCESS_TOKEN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/hints.js';
 import { UserInputError } from '../../errors.js';
 import { given } from '../inputs.js';
 import { signedInAs } from '../sign-in.js';

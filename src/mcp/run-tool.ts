@@ -9,7 +9,7 @@ import {
   type ToolCallback,
 } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
-import { ACCESS_TOKEN_HINT } from '../auth/local-auth.js';
+import { ACCESS_TOKEN_HINT } from '../auth/hints.js';
 import type { LinkedInSession } from '../auth/types.js';
 import { CancelledError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
 import type { Downloads } from '../linkedin/downloads.js';

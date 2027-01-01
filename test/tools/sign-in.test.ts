@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SIGN_IN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../src/auth/local-auth.js';
+import { SIGN_IN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../src/auth/hints.js';
 import { LinkedInApiError } from '../../src/errors.js';
 import { ADA, call, CHECK_APP, COMMENT_SCOPES, DEFAULT_SCOPES, failsWith, FakeClock, type Harness, harness, localAuth, newHistory, OTHER_COMPUTER, SIGN_IN_OPEN, StubLocalAuth, withWebAndFiles } from '../helpers/connector.js';
 

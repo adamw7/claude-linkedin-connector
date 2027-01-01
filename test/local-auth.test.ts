@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CREDENTIALS_HINT, LocalAuth, SIGN_IN_HINT } from '../src/auth/local-auth.js';
+import { CREDENTIALS_HINT, SIGN_IN_HINT } from '../src/auth/hints.js';
+import { LocalAuth } from '../src/auth/local-auth.js';
 import type { Keychain } from '../src/auth/keychain.js';
 import { defaultTokenFile, LockedTokenError, TokenStore, type StoredToken } from '../src/auth/token-store.js';
 import { loadLocalConfig, type LocalConfig } from '../src/config.js';

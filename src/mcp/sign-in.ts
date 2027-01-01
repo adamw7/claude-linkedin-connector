@@ -1,4 +1,4 @@
-import { otherComputerHint, signInPageHint } from '../auth/local-auth.js';
+import { otherComputerHint, signInPageHint } from '../auth/hints.js';
 import type { LinkedInAuth } from '../auth/types.js';
 import { NotAuthenticatedError, sentence } from '../errors.js';
 import { duration } from './errors.js';
