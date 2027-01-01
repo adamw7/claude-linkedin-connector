@@ -28,6 +28,9 @@ function isDraft(value: unknown): value is Draft {
  * published by itself: the user asks for it, and approves it then.
  */
 export class Drafts {
+  /** How many it keeps; the tools read it here, so that they needn't load this module, which remote mode mustn't. */
+  readonly capacity = MAX_DRAFTS;
+
   constructor(readonly path: string, private readonly now: () => number = Date.now) {}
 
   /** By the day they are for, those without one last; of one day, the oldest first. */

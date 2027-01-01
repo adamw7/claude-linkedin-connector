@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { CREDENTIALS_HINT, STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
+import { CREDENTIALS_HINT, STILL_CONNECTED_HINT } from '../src/auth/hints.js';
 import { VERSION } from '../src/version.js';
 import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';
 import { runCli } from './helpers/cli.js';

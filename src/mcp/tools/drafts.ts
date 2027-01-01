@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { MAX_DRAFTS } from '../../auth/drafts.js';
 import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
 import { checkOneAttachment } from '../attachments.js';
 import { given, isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';
@@ -86,7 +85,7 @@ export function registerDraftTools(toolkit: Toolkit): void {
     'linkedin_delete_draft',
     {
       title: 'Delete a LinkedIn draft',
-      description: `Deletes a draft saved with linkedin_save_draft; nothing on LinkedIn changes. Of ${MAX_DRAFTS} at most, publishing one deletes it by itself.`,
+      description: `Deletes a draft saved with linkedin_save_draft; nothing on LinkedIn changes. Of ${drafts.capacity} at most, publishing one deletes it by itself.`,
       inputSchema: z.strictObject({ draft: draftField }),
       outputSchema: z.object({
         deleted: z.boolean(),

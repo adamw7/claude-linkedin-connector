@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format follows
 - Companies with brackets in their name, such as [24]7.ai, can be tagged. Before, the post showed the tag as it was typed, and editing a Page's post that had
   such a tag broke it.
 - When you ask how your posts did in a period, Claude counts up to today and says so if it is all still to come. Before, it could say that there was nothing.
+- `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
+- Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
 
 ### Security
 
