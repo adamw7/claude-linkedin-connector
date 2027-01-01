@@ -14,6 +14,8 @@ const PASTED = connectionsCsv(3_000);
 
 let remote: Remote;
 let client: Client;
+/** How many requests with a forged token were sent, each of which the server logs that it refused. */
+let forgeries = 0;
 
 beforeAll(async () => {
   remote = await startRemote();
@@ -22,7 +24,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // Nothing a benchmark did may have gone wrong unnoticed: failed tool calls, MCP errors and server errors log warnings.
-  expect(remote?.problems).toEqual([]);
+  expect(remote?.problems.filter((event) => event !== 'oauth_refused')).toEqual([]);
+  expect(remote?.problems).toHaveLength(forgeries);
   await client?.close();
   await remote?.close();
 });
@@ -32,6 +35,7 @@ const forgetRequests = { afterEach: () => void (remote.linkedin.requests.length 
 
 /** An MCP request with a token this server didn't issue, which it must turn away. */
 async function forged(): Promise<void> {
+  forgeries++;
   const response = await fetch(remote.mcpUrl, {
     method: 'POST',
     headers: { Authorization: 'Bearer forged', 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },

@@ -49,6 +49,12 @@ function reachedFrom(files: string[], imports: Imports): string[] {
 /** Type-only imports load nothing. */
 const loading = (imports: Imports) => imports.filter(({ importKinds }) => importKinds.includes(ImportKind.VALUE));
 
+/** The files of src/ that loading those in `folder` loads, through any number of imports. */
+async function loadedFrom(folder: string): Promise<string[]> {
+  const { files, imports } = await sourceGraph();
+  return reachedFrom(files.filter((file) => file.startsWith(folder)), loading(imports));
+}
+
 /** The npm packages and modules of Node.js that a file loads, as it names them: the graph has only the project's own files. */
 const modulesLoaded = (file: string) =>
   [...readFileSync(file, 'utf8').matchAll(/^(?:import|export)\b(?! type\b)[\w\s{},*$]*?from '([^'.][^']*)'|\bimport\(?\s*'([^'.][^']*)'/gm)].map(([, from, alone]) => (from ?? alone)!);
@@ -111,8 +117,7 @@ describe('architecture', () => {
     ['src/mcp/', ['hints', 'member']],
     ['src/remote/', ['hints', 'member', 'status']],
   ])('keeps %s from loading local sign-in and storage, through other modules too', async (folder, allowed) => {
-    const { files, imports } = await sourceGraph();
-    const loaded = reachedFrom(files.filter((file) => file.startsWith(folder)), loading(imports));
+    const loaded = await loadedFrom(folder);
     expect(loaded.filter((file) => file.startsWith('src/auth/')).sort()).toEqual(allowed.map((name) => `src/auth/${name}.ts`));
   }, 60_000);
 
