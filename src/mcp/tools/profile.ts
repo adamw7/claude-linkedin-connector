@@ -4,6 +4,7 @@ import { UserInputError } from '../../errors.js';
 import { findProfileExports, PROFILE_SECTIONS, readExportedProfile } from '../../linkedin/exported-profile.js';
 import { personUrn } from '../../linkedin/urn.js';
 import { unsearchedFolders } from '../../paths.js';
+import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, searchExports, unreadableExports } from '../exports.js';
 import { nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -69,8 +70,11 @@ export function registerProfileTools(toolkit: Toolkit): void {
         sections: z
           .partialRecord(z.enum(PROFILE_SECTIONS), z.array(z.record(z.string(), z.string())))
           .describe("With the names of LinkedIn's columns. A section the user has filled in nothing of is missing. The address and date of birth are left out."),
-        unreadableSections: z.array(z.string()).optional().describe("Sections whose file the connector couldn't make out. Tell the user."),
-        unreadableExports: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe("Newer files that look like an export but couldn't be read, so an older one was."),
+        unreadableSections: advise(z.array(z.string()).optional(), "The connector couldn't make out the files of these sections. Tell the user."),
+        unreadableExports: advise(
+          z.array(z.object({ file: z.string(), reason: z.string() })).optional(),
+          "These newer files look like an export but couldn't be read, so an older one was: tell the user that the profile may have changed since.",
+        ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

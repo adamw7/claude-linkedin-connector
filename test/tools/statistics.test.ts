@@ -783,10 +783,11 @@ describe('linkedin_get_followers', () => {
       daily: 'Also give the numbers of each day, to show a trend.',
     });
     expect(told(outputSchema!)).toEqual({
+      notes: undefined,
       followers: 'How many follow them now.',
       from: undefined,
       to: undefined,
-      gained: 'New followers in that period, as far as LinkedIn has counted: the last days may be missing.',
+      gained: 'New followers in that period.',
       days: 'With daily, those of each day. Days LinkedIn gave no number for are missing.',
       countedAt: 'When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour.',
     });

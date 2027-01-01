@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { foldText, hasWords } from '../../linkedin/connections.js';
+import { advise } from '../advice.js';
 import { checkOneAttachment } from '../attachments.js';
 import { given, isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';
 import { postInput } from '../post-input.js';
@@ -27,8 +28,11 @@ export function registerDraftTools(toolkit: Toolkit): void {
       outputSchema: z.object({
         draft: z.string().describe('Its ID.'),
         day: z.string().optional(),
-        warnings: z.array(z.string()).optional().describe('What LinkedIn would show differently than the user may expect. Fix it now, or tell the user.'),
-        previous: z.object({ day: z.string().optional(), post: z.record(z.string(), z.unknown()) }).optional().describe('What it was before, in case its day or images got lost.'),
+        warnings: advise(z.array(z.string()).optional().describe('What LinkedIn would show differently than the user may expect.'), 'Fix it now, or tell the user.'),
+        previous: advise(
+          z.object({ day: z.string().optional(), post: z.record(z.string(), z.unknown()) }).optional(),
+          'This is what the draft was before. If its day, images or anything else got lost by mistake, save it again with that.',
+        ),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },

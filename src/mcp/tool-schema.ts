@@ -3,7 +3,7 @@ import type { z } from 'zod';
 
 type JsonSchema = Record<string, unknown>;
 
-/** What a part of a schema says that nobody goes by: Claude reads all tools' schemas in every conversation. */
+/** What a part of a schema says that nobody goes by: Claude reads those of all tools' arguments in every conversation, and in some apps those of results. */
 function isIdle(key: string, value: unknown, part: JsonSchema, io: 'input' | 'output'): boolean {
   // The version of JSON Schema: MCP names the same one for schemas that don't say.
   if (key === '$schema') return true;

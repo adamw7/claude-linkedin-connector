@@ -16,6 +16,7 @@ import {
 } from '../../linkedin/connections.js';
 import { MAX_TABLE_BYTES } from '../../linkedin/data-export.js';
 import { unsearchedFolders } from '../../paths.js';
+import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports } from '../exports.js';
 import { checkPeriod, given, inPeriod, isoDate, nonEmpty } from '../inputs.js';
 import { OPENS_LINKS, type Toolkit } from '../toolkit.js';
@@ -131,26 +132,30 @@ export function registerConnectionTools(toolkit: Toolkit): void {
       }),
       outputSchema: z.object({
         file: z.string().optional().describe('The export that was found and read, when no file or csv was passed.'),
-        damagedFiles: z.array(z.string()).optional().describe(
-          'Newer exports that are damaged, so an older one was read. Tell the user, who can download them from LinkedIn again.',
+        damagedFiles: advise(
+          z.array(z.string()).optional(),
+          'These newer exports are damaged, so an older one was read. Tell the user, who can download them from LinkedIn again.',
         ),
-        skippedFiles: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe(
-          "Newer files that couldn't be read as an export. Tell the user if one of them may be their newest.",
+        skippedFiles: advise(
+          z.array(z.object({ file: z.string(), reason: z.string() })).optional(),
+          "These newer files couldn't be read as an export. Tell the user if one of them may be their newest.",
         ),
         total: z.number().describe('Connections in the file.'),
         latestConnectedOn: z.string().optional().describe(
           'When the newest connection in the whole file was made.',
         ),
         matched: z.number().describe('Connections matching the filters.'),
-        undated: z.number().optional().describe(
-          'Connections left out by connectedAfter or connectedBefore because the file has no date for them. Tell the user how many, as some may belong to the period.',
+        undated: advise(
+          z.number().optional().describe('Connections left out by connectedAfter or connectedBefore because the file has no date for them.'),
+          'So many were left out because the file has no date for them. Tell the user, as some may belong to the period.',
         ),
         offset: z.number(),
         connections: z.array(connectionSchema),
         nextOffset: z.number().optional().describe('There are more matches from here on.'),
         companies: z.array(z.object({ company: z.string(), count: z.number() })).optional().describe('With companyCounts, most connections first.'),
-        didYouMean: z.array(z.object({ searched: z.string(), similar: z.array(z.string()) })).optional().describe(
-          'For a company or query that nobody matches: nearly the same names in the file. Ask the user whether they meant one before saying that they know nobody.',
+        didYouMean: advise(
+          z.array(z.object({ searched: z.string(), similar: z.array(z.string()) })).optional().describe('For a company or query that nobody matches: nearly the same names in the file.'),
+          'Nobody matches what was searched, but the file has these names, which are nearly the same. Ask the user whether they meant one before saying that they know nobody.',
         ),
         companiesTotal: z.number().optional().describe('How many companies the matching connections are at.'),
         withoutCompany: z.number().optional().describe('Matching connections with no company listed.'),

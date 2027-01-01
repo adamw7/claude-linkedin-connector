@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { UserInputError } from '../errors.js';
 import { textWarnings } from '../linkedin/text.js';
 import { type CommentThread, commentUrl, parsePostReference, postUrl } from '../linkedin/urn.js';
+import { advise } from './advice.js';
 
 /** The most characters LinkedIn allows in a post. */
 export const MAX_POST_CHARACTERS = 3000;
@@ -81,4 +82,4 @@ export const shownLiterally = (text: string, kind: 'post' | 'comment'): { warnin
   return warnings.length > 0 ? { warnings } : {};
 };
 export const publishedWarnings = (fix: string) =>
-  z.array(z.string()).optional().describe(`What LinkedIn shows differently than meant. Tell the user, unless they know; ${fix}`);
+  advise(z.array(z.string()).optional().describe('What LinkedIn shows differently than meant.'), `Tell the user, unless they know; ${fix}`);

@@ -480,15 +480,14 @@ describe('drafts', () => {
       type: 'object',
       properties: {
         deleted: { type: 'boolean' },
-        problem: { type: 'string', description: 'Why not: tell the user, or it may go out twice.' },
+        problem: { type: 'string' },
         day: { type: 'string' },
-        post: { type: 'object', description: 'What it was, if not the same: save it again if it was the wrong one.' },
+        post: { type: 'object', description: 'What it was, if not the same.' },
       },
       required: ['deleted'],
     });
     expect((tools.linkedin_save_draft!.outputSchema!.properties as Record<string, object>).previous).toEqual({
       type: 'object',
-      description: 'What it was before, in case its day or images got lost.',
       properties: { day: { type: 'string' }, post: { type: 'object' } },
       required: ['post'],
     });

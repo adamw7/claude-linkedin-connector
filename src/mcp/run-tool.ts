@@ -13,6 +13,7 @@ import { ACCESS_TOKEN_HINT } from '../auth/hints.js';
 import type { LinkedInSession } from '../auth/types.js';
 import { CancelledError, DeclinedError, LinkedInApiError, NotAuthenticatedError } from '../errors.js';
 import type { Downloads } from '../linkedin/downloads.js';
+import { noted, withAdvice } from './advice.js';
 import { type Approval, type Approve, ApprovalNeeded, askedBy, confirmationCode, confirmationField, throughApp, throughClaude } from './approval.js';
 import type { Call } from './call.js';
 import { errorResult } from './errors.js';
@@ -36,7 +37,7 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
    * `approval` is for a tool that has the user approve what it does: it also takes the code Claude may need for that. It says what Claude
    * has to do first when the connector leaves asking to it, and ends the description then.
    */
-  return <In extends z.ZodObject, Out extends z.ZodType>(
+  return <In extends z.ZodObject, Out extends z.ZodObject>(
     name: string,
     { approval, ...config }: { title: string; description: string; inputSchema: In; outputSchema: Out; annotations: ToolAnnotations; approval?: string },
     handler: (args: z.output<In>, call: Call) => Promise<z.input<Out>>,
@@ -91,7 +92,7 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       const shown: CallToolResult['content'] = [];
       const show: Call['show'] = (content) => void shown.push(...content);
       try {
-        const structured = (await handler(args, { connect, signal, download: files.fetch, report: progress.report, approve, confirmation: confirmationFor, show, reserve })) as Record<string, unknown>;
+        const structured = noted(config.outputSchema, await handler(args, { connect, signal, download: files.fetch, report: progress.report, approve, confirmation: confirmationFor, show, reserve }));
         finished();
         if (approval !== undefined) files.forget();
         // Not indented: Claude pays for every space, a quarter of a long list of connections.
@@ -122,7 +123,7 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
     };
     const taken = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
     const inputSchema = brief(taken, `${name} arguments`, options.toolSchemas);
-    const outputSchema = brief(config.outputSchema, `${name} result`, options.toolSchemas);
+    const outputSchema = brief(withAdvice(config.outputSchema), `${name} result`, options.toolSchemas);
     const description = approval === undefined ? config.description : `${config.description} ${askApproval ? CONNECTOR_ASKS : approval}`;
     server.registerTool(name, { ...config, description, inputSchema, outputSchema }, callback as ToolCallback<typeof inputSchema>);
   };

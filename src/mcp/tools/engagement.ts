@@ -4,6 +4,7 @@ import { imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes } from '
 import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
 import { escapeLittleText, textIssues } from '../../linkedin/text.js';
 import { type CommentThread, commentUrl, findComment, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { advise } from '../advice.js';
 import { withNotes } from '../approval.js';
 import { checkUploadedFor, contentOf, COPIES } from '../attachments.js';
 import { describeChanges } from '../changes.js';
@@ -146,7 +147,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
         postUrn: z.string(),
         url: z.string(),
         commentId: z.string().optional(),
-        repliedTo: z.string().optional().describe('The comment the reply is under: for another reply there, pass this as replyTo.'),
+        repliedTo: advise(z.string().optional(), 'For another reply under the same comment, pass this as replyTo.'),
         actor: z.string(),
         warnings: publishedWarnings('linkedin_edit_comment can change it.'),
       }),

@@ -97,6 +97,10 @@ to do about it.
   tool, not for more words. Say once, in `instructions()` or the tool others refer to, what goes for several.
 - Anything others can see has an `approval`, which ends its `description`: don't write there too that the user must approve
   it. If it is a new kind of action, also add it to `instructions()` in `src/mcp/server.ts`.
+- What to do about a part of the result goes in `advise(schema, 'Tell the user …')` (`src/mcp/advice.ts`), around the field's finished schema, not
+  in its description: Claude Code gives Claude neither the schemas of results nor the text that comes with them, only the
+  result itself. The advice is in its `notes` whenever the field is there, or when a third argument says so. Describe a
+  field only if its name doesn't say what it is, and test the advice in `test/tools/notes.test.ts`.
 - Name a setting with `settingName(feature)`, which words it for local and remote mode.
 - Set `annotations` honestly, as clients may run read-only tools without asking:
 

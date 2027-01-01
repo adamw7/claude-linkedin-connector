@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ACCESS_TOKEN_HINT, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from '../../auth/hints.js';
 import { UserInputError } from '../../errors.js';
+import { advise } from '../advice.js';
 import { given } from '../inputs.js';
 import { signedInAs } from '../sign-in.js';
 import type { Toolkit } from '../toolkit.js';
@@ -28,8 +29,8 @@ export function registerSignInTools(toolkit: Toolkit): void {
         scopes: z.array(z.string()),
         missingScopes: z.array(z.string()).optional().describe('Configured scopes the sign-in predates; signing in again grants them.'),
         message: z.string(),
-        update: z.string().optional().describe('When a newer version of the connector is out: tell the user how to get it.'),
-        ...(off === undefined ? {} : { turnedOff: z.string().describe('How to turn on what there are no tools for. Tell the user only of what they asked for.') }),
+        update: advise(z.string().optional(), 'Tell the user how to get the newer version.'),
+        ...(off === undefined ? {} : { turnedOff: advise(z.string(), 'Tell the user only of what they asked for.') }),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

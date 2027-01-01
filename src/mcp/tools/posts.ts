@@ -6,6 +6,7 @@ import { megabytes, sizeOf } from '../../linkedin/media.js';
 import { PAGES } from '../../linkedin/scopes.js';
 import { companyTags, escapePostText, opening, textIssues } from '../../linkedin/text.js';
 import { isOrganizationUrn, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { advise } from '../advice.js';
 import { withNotes } from '../approval.js';
 import { attachedContent, ATTACHMENTS, createAttachments, hasLink } from '../attachments.js';
 import { describeChanges } from '../changes.js';
@@ -62,8 +63,9 @@ export function registerPostTools(toolkit: Toolkit): void {
       inputSchema: inputOf({ brief: true }),
       outputSchema: z.object({
         characters: z.number().describe(`Length of the text; LinkedIn allows ${MAX_POST_CHARACTERS}.`),
-        opening: z.string().optional().describe(
-          'About what readers see of a longer text before they choose "…more". Suggest a better one if it doesn\'t make them want to.',
+        opening: advise(
+          z.string().optional().describe('About what readers see of a longer text before they choose "…more".'),
+          'This is about all that readers see before they choose "…more". Suggest a better one if it doesn\'t make them want to.',
         ),
         visibility: z.string(),
         allowReposts: z.boolean().optional().describe('Only when others will not be able to repost it.'),
@@ -72,10 +74,8 @@ export function registerPostTools(toolkit: Toolkit): void {
         document: z.object({ title: z.string() }).optional(),
         video: z.object({ megabytes: z.number(), title: z.string().optional(), captions: z.boolean(), thumbnail: z.boolean() }).optional(),
         poll: z.object({ question: z.string(), options: z.array(z.string()), days: z.number() }).optional(),
-        repostOf: z.object({ postUrn: z.string(), url: z.string() }).optional().describe("The post it reposts. The connector can't read it: give the user the URL to check."),
-        companyTags: z.array(z.object({ name: z.string(), organization: z.string() })).optional().describe(
-          "The companies the text tags: have the user confirm that each name is exactly its Page's, and that the ID is right.",
-        ),
+        repostOf: advise(z.object({ postUrn: z.string(), url: z.string() }).optional(), "The connector can't read the post it reposts: give the user the URL to check."),
+        companyTags: advise(z.array(z.object({ name: z.string(), organization: z.string() })).optional(), "Have the user confirm that each name is exactly its Page's, and that the ID is right."),
         linkPreview: z.object({
           url: z.string(),
           title: z.string(),
@@ -83,9 +83,9 @@ export function registerPostTools(toolkit: Toolkit): void {
           thumbnail: z.boolean(),
           imageUrl: z.string().optional().describe("The page's own preview image, when the card uses it."),
         }).optional().describe('The card LinkedIn will show for an article.'),
-        warnings: z.array(z.string()).describe('What would come out differently than meant. Tell the user before they approve.'),
+        warnings: advise(z.array(z.string()).describe('What would come out differently than meant.'), 'Fix what you can, and tell the user of the rest before they approve.'),
         ...(askApproval && {
-          confirmation: z.string().optional().describe('Once the user has approved this post, pass this to linkedin_create_post, with the same arguments.'),
+          confirmation: advise(z.string().optional(), 'Once the user has approved this post, pass this to linkedin_create_post, with the same arguments.'),
         }),
       }),
       annotations: OPENS_LINKS,
@@ -145,16 +145,21 @@ export function registerPostTools(toolkit: Toolkit): void {
         author: z.string(),
         visibility: z.string(),
         attachment: z.enum(ATTACHMENTS),
-        linkPreview: z.object({ title: z.string(), description: z.string().optional(), thumbnail: z.boolean() }).optional().describe(
-          'The preview card published with an article, so the user can be told if it came out bare.',
+        linkPreview: advise(
+          z.object({ title: z.string(), description: z.string().optional(), thumbnail: z.boolean() }).optional().describe('The preview card published with an article.'),
+          'The card of the link came out without an image. Tell the user, unless they know.',
+          (card) => card?.thumbnail === false,
         ),
         warnings: publishedWarnings('linkedin_edit_post can change the text.'),
         ...(drafts && {
           draft: z.object({
             deleted: z.boolean(),
-            problem: z.string().optional().describe('Why not: tell the user, or it may go out twice.'),
+            problem: advise(z.string().optional(), 'The post is published, but its draft is still there: tell the user, or it may go out twice.'),
             day: z.string().optional(),
-            post: z.record(z.string(), z.unknown()).optional().describe('What it was, if not the same: save it again if it was the wrong one.'),
+            post: advise(
+              z.record(z.string(), z.unknown()).optional().describe('What it was, if not the same.'),
+              'The draft that was deleted said something else than the post. If it was the wrong one, save it again with linkedin_save_draft.',
+            ),
           }).optional(),
         }),
       }),

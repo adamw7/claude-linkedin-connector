@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { LinkedInClient } from '../../linkedin/client.js';
 import { LIST_PAGES } from '../../linkedin/scopes.js';
 import { organizationUrn, pageUrl } from '../../linkedin/urn.js';
+import { advise } from '../advice.js';
 import { mapParallel } from '../parallel.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -46,13 +47,17 @@ export function registerPageTools({ listsPages, organizations, pageNames, tool }
       inputSchema: z.object({}),
       outputSchema: z.object({
         pages: z.array(
-          z.object({
-            organization: z.string().describe('The URN of the Page.'),
-            name: z.string().optional().describe("Missing when LinkedIn doesn't tell it: have the user open the url to see which Page it is."),
-            url: z.string(),
-            roles: z.array(z.string()),
-            canPost: z.boolean().describe('Whether the member may post, comment and react as this Page.'),
-          }),
+          advise(
+            z.object({
+              organization: z.string().describe('The URN of the Page.'),
+              name: z.string().optional().describe("Missing when LinkedIn doesn't tell it."),
+              url: z.string(),
+              roles: z.array(z.string()),
+              canPost: z.boolean().describe('Whether the member may post, comment and react as this Page.'),
+            }),
+            "LinkedIn doesn't tell the name of those without one: have the user open the url to see which Page it is.",
+            ({ name }) => name === undefined,
+          ),
         ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
