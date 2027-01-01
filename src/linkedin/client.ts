@@ -105,13 +105,6 @@ export interface DailyCount {
 export type PageStatistics = Partial<Record<(typeof PAGE_COUNTS)[number], number>>;
 const PAGE_COUNTS = ['impressionCount', 'uniqueImpressionsCount', 'likeCount', 'commentCount', 'shareCount', 'clickCount'] as const;
 
-/** How many new followers a Page got on one day, YYYY-MM-DD, by themselves and through ads. */
-export interface FollowerGain {
-  day: string;
-  organic: number;
-  paid: number;
-}
-
 /** What LinkedIn sorts the followers of a Page by, with the field of each group that says which it is. */
 const AUDIENCES = {
   industry: ['followerCountsByIndustry', 'industry'],
@@ -128,13 +121,6 @@ export const AUDIENCE_KINDS = Object.keys(AUDIENCES) as AudienceKind[];
 export interface AudienceGroup {
   id: string;
   followers: number;
-}
-
-/** How often a Page was looked at on one day, YYYY-MM-DD, and by how many members, if LinkedIn says. */
-export interface PageVisits {
-  day: string;
-  views: number;
-  visitors?: number;
 }
 
 /** A reaction to a post of a Page or a comment on one, as far as LinkedIn tells; the time is in milliseconds. */
@@ -241,9 +227,9 @@ function timeIntervals({ from, until }: Period): string {
   return `timeIntervals=(timeRange:(${bounds.join(',')}),timeGranularityType:DAY)`;
 }
 
-/** An answer that may be one part of several, which its links then say. */
-type Paged = { paging?: { links?: Array<{ rel?: string }> } };
-const hasNext = ({ paging }: Paged): boolean => paging?.links?.some(({ rel }) => rel === 'next') ?? false;
+type Timed = { timeRange?: { start?: number } };
+/** The day, YYYY-MM-DD, that a Page's statistics are of; undefined when LinkedIn doesn't say. */
+const dayOf = ({ timeRange }: Timed): string | undefined => (timeRange?.start === undefined ? undefined : new Date(timeRange.start).toISOString().slice(0, 10));
 
 /** The kinds of media a post's content names only by their URN. */
 const MEDIA: Record<string, PostAttachment> = { image: 'image', document: 'document', video: 'video' };
@@ -263,6 +249,9 @@ function isoDay({ day, month, year }: LinkedInDate = {}): string | undefined {
   if (day === undefined || month === undefined || year === undefined) return undefined;
   return [String(year).padStart(4, '0'), ...[month, day].map((part) => String(part).padStart(2, '0'))].join('-');
 }
+
+/** What was counted for the member on a day. */
+type Counted = { count?: unknown; dateRange?: { start?: LinkedInDate } };
 
 /** The answers a list of days is read from at most, should LinkedIn give it in parts; its smallest have ten. */
 const MAX_DAILY_REQUESTS = 10;
@@ -290,7 +279,7 @@ export class LinkedInClient {
   }
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
-    return (await this.callForJson<LinkedInUserInfo>('GET', '/v2/userinfo', { versioned: false })).json;
+    return this.get('/v2/userinfo', { versioned: false });
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */
@@ -430,7 +419,7 @@ export class LinkedInClient {
 
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
-    return (await this.callForJson<{ status?: string }>('GET', `/rest/${kind}/${encodeURIComponent(urn)}`)).json.status;
+    return (await this.get<{ status?: string }>(`/rest/${kind}/${encodeURIComponent(urn)}`)).status;
   }
 
   /**
@@ -486,7 +475,7 @@ export class LinkedInClient {
   }
 
   /** The numbers of each day that `load` gives, one part of them after another, each from the one at `start` on. */
-  private async dailyCounts(load: (start: number) => Promise<{ elements: Array<{ count?: unknown; dateRange?: { start?: LinkedInDate } }>; more: boolean }>): Promise<DailyCount[]> {
+  private async dailyCounts(load: (start: number) => Promise<{ elements: Counted[]; more: boolean }>): Promise<DailyCount[]> {
     const days: DailyCount[] = [];
     let read = 0;
     for (let request = 0; request < MAX_DAILY_REQUESTS; request++) {
@@ -501,16 +490,13 @@ export class LinkedInClient {
     return days;
   }
 
-  private async postAnalytics(metric: PostMetric, aggregation: 'TOTAL' | 'DAILY', postUrn: string | undefined, period: Period, start = 0) {
-    type Element = { count?: unknown; dateRange?: { start?: LinkedInDate } };
+  private postAnalytics(metric: PostMetric, aggregation: 'TOTAL' | 'DAILY', postUrn: string | undefined, period: Period, start = 0) {
     const kind = postUrn?.startsWith('urn:li:ugcPost:') ? 'ugc' : 'share';
     const which = postUrn === undefined ? 'q=me' : `q=entity&entity=(${kind}:${encodeURIComponent(postUrn)})`;
     const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
-    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>(
-      'GET',
+    return this.list<Counted>(
       `/rest/memberCreator${metric.startsWith('VIDEO_') ? 'Video' : 'Post'}Analytics?${which}&queryType=${metric}&aggregation=${aggregation}${range}${start > 0 ? `&start=${start}` : ''}`,
     );
-    return { elements: json.elements ?? [], more: hasNext(json) };
   }
 
   /**
@@ -522,31 +508,29 @@ export class LinkedInClient {
     organization: string,
     { postUrns = [], period }: { postUrns?: string[]; period?: Period } = {},
   ): Promise<Array<{ postUrn?: string; day?: string; counts: PageStatistics }>> {
-    type Element = { share?: string; ugcPost?: string; timeRange?: { start?: number }; totalShareStatistics?: Record<string, unknown> };
+    type Element = { share?: string; ugcPost?: string; totalShareStatistics?: Record<string, unknown> } & Timed;
     const query = [`q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`];
     // The brackets LinkedIn documents for the latter, ugcPosts[0]=…, it refuses together with the protocol version sent with every request.
     if (postUrns.length > 0) query.push(`${postUrns[0]!.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${postUrns.map(encodeURIComponent).join(',')})`);
     if (period !== undefined) query.push(timeIntervals(period));
-    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityShareStatistics?${query.join('&')}`);
-    return (json.elements ?? []).map(({ share, ugcPost = share, timeRange, totalShareStatistics: given = {} }) => {
+    const { elements } = await this.list<Element>(`/rest/organizationalEntityShareStatistics?${query.join('&')}`);
+    return elements.map(({ share, ugcPost = share, timeRange, totalShareStatistics: given = {} }) => {
       // LinkedIn's own example of days spells one name differently.
       const numbers: Record<string, unknown> = { uniqueImpressionsCount: given.uniqueImpressionsCounts, ...given };
       const counts = Object.fromEntries(PAGE_COUNTS.flatMap((name) => (typeof numbers[name] === 'number' ? [[name, numbers[name]]] : [])));
-      return { ...(ugcPost !== undefined && { postUrn: ugcPost }), ...(timeRange?.start !== undefined && { day: new Date(timeRange.start).toISOString().slice(0, 10) }), counts };
+      const day = dayOf({ timeRange });
+      return { ...(ugcPost !== undefined && { postUrn: ugcPost }), ...(day !== undefined && { day }), counts };
     });
   }
 
   /** What was counted for the video of a Page's post, by its ugcPost URN; undefined when LinkedIn has nothing. */
   async getPageVideoStatistic(postUrn: string, metric: PageVideoMetric): Promise<number | undefined> {
-    const { json } = await this.callForJson<{ elements?: Array<{ value?: number }> }>('GET', `/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`);
-    const [total] = json.elements ?? [];
-    return total?.value;
+    return (await this.list<{ value?: number }>(`/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`)).elements[0]?.value;
   }
 
   /** How many follow the member. */
   async getOwnFollowerCount(): Promise<number | undefined> {
-    const { json } = await this.callForJson<{ elements?: Array<{ memberFollowersCount?: number }> }>('GET', '/rest/memberFollowersCount?q=me');
-    return json.elements?.[0]?.memberFollowersCount;
+    return (await this.list<{ memberFollowersCount?: number }>('/rest/memberFollowersCount?q=me')).elements[0]?.memberFollowersCount;
   }
 
   /**
@@ -554,39 +538,34 @@ export class LinkedInClient {
    * "daily followers count"; that it isn't how many there were on that day is from others who use it, and scripts/live-test.mjs checks it.
    */
   async getOwnFollowerGains(period: Period): Promise<DailyCount[]> {
-    type Element = { memberFollowersCount?: unknown; dateRange?: { start?: LinkedInDate } };
+    type Element = { memberFollowersCount?: unknown } & Pick<Counted, 'dateRange'>;
     return this.dailyCounts(async (start) => {
-      const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/memberFollowersCount?q=dateRange&dateRange=${dateRange(period)}${start > 0 ? `&start=${start}` : ''}`);
-      return { elements: (json.elements ?? []).map(({ memberFollowersCount: count, dateRange }) => ({ count, dateRange })), more: hasNext(json) };
+      const { elements, more } = await this.list<Element>(`/rest/memberFollowersCount?q=dateRange&dateRange=${dateRange(period)}${start > 0 ? `&start=${start}` : ''}`);
+      return { elements: elements.map(({ memberFollowersCount: count, dateRange }) => ({ count, dateRange })), more };
     });
   }
 
   /** How many follow a Page. */
   async getFollowerCount(organization: string): Promise<number | undefined> {
-    const { json } = await this.callForJson<{ firstDegreeSize?: number }>('GET', `/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`);
-    return json.firstDegreeSize;
+    return (await this.get<{ firstDegreeSize?: number }>(`/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`)).firstDegreeSize;
   }
 
-  /** The new followers of a Page on each day of a period, for its super admins only. LinkedIn has them from 12 months ago until two days ago. */
-  async getFollowerGains(organization: string, period: Required<Period>): Promise<FollowerGain[]> {
-    type Element = { timeRange?: { start?: number }; followerGains?: { organicFollowerGain?: number; paidFollowerGain?: number } };
+  /** The new followers of a Page on each day of a period, by themselves and through ads, for its super admins only. LinkedIn has them from 12 months ago until two days ago. */
+  async getFollowerGains(organization: string, period: Required<Period>): Promise<Array<{ day: string; organic: number; paid: number }>> {
+    type Element = { followerGains?: { organicFollowerGain?: number; paidFollowerGain?: number } } & Timed;
     const query = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}&${timeIntervals(period)}`;
-    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationalEntityFollowerStatistics?${query}`);
-    return (json.elements ?? []).flatMap(({ timeRange, followerGains }) =>
-      timeRange?.start === undefined || followerGains === undefined
-        ? []
-        : [{ day: new Date(timeRange.start).toISOString().slice(0, 10), organic: followerGains.organicFollowerGain ?? 0, paid: followerGains.paidFollowerGain ?? 0 }],
-    );
+    const { elements } = await this.list<Element>(`/rest/organizationalEntityFollowerStatistics?${query}`);
+    return elements.flatMap(({ timeRange, followerGains }) => {
+      const day = dayOf({ timeRange });
+      return day === undefined || followerGains === undefined ? [] : [{ day, organic: followerGains.organicFollowerGain ?? 0, paid: followerGains.paidFollowerGain ?? 0 }];
+    });
   }
 
   /** Who follows a Page, by what they have in common, the largest groups first; for its super admins only. LinkedIn gives 100 of each kind at most. */
   async getAudience(organization: string): Promise<Record<AudienceKind, AudienceGroup[]>> {
     type Group = { followerCounts?: { organicFollowerCount?: number } } & Record<string, unknown>;
-    const { json } = await this.callForJson<{ elements?: Array<Record<string, Group[] | undefined>> }>(
-      'GET',
-      `/rest/organizationalEntityFollowerStatistics?q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`,
-    );
-    const [all = {}] = json.elements ?? [];
+    const query = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`;
+    const [all = {}] = (await this.list<Record<string, Group[] | undefined>>(`/rest/organizationalEntityFollowerStatistics?${query}`)).elements;
     const groups = ([list, field]: readonly [string, string]) =>
       (all[list] ?? [])
         // This one has those won through ads too, unlike what its name says.
@@ -601,23 +580,24 @@ export class LinkedInClient {
     const nameOf = ({ name, defaultLocalizedName }: Named) => defaultLocalizedName?.value ?? Object.values(name?.localized ?? {})[0];
     if (kind === 'functions') {
       // It gives all of them, of which there are about 26, or one.
-      const { json } = await this.callForJson<{ elements?: Named[] }>('GET', '/v2/functions?start=0&count=100', { versioned: false });
-      return Object.fromEntries((json.elements ?? []).map((named) => [String(named.id), nameOf(named)]));
+      const { elements } = await this.list<Named>('/v2/functions?start=0&count=100', { versioned: false });
+      return Object.fromEntries(elements.map((named) => [String(named.id), nameOf(named)]));
     }
     const path = kind === 'geo' ? '/v2/geo' : '/v2/industryTaxonomyVersions/DEFAULT/industries';
-    const { json } = await this.callForJson<{ results?: Record<string, Named> }>('GET', `${path}?ids=List(${ids.join(',')})`, { versioned: false });
-    return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, named]) => [id, nameOf(named)]));
+    const { results } = await this.get<{ results?: Record<string, Named> }>(`${path}?ids=List(${ids.join(',')})`, { versioned: false });
+    return Object.fromEntries(Object.entries(results ?? {}).map(([id, named]) => [id, nameOf(named)]));
   }
 
-  /** How often a Page was looked at on each day of a period, for its super admins only. */
-  async getPageVisits(organization: string, period: Required<Period>): Promise<PageVisits[]> {
+  /** How often a Page was looked at on each day of a period, and by how many members, if LinkedIn says, for its super admins only. */
+  async getPageVisits(organization: string, period: Required<Period>): Promise<Array<{ day: string; views: number; visitors?: number }>> {
     type Views = { pageViews?: number; uniquePageViews?: number };
-    type Element = { timeRange?: { start?: number }; totalPageStatistics?: { views?: { allPageViews?: Views } } };
-    const { json } = await this.callForJson<{ elements?: Element[] }>('GET', `/rest/organizationPageStatistics?q=organization&organization=${encodeURIComponent(organization)}&${timeIntervals(period)}`);
-    return (json.elements ?? []).flatMap(({ timeRange, totalPageStatistics }) => {
+    type Element = { totalPageStatistics?: { views?: { allPageViews?: Views } } } & Timed;
+    const { elements } = await this.list<Element>(`/rest/organizationPageStatistics?q=organization&organization=${encodeURIComponent(organization)}&${timeIntervals(period)}`);
+    return elements.flatMap(({ timeRange, totalPageStatistics }) => {
       const { pageViews, uniquePageViews } = totalPageStatistics?.views?.allPageViews ?? {};
-      if (timeRange?.start === undefined || pageViews === undefined) return [];
-      return [{ day: new Date(timeRange.start).toISOString().slice(0, 10), views: pageViews, ...(uniquePageViews !== undefined && { visitors: uniquePageViews }) }];
+      const day = dayOf({ timeRange });
+      if (day === undefined || pageViews === undefined) return [];
+      return [{ day, views: pageViews, ...(uniquePageViews !== undefined && { visitors: uniquePageViews }) }];
     });
   }
 
@@ -625,16 +605,15 @@ export class LinkedInClient {
   async getPageRoles(): Promise<PageRole[]> {
     // LinkedIn's documentation names the Page both ways.
     type Element = { role?: string; organization?: string; organizationTarget?: string };
-    type Answer = { elements?: Element[] } & Paged;
     const roles: PageRole[] = [];
     for (let request = 0; request < MAX_ROLE_REQUESTS; request++) {
       const start = request * ROLES_PER_REQUEST;
-      const { json } = await this.callForJson<Answer>('GET', `/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
-      for (const { role, organization, organizationTarget } of json.elements ?? []) {
+      const { elements, more } = await this.list<Element>(`/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
+      for (const { role, organization, organizationTarget } of elements) {
         const page = organization ?? organizationTarget;
         if (page !== undefined && role !== undefined) roles.push({ organization: page, role });
       }
-      if (!hasNext(json)) break;
+      if (!more) break;
     }
     return roles;
   }
@@ -653,8 +632,8 @@ export class LinkedInClient {
       distribution?: { feedDistribution?: string };
     };
     const query = `author=${encodeURIComponent(organization)}&q=author&count=${count}&start=${start}&sortBy=CREATED`;
-    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/posts?${query}`, { restliMethod: 'FINDER' });
-    const posts = (json.elements ?? []).flatMap(({ id, commentary = '', visibility, publishedAt, lastModifiedAt, lifecycleStateInfo, content, reshareContext, distribution }) =>
+    const { elements, more } = await this.list<Element>(`/rest/posts?${query}`, { restliMethod: 'FINDER' });
+    const posts = elements.flatMap(({ id, commentary = '', visibility, publishedAt, lastModifiedAt, lifecycleStateInfo, content, reshareContext, distribution }) =>
       id === undefined
         ? []
         : [{
@@ -668,7 +647,7 @@ export class LinkedInClient {
             adOnly: distribution?.feedDistribution === 'NONE',
           }],
     );
-    return { posts, more: hasNext(json) };
+    return { posts, more };
   }
 
   /** `count` comments from the one at `start` on, on a post of a Page or, by its URN, under a comment on one, and whether there may be more. */
@@ -685,8 +664,7 @@ export class LinkedInClient {
       commentsSummary?: { aggregatedTotalComments?: number };
       content?: Array<{ type?: string }>;
     };
-    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>('GET', `/rest/socialActions/${encodeKey(target)}/comments?start=${start}&count=${count}`);
-    const elements = json.elements ?? [];
+    const { elements, more } = await this.list<Element>(`/rest/socialActions/${encodeKey(target)}/comments?start=${start}&count=${count}`);
     const comments = elements.flatMap(({ id, object, commentUrn, actor, message, created, lastModified, likesSummary, commentsSummary, content }) => {
       // LinkedIn documents this as the one that is always right.
       const urn = id !== undefined && object !== undefined ? `urn:li:comment:(${object},${id})` : commentUrn;
@@ -704,42 +682,38 @@ export class LinkedInClient {
       }];
     });
     // The end is where there are fewer than asked for, as LinkedIn doesn't always say so.
-    return { comments, more: hasNext(json) || elements.length >= count };
+    return { comments, more: more || elements.length >= count };
   }
 
   /** `count` reactions from the one at `start` on, the latest first, to a post of a Page or, by its URN, a comment on one, and whether there may be more. */
   async getReactions(target: string, start: number, count: number): Promise<{ reactions: PageReaction[]; more: boolean }> {
     type Element = { reactionType?: string; created?: { actor?: string; time?: number } };
-    const { json } = await this.callForJson<{ elements?: Element[] } & Paged>(
-      'GET',
-      `/rest/reactions/(entity:${encodeKey(target)})?q=entity&sort=(value:REVERSE_CHRONOLOGICAL)&start=${start}&count=${count}`,
-    );
-    const elements = json.elements ?? [];
+    const query = `q=entity&sort=(value:REVERSE_CHRONOLOGICAL)&start=${start}&count=${count}`;
+    const { elements, more } = await this.list<Element>(`/rest/reactions/(entity:${encodeKey(target)})?${query}`);
     const reactions = elements.flatMap(({ reactionType, created }) => (reactionType === undefined ? [] : [{ actor: created?.actor, type: reactionType, reactedAt: created?.time }]));
-    return { reactions, more: hasNext(json) || elements.length >= count };
+    return { reactions, more: more || elements.length >= count };
   }
 
   /** How many reactions of each type, as named by the API, a post of a Page or a comment on one has. */
   async getReactionCounts(target: string): Promise<Record<string, number>> {
-    const { json } = await this.callForJson<{ reactionSummaries?: Record<string, { count?: number }> }>('GET', `/rest/socialMetadata/${encodeKey(target)}`);
-    return Object.fromEntries(Object.entries(json.reactionSummaries ?? {}).flatMap(([type, { count }]) => (count === undefined ? [] : [[type, count]])));
+    const { reactionSummaries } = await this.get<{ reactionSummaries?: Record<string, { count?: number }> }>(`/rest/socialMetadata/${encodeKey(target)}`);
+    return Object.fromEntries(Object.entries(reactionSummaries ?? {}).flatMap(([type, { count }]) => (count === undefined ? [] : [[type, count]])));
   }
 
   /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */
   async getPageName(id: string): Promise<string | undefined> {
-    return (await this.callForJson<{ localizedName?: string }>('GET', `/rest/organizations/${id}`)).json.localizedName;
+    return (await this.get<{ localizedName?: string }>(`/rest/organizations/${id}`)).localizedName;
   }
 
   /** The names of Pages, by their numbers, whatever the member's role. LinkedIn refuses this to apps that are still in development. */
   async getPageNames(ids: string[]): Promise<Record<string, string | undefined>> {
-    const { json } = await this.callForJson<{ results?: Record<string, { localizedName?: string }> }>('GET', `/rest/organizationsLookup?ids=List(${ids.join(',')})`);
-    return Object.fromEntries(Object.entries(json.results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
+    const { results } = await this.get<{ results?: Record<string, { localizedName?: string }> }>(`/rest/organizationsLookup?ids=List(${ids.join(',')})`);
+    return Object.fromEntries(Object.entries(results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
   }
 
   /** The number and name of the Page whose address has this name of its own, whatever the member's role; undefined when there is none. */
   async findPage(vanityName: string): Promise<{ id: string; name?: string } | undefined> {
-    const { json } = await this.callForJson<{ elements?: Array<{ id?: number; localizedName?: string }> }>('GET', `/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`);
-    const [page] = json.elements ?? [];
+    const [page] = (await this.list<{ id?: number; localizedName?: string }>(`/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`)).elements;
     return page?.id === undefined ? undefined : { id: String(page.id), name: page.localizedName };
   }
 
@@ -755,6 +729,17 @@ export class LinkedInClient {
       return { status: response.status, json: json as T };
     };
     return this.authorized((token) => this.retrying(() => request(token)));
+  }
+
+  /** Reads what is at `path`. */
+  private async get<T extends object>(path: string, options?: Omit<CallOptions, 'interruptible'>): Promise<T> {
+    return (await this.callForJson<T>('GET', path, options)).json;
+  }
+
+  /** Reads a list, and whether there is more of it, which the answer's links say. */
+  private async list<Element>(path: string, options?: Omit<CallOptions, 'interruptible'>): Promise<{ elements: Element[]; more: boolean }> {
+    const { elements, paging } = await this.get<{ elements?: Element[]; paging?: { links?: Array<{ rel?: string }> } }>(path, options);
+    return { elements: elements ?? [], more: paging?.links?.some(({ rel }) => rel === 'next') ?? false };
   }
 
   /** Ends a request after `timeoutMs` and, when it is interruptible, as soon as the caller gives up. */

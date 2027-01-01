@@ -126,12 +126,14 @@ function commentIn(text: string): CommentThread | undefined {
   return { urn: `urn:li:comment:(${thread},${id})`, id, thread };
 }
 
-/** The error for `input`, which should name a comment; `purpose` is what for. */
-const unknownComment = (input: string, purpose: string) =>
-  new UserInputError(
+/** `comment`, which is what `input` names; fails when that can't be told. `purpose` is what it is needed for. */
+function told(comment: CommentThread | undefined, input: string, purpose: string): CommentThread {
+  if (comment) return comment;
+  throw new UserInputError(
     `Could not tell which comment "${input}" is. To ${purpose} a comment, pass its whole commentId, urn:li:comment:(…), ` +
       'or the link from "Copy link to comment" in the comment\'s menu on linkedin.com.',
   );
+}
 
 /**
  * The comment a reply goes under, from what commenting returned or a link to the comment. LinkedIn has one level of replies, so
@@ -140,9 +142,7 @@ const unknownComment = (input: string, purpose: string) =>
  */
 export function parseCommentThread(input: string, purpose: string): CommentThread {
   const text = decodePercent(input.trim()) ?? input.trim();
-  const comment = commentIn(parameter(text, 'commentUrn', 'dashCommentUrn') ?? text);
-  if (!comment) throw unknownComment(input, purpose);
-  return comment;
+  return told(commentIn(parameter(text, 'commentUrn', 'dashCommentUrn') ?? text), input, purpose);
 }
 
 /** The comment `input` names, which for a link to a reply is that reply, not the comment it answers; undefined when that can't be told, as from its number alone. */
@@ -157,11 +157,7 @@ export function findComment(input: string): CommentThread | undefined {
 }
 
 /** Like {@link parseCommentThread}, for an action on the comment itself, as {@link findComment} finds it. */
-export function parseComment(input: string, purpose: string): CommentThread {
-  const comment = findComment(input);
-  if (!comment) throw unknownComment(input, purpose);
-  return comment;
-}
+export const parseComment = (input: string, purpose: string): CommentThread => told(findComment(input), input, purpose);
 
 /** The address of a comment, as LinkedIn's own "Copy link to comment" writes it. */
 export function commentUrl({ thread, id, parentId }: CommentThread): string {

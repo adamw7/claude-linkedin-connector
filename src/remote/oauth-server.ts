@@ -14,7 +14,7 @@ import { HOMEPAGE } from '../version.js';
 import { AUTH_METHODS, GRANT_TYPES, redirectUriMatches, type ClientRegistry, type OAuthClient } from './clients.js';
 import { pkceChallenge, randomToken, safeEqual, type Sealer } from './crypto.js';
 import { pathOf, silentLogger, type Logger } from './logger.js';
-import type { Capability } from '../mcp/wording/types.js';
+import type { Capability, PageWording } from '../mcp/wording/types.js';
 import { pageWords, sendConsentPage, sendErrorPage } from './pages.js';
 import { Revocations } from './revocations.js';
 
@@ -200,6 +200,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const callbackUrl = endpoint('/oauth/callback');
   const secureCookies = config.publicUrl.protocol === 'https:';
   const cookieName = (name: string) => (secureCookies ? `__Host-${name}` : name);
+  /** Turns down a request made in a browser, with a page that says so. */
+  const showRefusal = (req: Request, res: Response, problem: keyof PageWording['problems'], error: string, reason: string, clientId?: string) => {
+    refused(req, error, reason, clientId);
+    sendErrorPage(res, pageWords(req, config.language), problem);
+  };
   const { clientId, clientSecret, scopes, oauthBaseUrl } = config;
   const linkedInApp: LinkedInOAuthApp = { clientId, clientSecret, scopes, oauthBaseUrl, fetch: options.fetch };
 
@@ -288,20 +293,15 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const formBody = express.urlencoded({ extended: false, limit: MAX_OAUTH_BODY, inflate: false });
 
   router.get('/authorize', async (req, res) => {
-    const words = pageWords(req, config.language);
     const query = req.query as Record<string, unknown>;
     const clientId = str(query.client_id);
     const redirectUri = str(query.redirect_uri);
-    if (!clientId || !redirectUri) {
-      refused(req, 'invalid_request', 'client_id or redirect_uri is missing.');
-      return sendErrorPage(res, words, 'incomplete');
-    }
+    if (!clientId || !redirectUri) return showRefusal(req, res, 'incomplete', 'invalid_request', 'client_id or redirect_uri is missing.');
     const client = await clientFor(req, clientId);
     if (!clientAccepts(client, redirectUri)) {
-      if (client) refused(req, 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
-      else refused(req, 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
       // Never redirect to an unverified URI: show the error here instead.
-      return sendErrorPage(res, words, 'unknownApp');
+      if (client) return showRefusal(req, res, 'unknownApp', 'invalid_redirect_uri', 'The redirect address is not one the client registered.', clientId);
+      return showRefusal(req, res, 'unknownApp', 'invalid_client', 'The client is unknown, or none of its redirect addresses are allowed.');
     }
     const state = str(query.state);
     const fail = (error: string, description: string) => {
@@ -321,7 +321,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const csrf = randomToken();
     setCookie(res, 'csrf', csrf, 'strict');
     sendConsentPage(res, {
-      words,
+      words: pageWords(req, config.language),
       client,
       redirectUri,
       consent: sealer.sign('consent', { req: request, csrf, exp: nowSeconds() + CONSENT_TTL_S } satisfies ConsentPayload),
@@ -331,7 +331,6 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   });
 
   router.post('/authorize', formBody, async (req, res) => {
-    const words = pageWords(req, config.language);
     const body = formOf(req);
     const csrf = str(body.csrf);
     const cookieCsrf = readCookie(req, cookieName('csrf'));
@@ -344,13 +343,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     clearCookie(res, 'csrf');
     const expired = !payload || payload.exp < nowSeconds();
     if (expired || !csrf || !cookieCsrf || !safeEqual(csrf, cookieCsrf) || !safeEqual(csrf, payload.csrf) || foreignOrigin) {
-      refused(req, 'invalid_request', 'The consent page expired or was not opened in this browser.');
-      return sendErrorPage(res, words, 'expired');
+      return showRefusal(req, res, 'expired', 'invalid_request', 'The consent page expired or was not opened in this browser.');
     }
     const request = payload.req;
     if (!clientAccepts(await clientFor(req, request.cid), request.ru)) {
-      refused(req, 'invalid_client', 'The client is no longer allowed.', request.cid);
-      return sendErrorPage(res, words, 'notAllowed');
+      return showRefusal(req, res, 'notAllowed', 'invalid_client', 'The client is no longer allowed.', request.cid);
     }
     if (body.decision !== 'approve') return sendBack(res, request, { error: 'access_denied', error_description: 'You declined access.' });
     const linkedInState = randomToken();
@@ -365,8 +362,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     const state = str(query.state);
     clearCookie(res, 'auth');
     if (!pending || pending.exp < nowSeconds() || !state || !safeEqual(state, pending.ls)) {
-      refused(req, 'invalid_request', 'The sign-in expired or was not started in this browser.');
-      return sendErrorPage(res, pageWords(req, config.language), 'signInExpired');
+      return showRefusal(req, res, 'signInExpired', 'invalid_request', 'The sign-in expired or was not started in this browser.');
     }
     const request = pending.req;
     const requestId = req.get('x-request-id');

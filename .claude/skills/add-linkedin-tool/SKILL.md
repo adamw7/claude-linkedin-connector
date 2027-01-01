@@ -35,8 +35,8 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 ## 1. API call: `src/linkedin/client.ts`
 
-- Add one method to `LinkedInClient` per endpoint, on the private `callForJson` (or `call` when the body isn't
-  needed). They add the headers, retry with another API version on a 426 and turn failures into `LinkedInApiError`.
+- Add one method to `LinkedInClient` per endpoint, on the private `list` (for an answer with `elements`), `get` (for another
+  read), `callForJson` (for an answer to anything else) or `call` (when the body isn't needed). They add the headers, retry with another API version on a 426 and turn failures into `LinkedInApiError`.
 - Pass `interruptible: true` only for reads and uploads. A request that changes something the user would see must run
   to its end once sent: stopping it wouldn't tell whether it took effect.
 - URNs are built and parsed in `src/linkedin/urn.ts`. `encodeURIComponent` them in paths and queries.
@@ -45,7 +45,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 ## 2. Tool: `src/mcp/tools/`
 
 Register it with `tool(name, { title, description, inputSchema, outputSchema, annotations }, async (args, { connect, approve, reserve, signal, report }) => …)`
-in the file for its area. A new area gets a `register…Tools(toolkit)` called from `src/mcp/server.ts`. Shared code is in
+in the file for its area. A new area gets a `register…Tools(toolkit)` of its own, listed in `REGISTER` in `src/mcp/server.ts`. Shared code is in
 `inputs.ts` and `toolkit.ts`, which puts together `run-tool.ts`, `sessions.ts`, `actors.ts` and `uploads.ts`; the handler returns the structured result and throws on failure.
 
 **Input**

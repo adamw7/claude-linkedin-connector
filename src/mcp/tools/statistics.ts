@@ -113,8 +113,7 @@ class Findings {
 
 /** Whom LinkedIn is asked, which it may have been a while ago. */
 class Source {
-  /** Once LinkedIn's limit is reached, other requests would only be refused too. */
-  limit: unknown;
+  private limit: unknown;
 
   constructor(
     readonly client: LinkedInClient,
@@ -126,7 +125,27 @@ class Source {
   ask<T>(question: readonly unknown[], load: () => Promise<T>): Promise<T> {
     return this.cache.of(this.session, question, this.freshness, load);
   }
+
+  /** Runs `count` for each of these metrics; returns the failures, the first one first, which don't take the other numbers with them. */
+  async each<Name extends Metric>(names: Name[], count: (name: Name) => Promise<void>): Promise<Array<{ name: Name; error: unknown }>> {
+    const failures: Array<{ name: Name; error: unknown }> = [];
+    await mapParallel(names, PARALLEL_REQUESTS, async (name) => {
+      try {
+        // Once LinkedIn's limit is reached, other requests would only be refused too.
+        if (this.limit !== undefined) throw this.limit;
+        await count(name);
+      } catch (error) {
+        if (!concernsOne(error)) throw error;
+        if (error instanceof LinkedInApiError && error.status === 429) this.limit = error;
+        failures.push({ name, error });
+      }
+    });
+    return failures;
+  }
 }
+
+/** Whether only some days count. */
+const isLimited = ({ from, until }: Period): boolean => from !== undefined || until !== undefined;
 
 /** Which posts and which days the numbers are of. */
 interface Question {
@@ -170,55 +189,38 @@ const isEmpty = ({ counts, videos }: OfPage): boolean => counts.length + videos.
 /** Why nothing that was asked for can be counted. */
 const nothingToCount = ({ missing = [] }: Findings) => new UserInputError(missing.map(({ metrics, reason }) => `${metrics.join(', ')}: ${reason}`).join(' '));
 
-/** Adds the numbers of the video of a Page's post; returns the failures, which don't take the other numbers with them. */
+/** Adds the numbers of the video of a Page's post; returns the failures. */
 async function addPageVideo(source: Source, postUrn: string, videos: VideoMetric[], findings: Findings, describe: (error: unknown) => string): Promise<unknown[]> {
-  const failures: unknown[] = [];
-  await mapParallel(videos, PARALLEL_REQUESTS, async (name) => {
-    try {
-      if (source.limit !== undefined) throw source.limit;
-      const metric = PAGE_VIDEO_METRICS[name];
-      const count = await source.ask(['page video', metric, postUrn], () => source.client.getPageVideoStatistic(postUrn, metric));
-      if (count === undefined) findings.lacks([name], 'LinkedIn has no numbers for this: the post has no video, or nobody has played it in the past six months.');
-      else findings.add(name, inSeconds(name, count));
-    } catch (error) {
-      if (!concernsOne(error)) throw error;
-      if (error instanceof LinkedInApiError && error.status === 429) source.limit = error;
-      failures.push(error);
-      findings.lacks([name], describe(error));
-    }
+  const failures = await source.each(videos, async (name) => {
+    const metric = PAGE_VIDEO_METRICS[name];
+    const count = await source.ask(['page video', metric, postUrn], () => source.client.getPageVideoStatistic(postUrn, metric));
+    if (count === undefined) findings.lacks([name], 'LinkedIn has no numbers for this: the post has no video, or nobody has played it in the past six months.');
+    else findings.add(name, inSeconds(name, count));
   });
-  return failures;
+  for (const { name, error } of failures) findings.lacks([name], describe(error));
+  return failures.map(({ error }) => error);
 }
 
 /** How the member's own posts did, each metric with a request of its own: one that fails doesn't take the others with it. */
 async function ownStatistics(source: Source, { names, postUrn, period, daily }: Question, describe: (error: unknown) => string): Promise<Findings> {
   const findings = new Findings();
   const own = countable(names, isOwn, "LinkedIn counts this only for a Page's posts. linkClicks has the clicks on links in the user's own.", findings);
-  const inPeriod = period.from !== undefined || period.until !== undefined;
   const ofPost = (name: Metric): name is OwnMetric => postUrn !== undefined || !isOfVideos(name);
   const single = countable(own, ofPost, SINGLE_POSTS_ONLY, findings);
-  const ever = (name: Metric): name is OwnMetric => !inPeriod || !ONLY_IN_ALL.has(name);
+  const ever = (name: Metric): name is OwnMetric => !isLimited(period) || !ONLY_IN_ALL.has(name);
   const counted = countable(single, ever, 'LinkedIn counts this only in all. Leave out from, to and daily.', findings);
   const byDay = (name: Metric): name is OwnMetric => !daily || !(NOT_BY_DAY.has(name) || (name === 'impressions' && postUrn !== undefined));
   const asked = countable(counted, byDay, `LinkedIn doesn't count this by day${postUrn === undefined ? '' : ' for a single post'}. Leave out daily to get it for the whole period.`, findings);
-  const failures: Array<{ name: OwnMetric; error: unknown }> = [];
-  await mapParallel(asked, PARALLEL_REQUESTS, async (name) => {
-    try {
-      if (source.limit !== undefined) throw source.limit;
-      const [metric] = METRICS[name];
-      if (daily) {
-        for (const { day, count } of await source.ask(['days', metric, postUrn, period], () => source.client.getDailyPostStatistic(metric, postUrn, period))) {
-          findings.add(name, count);
-          findings.addDay(day, name, count);
-        }
-      } else {
-        const count = await source.ask(['sum', metric, postUrn, period], () => source.client.getPostStatistic(metric, postUrn, period));
-        if (count !== undefined) findings.add(name, inSeconds(name, count));
+  const failures = await source.each(asked, async (name) => {
+    const [metric] = METRICS[name];
+    if (daily) {
+      for (const { day, count } of await source.ask(['days', metric, postUrn, period], () => source.client.getDailyPostStatistic(metric, postUrn, period))) {
+        findings.add(name, count);
+        findings.addDay(day, name, count);
       }
-    } catch (error) {
-      if (!concernsOne(error)) throw error;
-      if (error instanceof LinkedInApiError && error.status === 429) source.limit = error;
-      failures.push({ name, error });
+    } else {
+      const count = await source.ask(['sum', metric, postUrn, period], () => source.client.getPostStatistic(metric, postUrn, period));
+      if (count !== undefined) findings.add(name, inSeconds(name, count));
     }
   });
   if (failures.length === asked.length) throw failures[0]!.error;
@@ -239,7 +241,7 @@ async function pageStatistics(source: Source, organization: string, { names, pos
     return findings;
   }
   // Numbers by day are always of a period.
-  const inPeriod = period.from !== undefined || period.until !== undefined;
+  const inPeriod = isLimited(period);
   const which = { ...(postUrn !== undefined && { postUrns: [postUrn] }), ...(inPeriod && { period }) };
   const answers = await source.ask(['page', organization, which], () => source.client.getPageStatistics(organization, which)).catch((error: unknown) => {
     // Without any of its video, there is nothing to give.
@@ -480,8 +482,8 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       const { client, session } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
       const source = new Source(client, session, statisticsCache, new Freshness(args.refresh));
       const explain = (error: unknown, urn = postUrn) => explainRefusal(error, urn, organization && describePage(organization), listsPages);
+      const describe = (urn?: string) => (error: unknown) => describeError(explain(error, urn), mode);
       if (postUrns !== undefined) {
-        const describe = (urn: string) => (error: unknown) => describeError(explain(error, urn), mode);
         const compared = await (
           organization === undefined ? compareOwn(source, postUrns, question, describe) : comparePage(source, organization, postUrns, names, videosOff, describe)
         ).catch((error: unknown) => {
@@ -491,9 +493,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
         return { organization, from, to, posts, countedAt: source.freshness.countedAt };
       }
       const findings = await (
-        organization === undefined
-          ? ownStatistics(source, question, (error) => describeError(explain(error), mode))
-          : pageStatistics(source, organization, question, videosOff, (error) => describeError(explain(error), mode))
+        organization === undefined ? ownStatistics(source, question, describe()) : pageStatistics(source, organization, question, videosOff, describe())
       ).catch((error: unknown) => {
         throw explain(error);
       });

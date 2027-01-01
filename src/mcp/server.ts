@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { COMMENTS, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
-import type { Mode } from './errors.js';
 import { type ConnectorOptions, localFolders } from './options.js';
 import { registerPrompts } from './prompts.js';
 import { createToolkit } from './toolkit.js';
@@ -23,11 +22,22 @@ import { mentionOff } from './turned-off.js';
 
 export type { ConnectorOptions, ToolCallEvent } from './options.js';
 
-function instructions(mode: Mode, scopes: string[], engagement: boolean, reading: string, history: boolean, folders: string | undefined, askApproval: boolean, update: string | undefined, drafts: boolean, uploads: boolean): string {
+/** Registers the tools, in the order Claude gets them in. */
+const REGISTER = [
+  registerProfileTools, registerConnectionTools, registerPostTools, registerUploadTools, registerDraftTools, registerPostListTool, registerCommentListTool,
+  registerCompanyTools, registerStatisticsTools, registerFollowerTools, registerEngagementTools, registerPageTools, registerPageReadingTools, registerSignInTools,
+];
+
+function instructions(options: ConnectorOptions): string {
+  const { mode, scopes, history, drafts, uploadPage, askApproval = true } = options;
+  const folders = localFolders(options);
+  const update = options.updateNotice?.();
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (engagement ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
-      reading,
+      (scopes.includes(COMMENTS.scope) || scopes.includes(PAGES.scope) ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
+      statisticsOf(scopes) +
+      followersOf(scopes) +
+      readingOf(scopes),
     // Near the start: Claude Code cuts instructions off after 4,096 characters, and before version 2.1.296 after 2,048.
     ...mentionOff(scopes),
     askApproval
@@ -50,7 +60,7 @@ function instructions(mode: Mode, scopes: string[], engagement: boolean, reading
     "Images, documents and videos the user attached to the chat can't be passed to these tools: only their contents reach you, not the file. " +
       (folders !== undefined
         ? `Ask the user to save the file in one of the folders local files may come from (${folders}) and pass its name or path.`
-        : uploads
+        : uploadPage
           ? 'Give the user a page to upload it on with linkedin_get_upload_link, or ask for a link to the file itself.'
           : 'Ask the user for a link to the file itself.'),
     mode === 'local'
@@ -76,27 +86,9 @@ function statisticsOf(scopes: string[]): string {
 
 /** Builds the MCP server exposing the LinkedIn tools. */
 export function createConnectorServer(options: ConnectorOptions): McpServer {
-  const { mode, history } = options;
-  const engagement = options.scopes.includes(COMMENTS.scope) || options.scopes.includes(PAGES.scope);
-  const server = new McpServer(
-    { name: NAME, title: 'LinkedIn', version: VERSION },
-    { instructions: instructions(mode, options.scopes, engagement, statisticsOf(options.scopes) + followersOf(options.scopes) + readingOf(options.scopes), history !== undefined, localFolders(options), options.askApproval !== false, options.updateNotice?.(), options.drafts !== undefined, options.uploadPage !== undefined) },
-  );
+  const server = new McpServer({ name: NAME, title: 'LinkedIn', version: VERSION }, { instructions: instructions(options) });
   const toolkit = createToolkit(server, options);
-  registerProfileTools(toolkit);
-  registerConnectionTools(toolkit);
-  registerPostTools(toolkit);
-  registerUploadTools(toolkit);
-  registerDraftTools(toolkit);
-  registerPostListTool(toolkit);
-  registerCommentListTool(toolkit);
-  registerCompanyTools(toolkit);
-  registerStatisticsTools(toolkit);
-  registerFollowerTools(toolkit);
-  registerEngagementTools(toolkit);
-  registerPageTools(toolkit);
-  registerPageReadingTools(toolkit);
-  registerSignInTools(toolkit);
+  for (const register of REGISTER) register(toolkit);
   registerPrompts(server, toolkit);
   return server;
 }
