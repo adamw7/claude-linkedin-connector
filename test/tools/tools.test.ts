@@ -270,7 +270,9 @@ describe('tool list', () => {
     const mention = (list: string) =>
       `Turned off, so there are no tools for it: ${list}. If the user asks for any of this, don't say that it can't be done: linkedin_auth_status says how to turn it on. Otherwise, don't bring it up.`;
     const first =
-      "LinkedIn app needs the Community Management API first, which LinkedIn grants on application (on the app's Products tab at https://www.linkedin.com/developers/apps): with one of these on, signing in fails without it.";
+      'LinkedIn app needs the Community Management API first: with one of these on, signing in fails without it. ' +
+      'They can only apply for it with an app without other products, so not with one that has those for signing in and posting: it takes a second app. ' +
+      "Whether signing in works once it is granted isn't confirmed yet, so tell the user before they apply, and give them https://github.com/adamw7/claude-linkedin-connector/issues/184.";
     const off = await harness();
     // The second line, as Claude Code cuts off what is too long.
     expect(off.client.getInstructions()!.split('\n')[1]).toBe(

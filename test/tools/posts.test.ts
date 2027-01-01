@@ -30,7 +30,13 @@ describe('linkedin_create_post', () => {
     const h = await harness();
     h.linkedin.refuse('/v2/userinfo', 403, 'Not enough permissions');
     const result = await call(h, 'linkedin_create_post', { text: 'Hello' });
-    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('"openid" and "profile" scopes') });
+    expect(result).toMatchObject({
+      isError: true,
+      text: expect.stringContaining(
+        'the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. ' +
+          "If LinkedIn doesn't let you add it, as the app has the Community Management API, use another app.",
+      ),
+    });
     expect(h.linkedin.posts).toHaveLength(0);
   });
 

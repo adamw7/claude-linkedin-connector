@@ -1,5 +1,5 @@
 import { FEATURES, READ_PAGE_COMMENTS } from '../linkedin/scopes.js';
-import { NAME } from '../version.js';
+import { HOMEPAGE, NAME } from '../version.js';
 import type { Mode } from './errors.js';
 import { settingName } from './options.js';
 
@@ -33,7 +33,8 @@ export function turnedOff(mode: Mode, scopes: string[]): string | undefined {
   if (off.length === 0) return undefined;
   const settings = off.map((feature) => `${settingName(mode, feature)} for ${feature.gives}`).join('; ');
   return (
-    `These settings are off: ${settings}. ${mode === 'local' ? 'Their' : "The server's"} LinkedIn app needs the Community Management API first, which LinkedIn grants on application ` +
-    `(on the app's Products tab at https://www.linkedin.com/developers/apps): with one of these on, signing in fails without it. ${HOW[mode]}`
+    `These settings are off: ${settings}. ${mode === 'local' ? 'Their' : "The server's"} LinkedIn app needs the Community Management API first: with one of these on, signing in fails without it. ` +
+    "They can only apply for it with an app without other products, so not with one that has those for signing in and posting: it takes a second app. " +
+    `Whether signing in works once it is granted isn't confirmed yet, so tell the user before they apply, and give them ${HOMEPAGE}/issues/184. ${HOW[mode]}`
   );
 }

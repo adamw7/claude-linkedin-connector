@@ -116,11 +116,13 @@ a setting:
 | statistics of the user's own posts | **Post statistics** (`LINKEDIN_STATISTICS`) |
 | how many people follow the user | **Profile statistics** (`LINKEDIN_PROFILE_STATISTICS`) |
 
-Say which one it takes, and that their LinkedIn app needs the **Community Management API** first, which LinkedIn grants
-on application: signing in fails with a setting on but without it. They turn it on in the settings of the Claude Desktop
-extension or the Claude Code plugin, with `npx claude-linkedin-connector@latest setup --yes` and the option named like
-the variable (`--list-pages`) if `setup` added the connector, or elsewhere by setting the variable to `true`. Then they
-sign in again.
+Say which one it takes, and that it needs LinkedIn's **Community Management API** first: signing in fails with a setting
+on but without it. They can only apply for that with an app without other products, so it takes a second one, and it
+isn't confirmed yet that signing in works once it is granted: before they apply, give them
+https://github.com/adamw7/claude-linkedin-connector/issues/184. They turn the setting on in the settings of the Claude
+Desktop extension or the Claude Code plugin, with `npx claude-linkedin-connector@latest setup --yes` and the option
+named like the variable (`--list-pages`) if `setup` added the connector, or elsewhere by setting the variable to `true`.
+Then they sign in again.
 
 ## Have it approved once
 

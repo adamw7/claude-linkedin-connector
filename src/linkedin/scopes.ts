@@ -1,4 +1,7 @@
-/** A feature of LinkedIn's Community Management API, which a yes/no setting turns on by adding its scope. */
+/**
+ * A feature of LinkedIn's Community Management API, which a yes/no setting turns on by adding its scope. LinkedIn takes applications for
+ * that product only from an app without others, so not from one with those of {@link PRODUCTS}.
+ */
 export interface Feature {
   scope: string;
   /** The setting's name in the Claude Desktop extension. */
@@ -49,6 +52,8 @@ export interface RefusedScope {
   product?: string;
   /** The setting that asked for it, when it is optional. */
   feature?: Feature;
+  /** The variables of the settings that are on but need the Community Management API, when `product` is one that LinkedIn may not add to an app with that. */
+  conflicting?: string[];
 }
 
 /**
@@ -63,5 +68,8 @@ export function refusedScope(error: string, description: string, requested: stri
   const scope = requested.find((name) => words.has(name));
   if (scope === undefined) return undefined;
   const feature = FEATURES.find((known) => known.scope === scope);
-  return { scope, product: feature ? 'Community Management API' : PRODUCTS[scope], feature };
+  if (feature) return { scope, product: 'Community Management API', feature };
+  const product = PRODUCTS[scope];
+  const variables = new Set(FEATURES.filter((known) => requested.includes(known.scope)).map(({ variable }) => variable));
+  return { scope, product, ...(product !== undefined && variables.size > 0 && { conflicting: [...variables] }) };
 }

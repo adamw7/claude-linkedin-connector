@@ -46,15 +46,20 @@ export function validateLoopbackRedirect(redirectUri: string): URL {
 const APPS = 'https://www.linkedin.com/developers/apps';
 
 /** What to do when LinkedIn won't authorize a scope because the app lacks its product; otherwise signing in just fails. */
-function refusedScopeHelp({ scope, product, feature }: RefusedScope): string {
+function refusedScopeHelp({ scope, product, feature, conflicting }: RefusedScope): string {
   if (feature) {
     return (
       `Your LinkedIn app doesn't have the Community Management API product, which "${feature.setting}" needs. ` +
-      `Turn that setting off (${feature.variable}, or remove ${scope} from LINKEDIN_SCOPES), or add the product to the app at ${APPS}; then sign in again.`
+      'You can only apply for that with an app without other products. ' +
+      `Turn that setting off (${feature.variable}, or remove ${scope} from LINKEDIN_SCOPES), then sign in again.`
     );
   }
+  const instead = conflicting
+    ? " If LinkedIn doesn't let you, as the app has the Community Management API, " +
+      `turn off what needs that (${conflicting.join(', ')}) and use the Client ID and Client Secret of another app.`
+    : '';
   return product
-    ? `Your LinkedIn app doesn't have the ${product} product: add it at ${APPS}, then sign in again.`
+    ? `Your LinkedIn app doesn't have the ${product} product: add it at ${APPS}, then sign in again.${instead}`
     : `Your LinkedIn app doesn't have the product that grants ${scope}: add that product at ${APPS}, or remove ${scope} from LINKEDIN_SCOPES; then sign in again.`;
 }
 

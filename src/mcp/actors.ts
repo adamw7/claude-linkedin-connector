@@ -41,7 +41,7 @@ export function createActors({ auth, scopes, askApproval = true }: ConnectorOpti
       if (error instanceof LinkedInApiError && error.status === 403) {
         throw explained(
           error,
-          'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again.',
+          'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. If LinkedIn doesn\'t let you add it, as the app has the Community Management API, use another app.',
         );
       }
       throw error;
