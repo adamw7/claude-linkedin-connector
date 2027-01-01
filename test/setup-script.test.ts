@@ -149,6 +149,9 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
     const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
     expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
+    // Blank ones mean the defaults, as for the connector.
+    expect(scopes(['--scopes', '', '--comments'])).toBe('openid profile email w_member_social w_member_social_feed');
+    expect(scopes(['--scopes', ' '])).toBe('openid profile email w_member_social');
     expect(scopes(['--list-pages', '--statistics'])).toBe('openid profile email w_member_social rw_organization_admin r_member_postAnalytics');
     expect(scopes(['--profile-statistics'])).toBe('openid profile email w_member_social r_member_profileAnalytics');
     expect(scopes(['--read-pages'])).toBe('openid profile email w_member_social r_organization_social r_organization_social_feed');

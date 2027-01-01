@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { STILL_CONNECTED_HINT } from '../src/auth/local-auth.js';
+import { STILL_CONNECTED_HINT } from '../src/auth/hints.js';
 import { VERSION } from '../src/version.js';
 import { runCli, RunningCli } from './helpers/cli.js';
 import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';

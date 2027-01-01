@@ -107,13 +107,21 @@ function list(env: Env, name: string): string[] | undefined {
   return raw === undefined ? undefined : raw.split(',').map((item) => item.trim()).filter(Boolean);
 }
 
+/** What a yes/no setting says, or undefined when it is neither. */
+function yesOrNo(raw: string): boolean | undefined {
+  const word = raw.toLowerCase();
+  if (['false', '0', 'no', 'off'].includes(word)) return false;
+  if (['true', '1', 'yes', 'on'].includes(word)) return true;
+  return undefined;
+}
+
 /** A yes/no setting; the Claude Desktop extension passes its checkboxes as "true" or "false". */
 function flag(env: Env, name: string, fallback = false): boolean {
-  const raw = value(env, name)?.toLowerCase();
+  const raw = value(env, name);
   if (raw === undefined) return fallback;
-  if (['false', '0', 'no', 'off'].includes(raw)) return false;
-  if (['true', '1', 'yes', 'on'].includes(raw)) return true;
-  throw new ConfigError(`${name} must be true or false, got "${value(env, name)}".`);
+  const answer = yesOrNo(raw);
+  if (answer === undefined) throw new ConfigError(`${name} must be true or false, got "${raw}".`);
+  return answer;
 }
 
 /** Where LinkedIn is, or a stand-in for tests. Tokens and the client secret go there, so only encrypted, except on this computer. */
@@ -166,12 +174,10 @@ function serverSecret(env: Env, name: string): string | undefined {
   return secret;
 }
 
-/** `true`/`false`, a hop count, or the subnets Express accepts (e.g. `loopback, 10.0.0.0/8`). */
+/** A hop count, which 0 and 1 are here, yes or no, or the subnets Express accepts (e.g. `loopback, 10.0.0.0/8`). */
 function trustProxy(raw: string | undefined): boolean | number | string {
-  const flag = raw?.toLowerCase();
-  if (raw === undefined || flag === 'false') return false;
-  if (flag === 'true') return true;
-  return /^\d+$/.test(raw) ? Number(raw) : raw;
+  if (raw === undefined) return false;
+  return /^\d+$/.test(raw) ? Number(raw) : (yesOrNo(raw) ?? raw);
 }
 
 /** Which redirect URIs clients may register. A prefix must reach into the path: `https://host*` would also allow `https://host.evil.example`. */

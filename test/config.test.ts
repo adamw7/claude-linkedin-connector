@@ -231,6 +231,11 @@ describe('configuration', () => {
     // As YAML and Python write them.
     expect(trusted('True')).toBe(true);
     expect(trusted('FALSE')).toBe(false);
+    // As the other yes/no settings take them, but for 0 and 1, which are numbers of proxies here.
+    for (const yes of ['yes', 'On']) expect(trusted(yes), yes).toBe(true);
+    for (const no of ['No', 'off']) expect(trusted(no), no).toBe(false);
+    expect(trusted('0')).toBe(0);
+    expect(trusted('1')).toBe(1);
     expect(trusted('12')).toBe(12);
     expect(trusted('10.0.0.0/8')).toBe('10.0.0.0/8');
     expect(trusted('loopback, 10.0.0.0/8')).toBe('loopback, 10.0.0.0/8');

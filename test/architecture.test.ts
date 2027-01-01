@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { projectFiles, type FileInfo } from 'archunit';
+import { extractGraph, ImportKind, projectFiles, type FileInfo } from 'archunit';
 import { describe, expect, it } from 'vitest';
 
 // Architecture rules for src/, checked with ArchUnitTS. The intended layering, bottom to top:
@@ -25,6 +25,15 @@ const everyFile = (check: (file: FileInfo) => boolean, reason: string) => expect
 // ArchUnitTS reports every file as depending on itself, so a target pattern must leave out the source file.
 const srcExcept = (file: string) => new RegExp(`^src/(?!${file.replaceAll('.', '\\.')}$)`);
 
+/** The files of src/ that loading those in `folder` loads, through any number of imports. Type-only ones load nothing. */
+async function loadedFrom(folder: string): Promise<Set<string>> {
+  const edges = (await extractGraph()).filter(({ source, target, importKinds }) => source !== target && (!importKinds.includes(ImportKind.TYPE) || importKinds.includes(ImportKind.VALUE)));
+  const loaded = new Set(edges.map(({ source }) => source).filter((file) => file.startsWith(folder)));
+  // A set also goes through what is added to it meanwhile.
+  for (const file of loaded) for (const { source, target } of edges) if (source === file && target.startsWith('src/')) loaded.add(target);
+  return loaded;
+}
+
 describe('architecture', () => {
   // Builds the import graph of all of src/, which takes 5 to 15 seconds on a busy 4-core machine.
   it('has no circular dependencies', async () => {
@@ -49,6 +58,13 @@ describe('architecture', () => {
   )('keeps %s independent of %s', async (layer, other) => {
     await expect(projectFiles().inPath(layer).shouldNot().dependOnFiles().inPath(other)).toPassAsync();
   });
+
+  // The rules above see direct imports only, so the MCP server, which both modes share, could load local sign-in for a hint it shows.
+  it.each(['src/mcp/', 'src/remote/'])('keeps %s from loading local sign-in and storage, through other modules too', async (folder) => {
+    const loaded = [...(await loadedFrom(folder))].filter((file) => file.startsWith('src/auth/'));
+    expect(loaded).toContain('src/auth/hints.ts');
+    expect(loaded.filter((file) => !/\/(hints|member|status)\.ts$/.test(file))).toEqual([]);
+  }, 60_000);
 
   it('imports the composition root from nowhere', async () => {
     await expect(projectFiles().inPath(srcExcept('index.ts')).shouldNot().dependOnFiles().inPath('src/index.ts')).toPassAsync();
