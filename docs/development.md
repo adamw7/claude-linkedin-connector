@@ -158,6 +158,10 @@ The `Automerge` workflow squash-merges a pull request once `CI` and `Audit` have
 and `Live test` when their paths changed. A draft merges once it is marked ready: that runs `Audit` once more, which
 wakes `Automerge`. Pull requests from forks and those labelled `no-automerge` are left to a person.
 
+If `main` has moved on since, `Automerge` first merges it into the branch, as two changes can each pass and still break
+`main` together. The checks then run again, and the pull request merges once they pass. So pull before you push to a
+branch whose pull request is ready. If there are conflicts, `Automerge` fails and leaves them to you.
+
 It merges with the `AUTOMERGE_TOKEN` repository secret if set (a token allowed to merge pull requests and change
 workflows), else with `GITHUB_TOKEN`. That one can't merge changes to `.github/workflows/`, which then wait for a
 person, and its merges start no workflow, so `Automerge` dispatches `CI` on `main` itself. The workflow runs `main`'s
