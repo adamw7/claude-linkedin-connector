@@ -106,7 +106,9 @@ export function straightApostrophes(text: string): string {
 
 const HAS_UNSPACED = new RegExp(`[${UNSPACED_LETTERS}]`, 'u');
 /** Finds the words where no spaces do, by a dictionary; which one goes by the script, not by this locale. */
-const SEGMENTER = new Intl.Segmenter('en', { granularity: 'word' });
+const createSegmenter = () => new Intl.Segmenter('en', { granularity: 'word' });
+/** Made for the first text that needs it: that reads the dictionaries, for which every start of the connector would wait. */
+let segmenter: Intl.Segmenter | undefined;
 
 /** A word, and whether there is a space before it (or it is the first). */
 type Word = { text: string; spaced: boolean };
@@ -114,7 +116,7 @@ type Word = { text: string; spaced: boolean };
 const splitWords = (text: string): Word[] =>
   text.split(/\s+/).filter(Boolean).flatMap((word) =>
     HAS_UNSPACED.test(word)
-      ? Array.from(SEGMENTER.segment(word), ({ segment, index }) => ({ text: segment, spaced: index === 0 }))
+      ? Array.from((segmenter ??= createSegmenter()).segment(word), ({ segment, index }) => ({ text: segment, spaced: index === 0 }))
       : [{ text: word, spaced: true }],
   );
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { RememberedComment } from '../../auth/post-history.js';
 import { type ExportedComment, findCommentsExports, parseComments } from '../../linkedin/comments.js';
-import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/connections.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, listLimit, localDay } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -86,7 +86,7 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
       });
       // Newest first; the sort is stable, and comments without a time go last.
       const matches = merged(await history.comments(), exported)
-        .filter(({ text, commentedAt }) => matchesWords(foldField(text), query) && inPeriod(commentedAt && localDay(commentedAt), args.commentedAfter, args.commentedBefore))
+        .filter(({ text, commentedAt }) => hasWords(text, query) && inPeriod(commentedAt && localDay(commentedAt), args.commentedAfter, args.commentedBefore))
         .sort((a, b) => (b.commentedAt ?? '').localeCompare(a.commentedAt ?? ''));
       return {
         comments: matches.slice(0, args.limit),

@@ -52,7 +52,8 @@ export function* parseCsv(text: string, separator: (typeof SEPARATORS)[number] =
     } else if (char !== undefined) {
       if (char === separator) row.push(cell);
       else if (cell !== '' || row.length > 0) {
-        yield [...row, cell];
+        row.push(cell);
+        yield row;
         row = [];
       }
       cell = '';

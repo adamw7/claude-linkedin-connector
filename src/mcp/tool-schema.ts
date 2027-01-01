@@ -25,13 +25,21 @@ function shortened(schema: unknown, io: 'input' | 'output'): unknown {
   return Object.fromEntries(Object.entries(part).flatMap(([key, value]) => (isIdle(key, value, part, io) ? [] : [[key, shortened(value, io)]])));
 }
 
-/** `schema` as it is, but shorter when a client is told of it. */
-export function brief<Schema extends z.ZodType>(schema: Schema): Schema {
+/**
+ * What clients are told of the tools' schemas, by the tool and which of its schemas it is. A remote server makes the tools anew for
+ * each request, and working this out takes as long as all the rest of that. To share only between servers that have the same tools.
+ */
+export type ToolSchemas = Map<string, JsonSchema>;
+
+/** `schema` as it is, but shorter when a client is told of it; that is only worked out if `known` doesn't have it under `name`. */
+export function brief<Schema extends z.ZodType>(schema: Schema, name: string, known: ToolSchemas = new Map()): Schema {
   const standard = schema['~standard'];
-  const { input, output } = standard.jsonSchema;
-  const jsonSchema: typeof standard.jsonSchema = {
-    input: (options) => shortened(input(options), 'input') as JsonSchema,
-    output: (options) => shortened(output(options), 'output') as JsonSchema,
+  const shorter = (io: 'input' | 'output'): (typeof standard.jsonSchema)[typeof io] => (options) => {
+    const key = `${name} ${io} ${options.target}`;
+    const json = known.get(key) ?? (shortened(standard.jsonSchema[io](options), io) as JsonSchema);
+    known.set(key, json);
+    return json;
   };
+  const jsonSchema: typeof standard.jsonSchema = { input: shorter('input'), output: shorter('output') };
   return Object.create(schema, { '~standard': { value: { ...standard, jsonSchema } } }) as Schema;
 }

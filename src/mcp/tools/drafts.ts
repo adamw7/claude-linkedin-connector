@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/connections.js';
 import { checkOneAttachment } from '../attachments.js';
 import { given, isoDate, localDay, nonEmpty, shownLiterally } from '../inputs.js';
 import { postInput } from '../post-input.js';
@@ -72,7 +72,7 @@ export function registerDraftTools(toolkit: Toolkit): void {
       const query = foldText(args.query ?? '');
       const all = await drafts.list();
       const isDue = (day: string | undefined) => day !== undefined && day <= today;
-      const found = all.filter(({ day, post }) => (!args.due || isDue(day)) && matchesWords(foldField(post.text), query));
+      const found = all.filter(({ day, post }) => (!args.due || isDue(day)) && hasWords(post.text, query));
       return {
         today,
         drafts: found.map(({ id, day, ...draft }) => ({ draft: id, day, due: isDue(day) || undefined, ...draft })),

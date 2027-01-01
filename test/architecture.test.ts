@@ -77,6 +77,18 @@ describe('architecture', () => {
     expect(source.match(/^import\b.*$/gm)).toEqual(["import { NAME } from './version.js';", "import('./cli.js').catch((error: unknown) => {"]);
   });
 
+  // That has Node load its WebSocket client too, for which every start of a local server would wait. src/net/probe.ts is only loaded to diagnose one.
+  it("loads Node's HTTP modules only once they are needed, not with an import statement", async () => {
+    await everyFile(
+      (file) => file.path.endsWith('src/net/probe.ts') || notImporting(/^import (?!type\b).*'(?:node:)?https?'/m)(file),
+      'src/net/node-http.ts has node:http and node:https',
+    );
+    expect(readFileSync('src/net/probe.ts', 'utf8')).toMatch(/^import (?!type\b).*'(?:node:)?https?'/m);
+    const loaded = await loadedFrom('src/auth/');
+    expect(loaded).toContain('src/net/node-http.ts');
+    expect(loaded).not.toContain('src/net/probe.ts');
+  }, 60_000);
+
   it('never imports test code from src', async () => {
     await expect(projectFiles().inFolder('src/**').shouldNot().dependOnFiles().inFolder('test/**')).toPassAsync();
   });
