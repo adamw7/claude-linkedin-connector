@@ -1,12 +1,12 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
-import http from 'node:http';
-import https from 'node:https';
+import type { IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import { pipeline, type Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate, createZstdDecompress } from 'node:zlib';
 import { USER_AGENT } from '../version.js';
 import { embeddedIPv4 } from './address.js';
 import { isLoopbackUrl } from './loopback.js';
+import { nodeHttp, nodeHttps } from './node-http.js';
 import { isTlsVersionRefused, MIN_TLS_VERSION } from './tls.js';
 
 /** The URL is malformed, unreachable, too large, or points somewhere it may not. */
@@ -185,7 +185,7 @@ function statusMeaning(status: number): string {
   return status >= 500 ? ': the site has a problem. Try again later.' : '.';
 }
 
-async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes, truncate }: SafeFetchOptions): Promise<SingleResponse> {
+async function readResponse(response: IncomingMessage, url: URL, { maxBytes, truncate }: SafeFetchOptions): Promise<SingleResponse> {
   const { statusCode: status = 0, headers } = response;
   // An answer whose body isn't needed is hung up on: reading it to its end would download any amount, past `maxBytes`.
   if (status >= 300 && status < 400 && headers.location) {
@@ -231,7 +231,7 @@ async function readResponse(response: http.IncomingMessage, url: URL, { maxBytes
  * The proxy settings Node uses for requests to LinkedIn as well: HTTP_PROXY, HTTPS_PROXY and NO_PROXY when started with
  * NODE_USE_ENV_PROXY=1 (or --use-env-proxy), undefined otherwise.
  */
-const proxySettings = () => https.globalAgent.options.proxyEnv;
+const proxySettings = () => nodeHttps().globalAgent.options.proxyEnv;
 
 async function requestOnce(target: Target, options: SafeFetchOptions, deadline: number): Promise<SingleResponse> {
   const { url, upgraded } = target;
@@ -257,7 +257,7 @@ async function requestOnce(target: Target, options: SafeFetchOptions, deadline: 
   if (remaining <= 0) throw timedOut();
 
   return new Promise((resolve, reject) => {
-    const transport = url.protocol === 'https:' ? https : http;
+    const transport = url.protocol === 'https:' ? nodeHttps() : nodeHttp();
     const request = transport.request(
       url,
       {

@@ -18,6 +18,7 @@ import { errorKind } from '../mcp/errors.js';
 import { MediaBudget } from '../mcp/media-budget.js';
 import { createConnectorServer } from '../mcp/server.js';
 import { StatisticsCache } from '../mcp/statistics-cache.js';
+import type { ToolSchemas } from '../mcp/tool-schema.js';
 import { clientNetwork } from '../net/address.js';
 import { isLoopbackHostname, LOOPBACK_HOSTNAMES } from '../net/loopback.js';
 import { HOMEPAGE } from '../version.js';
@@ -211,6 +212,7 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   const mediaBudget = new MediaBudget(config.mediaMemoryBytes);
   const statisticsCache = new StatisticsCache();
   const keptMedia = new KeptMedia(MAX_KEPT_BYTES);
+  const toolSchemas: ToolSchemas = new Map();
   /** MCP requests that were malformed, unsupported or failed; warn, since most are a client's doing. */
   const mcpError = (error: Error) => logger('warn', 'mcp_error', { requestId: mcpRequestId.getStore(), error });
   /** The ID of the MCP request being served, as the SDK reports errors without saying which request they are about. */
@@ -241,6 +243,8 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
         keptMedia,
         account: grant && accountOf(grant),
         ...(grant && {
+          // Only with the upload page, without which the tools are others.
+          toolSchemas,
           uploadPage: uploadPageFor({ sealer, publicUrl: config.publicUrl, account: accountOf(grant), connection: connectionFromAuthInfo(ctx.authInfo!), grant }),
         }),
         // The audit trail: who called which tool and how it went. Never the arguments, which hold post text, nor

@@ -20,6 +20,18 @@ describe('linkedin_preview_post', () => {
     }
   });
 
+  it('refuses a link that looks like one to another site', async () => {
+    const h = await harness();
+    for (const url of ['https://linkedin.com@example.com/', 'https://linkedin.com:443@example.com/', 'https://:linkedin.com@example.com/']) {
+      const { isError, text } = await call(h, 'linkedin_create_post', { text: 'Read this', article: { url, title: 'News' } });
+      expect(isError).toBe(true);
+      expect(text).toContain(`article.url: "${url}" has a name before the site's, up to the @, which can hide where it leads. Pass the link without that.`);
+    }
+    expect(h.linkedin.requests).toHaveLength(0);
+    // As in the addresses of some blogs.
+    expect((await call(h, 'linkedin_preview_post', { text: 'Read this', article: { url: `${web.url}/@ada` } })).data!.linkPreview).toMatchObject({ url: `${web.url}/@ada` });
+  });
+
   it('checks a post without signing in or calling LinkedIn, and flags Markdown', async () => {
     const h = await harness({ auth: localAuth({ signedIn: false }) });
     const result = await call(h, 'linkedin_preview_post', { text: 'Big **news** from @Grace', visibility: 'CONNECTIONS' });

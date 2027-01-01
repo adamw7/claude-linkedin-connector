@@ -131,6 +131,8 @@ describe('parseConnections', () => {
 
   it('finds columns by name and keeps unrecognized dates as written', () => {
     const [connection] = parseConnections('Connected On,Last Name,First Name\nsometime,Doe,Jane');
+    const days = parseConnections('First Name,Last Name,Connected On\nA,L,15 Oct 2026\nB,L,sometime\nC,L,15 Oct 2026\nD,L,sometime\nE,L,16 Oct 2026');
+    expect(days.map(({ connectedOn }) => connectedOn)).toEqual(['2026-10-15', 'sometime', '2026-10-15', 'sometime', '2026-10-16']);
     expect(connection).toMatchObject({ name: 'Jane Doe', connectedOn: 'sometime', company: undefined });
   });
 

@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http';
+import type { IncomingMessage, RequestListener, Server, ServerResponse } from 'node:http';
 import { ConfigError, explained, sentence, UserInputError } from '../errors.js';
 import { decodeHtmlEntities, escapeHtml, page, type PageOutcome } from '../html.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, checkCredentials, exchangeAuthorizationCode, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
 import { refusedScope, type RefusedScope } from '../linkedin/scopes.js';
 import { isLoopbackUrl } from '../net/loopback.js';
+import { nodeHttp } from '../net/node-http.js';
 
 export interface LoopbackLoginOptions {
   app: LinkedInOAuthApp;
@@ -92,7 +93,7 @@ async function listen(redirect: URL, onRequest: RequestListener): Promise<Server
   const hosts = redirect.hostname === 'localhost' ? ['127.0.0.1', '::1'] : [redirect.hostname.replace(/^\[|\]$/g, '')];
   const servers: Server[] = [];
   for (const [index, host] of hosts.entries()) {
-    const server = createServer(onRequest);
+    const server = nodeHttp().createServer(onRequest);
     try {
       // Rejects with the 'error' the server emits instead of listening, such as EADDRINUSE.
       await once(server.listen(port, host), 'listening');

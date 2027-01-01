@@ -231,7 +231,9 @@ C4Component
 
 ## Module layering
 
-The code in `src/`, bottom to top; each layer may import only from layers below it.
+The code in `src/`, bottom to top; each layer may import only from layers below it, be it lazily, by a re-export or only a
+type. The test reads the layers from this table and the one in [`CLAUDE.md`](../CLAUDE.md): add a module that is in none of
+their folders to both.
 
 | Layer | Modules | Notes |
 |---|---|---|

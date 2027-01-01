@@ -28,7 +28,9 @@ node scripts/live-test.mjs  # dist/ against the real LinkedIn API; read-only wit
 
 ## Layout and layering
 
-Each layer imports only from layers below it; `test/architecture.test.ts` enforces this.
+Each layer imports only from layers below it; `test/architecture.test.ts` enforces this, by this table and the one in
+`docs/architecture.md`: a module in none of their folders has to be added to both. The test also has lists of the files that may
+open connections, use the disk or start programs.
 
 | Layer | Path | Rule |
 |---|---|---|

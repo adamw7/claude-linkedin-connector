@@ -120,8 +120,10 @@ export function createToolRunner(server: McpServer, options: ConnectorOptions, {
       options.track?.(call);
       return call;
     };
-    const inputSchema = brief(confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema);
+    const taken = confirms ? config.inputSchema.extend({ confirmation: confirmationField }) : config.inputSchema;
+    const inputSchema = brief(taken, `${name} arguments`, options.toolSchemas);
+    const outputSchema = brief(config.outputSchema, `${name} result`, options.toolSchemas);
     const description = approval === undefined ? config.description : `${config.description} ${askApproval ? CONNECTOR_ASKS : approval}`;
-    server.registerTool(name, { ...config, description, inputSchema, outputSchema: brief(config.outputSchema) }, callback as ToolCallback<typeof inputSchema>);
+    server.registerTool(name, { ...config, description, inputSchema, outputSchema }, callback as ToolCallback<typeof inputSchema>);
   };
 }
