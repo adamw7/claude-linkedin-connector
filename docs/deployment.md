@@ -220,6 +220,8 @@ sign-in itself to LinkedIn:
   accounts in `LINKEDIN_ALLOWED_MEMBERS` can connect. The list is checked on every request, so removing someone (and
   restarting) cuts them off. Anyone refused is told their member ID, which linkedin.com shows nowhere, to have it added.
   An email only matches an account's primary email, once LinkedIn has verified it.
+  With [what needs the Community Management API](../README.md#tools) turned on, LinkedIn tells no email addresses: list
+  member IDs. Someone who isn't on the list is told theirs when they try to connect.
 - **Reconnecting:** Claude asks you to reconnect when the access token expires with LinkedIn's, after at most 60 days,
   or when LinkedIn stops accepting it earlier, e.g. because you removed the app's access: the call that finds out fails,
   and later requests get `401`. Approved partners' apps get refresh tokens from LinkedIn, with which Claude renews the

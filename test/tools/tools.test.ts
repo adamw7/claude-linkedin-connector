@@ -88,11 +88,11 @@ describe('tool list', () => {
     // A remote server has no files of the user's, so there the export can be a link.
     expect((await offeredTools(await harness({ mode: 'remote' }))).linkedin_read_connections!.annotations).toEqual(opensLinks);
     const outputs = (name: string) => Object.keys(tools[name]!.outputSchema?.properties ?? {});
-    expect(outputs('linkedin_preview_post')).toEqual(['characters', 'opening', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
-    expect(outputs('linkedin_list_posts')).toEqual(['posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
-    expect(outputs('linkedin_edit_post')).toEqual(['updated', 'postUrn', 'url', 'previousText', 'warnings']);
+    expect(outputs('linkedin_preview_post')).toEqual(['notes', 'characters', 'opening', 'visibility', 'allowReposts', 'attachment', 'images', 'document', 'video', 'poll', 'repostOf', 'companyTags', 'linkPreview', 'warnings']);
+    expect(outputs('linkedin_list_posts')).toEqual(['notes', 'posts', 'matched', 'unconfirmed', 'export', 'unreadableExports']);
+    expect(outputs('linkedin_edit_post')).toEqual(['notes', 'updated', 'postUrn', 'url', 'previousText', 'warnings']);
     expect(outputs('linkedin_delete_post')).toEqual(['deleted', 'postUrn', 'text']);
-    expect(outputs('linkedin_get_post_statistics')).toEqual(['postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'posts', 'missing', 'countedAt']);
+    expect(outputs('linkedin_get_post_statistics')).toEqual(['notes', 'postUrn', 'url', 'organization', 'from', 'to', 'statistics', 'days', 'posts', 'missing', 'countedAt']);
   });
 
   it('has Claude ask before anything others see, reactions included', async () => {
@@ -197,8 +197,8 @@ describe('tool list', () => {
     const all = await offered([...new Set([...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES])]);
     const size = (value: unknown) => JSON.stringify(value).length;
     // Raise these for a new tool, and not for more words about the ones there are.
-    expect(size(await offered())).toBeLessThan(37_500);
-    expect(size(all)).toBeLessThan(64_000);
+    expect(size(await offered())).toBeLessThan(36_000);
+    expect(size(all)).toBeLessThan(63_000);
     for (const tool of all) expect(size(tool), tool.name).toBeLessThan(6_500);
 
     // Without what neither Claude nor its app goes by.
@@ -271,8 +271,9 @@ describe('tool list', () => {
       `Turned off, so there are no tools for it: ${list}. If the user asks for any of this, don't say that it can't be done: linkedin_auth_status says how to turn it on. Otherwise, don't bring it up.`;
     const first =
       'LinkedIn app needs the Community Management API first: with one of these on, signing in fails without it. ' +
-      'They can only apply for it with an app without other products, so not with one that has those for signing in and posting: it takes a second app. ' +
-      "Whether signing in works once it is granted isn't confirmed yet, so tell the user before they apply, and give them https://github.com/adamw7/claude-linkedin-connector/issues/184.";
+      'LinkedIn gives it only to an app without other products, so not to one that has those for signing in and posting: it takes a second app, whose Client ID and Client Secret the connector then needs instead, and which does for signing in and posting too. ' +
+      'LinkedIn reviews the request first, and takes only registered organizations. ' +
+      'Nobody has confirmed yet that signing in with such an app works, so tell the user before they apply, and give them https://github.com/adamw7/claude-linkedin-connector/issues/184.';
     const off = await harness();
     // The second line, as Claude Code cuts off what is too long.
     expect(off.client.getInstructions()!.split('\n')[1]).toBe(
@@ -307,7 +308,7 @@ describe('tool list', () => {
     const status = async (h: Harness) => (await offeredTools(h)).linkedin_auth_status!;
     const [described, silent] = [await status(off), await status(all)];
     expect(described.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes, and how to turn on what is turned off.');
-    expect(described.outputSchema!.properties).toHaveProperty('turnedOff', { type: 'string', description: 'How to turn on what there are no tools for. Tell the user only of what they asked for.' });
+    expect(described.outputSchema!.properties).toHaveProperty('turnedOff', { type: 'string' });
     expect(silent.description).toBe('Reports whether LinkedIn is connected, as whom, until when, and with which scopes.');
     expect(silent.outputSchema!.properties).not.toHaveProperty('turnedOff');
   });

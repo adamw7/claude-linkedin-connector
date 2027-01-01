@@ -3,6 +3,7 @@ import { explained, LinkedInApiError, sentence } from '../../errors.js';
 import { READ_PAGE_COMMENTS, READ_PAGES } from '../../linkedin/scopes.js';
 import { plainPostText } from '../../linkedin/text.js';
 import { commentUrl, isOrganizationUrn, pageUrl, parseComment, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { advise } from '../advice.js';
 import { checkSamePost, given } from '../inputs.js';
 import { activityMixUp, pageRefusal } from '../post-refusals.js';
 import { reactionName } from '../reactions.js';
@@ -39,7 +40,10 @@ export function registerPageReadingTools({ readsPages, readsPageComments, listsP
               postUrn: z.string(),
               url: z.string(),
               text: z.string(),
-              tagsMembers: z.boolean().optional().describe("The text tags people, who are only named here. The connector can't tag them, so an edit would take their tags away: tell the user before one."),
+              tagsMembers: advise(
+                z.boolean().optional().describe('The text tags people, who are only named here.'),
+                "Posts with this tag people, who are only named in the text here. The connector can't tag them, so an edit takes their tags away: tell the user before you edit one.",
+              ),
               visibility: z.string().optional(),
               attachment: z.string().optional(),
               repostOf: z.string().optional(),

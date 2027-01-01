@@ -204,8 +204,14 @@ export async function harness(
 export async function call(h: Harness, name: string, args: Record<string, unknown> = {}) {
   const result = await h.client.callTool({ name, arguments: args });
   const text = (result.content as Array<{ type: string; text?: string }>)[0]?.text ?? '';
-  return { isError: result.isError === true, text, data: result.structuredContent as Record<string, any> | undefined };
+  const structured = result.structuredContent as Record<string, any> | undefined;
+  return { isError: result.isError === true, text, data: structured && withoutNotes(structured) };
 }
+
+const withoutNotes = ({ notes: _, ...data }: Record<string, any>): Record<string, any> => data;
+
+/** What Claude is told to do about the result of {@link call}, by field. */
+export const notesOn = async (...args: Parameters<typeof call>) => JSON.parse((await call(...args)).text).notes as Record<string, string> | undefined;
 
 /** What {@link call} gives for a call that fails with this message. */
 export const failsWith = (text: string) => ({ isError: true, data: undefined, text });

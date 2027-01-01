@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import type { Keychain } from './auth/keychain.js';
 import { ACCESS_TOKEN_HINT } from './auth/hints.js';
 import type { LocalAuth } from './auth/local-auth.js';
+import { lookUpMember } from './auth/member.js';
 import { checkCallback } from './auth/loopback-login.js';
 import type { CommonConfig, LocalConfig } from './config.js';
 import { LinkedInApiError, LinkedInOAuthError, sentence } from './errors.js';
 import { parseJson } from './json.js';
 import { LinkedInClient } from './linkedin/client.js';
+import { BASIC_PROFILE } from './linkedin/scopes.js';
 import { connectedDay, findConnectionsExports, parseConnections } from './linkedin/connections.js';
 import { MAX_EXPORT_BYTES } from './linkedin/data-export.js';
 import { readSource } from './linkedin/media.js';
@@ -158,7 +160,7 @@ async function signedIn({ config, auth, version, fetch }: Patient): Promise<Find
     if (!status.authenticated) return note(`Sign-in: ${sentence(status.message)}`);
     const { accessToken } = await auth.getSession();
     // Whether LinkedIn still takes it: it may have been revoked.
-    if (status.scopes.includes('openid')) await new LinkedInClient({ accessToken, version, apiBaseUrl: config.apiBaseUrl, fetch }).getUserInfo();
+    if (status.scopes.includes('openid') || status.scopes.includes(BASIC_PROFILE)) await lookUpMember(new LinkedInClient({ accessToken, version, apiBaseUrl: config.apiBaseUrl, fetch }), status.scopes);
     return status.missingScopes ? note(`Sign-in: ${status.message}`) : fine(`Sign-in: ${status.message}`);
   } catch (error) {
     if (error instanceof LinkedInApiError && error.status === 401) {

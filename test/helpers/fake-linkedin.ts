@@ -27,6 +27,19 @@ export const API_BASE = 'https://api.linkedin.test';
 export const OAUTH_BASE = 'https://www.linkedin.test';
 const UPLOAD_BASE = 'https://upload.linkedin.test';
 
+/** The same member as LinkedIn tells of them with r_basicprofile, as in its documentation. */
+export const BASIC_MEMBER = {
+  id: 'abc123',
+  firstName: { localized: { en_GB: 'Ada' }, preferredLocale: { country: 'GB', language: 'en' } },
+  localizedFirstName: 'Ada',
+  lastName: { localized: { en_GB: 'Lovelace' }, preferredLocale: { country: 'GB', language: 'en' } },
+  localizedLastName: 'Lovelace',
+  headline: { localized: { en_GB: 'Analyst of engines' }, preferredLocale: { country: 'GB', language: 'en' } },
+  localizedHeadline: 'Analyst of engines',
+  vanityName: 'ada-lovelace',
+  profilePicture: { displayImage: 'urn:li:digitalmediaAsset:C4D00AAAAbBCDEFGhiJ' },
+};
+
 /** What `fetch` fails with when it can't reach a server, or loses the connection to it: `code` says why. */
 export const fetchFailed = (code: string, message = code): TypeError =>
   new TypeError('fetch failed', { cause: Object.assign(new Error(message), { code }) });
@@ -56,6 +69,8 @@ export class FakeLinkedIn {
   /** API versions LinkedIn accepts. */
   activeVersions = new Set<string>(['202609', '202610']);
   grantedScope = 'email,openid,profile,w_member_social';
+  /** Whether the app has the Community Management API, and so none of OpenID Connect. */
+  community = false;
   /** Whether the app is one of those LinkedIn gives refresh tokens. */
   givesRefreshTokens = false;
   /** Refresh tokens LinkedIn takes. */
@@ -205,7 +220,8 @@ export class FakeLinkedIn {
       return json(401, { status: 401, serviceErrorCode: 65601, code: 'REVOKED_ACCESS_TOKEN', message: 'The token used in the request has been revoked by the user' });
     }
 
-    if (path === '/v2/userinfo' && method === 'GET') return json(200, MEMBER);
+    if (path === '/v2/userinfo' && method === 'GET') return this.community ? json(403, { status: 403, message: 'Not enough permissions to access: userinfo.GET' }) : json(200, MEMBER);
+    if (path === '/v2/me' && method === 'GET') return this.community ? json(200, BASIC_MEMBER) : json(403, { status: 403, message: 'Not enough permissions to access: me.GET.NO_VERSION' });
 
     // Reference data, which has no versions.
     const listed = /^List\(([\d,]+)\)$/.exec(url.searchParams.get('ids') ?? '')?.[1]!.split(',');

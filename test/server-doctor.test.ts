@@ -1,7 +1,8 @@
 import dns from 'node:dns';
 import { type IncomingMessage, request, type ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, type RemoteConfig } from '../src/config.js';
+import { CLAUDE_REDIRECT_URIS, type RemoteConfig } from '../src/config.js';
+import { DEFAULT_SCOPES } from '../src/linkedin/scopes.js';
 import { ConfigError } from '../src/errors.js';
 import { ApiVersion } from '../src/linkedin/versions.js';
 import type { probe } from '../src/net/probe.js';

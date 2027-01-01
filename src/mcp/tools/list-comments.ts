@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { RememberedComment } from '../../auth/post-history.js';
 import { type ExportedComment, findCommentsExports, parseComments } from '../../linkedin/comments.js';
 import { foldText, hasWords } from '../../linkedin/connections.js';
+import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, listLimit, localDay } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -54,23 +55,33 @@ export function registerCommentListTool({ history, localFileDirs = [], tool, loa
       }),
       outputSchema: z.object({
         comments: z.array(
-          z.object({
-            commentId: z.string().optional().describe('With postUrn, what editing and deleting it need. When it is missing, have the user copy the link to the comment on LinkedIn.'),
-            postUrn: z.string().optional(),
-            url: z.string().describe("The comment's address, or only that of what it is on."),
-            actor: z.string().optional(),
-            text: z.string(),
-            commentedAt: z.string().optional(),
-            editedAt: z.string().optional(),
-            fromExport: z.boolean().optional().describe('It is only in the export, so it may have changed on linkedin.com since: have the user check before editing it.'),
-          }),
+          advise(
+            z.object({
+              commentId: z.string().optional().describe('With postUrn, what editing and deleting it need.'),
+              postUrn: z.string().optional(),
+              url: z.string().describe("The comment's address, or only that of what it is on."),
+              actor: z.string().optional(),
+              text: z.string(),
+              commentedAt: z.string().optional(),
+              editedAt: z.string().optional(),
+              fromExport: advise(
+                z.boolean().optional().describe('It is only in the export.'),
+                'Comments with this are only in the export, so they may have changed on linkedin.com since: have the user check before editing one.',
+              ),
+            }),
+            'To edit or delete one without a commentId, have the user copy the link to it on LinkedIn.',
+            ({ commentId }) => commentId === undefined,
+          ),
         ),
         matched: z.number().describe('Comments matching the filters.'),
         export: z.object({
           file: z.string(),
           latestCommentAt: z.string().optional().describe('When the newest comment in it was made. Later ones made elsewhere than with this connector are missing.'),
         }).optional(),
-        unreadableExports: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe("Newer files that look like an export but couldn't be read."),
+        unreadableExports: advise(
+          z.array(z.object({ file: z.string(), reason: z.string() })).optional(),
+          "These newer files look like an export but couldn't be read. Tell the user if a comment they look for is missing.",
+        ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

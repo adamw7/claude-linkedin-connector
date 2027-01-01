@@ -147,14 +147,14 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
 
   it('adds the scopes for --comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages', () => {
     const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
-    expect(scopes(['--comments', '--pages'])).toBe('openid profile email w_member_social w_member_social_feed w_organization_social');
+    expect(scopes(['--comments', '--pages'])).toBe('r_basicprofile w_member_social w_member_social_feed w_organization_social');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
     // Blank ones mean the defaults, as for the connector.
-    expect(scopes(['--scopes', '', '--comments'])).toBe('openid profile email w_member_social w_member_social_feed');
+    expect(scopes(['--scopes', '', '--comments'])).toBe('r_basicprofile w_member_social w_member_social_feed');
     expect(scopes(['--scopes', ' '])).toBe('openid profile email w_member_social');
-    expect(scopes(['--list-pages', '--statistics'])).toBe('openid profile email w_member_social rw_organization_admin r_member_postAnalytics');
-    expect(scopes(['--profile-statistics'])).toBe('openid profile email w_member_social r_member_profileAnalytics');
-    expect(scopes(['--read-pages'])).toBe('openid profile email w_member_social r_organization_social r_organization_social_feed');
+    expect(scopes(['--list-pages', '--statistics'])).toBe('r_basicprofile w_member_social rw_organization_admin r_member_postAnalytics');
+    expect(scopes(['--profile-statistics'])).toBe('r_basicprofile w_member_social r_member_profileAnalytics');
+    expect(scopes(['--read-pages'])).toBe('r_basicprofile w_member_social r_organization_social r_organization_social_feed');
     expect(scopes(['--scopes', 'openid,r_organization_social', '--read-pages'])).toBe('openid,r_organization_social r_organization_social_feed');
   });
 
@@ -183,7 +183,8 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(change(inUserScope(CURRENT), ['--yes', '--file-dirs', dir]).env).toEqual({ ...CURRENT, LINKEDIN_FILE_DIRS: dir });
       expect(change(inUserScope(CURRENT), ['--yes', '--pages']).env).toEqual({
         ...CURRENT,
-        LINKEDIN_SCOPES: `${CURRENT.LINKEDIN_SCOPES} w_organization_social`,
+        // What goes with an app for these, which has no other product.
+        LINKEDIN_SCOPES: 'r_basicprofile w_member_social w_member_social_feed w_organization_social',
       });
       expect(change(inUserScope(CURRENT), ['--yes'], { LINKEDIN_CLIENT_SECRET: 'new-secret' }).env).toEqual({
         ...CURRENT,
@@ -202,6 +203,14 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(change(inUserScope({ ...CURRENT, LINKEDIN_PROFILE_STATISTICS: 'true' }), ['--yes', '--no-profile-statistics']).env).toEqual(CURRENT);
       const reading = { ...CURRENT, LINKEDIN_SCOPES: `${CURRENT.LINKEDIN_SCOPES} r_organization_social r_organization_social_feed`, LINKEDIN_READ_PAGES: 'true' };
       expect(change(inUserScope(reading), ['--yes', '--no-read-pages']).env).toEqual(CURRENT);
+      // Back to what the app of someone who never had the Community Management API grants, and other scopes stay as they are.
+      const community = { ...CURRENT, LINKEDIN_SCOPES: 'r_basicprofile w_member_social w_member_social_feed rw_organization_admin' };
+      const scopes = (env: object, ...args: string[]) => change(inUserScope({ ...CURRENT, ...env }), ['--yes', ...args]).env!.LINKEDIN_SCOPES;
+      expect(scopes(community, '--no-list-pages')).toBe('r_basicprofile w_member_social w_member_social_feed');
+      expect(scopes(community, '--no-list-pages', '--no-comments')).toBe('openid profile email w_member_social');
+      expect(scopes(community, '--statistics')).toBe(`${community.LINKEDIN_SCOPES} r_member_postAnalytics`);
+      expect(scopes({ LINKEDIN_SCOPES: 'openid w_member_social' }, '--comments')).toBe('openid w_member_social w_member_social_feed');
+      expect(scopes({ LINKEDIN_SCOPES: 'openid w_member_social_feed' }, '--no-comments')).toBe('openid');
       const both = change(inUserScope(CURRENT), ['--yes', '--pages', '--no-pages']);
       expect(both.stderr).toContain('Pass either --pages or --no-pages, not both.');
       expect(both.env).toBeUndefined();
@@ -237,7 +246,6 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(change('{ not JSON', ['--yes']).stderr).toContain('Pass --client-id or set LINKEDIN_CLIENT_ID.');
     });
   });
-
   it('refuses to overwrite an existing server unless --yes is given', () => {
     const refused = setup([], { FAKE_EXISTS: '1' });
     expect(refused.status).toBe(1);
@@ -412,7 +420,7 @@ esac
       expect(stdout).toContain('Usage: claude-linkedin-connector setup [options]\n\nSteps: registers the MCP server');
       expect(stdout).toContain('"" restores the\n                           defaults\n  --scope <user|local>');
       expect(stdout).toContain('without asking\n  --no-login');
-      expect(stdout).toContain('with an app that has no other products.\nBefore you do, see https://github.com/adamw7/claude-linkedin-connector#tools\n');
+      expect(stdout).toContain('with an app that has no other products: use\nthe Client ID and Client Secret of that app then. Before you apply, see https://github.com/adamw7/claude-linkedin-connector#tools\n');
     });
   });
 
@@ -503,7 +511,17 @@ esac
     it('names the redirect URL and the product the options need', async () => {
       const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
       expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
-      expect(stdout).toContain('--comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages need\n     "Community Management API", which you can only apply for with an app without other products, so not\n     with this one: run setup without them, or signing in fails. See https://github.com/adamw7/claude-linkedin-connector#tools\n');
+      expect(stdout).toContain(
+        [
+          '  2. On the app\'s Products tab, request "Community Management API", and add nothing else: LinkedIn gives',
+          '     it only to an app without other products. It is enough to sign in and post, too. LinkedIn reviews the',
+          '     request first, and takes only registered organizations: see https://github.com/adamw7/claude-linkedin-connector#tools',
+          '     Until you have it, use an app with "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn", and',
+          '     run setup without --comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages.',
+          '  3. On its Auth tab, add this redirect URL, exactly as written:',
+          '',
+        ].join('\n'),
+      );
     });
 
     it('copies the redirect URL given, and says so only when it is on the clipboard of this computer', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PostHistory } from '../../auth/post-history.js';
 import { foldText, hasWords } from '../../linkedin/connections.js';
 import { type ExportedPost, findSharesExports, parseShares } from '../../linkedin/shares.js';
+import { advise } from '../advice.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, listLimit, localDay, nonEmpty } from '../inputs.js';
 import type { Toolkit } from '../toolkit.js';
@@ -52,23 +53,26 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
             attachment: z.string().optional(),
             publishedAt: z.string().optional(),
             editedAt: z.string().optional(),
-            fromExport: z.boolean().optional().describe(
-              "It is only in the export, so it may have changed on linkedin.com since: before editing it, have the user check there that it still says this.",
+            fromExport: advise(
+              z.boolean().optional().describe('It is only in the export.'),
+              'Posts with this are only in the export, so they may have changed on linkedin.com since: before editing one, have the user check there that it still says this.',
             ),
           }),
         ),
         matched: z.number().describe('Posts matching the filters.'),
-        unconfirmed: z.array(
-          z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }),
-        ).optional().describe(
-          "Posts that may or may not be on LinkedIn, as it never answered. Have the user look for them there before publishing one again.",
+        unconfirmed: advise(
+          z.array(z.object({ author: z.string(), text: z.string(), visibility: z.string(), attachment: z.string(), attemptedAt: z.string() }))
+            .optional()
+            .describe('Posts that may or may not be on LinkedIn, as it never answered.'),
+          'These may or may not be on LinkedIn, as it never answered. Have the user look for them there before publishing one again.',
         ),
         export: z.object({
           file: z.string(),
           latestPostAt: z.string().optional().describe('When its newest post was published: later ones made elsewhere are missing.'),
         }).optional().describe('The data export the other posts come from.'),
-        unreadableExports: z.array(z.object({ file: z.string(), reason: z.string() })).optional().describe(
-          "Newer files that look like an export but couldn't be read. Tell the user if a post they look for is missing.",
+        unreadableExports: advise(
+          z.array(z.object({ file: z.string(), reason: z.string() })).optional(),
+          "These newer files look like an export but couldn't be read. Tell the user if a post they look for is missing.",
         ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },

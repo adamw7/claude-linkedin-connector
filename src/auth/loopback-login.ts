@@ -47,20 +47,25 @@ export function validateLoopbackRedirect(redirectUri: string): URL {
 const APPS = 'https://www.linkedin.com/developers/apps';
 
 /** What to do when LinkedIn won't authorize a scope because the app lacks its product; otherwise signing in just fails. */
-function refusedScopeHelp({ scope, product, feature, conflicting }: RefusedScope): string {
-  if (feature) {
+function refusedScopeHelp({ scope, product, features, conflicts }: RefusedScope): string {
+  if (features) {
+    const what = features.map(({ setting }) => `"${setting}"`).join(', ') || scope;
+    const remove = `remove ${features.map((feature) => feature.scope).join(', ') || scope} from LINKEDIN_SCOPES`;
     return (
-      `Your LinkedIn app doesn't have the Community Management API product, which "${feature.setting}" needs. ` +
-      'You can only apply for that with an app without other products. ' +
-      `Turn that setting off (${feature.variable}, or remove ${scope} from LINKEDIN_SCOPES), then sign in again.`
+      `Your LinkedIn app doesn't have the ${product} product, which ${what} need${features.length > 1 ? '' : 's'}. ` +
+      'You can only apply for that with an app without other products: if you have one with it, enter the Client ID and Client Secret of that. ' +
+      `Otherwise ${features.length > 0 ? `turn that off (${features.map(({ variable }) => variable).join(', ')}, or ${remove})` : remove}. Then sign in again.`
     );
   }
-  const instead = conflicting
-    ? " If LinkedIn doesn't let you, as the app has the Community Management API, " +
-      `turn off what needs that (${conflicting.join(', ')}) and use the Client ID and Client Secret of another app.`
-    : '';
+  if (conflicts) {
+    return (
+      `Your LinkedIn app doesn't have the ${product} product, which an app with the Community Management API can't have. ` +
+      'Take openid, profile and email out of LINKEDIN_SCOPES and add r_basicprofile, or, if setup added the connector, run it again with --yes and the options of what you use, such as --comments. Then sign in again.'
+    );
+  }
+  const other = scope === 'w_member_social' ? '' : ' If you can\'t, as the app has the Community Management API, set LINKEDIN_SCOPES to "r_basicprofile w_member_social" instead.';
   return product
-    ? `Your LinkedIn app doesn't have the ${product} product: add it at ${APPS}, then sign in again.${instead}`
+    ? `Your LinkedIn app doesn't have the ${product} product: add it at ${APPS}, then sign in again.${other}`
     : `Your LinkedIn app doesn't have the product that grants ${scope}: add that product at ${APPS}, or remove ${scope} from LINKEDIN_SCOPES; then sign in again.`;
 }
 

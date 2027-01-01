@@ -5,6 +5,7 @@ import type { LinkedInClient, PageStatistics, PageVideoMetric, Period, PostMetri
 import { isFetchFailure, isTimeout } from '../../linkedin/network-failure.js';
 import { LIST_PAGES, READ_PAGES, STATISTICS } from '../../linkedin/scopes.js';
 import { parseWholePost, postUrl } from '../../linkedin/urn.js';
+import { advise } from '../advice.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { describeError } from '../errors.js';
 import { checkPeriod, checkStarted, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
@@ -441,7 +442,7 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
           .array(z.object({ postUrn: z.string(), url: z.string(), statistics: z.record(z.string(), z.number().optional()), missing }))
           .optional()
           .describe('The numbers of each post to compare, in the order they were given.'),
-        missing: missing.describe('Metrics there are no numbers of, and why. Tell the user; if it is worth trying again, ask for these only.'),
+        missing: advise(missing.describe('Metrics there are no numbers of, and why.'), 'There are no numbers of these. Tell the user why; if it is worth trying again, ask for these only.'),
         countedAt: z.string().optional().describe('When LinkedIn gave the oldest of these numbers, if not just now.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },

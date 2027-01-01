@@ -1,5 +1,5 @@
 import type { LinkedInSession } from '../auth/types.js';
-import { memberInfo } from '../auth/member.js';
+import { lookUpMember, memberInfo } from '../auth/member.js';
 import { explained, LinkedInApiError, sentence } from '../errors.js';
 import type { LinkedInClient } from '../linkedin/client.js';
 import { LIST_PAGES } from '../linkedin/scopes.js';
@@ -30,18 +30,18 @@ export function createActors({ auth, scopes, askApproval = true }: ConnectorOpti
   const memberUrn = async (client: LinkedInClient, session: LinkedInSession): Promise<string> => {
     if (session.memberId) return personUrn(session.memberId);
     try {
-      const info = await client.getUserInfo();
-      const member = memberInfo(info);
+      const member = memberInfo(await lookUpMember(client, session.scopes));
       await auth.rememberMember(member, session);
       // For the question to the user, which must read the same when the call comes again with the answer: they'd be asked twice otherwise.
       // Their ID is for the code that may come with it, which counts for this member only.
       Object.assign(session, { memberId: member.id, name: member.name, language: member.language });
-      return personUrn(info.sub);
+      return personUrn(member.id);
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 403) {
         throw explained(
           error,
-          'Could not look up your LinkedIn member ID: the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. If LinkedIn doesn\'t let you add it, as the app has the Community Management API, use another app.',
+          'Could not look up your LinkedIn member ID: the token has neither the "openid" and "profile" scopes nor "r_basicprofile". Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. ' +
+            'If LinkedIn doesn\'t let you add it, as the app has the Community Management API, make sure that LINKEDIN_SCOPES, if it is set, has r_basicprofile, and sign in again.',
         );
       }
       throw error;

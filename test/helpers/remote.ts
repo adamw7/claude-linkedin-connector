@@ -1,7 +1,8 @@
 import { request } from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { expect, onTestFinished } from 'vitest';
-import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES, type RemoteConfig } from '../../src/config.js';
+import { CLAUDE_REDIRECT_URIS, type RemoteConfig } from '../../src/config.js';
+import { DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
 import { ApiVersion } from '../../src/linkedin/versions.js';
 import { createRemoteApp, type RemoteApp } from '../../src/remote/app.js';
 import { API_BASE, FakeLinkedIn, OAUTH_BASE } from './fake-linkedin.js';

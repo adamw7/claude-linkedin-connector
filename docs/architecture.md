@@ -52,7 +52,7 @@ C4Container
   }
 
   System_Boundary(local, "Member's computer") {
-    ContainerDb(tokenFile, "Token, post history and drafts", "JSON, mode 0600", "token.json (encrypted, where there is a keychain), posts.json, drafts.json and update.json in ~/.config/claude-linkedin-connector/")
+    ContainerDb(tokenFile, "Token, post history and drafts", "JSON, mode 0600", "token.json (encrypted, where there is a keychain), posts.json, drafts.json, statistics.json and update.json in ~/.config/claude-linkedin-connector/")
     Container(stdio, "Local MCP server", "Node.js 24, stdio", "dist/index.js stdio|login|logout|status|doctor|setup; started by Claude Desktop / Claude Code or installed as an .mcpb extension")
     ContainerDb_Ext(files, "Member's files", "Folders in LINKEDIN_FILE_DIRS", "Images, documents and videos to post, and LinkedIn's data export")
     System_Ext(keychain, "System keychain", "macOS Keychain, a Linux keyring or Windows data protection; guards the key to the token")
@@ -108,6 +108,7 @@ C4Component
     Component(cli, "CLI / composition root", "src/cli.ts", "Parses the command, creates the other components and wires them together")
     Component(config, "Configuration", "src/config.ts", "Reads LINKEDIN_* environment variables")
     Component(history, "PostHistory", "src/auth/post-history.ts", "Remembers posts and comments published from this computer, posts LinkedIn never confirmed, and changes to others, as LinkedIn doesn't let apps read them; and the companies they tagged")
+    Component(statistics, "StatisticsFile", "src/auth/statistics-file.ts", "The statistics LinkedIn gave in the past hour, for all conversations")
   }
 
   Rel(claude, mcp, "Calls tools", "stdio")
@@ -118,6 +119,7 @@ C4Component
   Rel(doctor, localAuth, "Checks the sign-in")
   Rel(doctor, client, "Tests credentials, looks for data exports")
   Rel(mcp, drafts, "Saves, lists")
+  Rel(mcp, statistics, "Keeps, recalls")
   Rel(mcp, updates, "Passes on the notice")
   Rel(mcp, localAuth, "Gets session / starts login")
   Rel(mcp, client, "Posts, comments, reacts, reads statistics and exports")
@@ -130,6 +132,7 @@ C4Component
   Rel(store, keychain, "Stores / loads the key")
   Rel(history, tokenFile, "Reads / writes")
   Rel(drafts, tokenFile, "Reads / writes")
+  Rel(statistics, tokenFile, "Reads / writes")
   Rel(updates, tokenFile, "Remembers the last answer")
   Rel(updates, safeFetch, "Asks npm's registry")
   Rel(client, linkedin, "OAuth + REST", "HTTPS")
@@ -240,8 +243,8 @@ their folders to both.
 | Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts` | No project imports |
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, API versions, text escaping, link previews, media, the data export; the only code allowed to call the global `fetch`. `images.ts` converts each image in a thread of its own (`image-worker.ts`, with WebAssembly codecs); `kept-media.ts` keeps the results (`converted-images.ts`) and the files behind links (`downloads.ts`) for a while |
-| Local auth, config | `auth/`, `config.ts` | Token storage, post history, drafts, browser sign-in and the check for a new version; environment variables |
-| MCP | `mcp/` | Transport agnostic, so of `auth/` it loads only what both modes need (`hints.ts`, `member.ts`), and types. The tools in `tools/`, put together by `server.ts`, on what `toolkit.ts` gives them: running a call, the member's client, acting as them or a Page, uploads. Approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask) in their language (`wording/`), ready-made requests (`prompts.ts`), memory for media (`media-budget.ts`) |
+| Local auth, config | `auth/`, `config.ts` | Token storage, post history, drafts, statistics kept for a while, browser sign-in and the check for a new version; environment variables |
+| MCP | `mcp/` | Transport agnostic, so of `auth/` it loads only what both modes need (`hints.ts`, `member.ts`), and types. The tools in `tools/`, put together by `server.ts`, on what `toolkit.ts` gives them: running a call, the member's client, acting as them or a Page, uploads. Approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask) in their language (`wording/`), ready-made requests (`prompts.ts`), what Claude is to do about a result (`advice.ts`), memory for media (`media-budget.ts`) |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, upload page, logging, rate limits, turns for large requests; the only code allowed to use Express; never loads local sign-in or token storage, even through `mcp/` |
 | Diagnosis | `doctor.ts`, `server-doctor.ts` | What `doctor` checks: all layers of local mode; and a remote server, from outside (`net/probe.ts`) and, with its secret, by its own account (`remote/self-report.ts`) |
 | Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, `doctor`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |

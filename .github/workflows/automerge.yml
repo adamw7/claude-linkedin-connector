@@ -5,6 +5,9 @@ name: Automerge
 # before it is marked ready, so Audit runs once more then. (pull_request_target would hear of that by itself, but GitHub
 # blocks it by default in public repositories.) workflow_run runs main's copy of this file, never the branch's, so a
 # change to it applies from the pull request after the one that makes it.
+#
+# Two pull requests can each be green and still break main together. So when main has moved on, it first merges that into
+# the branch, and the checks run again, on what main would become.
 on:
   workflow_run:
     workflows: [CI, Audit, Setup script, Live test]
@@ -22,8 +25,11 @@ jobs:
   merge:
     name: Merge on green
     # Only a branch of this repository: a fork's author cannot push here, so must not be able to merge here either.
+    # After a dispatch too, which is how the checks run on a branch that was brought up to date.
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch != github.event.repository.default_branch)) &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
@@ -31,7 +37,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      # Reading the head's runs, and dispatching CI on main after a merge.
+      # Reading the head's runs, and dispatching them on a branch that was updated, and CI on main after a merge.
       actions: write
     defaults:
       run:
@@ -43,6 +49,8 @@ jobs:
       REQUIRED: ci.yml audit.yml
       # Run only when their paths change; when they ran on the head, they must pass too.
       REQUIRED_IF_RUN: setup-script.yml live-test.yml
+      # Gets the sign-in to LinkedIn when it is dispatched, which the code of a pull request must never have.
+      NEVER_DISPATCHED: live-test.yml
       # A token able to merge a change to .github/workflows/, which GITHUB_TOKEN never is, and whose merge starts the
       # push workflows on main itself. Optional.
       MERGE_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
@@ -54,7 +62,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           pr="$(gh pr list --state open --limit 100 \
-            --json number,headRefOid,isDraft,isCrossRepository,labels \
+            --json number,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,labels \
             --jq "map(select(.headRefOid == \"$SHA\" and (.isCrossRepository | not))) | first // empty")"
           if [ -z "$pr" ]; then
             echo "No open pull request has $SHA as its head; nothing to merge."
@@ -73,11 +81,12 @@ jobs:
 
           # The latest run of each workflow on this commit, not just the one that woke this job: another may still be
           # running, or have failed.
-          runs="$(gh api "repos/$GH_REPO/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
-            --jq .workflow_runs)"
+          runs="$(gh api "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100" --jq .workflow_runs)"
+          ran=()
           for workflow in $REQUIRED $REQUIRED_IF_RUN; do
             conclusion="$(jq -r --arg path ".github/workflows/$workflow" \
-              'map(select(.path == $path)) | sort_by(.created_at) | last
+              'map(select(.path == $path and (.event == "pull_request" or .event == "workflow_dispatch")))
+               | sort_by(.created_at) | last
                | if . == null then "not run" else .conclusion // "pending" end' <<<"$runs")"
             if [ "$conclusion" = "not run" ] && [[ " $REQUIRED_IF_RUN " == *" $workflow "* ]]; then
               continue
@@ -86,7 +95,34 @@ jobs:
               echo "$workflow is $conclusion on $SHA; #$number waits for it."
               exit 0
             fi
+            if [[ " $NEVER_DISPATCHED " != *" $workflow "* ]]; then ran+=("$workflow"); fi
           done
+
+          # Last, so that as little as possible can be merged between this and the merge.
+          base="$(jq -r .baseRefName <<<"$pr")"
+          behind="$(gh api "repos/$GH_REPO/compare/$base...$SHA" --jq .behind_by)"
+          if [ "$behind" != 0 ]; then
+            # Refused if a push landed meanwhile, whose own checks then wake this job, and if there are conflicts.
+            if ! gh api -X PUT "repos/$GH_REPO/pulls/$number/update-branch" -f expected_head_sha="$SHA" --silent; then
+              echo "::error::#$number is $behind commit(s) behind $base, which could not be merged into it. Do that by hand."
+              exit 1
+            fi
+            echo "#$number was $behind commit(s) behind $base. It merges once its checks pass on both together."
+            # A push made with GITHUB_TOKEN starts no workflow. GitHub answers before it has made the push.
+            if [ -z "$MERGE_TOKEN" ]; then
+              for _ in {1..30}; do
+                head="$(gh api "repos/$GH_REPO/pulls/$number" --jq .head.sha)"
+                if [ "$head" != "$SHA" ]; then break; fi
+                sleep 2
+              done
+              if [ "$head" = "$SHA" ]; then
+                echo "::error::GitHub has not updated #$number yet. Once it has, run ${ran[*]} on its branch by hand."
+                exit 1
+              fi
+              for workflow in "${ran[@]}"; do gh workflow run "$workflow" --ref "$(jq -r .headRefName <<<"$pr")"; done
+            fi
+            exit 0
+          fi
 
           # --match-head-commit refuses if a push landed after these runs. Tried again, since GitHub can fail for a moment
           # and nothing may wake this job for the head once more.

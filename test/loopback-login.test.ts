@@ -290,20 +290,40 @@ describe('LoopbackLogin', () => {
       expect(body).not.toContain('To try again');
       return error;
     };
+    const message = (scope: string, help: string) => `LinkedIn sign-in was not completed: Scope "${scope}" is not authorized for your application. ${help}`;
+    const other = 'You can only apply for that with an app without other products: if you have one with it, enter the Client ID and Client Secret of that. ';
     expect(await refused('w_member_social_feed')).toBe(
-      'LinkedIn sign-in was not completed: Scope "w_member_social_feed" is not authorized for your application. ' +
-        'Your LinkedIn app doesn\'t have the Community Management API product, which "Comments and reactions" needs. ' +
-        'You can only apply for that with an app without other products. ' +
-        'Turn that setting off (LINKEDIN_COMMENTS, or remove w_member_social_feed from LINKEDIN_SCOPES), then sign in again.',
+      message(
+        'w_member_social_feed',
+        `Your LinkedIn app doesn't have the Community Management API product, which "Comments and reactions" needs. ${other}` +
+          'Otherwise turn that off (LINKEDIN_COMMENTS, or remove w_member_social_feed from LINKEDIN_SCOPES). Then sign in again.',
+      ),
     );
-    const lacksSharing =
-      'LinkedIn sign-in was not completed: Scope "w_member_social" is not authorized for your application. ' +
-      `Your LinkedIn app doesn't have the Share on LinkedIn product: add it at ${apps}, then sign in again.`;
-    expect(await refused('w_member_social', [])).toBe(lacksSharing);
-    // LinkedIn may not add it to an app made for the settings that are on.
     expect(await refused('w_member_social')).toBe(
-      `${lacksSharing} If LinkedIn doesn't let you, as the app has the Community Management API, ` +
-        'turn off what needs that (LINKEDIN_COMMENTS, LINKEDIN_PAGES) and use the Client ID and Client Secret of another app.',
+      message(
+        'w_member_social',
+        `Your LinkedIn app doesn't have the Community Management API product, which "Comments and reactions", "Post as LinkedIn Pages" need. ${other}` +
+          'Otherwise turn that off (LINKEDIN_COMMENTS, LINKEDIN_PAGES, or remove w_member_social_feed, w_organization_social from LINKEDIN_SCOPES). Then sign in again.',
+      ),
+    );
+    expect(await refused('r_basicprofile', ['r_basicprofile'])).toBe(
+      message('r_basicprofile', `Your LinkedIn app doesn't have the Community Management API product, which r_basicprofile needs. ${other}Otherwise remove r_basicprofile from LINKEDIN_SCOPES. Then sign in again.`),
+    );
+    expect(await refused('w_member_social', [])).toBe(message('w_member_social', `Your LinkedIn app doesn't have the Share on LinkedIn product: add it at ${apps}, then sign in again.`));
+    // LinkedIn doesn't add these to an app for the settings that are on.
+    expect(await refused('openid')).toBe(
+      message(
+        'openid',
+        "Your LinkedIn app doesn't have the Sign In with LinkedIn using OpenID Connect product, which an app with the Community Management API can't have. " +
+          'Take openid, profile and email out of LINKEDIN_SCOPES and add r_basicprofile, or, if setup added the connector, run it again with --yes and the options of what you use, such as --comments. Then sign in again.',
+      ),
+    );
+    expect(await refused('openid', [])).toBe(
+      message(
+        'openid',
+        `Your LinkedIn app doesn't have the Sign In with LinkedIn using OpenID Connect product: add it at ${apps}, then sign in again. ` +
+          'If you can\'t, as the app has the Community Management API, set LINKEDIN_SCOPES to "r_basicprofile w_member_social" instead.',
+      ),
     );
     expect(await refused('r_ads')).toBe(
       'LinkedIn sign-in was not completed: Scope "r_ads" is not authorized for your application. ' +

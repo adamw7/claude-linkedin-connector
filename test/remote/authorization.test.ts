@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_REDIRECT_URIS, DEFAULT_SCOPES } from '../../src/config.js';
+import { CLAUDE_REDIRECT_URIS } from '../../src/config.js';
+import { COMMUNITY_SCOPES, DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
 import { WORDINGS } from '../../src/mcp/wording/index.js';
 import { FetchError } from '../../src/net/safe-fetch.js';
 import { fetchFailed, MEMBER } from '../helpers/fake-linkedin.js';
@@ -117,6 +118,9 @@ describe('authorization endpoint', () => {
     };
     const basics = ['See your name, email address and profile photo', 'Publish posts on your behalf, and edit or delete them'];
     expect(await consent(DEFAULT_SCOPES)).toEqual(basics);
+    const basicProfile = 'See your name, headline, profile photo and the address of your profile';
+    expect(await consent(COMMUNITY_SCOPES)).toEqual([basicProfile, basics[1]]);
+    expect(await consent([...DEFAULT_SCOPES, 'r_basicprofile'])).toEqual([basics[0], basicProfile, basics[1]]);
     expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
@@ -448,12 +452,15 @@ describe('authorization endpoint', () => {
       "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to turn off LINKEDIN_COMMENTS until it does.",
     );
     expect(await refuse('w_member_social')).toBe(
-      "This connector's LinkedIn app doesn't have the Share on LinkedIn product. Ask whoever runs the connector to add it or, " +
-        "if LinkedIn doesn't allow that as the app has the Community Management API, to turn off LINKEDIN_COMMENTS, LINKEDIN_PAGES and use another app.",
+      "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to turn off LINKEDIN_COMMENTS, LINKEDIN_PAGES until it does.",
+    );
+    expect(await refuse('openid')).toBe(
+      "This connector's LinkedIn app doesn't have the Sign In with LinkedIn using OpenID Connect product. Ask whoever runs the connector to " +
+        'take openid, profile and email out of LINKEDIN_SCOPES and add r_basicprofile, as an app with the Community Management API has no other product.',
     );
     expect(await refuse('r_ads')).toBe("This connector's LinkedIn app doesn't have the product that grants r_ads. Ask whoever runs the connector to add it.");
     expect(logged(remote, 'linkedin_scope_not_authorized')).toEqual(
-      ['w_member_social_feed', 'w_member_social', 'r_ads'].map((scope) => ({ level: 'warn', event: 'linkedin_scope_not_authorized', scope, clientId, requestId: expect.any(String) })),
+      ['w_member_social_feed', 'w_member_social', 'openid', 'r_ads'].map((scope) => ({ level: 'warn', event: 'linkedin_scope_not_authorized', scope, clientId, requestId: expect.any(String) })),
     );
   });
 
@@ -516,6 +523,35 @@ describe('authorization endpoint', () => {
     const landing = await approve(new Browser(), authorizeUrl(remote, { client_id: await registerClient(remote) }), { scope: 'w_member_social' });
     expect(landing.searchParams.get('code')).toBeTruthy();
     expect(remote.logs.filter((entry) => entry.level === 'warn')).toEqual([]);
+  });
+
+  it('signs in with an app that has only the Community Management API', async () => {
+    const scopes = [...COMMUNITY_SCOPES, 'w_member_social_feed'];
+    const remote = await startRemote({ scopes, allowedMembers: ['abc123'], askApproval: false });
+    Object.assign(remote.linkedin, { community: true, grantedScope: scopes.join(',') });
+    const { html } = await openConsent(remote, new Browser());
+    expect([...html.matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1])[0]).toBe('See your name, headline, profile photo and the address of your profile');
+    const landing = await approve(new Browser(), authorizeUrl(remote, { client_id: await registerClient(remote) }), { scope: scopes.join(' ') });
+    expect(landing.searchParams.get('code')).toBeTruthy();
+    expect(remote.linkedin.requests.map(({ url }) => url.pathname)).toEqual(['/oauth/v2/accessToken', '/v2/me']);
+    expect(remote.logs.filter((entry) => entry.level === 'warn')).toEqual([]);
+    expect(remote.logs).toContainEqual(expect.objectContaining({ event: 'member_authorized', member: 'abc123' }));
+    // By the email address, which such an app isn't told, nobody is known.
+    const byEmail = await startRemote({ scopes, allowedMembers: ['ada@example.com'] });
+    Object.assign(byEmail.linkedin, { community: true, grantedScope: scopes.join(',') });
+    const refused = await approve(new Browser(), authorizeUrl(byEmail, { client_id: await registerClient(byEmail) }), { scope: scopes.join(' ') });
+    expect(refused.searchParams.get('error_description')).toContain('add your LinkedIn member ID, abc123, to LINKEDIN_ALLOWED_MEMBERS');
+  });
+
+  it('logs why LinkedIn did not say who signed in to such an app', async () => {
+    const remote = await startRemote({ scopes: COMMUNITY_SCOPES, allowedMembers: ['abc123'] });
+    remote.linkedin.grantedScope = COMMUNITY_SCOPES.join(',');
+    const landing = await approve(new Browser(), authorizeUrl(remote, { client_id: await registerClient(remote) }), { scope: COMMUNITY_SCOPES.join(' ') });
+    // The fake's app has the other products here.
+    expect(landing.searchParams.get('code')).toBeTruthy();
+    remote.linkedin.refuse('/v2/', 403, 'Not enough permissions');
+    await approve(new Browser(), authorizeUrl(remote, { client_id: await registerClient(remote) }), { scope: COMMUNITY_SCOPES.join(' ') });
+    expect(remote.logs.filter((entry) => entry.level === 'warn').map(({ event }) => event)).toEqual(['linkedin_userinfo_failed', 'member_not_allowed']);
   });
 
   it('cuts off issued tokens when a member is removed from the allowlist', async () => {

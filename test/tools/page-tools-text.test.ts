@@ -26,6 +26,7 @@ describe('what Claude is told about the tools for Pages', () => {
       {
         "description": "Says how many follow a LinkedIn Page the signed-in member is super admin of, and how many new followers it got in a period, or on each day of it. LinkedIn doesn't tell who they are, but with audience, what they do and where. It counts new ones for the past 12 months, up to 2 days ago.",
         "gives": [
+          "notes object",
           "organization string",
           "followers number: How many follow the Page now.",
           "from string: The first day new followers were counted of, and to the last: LinkedIn may not have all that were asked for.",
@@ -37,7 +38,7 @@ describe('what Claude is told about the tools for Pages', () => {
           "days.date string",
           "days.organic number",
           "days.paid number: Through ads.",
-          "audience array: These can add up to fewer than there are, as only the largest groups are given.",
+          "audience array: The largest groups.",
           "audience.by string",
           "audience.groups array",
           "audience.groups.name string",
@@ -61,6 +62,7 @@ describe('what Claude is told about the tools for Pages', () => {
       {
         "description": "Says how often a LinkedIn Page the signed-in member is super admin of was looked at in a period, or on each day of it, and by how many members. That is the Page itself, not its posts. LinkedIn doesn't tell who they are.",
         "gives": [
+          "notes object",
           "organization string",
           "from string",
           "to string",
@@ -68,7 +70,7 @@ describe('what Claude is told about the tools for Pages', () => {
           "days array: With daily, the numbers of each day. Days LinkedIn gave none for are missing.",
           "days.date string",
           "days.views number",
-          "days.visitors number: How many members did: some come on several days, so adding the days up counts them more than once.",
+          "days.visitors number: How many members did.",
           "countedAt string: When LinkedIn gave the oldest of these numbers, if that was earlier in the past hour.",
         ],
         "takes": [
@@ -86,12 +88,13 @@ describe('what Claude is told about the tools for Pages', () => {
       {
         "description": "Lists the posts of a LinkedIn Page the signed-in member administers, newest first, with their URN and text, whoever published them and wherever. LinkedIn doesn't let apps read the member's own posts this way. Use it to find a post to edit or delete; to edit one, change the text it returns. linkedin_list_page_comments has the comments on one, and linkedin_list_page_reactions the reactions.",
         "gives": [
+          "notes object",
           "organization string",
           "posts array",
           "posts.postUrn string",
           "posts.url string",
           "posts.text string",
-          "posts.tagsMembers boolean: The text tags people, who are only named here. The connector can't tag them, so an edit would take their tags away: tell the user before one.",
+          "posts.tagsMembers boolean: The text tags people, who are only named here.",
           "posts.visibility string",
           "posts.attachment string",
           "posts.repostOf string",

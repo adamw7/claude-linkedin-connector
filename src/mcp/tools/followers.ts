@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LinkedInApiError, UserInputError } from '../../errors.js';
 import { AUDIENCE_KINDS, type AudienceGroup, type AudienceKind, type LinkedInClient } from '../../linkedin/client.js';
 import { LIST_PAGES, PROFILE_STATISTICS } from '../../linkedin/scopes.js';
+import { advise } from '../advice.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { checkPeriod, checkStarted, isoDate } from '../inputs.js';
 import { pageRefusal } from '../post-refusals.js';
@@ -77,7 +78,7 @@ function registerOwnFollowers({ statisticsCache, now, tool }: Toolkit): void {
         followers: z.number().optional().describe('How many follow them now.'),
         from: z.string(),
         to: z.string(),
-        gained: z.number().describe('New followers in that period, as far as LinkedIn has counted: the last days may be missing.'),
+        gained: advise(z.number().describe('New followers in that period.'), 'As far as LinkedIn has counted: the last days may be missing.'),
         days: z.array(z.object({ date: z.string(), gained: z.number() })).optional().describe('With daily, those of each day. Days LinkedIn gave no number for are missing.'),
         countedAt,
       }),
@@ -137,10 +138,13 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
         to: z.string(),
         gained: z.object(gained).describe('New followers in that period.'),
         days: z.array(z.object({ date: z.string(), ...gained })).optional().describe('With daily, those of each day.'),
-        audience: z
-          .array(z.object({ by: z.string(), groups: z.array(z.object({ name: z.string().optional(), urn: z.string().optional().describe("Only when LinkedIn doesn't tell the name."), followers: z.number() })) }))
-          .optional()
-          .describe('These can add up to fewer than there are, as only the largest groups are given.'),
+        audience: advise(
+          z
+            .array(z.object({ by: z.string(), groups: z.array(z.object({ name: z.string().optional(), urn: z.string().optional().describe("Only when LinkedIn doesn't tell the name."), followers: z.number() })) }))
+            .optional()
+            .describe('The largest groups.'),
+          'Only the largest groups are given, so these can add up to fewer followers than there are.',
+        ),
         countedAt,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -211,7 +215,7 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
         to: z.string(),
         views: z.number().describe('How often it was looked at in that period.'),
         days: z
-          .array(z.object({ date: z.string(), views: z.number(), visitors: z.number().optional().describe('How many members did: some come on several days, so adding the days up counts them more than once.') }))
+          .array(z.object({ date: z.string(), views: z.number(), visitors: advise(z.number().optional().describe('How many members did.'), "Some come on several days: don't add the days up, which would count them more than once.") }))
           .optional()
           .describe('With daily, the numbers of each day. Days LinkedIn gave none for are missing.'),
         countedAt,

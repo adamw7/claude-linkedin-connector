@@ -313,8 +313,8 @@ This has to be [turned on](../README.md#tools) too. Then ask, for example, "Whic
 - **To compare posts**, just ask: up to 20 at once, by how often they were shown, reactions and comments, if you don't
   name other numbers.
 - **If LinkedIn refuses one of these numbers**, you get the others.
-- **The numbers lag behind**, and can differ a little from linkedin.com's. The connector keeps them for an hour, unless
-  you ask for the very latest.
+- **The numbers lag behind**, and can differ a little from linkedin.com's. The connector keeps them for an hour, on
+  your own computer also for other conversations, unless you ask for the very latest.
 - **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them. Every number of each of your own
   posts takes one (for a Page, all but those of videos come together), so comparing many posts can use them up until
   midnight UTC.
@@ -402,7 +402,7 @@ for what is wrong. What comes up most:
 | Claude can't find a file, or may not read it | Save it in your Downloads folder and give its name, or [allow its folder](#files-claude-can-use) |
 | LinkedIn can't find a post, or refuses to repost, edit or delete it | Give Claude the post's embed code instead of its link: **Embed this post** in the post's menu |
 | Claude says it can't comment, act as a Page or see statistics | Ask it how to turn that on, or [see here](../README.md#tools), then sign in again |
-| Signing in fails since you turned one of these on | Turn it off again. It needs the Community Management API, which you [apply for with a second app](../README.md#tools) |
+| Signing in fails since you turned one of these on | Turn it off again, unless the Client ID and Client Secret are those of an app with the Community Management API: it takes [a second app](../README.md#tools) |
 | LinkedIn's rate limit was reached | Go on when Claude says, at the latest after midnight UTC. [Statistics](#how-your-posts-did) take the most requests |
 | No data export is found, or it lacks your posts or profile | Save the zip archive in your Downloads folder. Posts, comments and profile are only in the [larger archive](#get-your-data-export) |
 

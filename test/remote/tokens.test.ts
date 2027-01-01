@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SCOPES, type RemoteConfig } from '../../src/config.js';
+import type { RemoteConfig } from '../../src/config.js';
+import { DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
 import { fetchFailed } from '../helpers/fake-linkedin.js';
 import { approve, authorizeUrl, Browser, connect, obtainCode, pkce, postJson, REDIRECT, register, registerClient, token } from '../helpers/oauth-client.js';
 import { accessToken, approvedCallback, basic, logged, mcp, openConsent, ping, profile, refusals, type Remote, startRemote, submit } from '../helpers/remote.js';

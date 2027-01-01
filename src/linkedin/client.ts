@@ -21,6 +21,18 @@ export interface LinkedInUserInfo {
   locale?: { country?: string; language?: string } | string;
 }
 
+/** The profile of the authenticated member, as r_basicprofile gives it. Its photo is only named, not linked to. */
+export interface LinkedInBasicProfile {
+  id: string;
+  localizedFirstName?: string;
+  localizedLastName?: string;
+  localizedHeadline?: string;
+  /** The name in each language the member has given it in, and the one they use. */
+  firstName?: { preferredLocale?: { country?: string; language?: string } };
+  /** What the address of their profile ends in. */
+  vanityName?: string;
+}
+
 export type PostVisibility = 'PUBLIC' | 'CONNECTIONS';
 
 export type PostContent =
@@ -280,6 +292,11 @@ export class LinkedInClient {
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
     return this.get('/v2/userinfo', { versioned: false });
+  }
+
+  /** https://learn.microsoft.com/linkedin/shared/integrations/people/profile-api */
+  async getBasicProfile(): Promise<LinkedInBasicProfile> {
+    return this.get('/v2/me', { versioned: false });
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */

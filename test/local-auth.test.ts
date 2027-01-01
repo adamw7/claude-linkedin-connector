@@ -610,6 +610,18 @@ describe('LocalAuth', () => {
     expect(await signIn.store.read()).toMatchObject({ accessToken: 'li-token', member: { id: 'abc123', email: 'ada@example.com' } });
   });
 
+  it('signs in with an app that has only the Community Management API', async () => {
+    const scopes = ['r_basicprofile', 'w_member_social', 'w_member_social_feed'];
+    Object.assign(linkedin, { community: true, grantedScope: scopes.join(',') });
+    const signIn = auth({ redirectUri: await freeRedirect(), scopes });
+    const { authorizationUrl, completion } = await signIn.login();
+    expect(new URL(authorizationUrl).searchParams.get('scope')).toBe(scopes.join(' '));
+    expect(await signIn.finishLogin(callbackUrl(authorizationUrl, { code: 'li-code' }))).toBe('Ada Lovelace');
+    await completion;
+    expect(await signIn.store.read()).toMatchObject({ scopes, member: { id: 'abc123', name: 'Ada Lovelace', language: 'en' } });
+    expect(await signIn.status()).not.toHaveProperty('missingScopes');
+  });
+
   it('signs in with the address of the page a browser on another computer ended on', async () => {
     const signIn = auth({ redirectUri: await freeRedirect() });
     await expect(signIn.finishLogin('http://localhost/?code=li-code')).rejects.toThrow('No LinkedIn sign-in is waiting for this address');
