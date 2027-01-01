@@ -41,11 +41,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- A small AVIF image made for the purpose could take gigabytes of memory to convert. On a remote server, that could take the server down for everyone, also when
+  it was just the preview image of a page someone shared. Such images are now refused, and no image gets more memory than one of the largest size allowed
+  needs. Only 0.9.0 has this problem: if you run a remote server, update it.
+- The question whether to publish a post shows spaces and invisible characters in the address of its link as codes such as `%20`, so that they can't pass for
+  words of the question or turn its text around, and the post has the link that way too. It leads to the same page. Links with a name before the site's, such as
+  `https://linkedin.com@example.com`, which leads to example.com, are refused.
 - The connector no longer runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` in its environment, which has Node.js take any certificate, so that others on the network
   could read your LinkedIn token and Client Secret. It says so instead. If you set that for a company proxy, remove it and set `NODE_EXTRA_CA_CERTS` to the
   proxy's certificate, as [the README says](README.md#behind-a-company-proxy).
 - Link previews, images, documents and videos are only fetched over HTTPS, so that nobody on the way can swap them. A link that starts with `http://` is tried
-  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link as you gave it.
+  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link with `http://`, if you gave it that way.
 - Remote server: browsers are told to open its domain over HTTPS only, for a year (`Strict-Transport-Security`). If something else on that domain needs plain
   HTTP, on any port, [have your proxy remove the header](docs/deployment.md#behind-your-own-proxy).
 

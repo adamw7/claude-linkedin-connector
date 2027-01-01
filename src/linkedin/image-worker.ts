@@ -49,8 +49,13 @@ function fileOf(path: string): string {
   const bundled = join(import.meta.dirname, basename(path).replace(/\.js$/, '.cjs'));
   return existsSync(bundled) ? bundled : createRequire(import.meta.url).resolve(path);
 }
+/** The memory of a codec, which grows by `pages` of 64 KB. */
+interface CodecMemory {
+  readonly buffer: ArrayBuffer;
+  grow(pages: number): number;
+}
 /** Node.js has it, but its types don't say so. */
-const { compile } = (globalThis as unknown as { WebAssembly: { compile(code: Uint8Array): Promise<object> } }).WebAssembly;
+const { compile, Memory } = (globalThis as unknown as { WebAssembly: { compile(code: Uint8Array): Promise<object>; Memory: { prototype: CodecMemory } } }).WebAssembly;
 const compiled = async (path: string) => compile(await readFile(fileOf(path)));
 
 class TooManyPixels extends Error {
@@ -109,6 +114,34 @@ function upright(image: Decoded, file: Uint8Array): Decoded {
   return mirror === 1 ? rearranged(shown, width, height, (x, y) => y * width + (width - 1 - x)) : shown;
 }
 
+/**
+ * The most memory a codec gets for an image of up to `maxPixels`. AVIF takes up to 75 bytes for each, when it is see-through and has all its colors,
+ * and the others up to 24; each also takes some for an image of any size.
+ */
+const memoryFor = ({ format, maxPixels }: ImageJob): number => 32 * 1024 * 1024 + maxPixels * (format === 'avif' ? 80 : 40);
+
+/**
+ * Runs `decoding` with codecs that get `most` bytes of memory each. An image can have more pixels than it says, or not say how many, which a codec finds out
+ * only once it has made room for them: a file of a few hundred bytes would otherwise take gigabytes, and a remote server down with them.
+ */
+async function withMemory<T>(most: number, decoding: () => Promise<T>): Promise<T> {
+  const { grow } = Memory.prototype;
+  let refused = false;
+  Memory.prototype.grow = function (pages) {
+    // They first ask for more than they need, and then for less.
+    refused = this.buffer.byteLength + pages * 65_536 > most;
+    if (refused) throw new RangeError('too much memory');
+    return grow.call(this, pages);
+  };
+  try {
+    return await decoding();
+  } catch (error) {
+    throw refused ? new Error('it takes too much memory') : error;
+  } finally {
+    Memory.prototype.grow = grow;
+  }
+}
+
 async function decode({ data, format, maxPixels }: ImageJob): Promise<Decoded> {
   if (format === 'heic') return decodeHeic(data, maxPixels);
   // Of these bytes alone: a small file shares its buffer with others.
@@ -156,7 +189,7 @@ async function shrunk(image: Decoded, longest: number): Promise<Decoded> {
 }
 
 async function run(job: ImageJob): Promise<ImageResult> {
-  const decoded = await decode(job);
+  const decoded = await withMemory(memoryFor(job), () => decode(job));
   const image = job.longest === undefined ? decoded : await shrunk(decoded, job.longest);
   if (job.longest === undefined && !isOpaque(image)) {
     await initPngEncoder(await compiled('@jsquash/png/codec/pkg/squoosh_png_bg.wasm'));

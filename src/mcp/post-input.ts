@@ -10,6 +10,18 @@ const MAX_OPTION_CHARACTERS = 30;
 /** How long a poll can stay open, in days, and LinkedIn's names for it. */
 export const POLL_DURATIONS = { 1: 'ONE_DAY', 3: 'THREE_DAYS', 7: 'SEVEN_DAYS', 14: 'FOURTEEN_DAYS' } as const satisfies Record<number, PollDuration>;
 
+/** Whether an address has a name or password before the site's, which can pass for the site: https://linkedin.com@example.com leads to example.com. */
+const namesUser = (url: string): boolean => {
+  const { username, password } = URL.parse(url) ?? {};
+  return Boolean(username || password);
+};
+
+/**
+ * An address with its spaces and invisible characters written out (%20), which leads to the same place: the question to the user has it, where they could
+ * pass for words of the question, or turn around how the rest of it reads.
+ */
+const writtenOut = (url: string): string => url.toWellFormed().replace(/[\s\p{C}]/gu, encodeURIComponent);
+
 /** How Claude can tag a company in the text of a post. */
 export const tagging = ({ findsCompanies }: Pick<Toolkit, 'findsCompanies'>) =>
   `To tag a company, write ${COMPANY_TAG_FORMAT}, with the name exactly as its LinkedIn Page has it, or it shows as plain text. ` +
@@ -38,7 +50,9 @@ export const postInput = ({ sources, withOrganization, findsCompanies }: Pick<To
             z.url({
               protocol: /^https?$/,
               error: (issue) => `"${issue.input}" is not a web address. Pass the whole link, starting with https:// (or http://).`,
-            }),
+            })
+              .refine((url) => !namesUser(url), { error: (issue) => `"${issue.input}" has a name before the site's, up to the @, which can hide where it leads. Pass the link without that.` })
+              .overwrite(writtenOut),
             'The link to share.',
           ),
           title: about(z.string().max(200).optional(), "Preview title. Defaults to the page's own title."),

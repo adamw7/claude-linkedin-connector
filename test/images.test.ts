@@ -3,7 +3,8 @@ import { UserInputError } from '../src/errors.js';
 import { convertImage, smallCopy, TooManyPixelsError } from '../src/linkedin/images.js';
 import { formatName, imagePixels, loadMedia } from '../src/linkedin/media.js';
 import { dataUri, PNG } from './helpers/http.js';
-import { AVIF, HEIC, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
+import { AVIF, HEIC, LARGE_AVIF, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
+import { mp4Box } from './helpers/media.js';
 
 const LIMIT = 1_000_000;
 
@@ -48,6 +49,19 @@ describe('converting images', () => {
   ] as const)('refuses a %s image with more pixels than allowed', async (format, data) => {
     await expect(convertImage(data, format, 64 * 48 - 1)).rejects.toThrow(new TooManyPixelsError(64 * 48));
     expect((await convertImage(data, format, 64 * 48)).mimeType).toBe('image/jpeg');
+  });
+
+  it('refuses an AVIF image with more pixels than allowed wherever in the file it says how many', async () => {
+    const start = AVIF.readUInt32BE(0);
+    const far = Buffer.concat([AVIF.subarray(0, start), mp4Box('free', Buffer.alloc(100_000)), AVIF.subarray(start)]);
+    await expect(convertImage(far, 'avif', 64 * 48 - 1)).rejects.toThrow(new TooManyPixelsError(64 * 48));
+  });
+
+  it('refuses an AVIF image that takes far more memory than one of the size it says', async () => {
+    const lying = Buffer.from(LARGE_AVIF);
+    for (let at = lying.indexOf('ispe'); at >= 0; at = lying.indexOf('ispe', at + 4)) lying.writeUInt32BE(1, at + 8);
+    await expect(convertImage(lying, 'avif', 1250)).rejects.toThrow('it takes too much memory');
+    expect((await convertImage(AVIF, 'avif', LIMIT)).mimeType).toBe('image/jpeg');
   });
 
   it('tells how large a WebP image is from each way to write one, before it starts to decode it', async () => {

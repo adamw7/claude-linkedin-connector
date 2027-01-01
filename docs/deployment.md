@@ -290,7 +290,8 @@ same time. The rest is for
 
 - Node.js itself, which frees what it has sent only a little later;
 - one image at a time that is converted (HEIC or WebP of up to 12 megapixels, AVIF of up to 8) or made smaller for
-  Claude to look at, which takes up to 375 MB for some seconds;
+  Claude to look at, which takes up to 375 MB for some seconds, or 800 MB for an AVIF image that is partly see-through
+  and keeps its colors in full (4:4:4). One that would take more, whatever size it says it has, is refused;
 - up to 50 MB of files behind links and of converted photos, kept until their post is published, or for ten minutes
   after their last use, so that publishing doesn't download and convert those of the preview again.
 
