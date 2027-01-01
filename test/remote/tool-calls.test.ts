@@ -8,6 +8,19 @@ import { oauthProvider } from '../helpers/oauth-provider.js';
 import { accessToken, mcp, signedInClient, signedInTransport, startRemote } from '../helpers/remote.js';
 
 describe('remote connector end to end', () => {
+  it('lists the same tools for everyone, each time', async () => {
+    const remote = await startRemote({ scopes: [...DEFAULT_SCOPES, 'w_member_social_feed'], askApproval: true });
+    const first = await signedInClient(remote);
+    const { tools } = await first.listTools();
+    expect(tools.find(({ name }) => name === 'linkedin_create_post')!.inputSchema.properties).toMatchObject({ text: { type: 'string' }, confirmation: { type: 'string' } });
+    expect(Object.keys(tools.find(({ name }) => name === 'linkedin_delete_post')!.inputSchema.properties!)).toEqual(['post', 'confirmation']);
+    remote.linkedin.on('GET /v2/userinfo', () => Response.json({ ...MEMBER, sub: 'someone-else', name: 'Grace Hopper' }));
+    const second = await signedInClient(remote);
+    expect((await second.callTool({ name: 'linkedin_auth_status', arguments: {} })).structuredContent).toMatchObject({ name: 'Grace Hopper' });
+    expect((await second.listTools()).tools).toEqual(tools);
+    expect((await first.listTools()).tools).toEqual(tools);
+  });
+
   it('lets an MCP client discover, register, authorize and post', async () => {
     const remote = await startRemote();
     const { provider, saved } = oauthProvider(REDIRECT, 'Claude (test)');

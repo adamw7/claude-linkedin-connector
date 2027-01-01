@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PostHistory } from '../../auth/post-history.js';
-import { foldField, foldText, matchesWords } from '../../linkedin/connections.js';
+import { foldText, hasWords } from '../../linkedin/connections.js';
 import { type ExportedPost, findSharesExports, parseShares } from '../../linkedin/shares.js';
 import { DATA_EXPORT_URL, latest, searchExports, unreadableExports } from '../exports.js';
 import { checkPeriod, inPeriod, isoDate, listLimit, localDay, nonEmpty } from '../inputs.js';
@@ -77,7 +77,7 @@ export function registerPostListTool({ history, localFileDirs = [], tool, loadEx
       checkPeriod(args, 'publishedAfter', 'publishedBefore');
       const query = foldText(args.query ?? '');
       const wanted = (post: { text: string }, time: string | undefined) =>
-        matchesWords(foldField(post.text), query) && inPeriod(time && localDay(time), args.publishedAfter, args.publishedBefore);
+        hasWords(post.text, query) && inPeriod(time && localDay(time), args.publishedAfter, args.publishedBefore);
       const { found, ...passedOver } = await searchExports(await findSharesExports(localFileDirs), async (file) => parseShares(await loadExport(file, signal)));
       const exported = found ? await exportedSince(history, found.content) : [];
       const posts = [...(await history.list()), ...exported.map((post) => ({ ...post, fromExport: true }))];

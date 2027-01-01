@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
 
 - `login`, `status` and `logout` in a terminal use the settings of Claude Code or, if you added the connector there by hand, Claude Desktop, as `doctor` does,
   unless the terminal has a Client ID or access token of its own. Before, `login` asked for a LinkedIn app right after `setup` had been given one.
+- The connector starts a little faster, by about a tenth.
+- Listing your posts, comments or drafts without a search, and reading or searching your connections, takes less time, above all when you have many.
+- Remote server: listing the tools takes about a third less time, and calling them a little less, as what Claude is told of them is only worked out once.
 - When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
   place of a draft that said something else, it learns what was in that too, as the draft is then deleted. Local mode only.
 

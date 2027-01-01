@@ -8,6 +8,7 @@ import type { Approval } from './approval.js';
 import type { Mode } from './errors.js';
 import type { MediaBudget } from './media-budget.js';
 import type { StatisticsCache } from './statistics-cache.js';
+import type { ToolSchemas } from './tool-schema.js';
 import type { UploadPage } from './upload-page.js';
 
 export interface ConnectorOptions {
@@ -53,6 +54,8 @@ export interface ConnectorOptions {
   account?: string;
   /** Remote mode: shared by all calls too; keeps the statistics LinkedIn gave for a while. */
   statisticsCache?: StatisticsCache;
+  /** Remote mode: shared by all calls too, which must all get the same tools; keeps what clients are told of their schemas. */
+  toolSchemas?: ToolSchemas;
   /** Called after every tool call, e.g. for an audit log; not for one that ended in a question to the user, as it comes again with the answer. */
   onToolCall?: (event: ToolCallEvent) => void;
   /** Is given every tool call under way, so that the process can let them finish before it exits. */

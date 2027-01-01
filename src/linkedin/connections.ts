@@ -94,6 +94,13 @@ export function parseConnections(data: Buffer | string): Connection[] {
     unlike: 'This is not a LinkedIn Connections.csv: no "First Name,Last Name,..." header row was found. Download it from LinkedIn under Settings → Data privacy → Get a copy of your data.',
   });
   const connections: Connection[] = [];
+  /** The dates so far, by what the file says: many connections share one, and recognizing it takes longer than reading the rest of the row. */
+  const dates = new Map<string, string>();
+  const dateOf = (text: string): string => {
+    const date = dates.get(text) ?? parseConnectedOn(text) ?? text;
+    dates.set(text, date);
+    return date;
+  };
   for (const cell of rows) {
     const get = (key: keyof typeof COLUMNS) => cell(key).trim() || undefined;
     const firstName = get('firstName') ?? '';
@@ -114,7 +121,7 @@ export function parseConnections(data: Buffer | string): Connection[] {
       email: get('email'),
       company: get('company'),
       position: get('position'),
-      connectedOn: connectedOn && (parseConnectedOn(connectedOn) ?? connectedOn),
+      connectedOn: connectedOn && dateOf(connectedOn),
     });
   }
   return connections;
@@ -154,8 +161,14 @@ const OTHER_SPELLING = new RegExp(Object.keys(SPELLINGS).join('|'), 'g');
  */
 const OPTIONAL_MARK = /\p{DI}|(?![\u3099\u309a])(?=\p{M})[\p{sc=Inherited}\p{sc=Arabic}\p{sc=Hebrew}\p{sc=Syriac}\p{sc=Cyrillic}]/gu;
 
-/** A hyphen, dash or, in Chinese and Japanese, middle dot that joins two words. */
-const JOINING_MARK = /(?<=[\p{L}\p{N}\p{M}])[-\u2010-\u2015\u05be\u00b7\u2027\u30fb](?=[\p{L}\p{N}])/gu;
+/**
+ * A hyphen, dash or, in Chinese and Japanese, middle dot that joins two words. What is before it is only looked at once there is one:
+ * the other way round, that would be done for each character of an export.
+ */
+const JOINING_MARK = /[-\u2010-\u2015\u05be\u00b7\u2027\u30fb](?<=[\p{L}\p{N}\p{M}].)(?=[\p{L}\p{N}])/gu;
+
+/** Whitespace that isn't just one space already, as nearly all is. */
+const WIDE_SPACE = /[^\S ]\s*| \s+/g;
 
 /** Text without accents, styled letters or typographic punctuation to fold, as most of an export is. */
 const ASCII = /^[\0-\x7f]*$/;
@@ -168,7 +181,7 @@ const ASCII = /^[\0-\x7f]*$/;
 export function foldText(text: string): string {
   // Only a shortcut: the steps it skips leave ASCII as it is, but take most of the time a search does.
   const plain = ASCII.test(text) ? text.toLowerCase() : withoutAccents(text);
-  return plain.replace(JOINING_MARK, ' ').replace(/\s+/g, ' ').trim().replace(/ &(?= |$)/g, ' and');
+  return plain.replace(JOINING_MARK, ' ').replace(WIDE_SPACE, ' ').trim().replace(/ &(?= |$)/g, ' and');
 }
 
 function withoutAccents(text: string): string {
@@ -232,6 +245,9 @@ export function matchesWords(text: string, term: string): boolean {
   return term.split(' ').every((word) => matchesWordStart(text, word));
 }
 
+/** Whether `text`, as somebody wrote it, has each word of `query` (folded), in any order. Any text does when `query` is empty: long ones take a while to fold. */
+export const hasWords = (text: string, query: string): boolean => query === '' || matchesWords(foldField(text), query);
+
 /** Words that carry no meaning in a job title, so "VP of Engineering" finds "VP Engineering". */
 const FILLER_WORDS = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'the', 'to']);
 
@@ -271,8 +287,8 @@ const singular = (word: string): string => word.replace(/(?<=\p{L}{2}[^s])s$/u, 
 /** A script in which names are written as one word: 李小龙, 山田太郎, 김철수. */
 const UNSPACED_NAME = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
 
-/** A mark in a name, or after an initial, that people leave out when they type: "O'Brien", "Jean-Luc", "J.R.". */
-const MARK_IN_NAME = /(?<=[\p{L}\p{N}\p{M}])[.'\u2018\u2019\u02bb\u02bc\u2010-\u2015-]/gu;
+/** A mark in a name, or after an initial, that people leave out when they type: "O'Brien", "Jean-Luc", "J.R.". Found as {@link JOINING_MARK} is. */
+const MARK_IN_NAME = /[.'\u2018\u2019\u02bb\u02bc\u2010-\u2015-](?<=[\p{L}\p{N}\p{M}].)/gu;
 
 /** The ways to write a person's name: as it is, without the marks in it, and with letters such as "ü" as two as well. */
 function nameSpellings(name: string): string[] {
@@ -415,24 +431,30 @@ export function searchConnections(connections: Connection[], query: string): Con
   if (member !== undefined) return connections.filter(({ profileUrl }) => profileUrl !== undefined && profileName(profileUrl) === member);
   const names = nameSpellings(query).map(foldText);
   const companies = companyFinder(connections)(query);
-  // Of the address, only what names the member: "linkedin" is in everyone's.
-  const others = ({ email, profileUrl }: Connection) => [email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []);
-  const asWritten = connections.filter((connection) => {
-    const { company, position } = connection;
-    const name = searchableName(connection);
-    return (
+  // Folded once for both searches, as that takes most of their time.
+  const searchable = connections.map((connection) => {
+    const { email, profileUrl } = connection;
+    // Of the address, only what names the member: "linkedin" is in everyone's.
+    const others = [email, profileUrl && profileName(profileUrl)].flatMap((field) => field || []).map(foldField);
+    return { connection, name: searchableName(connection), others };
+  });
+  const asWritten = searchable.filter(
+    ({ connection: { company, position }, name, others }) =>
       names.some((words) => matchesWords(name, words)) ||
       (company !== undefined && companies.has(company)) ||
-      others(connection).concat(position ?? []).some((field) => matchesWordStart(foldField(field), text))
-    );
-  });
-  if (asWritten.length > 0) return asWritten;
+      others.some((field) => matchesWordStart(field, text)) ||
+      (position !== undefined && matchesWordStart(foldField(position), text)),
+  );
+  const found = ({ connection }: (typeof searchable)[number]) => connection;
+  if (asWritten.length > 0) return asWritten.map(found);
   const words = positionWords(text);
-  return connections.filter((connection) => {
-    const fields = [searchableName(connection), ...others(connection).concat(connection.company ?? []).map(foldField)];
-    const position = foldPosition(connection.position ?? '');
-    return words.every((word) => fields.some((field) => matchesWordStart(field, word)) || matchesWordStart(position, singular(word)));
-  });
+  return searchable
+    .filter(({ connection, name, others }) => {
+      const fields = [name, ...others, foldField(connection.company ?? '')];
+      const position = foldPosition(connection.position ?? '');
+      return words.every((word) => fields.some((field) => matchesWordStart(field, word)) || matchesWordStart(position, singular(word)));
+    })
+    .map(found);
 }
 
 /**
