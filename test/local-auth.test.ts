@@ -168,6 +168,14 @@ describe('TokenStore', () => {
       expect(await readdir(dir)).toEqual([]);
     });
 
+    it('reads a token that 0.9.0 encrypted, so that nobody has to sign in again after an update', async () => {
+      keychain.keys.set('key-1', Buffer.from('oLfCaLGQQehLcHyz5iDI-cpYOMH6L5iKInj_fN0_nW0', 'base64url'));
+      const sealed = '4HmDxFaEuRAdFy5GsGM7pjSIwvb5l9-8gDS12Hw5UoABVPck3kg-UaHP6FM1wxkK6-XYaa-6mOIkqiw-aywLeRuGTqPP2sDKR3hblem3xTlYPPI6vFQ';
+      await mkdir(dirname(store.path), { recursive: true });
+      await writeFile(store.path, JSON.stringify({ version: 2, key: 'key-1', token: sealed }));
+      expect(await store.read()).toEqual({ version: 1, accessToken: 'li-token', scopes: ['openid'] });
+    });
+
     it('takes a token as none when its key is gone, or it is damaged', async () => {
       await store.write(token());
       const sealed = await file();

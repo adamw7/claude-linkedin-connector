@@ -240,7 +240,7 @@ their folders to both.
 
 | Layer | Modules | Notes |
 |---|---|---|
-| Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts` | No project imports |
+| Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts`, `encryption.ts` | No project imports |
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `linkedin/` | REST client, OAuth, API versions, text escaping, link previews, media (`media.ts`: what a file is by its content in `formats.ts`, the files on the user's computer in `local-files.ts`), the data export, text search (`search-text.ts`); the only code allowed to call the global `fetch`. `images.ts` converts each image in a thread of its own (`image-worker.ts`, with WebAssembly codecs); `kept-media.ts` keeps the results (`converted-images.ts`) and the files behind links (`downloads.ts`) for a while |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history, drafts, statistics kept for a while, browser sign-in and the check for a new version; environment variables |

@@ -34,7 +34,7 @@ open connections, use the disk or start programs.
 
 | Layer | Path | Rule |
 |---|---|---|
-| Leaf | `src/errors.ts`, `src/version.ts`, `src/html.ts`, `src/paths.ts`, `src/user-folders.ts`, `src/json.ts` | No project imports |
+| Leaf | `src/errors.ts`, `src/version.ts`, `src/html.ts`, `src/paths.ts`, `src/user-folders.ts`, `src/json.ts`, `src/encryption.ts` | No project imports |
 | Network | `src/net/` | `safeFetch` refuses private/loopback addresses; no LinkedIn or MCP knowledge |
 | LinkedIn | `src/linkedin/` | REST + OAuth clients; the only code that may call the global `fetch` |
 | Auth, config | `src/auth/`, `src/config.ts` | Local sign-in, storage of the token, posts and drafts, `LINKEDIN_*` env vars |
