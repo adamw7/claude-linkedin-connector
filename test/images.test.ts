@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../src/errors.js';
 import { convertImage, smallCopy, TooManyPixelsError } from '../src/linkedin/images.js';
-import { formatName, imagePixels, loadMedia } from '../src/linkedin/media.js';
+import { formatName, imagePixels } from '../src/linkedin/formats.js';
+import { loadMedia } from '../src/linkedin/media.js';
 import { dataUri, PNG } from './helpers/http.js';
 import { AVIF, HEIC, LARGE_AVIF, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, WEBP } from './helpers/images.js';
 import { mp4Box } from './helpers/media.js';

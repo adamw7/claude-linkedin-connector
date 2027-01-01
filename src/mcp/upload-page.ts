@@ -1,4 +1,4 @@
-import type { MediaKind } from '../linkedin/media.js';
+import type { MediaKind } from '../linkedin/formats.js';
 
 /** What can be uploaded on the page, by what LinkedIn calls it in a URN. */
 export type UploadKind = Exclude<MediaKind, 'captions'>;

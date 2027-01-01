@@ -1,7 +1,8 @@
 import { type Request, Router } from 'express';
 import { decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
-import { checkMedia, imagePixels, type LoadedMedia, MAX_IMAGE_PIXELS, maxMediaBytes, megabytes } from '../linkedin/media.js';
+import { imagePixels, MAX_IMAGE_PIXELS } from '../linkedin/formats.js';
+import { checkMedia, type LoadedMedia, maxMediaBytes, megabytes } from '../linkedin/media.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { COPIES } from '../mcp/attachments.js';
 import { describeError, errorKind } from '../mcp/errors.js';

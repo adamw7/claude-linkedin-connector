@@ -1,4 +1,5 @@
-import { formatName, type LoadedMedia, sizeOf } from '../linkedin/media.js';
+import { formatName } from '../linkedin/formats.js';
+import { type LoadedMedia, sizeOf } from '../linkedin/media.js';
 import { postUrl } from '../linkedin/urn.js';
 import { oneLine } from './approval.js';
 import type { PreparedPost } from './attachments.js';
