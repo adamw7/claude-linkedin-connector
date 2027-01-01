@@ -24,9 +24,9 @@ export function escapeLittleText(text: string): string {
 
 /**
  * A company tag as written in a post's text: `@[Page name](urn:li:organization:123)`, or with just the number.
- * A name with a bracket in it, or one that starts or ends with a space, is no tag.
+ * A name can have brackets in it, as in "[24]7.ai", if each is closed. One that starts or ends with a space is no tag.
  */
-const COMPANY_TAG = /@\[(?=\S)([^[\]\n]+)(?<=\S)\]\((?:urn:li:organization:)?(\d+)\)/g;
+const COMPANY_TAG = /@\[(?=\S)((?:[^[\]\n]|\[[^[\]\n]*\])+)(?<=\S)\]\((?:urn:li:organization:)?(\d+)\)/g;
 
 /** Like {@link escapeLittleText}, for the text of a post, where company tags stay tags. */
 export function escapePostText(text: string): string {

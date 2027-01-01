@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADA, call, DEFAULT_SCOPES, EMBED_HINT, FakeClock, type Harness, harness, LIST_PAGES_SCOPES, newHistory, offeredTools, PAGE_SCOPES, PROFILE_STATISTICS_SCOPES, STATISTICS_SCOPES, withWebAndFiles } from '../helpers/connector.js';
+import { ADA, call, DEFAULT_SCOPES, EMBED_HINT, failsWith, FakeClock, type Harness, harness, LIST_PAGES_SCOPES, newHistory, offeredTools, PAGE_SCOPES, PROFILE_STATISTICS_SCOPES, STATISTICS_SCOPES, withWebAndFiles } from '../helpers/connector.js';
 import { fetchFailed } from '../helpers/fake-linkedin.js';
 
 withWebAndFiles();
@@ -97,6 +97,28 @@ describe('linkedin_get_post_statistics', () => {
     h.linkedin.on('/rest/memberCreatorPostAnalytics', () => Response.json({ elements: [] }));
     expect((await call(h, 'linkedin_get_post_statistics', { daily: true, metrics: ['reactions'], from: '2026-10-01' })).data).toEqual({ from: '2026-10-01', statistics: {}, days: [] });
     expect(linksOf(h).at(-1)).toBe('?q=me&queryType=REACTION&aggregation=DAILY&dateRange=(start:(day:1,month:10,year:2026))');
+  });
+
+  it('counts no days that are still to come', async () => {
+    const clock = new FakeClock();
+    clock.time = Date.parse('2026-12-30T12:00:00Z');
+    const h = await harness({ scopes: [...STATISTICS_SCOPES, ...LIST_PAGES_SCOPES], clock });
+    h.linkedin.pageRoles = [['5', 'ADMINISTRATOR']];
+    const statistics = (args: object) => call(h, 'linkedin_get_post_statistics', { metrics: ['reactions'], ...args });
+    for (const args of [{ from: '2026-12-31' }, { from: '2026-12-31', daily: true }, { from: '2027-02-01', to: '2027-02-05' }, { from: '2026-12-31', organization: '5' }]) {
+      expect(await statistics(args)).toEqual(failsWith(`${args.from} is still to come. Pass an earlier day as from.`));
+    }
+    expect(h.linkedin.requests).toEqual([]);
+
+    const untilToday = '(start:(day:29,month:12,year:2026),end:(day:31,month:12,year:2026))';
+    expect((await statistics({ from: '2026-12-29', to: '2027-01-31', daily: true })).data).toEqual({
+      from: '2026-12-29', to: '2026-12-30', statistics: { reactions: 16 }, days: [{ date: '2026-12-29', reactions: 8 }, { date: '2026-12-30', reactions: 8 }],
+    });
+    expect((await statistics({ from: '2026-12-29', to: '2026-12-31' })).data).toEqual({ from: '2026-12-29', to: '2026-12-30', statistics: { reactions: 8 } });
+    expect(asked(h)).toEqual(Array(2).fill(`null REACTION ${untilToday}`));
+    expect((await statistics({ from: '2026-12-30', to: '2026-12-31', organization: '5' })).data).toEqual({ organization: 'urn:li:organization:5', from: '2026-12-30', to: '2026-12-30', statistics: { reactions: 5 } });
+    // No more days than there have been, though more were asked for.
+    expect((await statistics({ from: '2026-10-01', to: '2027-03-01', daily: true })).data!.days).toHaveLength(91);
   });
 
   it('keeps the numbers it got when LinkedIn refuses another, and asks no more once its limit is reached', async () => {

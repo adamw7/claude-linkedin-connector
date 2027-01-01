@@ -33,6 +33,9 @@ All notable changes to this project are documented here. The format follows
 - Claude gives the number of times the video of a Page's post was played also when LinkedIn refuses the post's other numbers. Before, it only gave the error.
 - When you give Claude the address of a Page to tag, such as linkedin.com/company/12, it asks LinkedIn for the name with **List my LinkedIn Pages** on. Before, it
   took the one it had tagged the Page with, even if that was wrong or the Page has another name now.
+- Companies with brackets in their name, such as [24]7.ai, can be tagged. Before, the post showed the tag as it was typed, and editing a Page's post that had
+  such a tag broke it.
+- When you ask how your posts did in a period, Claude counts up to today and says so if it is all still to come. Before, it could say that there was nothing.
 - `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
 - Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
 

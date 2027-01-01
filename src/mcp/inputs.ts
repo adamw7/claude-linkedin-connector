@@ -29,6 +29,11 @@ export function checkPeriod<Key extends string>(args: { [key in Key]?: string },
   if (start && end && start > end) throw new UserInputError(`${after} (${start}) is later than ${before} (${end}), so nothing can match. Swap the dates.`);
 }
 
+/** Refuses a period that starts after `today`, the day LinkedIn counts by: no numbers for it would read as if there had been nothing to count. */
+export function checkStarted(from: string | undefined, today: string): void {
+  if (from !== undefined && from > today) throw new UserInputError(`${from} is still to come. Pass an earlier day as from.`);
+}
+
 /** How many characters `text` has, counted as zod's `max` and JSON Schema's `maxLength` count them: an emoji is one. */
 export const characters = (text: string) => [...text].length;
 
