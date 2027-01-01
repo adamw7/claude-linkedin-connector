@@ -76,7 +76,7 @@ describe('configuration', () => {
 
   it('asks for what the switches that are on need, of an app that has no other product', () => {
     expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'true', LINKEDIN_PAGES: 'false' }).scopes).toEqual([...COMMUNITY_SCOPES, 'w_member_social_feed']);
-    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'Yes', LINKEDIN_PAGES: '1' }).scopes).toEqual([...COMMUNITY_SCOPES, 'w_member_social_feed', 'w_organization_social']);
+    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'Yes', LINKEDIN_PAGES: '1' }).scopes).toEqual([...COMMUNITY_SCOPES, 'w_member_social_feed', 'w_organization_social', 'w_organization_social_feed']);
     expect(loadLocalConfig({ LINKEDIN_SCOPES: 'openid w_member_social_feed', LINKEDIN_COMMENTS: 'on', LINKEDIN_PAGES: '' }).scopes).toEqual([
       'openid',
       'w_member_social_feed',

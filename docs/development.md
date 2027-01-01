@@ -126,7 +126,7 @@ scopes, from `--login`:
 | `--statistics` ¹ | Reads the statistics of your posts; with `--publish` and `--video`, also those of the test video |
 | `--profile-statistics` ¹ | Reads how many people follow you, and whether LinkedIn's numbers for each day are of new followers, which it doesn't document |
 | `--list-pages` ¹ | Lists the Pages you have a role on and reads the statistics, followers and visits of those you are super admin of; with `--publish` and `--page`, also the statistics of the Page's test post |
-| `--read-pages <id>` ¹ | Reads the posts of the Page with that ID and the comments and reactions they got; with `--list-pages`, also how its last video did; with `--page` and `--comments`, also a comment of its own, to see whether LinkedIn takes the escaping of posts in comments too |
+| `--read-pages <id>` ¹ | Reads the posts of the Page with that ID and the comments and reactions they got; with `--list-pages`, also how its last video did; with `--page` and `--comments`, also a comment of its own, to see whether LinkedIn keeps its text as it was written |
 | `--upload` | Uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them |
 | `--publish` | Publishes test posts of each kind, visible to your connections, edits one and deletes them all. With `--keep`, they stay up to check how they look |
 | `--publish` with `--video <file>`, `--repost <post>` or `--tag "@[Page name](<ID>)"` | Also posts that MP4 (with captions and a thumbnail), reposts that public post or tags that company |

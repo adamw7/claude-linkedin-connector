@@ -582,11 +582,11 @@ async function main() {
         const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
         ({ commentId } = await connector.use('linkedin_comment_on_post', { post: first.postUrn, text: COMMENT }));
         note(`Comment ${commentId ?? '(LinkedIn returned no ID)'}`);
-        // LinkedIn documents the escaping for posts, not for comments, and apps can't read a comment back.
+        // LinkedIn documents the escaping for posts, not for comments, so they aren't escaped; and apps can't read a comment back.
         note(
           options.keep
-            ? `Check on ${first.url} that the comment reads exactly: ${COMMENT}  If it shows backslashes, comments must not be escaped.`
-            : 'Add --keep to check on LinkedIn that the comment shows no backslashes.',
+            ? `Check on ${first.url} that the comment reads exactly: ${COMMENT}  If it is cut off, comments must be escaped as posts are.`
+            : 'Add --keep to check on LinkedIn that the comment reads as it was written.',
         );
         check(commentId?.startsWith('urn:li:comment:('), 'LinkedIn did not return the URN of the comment, which replying to it needs', commentId);
         const reply = await connector.use('linkedin_comment_on_post', { post: first.postUrn, replyTo: commentId, text: 'Test reply (please ignore).' }, 'replying with linkedin_comment_on_post failed');
@@ -625,14 +625,14 @@ async function main() {
         note(`Its statistics: ${JSON.stringify(statistics)}`);
       });
       if (options.comments && options['read-pages']) {
-        await step('Reading back a comment on that post, to see whether LinkedIn takes the escaping of posts there too', async () => {
+        await step('Reading back a comment on that post, to see whether LinkedIn keeps its text, which is not escaped as that of posts', async () => {
           const post = created.at(-1);
           const COMMENT = 'Test comment (please ignore): [a] *b* c_d.';
           const comment = await connector.use('linkedin_comment_on_post', { post: post.postUrn, text: COMMENT, organization: options.page }, 'linkedin_comment_on_post failed as the Page');
           const list = await connector.use('linkedin_list_page_comments', { post: post.postUrn });
           const read = list.comments.find(({ commentId }) => commentId === comment.commentId);
           check(read, 'the comment is not among those on the post', list);
-          check(read.text === COMMENT, 'LinkedIn gives the comment back differently: if it has backslashes, comments must not be escaped', read.text);
+          check(read.text === COMMENT, 'LinkedIn gives the comment back differently: if it is cut off, comments must be escaped as posts are', read.text);
         });
       }
     }

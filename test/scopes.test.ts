@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COMMENTS, COMMUNITY_SCOPES, DEFAULT_SCOPES, FEATURES, LIST_PAGES, missingScopes, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, refusedScope, STATISTICS } from '../src/linkedin/scopes.js';
+import { COMMENTS, COMMUNITY_SCOPES, DEFAULT_SCOPES, FEATURES, LIST_PAGES, missingScopes, PAGE_ENGAGEMENT, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, refusedScope, STATISTICS } from '../src/linkedin/scopes.js';
 
 describe('the scopes that are asked for', () => {
   // https://learn.microsoft.com/linkedin/marketing/increasing-access, of January 2027.
@@ -26,7 +26,7 @@ describe('the scopes that are asked for', () => {
 });
 
 describe('refusedScope', () => {
-  const requested = ['openid', 'profile', 'email', 'w_member_social', 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed', 'r_ads'];
+  const requested = ['openid', 'profile', 'email', 'w_member_social', 'w_member_social_feed', 'w_organization_social', 'w_organization_social_feed', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed', 'r_ads'];
   const refused = (scope: string, error = 'unauthorized_scope_error') =>
     refusedScope(error, `Scope &quot;${scope}&quot; is not authorized for your application`, requested);
 
@@ -36,7 +36,9 @@ describe('refusedScope', () => {
     expect(refused('r_member_postAnalytics')).toEqual({ scope: 'r_member_postAnalytics', product: 'Community Management API', features: [STATISTICS] });
     expect(refused('r_member_profileAnalytics')).toEqual({ scope: 'r_member_profileAnalytics', product: 'Community Management API', features: [PROFILE_STATISTICS] });
     expect(refused('rw_organization_admin')).toEqual({ scope: 'rw_organization_admin', product: 'Community Management API', features: [LIST_PAGES] });
-    // One setting asks for both.
+    // One setting asks for both, also of these.
+    expect(refused('w_organization_social_feed')).toEqual({ scope: 'w_organization_social_feed', product: 'Community Management API', features: [PAGE_ENGAGEMENT] });
+    expect([PAGE_ENGAGEMENT.setting, PAGE_ENGAGEMENT.variable]).toEqual([PAGES.setting, PAGES.variable]);
     expect(refused('r_organization_social')).toEqual({ scope: 'r_organization_social', product: 'Community Management API', features: [READ_PAGES] });
     expect(refused('r_organization_social_feed')).toEqual({ scope: 'r_organization_social_feed', product: 'Community Management API', features: [READ_PAGE_COMMENTS] });
     expect([READ_PAGE_COMMENTS.setting, READ_PAGE_COMMENTS.variable]).toEqual([READ_PAGES.setting, READ_PAGES.variable]);
@@ -51,7 +53,7 @@ describe('refusedScope', () => {
   });
 
   it('knows that what is turned on needs an app that has no other product', () => {
-    // One setting asks for two of the scopes.
+    // Two of the settings ask for two of the scopes each.
     const features = [COMMENTS, PAGES, STATISTICS, PROFILE_STATISTICS, LIST_PAGES, READ_PAGES];
     expect(refused('w_member_social')).toStrictEqual({ scope: 'w_member_social', product: 'Community Management API', features });
     expect(refused('openid')).toStrictEqual({ scope: 'openid', product: 'Sign In with LinkedIn using OpenID Connect', conflicts: true });
@@ -83,6 +85,6 @@ describe('refusedScope', () => {
       const key = /^\$\{user_config\.(\w+)\}$/.exec(manifest.server.mcp_config.env[variable] ?? '')?.[1];
       expect(key && manifest.user_config[key]?.title, variable).toBe(label);
     }
-    expect(FEATURES.map(({ scope }) => scope)).toEqual(['w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed']);
+    expect(FEATURES.map(({ scope }) => scope)).toEqual(['w_member_social_feed', 'w_organization_social', 'w_organization_social_feed', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social', 'r_organization_social_feed']);
   });
 });

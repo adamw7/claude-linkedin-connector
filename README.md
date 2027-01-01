@@ -104,7 +104,7 @@ are on, but can tell you how to turn on the others.
 | In the Claude Desktop extension's settings | For `setup` | Elsewhere | Adds the scope |
 |---|---|---|---|
 | **Comments and reactions** | `--comments` | `LINKEDIN_COMMENTS=true` | `w_member_social_feed` |
-| **Post as LinkedIn Pages** (and comment and react) | `--pages` | `LINKEDIN_PAGES=true` | `w_organization_social` |
+| **Post as LinkedIn Pages** (and comment and react) | `--pages` | `LINKEDIN_PAGES=true` | `w_organization_social`, `w_organization_social_feed` |
 | **List my LinkedIn Pages** | `--list-pages` | `LINKEDIN_LIST_PAGES=true` | `rw_organization_admin` |
 | **Post statistics** | `--statistics` | `LINKEDIN_STATISTICS=true` | `r_member_postAnalytics` |
 | **Profile statistics** | `--profile-statistics` | `LINKEDIN_PROFILE_STATISTICS=true` | `r_member_profileAnalytics` |

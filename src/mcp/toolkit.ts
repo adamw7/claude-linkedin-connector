@@ -9,7 +9,7 @@ import { Downloads } from '../linkedin/downloads.js';
 import { KeptMedia } from '../linkedin/kept-media.js';
 import type { MediaKind } from '../linkedin/formats.js';
 import { type LoadedMedia, loadMedia, readSource } from '../linkedin/media.js';
-import { COMMENTS, type Feature, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, type Feature, LIST_PAGES, PAGE_ENGAGEMENT, PAGES, PROFILE_STATISTICS, READ_PAGE_COMMENTS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { createActors } from './actors.js';
 import type { Call } from './call.js';
 import { strictWithOrganization } from './inputs.js';
@@ -37,6 +37,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   const { mode, auth, history, drafts, uploadPage, askApproval = true, now = Date.now } = options;
   const scopes = new Set(options.scopes);
   const organizations = scopes.has(PAGES.scope);
+  const pageEngagement = scopes.has(PAGE_ENGAGEMENT.scope);
   const listsPages = scopes.has(LIST_PAGES.scope);
   const localFileDirs = localFolderPaths(options);
   const folders = localFolders(options);
@@ -104,6 +105,12 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
   /** `brief` leaves out what `organization` is for, in a tool that refers to another for that. */
   const withOrganization = <T extends z.ZodRawShape>(shape: T, { brief = false } = {}) =>
     strictWithOrganization(shape, brief ? z.string().optional() : organizationField, organizations ? undefined : pagesOff);
+  const pageEngagementOff =
+    `Commenting and reacting as a Page needs the scope ${PAGE_ENGAGEMENT.scope}, which LINKEDIN_SCOPES lacks: turning on ${settingName(PAGES)} adds it` +
+    `${mode === 'local' ? ' (if setup added the connector, run it again with --yes --pages)' : ''}. Leave out "organization" to act as yourself.`;
+  /** Like {@link withOrganization}, for a tool that comments or reacts. */
+  const withEngagingOrganization = <T extends z.ZodRawShape>(shape: T) =>
+    strictWithOrganization(shape, organizationField, pageEngagement ? undefined : organizations ? pageEngagementOff : pagesOff);
 
   return {
     mode,
@@ -118,6 +125,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     askApproval,
     organizations,
     memberEngagement: scopes.has(COMMENTS.scope),
+    pageEngagement,
     statistics: scopes.has(STATISTICS.scope),
     profileStatistics: scopes.has(PROFILE_STATISTICS.scope),
     listsPages,
@@ -139,6 +147,7 @@ export function createToolkit(server: McpServer, options: ConnectorOptions) {
     loadExport,
     ...createUploads(options),
     withOrganization,
+    withEngagingOrganization,
     remember,
   };
 }

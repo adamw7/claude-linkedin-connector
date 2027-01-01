@@ -35,7 +35,15 @@ All notable changes to this project are documented here. The format follows
   asked for `openid`, `profile` and `email`, which LinkedIn doesn't list for that product, and for which it refuses the whole sign-in. That app then does for
   signing in and posting too. It wasn't tried with a real one yet: if you have one, [say whether it works](https://github.com/adamw7/claude-linkedin-connector/issues/184).
   Sign-ins you have stay as they are. Without an email address from LinkedIn, `LINKEDIN_ALLOWED_MEMBERS` of a remote server then takes member IDs, and the
-  server warns if it has emails. To ask for the old ones, set `LINKEDIN_SCOPES`.
+  server warns if it has emails. To ask for the old ones, set `LINKEDIN_SCOPES`. `setup --yes` doesn't bring them back when you turned these on by hand, such as
+  with `LINKEDIN_COMMENTS=true`.
+- Commenting and reacting as a LinkedIn Page, and turning comments on its posts off or on: **Post as LinkedIn Pages** now also asks for the permission
+  LinkedIn has for that, `w_organization_social_feed`. By its documentation, LinkedIn refuses it without, for which the connector told you to check your role
+  on the Page. It takes a new sign-in, which Claude asks for when you first want this. If `setup` added the connector, run
+  `npx claude-linkedin-connector@latest setup --yes --pages` first; if you list the permissions in `LINKEDIN_SCOPES`, add it there. Posting as a Page goes on
+  without.
+- Comments and replies go to LinkedIn as you wrote them. Before, characters such as `( ) * _ #` in them had a backslash before them, as posts need but
+  comments don't. Like the permission for Pages, this follows LinkedIn's documentation, and wasn't tried with a real app yet.
 - When LinkedIn refuses a permission, the connector says which app it takes, and which settings to turn off for the one you have.
 - In Claude Code, Claude now learns what to do about what a tool returns, such as to ask whether you meant a company with nearly the same name, to warn you
   that editing a Page's post takes away the tags of people in it, or that a draft couldn't be deleted after it was published. This was only in the

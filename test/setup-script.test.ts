@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadLocalConfig } from '../src/config.js';
 import { FakeLinkedIn, overHttp } from './helpers/fake-linkedin.js';
 import { callbackUrl, freePort, startServer, type TestServer } from './helpers/http.js';
 
@@ -147,7 +148,9 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
 
   it('adds the scopes for --comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages', () => {
     const scopes = (args: string[]) => setup(args).env?.LINKEDIN_SCOPES;
-    expect(scopes(['--comments', '--pages'])).toBe('r_basicprofile w_member_social w_member_social_feed w_organization_social');
+    expect(scopes(['--comments', '--pages'])).toBe('r_basicprofile w_member_social w_member_social_feed w_organization_social w_organization_social_feed');
+    // Posting as a Page takes another scope than commenting as one, which setup left out up to 0.9.0.
+    expect(scopes(['--scopes', 'r_basicprofile w_organization_social', '--pages'])).toBe('r_basicprofile w_organization_social w_organization_social_feed');
     expect(scopes(['--scopes', 'openid,w_member_social_feed', '--comments'])).toBe('openid,w_member_social_feed');
     // Blank ones mean the defaults, as for the connector.
     expect(scopes(['--scopes', '', '--comments'])).toBe('r_basicprofile w_member_social w_member_social_feed');
@@ -184,7 +187,7 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       expect(change(inUserScope(CURRENT), ['--yes', '--pages']).env).toEqual({
         ...CURRENT,
         // What goes with an app for these, which has no other product.
-        LINKEDIN_SCOPES: 'r_basicprofile w_member_social w_member_social_feed w_organization_social',
+        LINKEDIN_SCOPES: 'r_basicprofile w_member_social w_member_social_feed w_organization_social w_organization_social_feed',
       });
       expect(change(inUserScope(CURRENT), ['--yes'], { LINKEDIN_CLIENT_SECRET: 'new-secret' }).env).toEqual({
         ...CURRENT,
@@ -214,6 +217,30 @@ describe.skipIf(process.platform === 'win32' || nodeMajor < 24)('setup-claude-co
       const both = change(inUserScope(CURRENT), ['--yes', '--pages', '--no-pages']);
       expect(both.stderr).toContain('Pass either --pages or --no-pages, not both.');
       expect(both.env).toBeUndefined();
+    });
+
+    it('keeps what was turned on by hand, and asks for no scopes that its app has no product for', () => {
+      const { LINKEDIN_SCOPES: _, ...byHand } = CURRENT;
+      const comments = { ...byHand, LINKEDIN_COMMENTS: 'true' };
+      const scopes = (env: Record<string, string>, ...args: string[]) => change(inUserScope(env), ['--yes', ...args]).env!.LINKEDIN_SCOPES;
+      const [community, usual] = ['r_basicprofile w_member_social', 'openid profile email w_member_social'];
+      const updated = change(inUserScope(comments), ['--yes']).env!;
+      expect(updated).toEqual({ ...comments, LINKEDIN_SCOPES: community });
+      // What the connector asks LinkedIn for stays the same, also once setup is run again.
+      expect(loadLocalConfig(updated).scopes).toEqual(loadLocalConfig(comments).scopes);
+      expect(change(inUserScope(updated), ['--yes']).env).toEqual(updated);
+      for (const on of ['1', 'Yes', ' on ', 'TRUE']) expect(scopes({ ...byHand, LINKEDIN_READ_PAGES: on }), on).toBe(community);
+      for (const off of ['false', '0', 'no', 'off', '']) expect(scopes({ ...byHand, LINKEDIN_READ_PAGES: off }), off).toBe(usual);
+      expect(scopes(comments, '--scopes', '')).toBe(community);
+      expect(scopes(comments, '--statistics')).toBe(`${community} r_member_postAnalytics`);
+      // Back to the usual ones only once nothing is left that needs the other app.
+      for (const env of [comments, updated]) {
+        expect(scopes(env, '--no-comments')).toBe(usual);
+        expect(scopes({ ...env, LINKEDIN_PAGES: 'true' }, '--no-comments')).toBe(community);
+        expect(scopes({ ...env, LINKEDIN_PAGES: 'true' }, '--no-comments', '--no-pages')).toBe(usual);
+      }
+      // Those somebody chose stay as they are.
+      expect(scopes({ ...comments, LINKEDIN_SCOPES: usual })).toBe(usual);
     });
 
     it('leaves asking before something is published to Claude, and has the connector ask again', () => {

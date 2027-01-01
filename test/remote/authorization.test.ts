@@ -121,11 +121,14 @@ describe('authorization endpoint', () => {
     const basicProfile = 'See your name, headline, profile photo and the address of your profile';
     expect(await consent(COMMUNITY_SCOPES)).toEqual([basicProfile, basics[1]]);
     expect(await consent([...DEFAULT_SCOPES, 'r_basicprofile'])).toEqual([basics[0], basicProfile, basics[1]]);
-    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
+    const pages = 'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again';
+    // Said once, and also when only one of the two scopes is asked for.
+    for (const scope of ['w_organization_social', 'w_organization_social_feed']) expect(await consent([...DEFAULT_SCOPES, scope])).toEqual([...basics, pages]);
+    expect(await consent([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social', 'w_organization_social_feed', 'r_member_postAnalytics', 'r_member_profileAnalytics', 'rw_organization_admin', 'r_organization_social'])).toEqual([
       ...basics,
       'Comment on and react to posts on your behalf, and take that back',
       'Turn comments on your posts off, which deletes them, and on again',
-      'Post, comment and react as LinkedIn Pages you administer, and turn comments on their posts off, which deletes them, and on again',
+      pages,
       'See how your posts did',
       'See how many people follow you',
       'See which LinkedIn Pages you have a role on and, of those you administer, how their posts did, how many people follow and visit them, and what those do for a living',

@@ -20,8 +20,10 @@ import { WEBP } from './images.js';
 
 export const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
 export const COMMENT_SCOPES = [...DEFAULT_SCOPES, 'w_member_social_feed'];
-export const PAGE_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social'];
-export const ALL_SCOPES = [...COMMENT_SCOPES, 'w_organization_social'];
+export const PAGE_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social', 'w_organization_social_feed'];
+/** Posting as Pages, but not commenting: a list of scopes as `setup --pages` made it up to 0.9.0. */
+export const PAGE_POST_SCOPES = [...DEFAULT_SCOPES, 'w_organization_social'];
+export const ALL_SCOPES = [...COMMENT_SCOPES, 'w_organization_social', 'w_organization_social_feed'];
 export const STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_postAnalytics'];
 export const PROFILE_STATISTICS_SCOPES = [...DEFAULT_SCOPES, 'r_member_profileAnalytics'];
 /** Reading Pages, and answering the comments there. */

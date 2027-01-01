@@ -27,7 +27,7 @@ describe('the upload page', () => {
     const response = await fetch(`${origin}/upload`, { method: 'POST', headers: { 'X-Upload-Ticket': hash.slice(1), 'X-File-Name': encodeURIComponent(name), ...headers }, body: data });
     return { status: response.status, ...((await response.json()) as { receipt?: string; error?: string; reason?: string; detail?: number }) };
   };
-  const PAGE_POSTS = { scopes: [...DEFAULT_SCOPES, 'w_organization_social'] };
+  const PAGE_POSTS = { scopes: [...DEFAULT_SCOPES, 'w_organization_social', 'w_organization_social_feed'] };
   const expired = { status: 403, error: 'This link no longer works. Ask Claude for a new one.', reason: 'ended' };
 
   it('gets the user’s own files into a post, without the server keeping anything', async () => {
@@ -404,7 +404,9 @@ describe('the upload page', () => {
     expect(description).toContain('Give each file (source, thumbnail or captions) as an http(s) URL, a code from the page linkedin_get_upload_link leads to or a base64 data: URI (data: URIs up to about 20 MB; use a URL for larger files).');
     const link = async (scopes?: string[]) => (await (await signedInClient(await startRemote(scopes && { scopes }))).listTools()).tools.find(({ name }) => name === 'linkedin_get_upload_link')!.description;
     expect(await link()).toContain('to linkedin_preview_post and linkedin_create_post, in the order the user wants. The files can');
-    for (const scope of ['w_member_social_feed', 'w_organization_social']) {
+    // Posting as a Page takes another scope than commenting as one.
+    expect(await link([...DEFAULT_SCOPES, 'w_organization_social'])).toContain('in the order the user wants. The files can be published only as the one the link was made for: the user, or the Page given as organization.');
+    for (const scope of ['w_member_social_feed', 'w_organization_social_feed']) {
       expect(await link([...DEFAULT_SCOPES, scope])).toContain('in the order the user wants, or that of an image as the image of linkedin_comment_on_post. The files can');
     }
     const connections = tools.find(({ name }) => name === 'linkedin_read_connections')!;

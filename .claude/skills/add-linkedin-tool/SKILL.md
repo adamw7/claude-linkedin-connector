@@ -50,20 +50,21 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` of its o
 
 **Input**
 - Use `z.strictObject` for anything that publishes, edits or filters, and for its nested objects, or `withOrganization`
-  if a Page can do it. A mistyped argument must fail: dropped, it would publish something the user didn't approve.
+  (`withEngagingOrganization` for comments and reactions) if a Page can do it. A mistyped argument must fail: dropped, it would publish something the user didn't approve.
 - Take the user's text with `limitedText(max, noun)`, dates with `isoDate`, and pass optional text through `given`,
   since Claude sometimes sends `""`.
 - Check everything you can before the first request that changes anything, so a bad argument leaves nothing half done.
 
 **Text sent to LinkedIn**
-- Post text goes through `escapePostText`, which keeps company tags; all other text through `escapeLittleText`.
-  Unescaped, LinkedIn can cut the text off at a character such as `(` or `@`.
+- Post text goes through `escapePostText`, which keeps company tags. Unescaped, LinkedIn can cut it off at a character such
+  as `(` or `@`. LinkedIn [documents that format](https://learn.microsoft.com/linkedin/marketing/community-management/shares/little-text-format)
+  for posts only: anywhere else, such as in a comment, text goes as it is, or the backslashes would show.
 - Return `...shownLiterally(text, kind)`, with `warnings: publishedWarnings(…)` in the output schema, so the user hears
   about Markdown that LinkedIn shows as typed.
 
 **Calling LinkedIn**
-- `await connect()` gives `{ client, session }`. Pass the feature the call needs, `connect(PAGES)` or
-  `connect(COMMENTS)`, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
+- `await connect()` gives `{ client, session }`. Pass the feature the call needs, `connect(COMMENTS)` or,
+  as a Page, `connect(PAGES)` for posts and `connect(PAGE_ENGAGEMENT)` for comments and reactions, so a sign-in from before it was turned on gets a new sign-in instead of a bare 403.
   In local mode it also signs in a user who is signed out, and the call goes on from there: call it before
   `approve`, whose question then says as whom.
 - `actorUrn(client, session, organization)` says who acts, and `await actorName(words, client, actor, session)` names them for the question to
@@ -122,7 +123,7 @@ when `localFileDirs` is defined. The post history (`history`) exists only in loc
 
 The defaults are `openid profile email w_member_social`, or `r_basicprofile w_member_social` once a feature is on, as an app
 with the Community Management API has no other product. A tool that needs more is registered only when its feature is
-on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `statistics`
+on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `pageEngagement` (`PAGE_ENGAGEMENT`), `statistics`
 (`STATISTICS`), `profileStatistics` (`PROFILE_STATISTICS`), `listsPages` (`LIST_PAGES`), `readsPages` (`READ_PAGES`) or `readsPageComments` (`READ_PAGE_COMMENTS`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
 setting of its own, as `LIST_PAGES` does.
 

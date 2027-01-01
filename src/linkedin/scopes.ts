@@ -14,6 +14,11 @@ export interface Feature {
 
 export const COMMENTS: Feature = { scope: 'w_member_social_feed', setting: 'Comments and reactions', variable: 'LINKEDIN_COMMENTS', gives: 'commenting and reacting' };
 export const PAGES: Feature = { scope: 'w_organization_social', setting: 'Post as LinkedIn Pages', variable: 'LINKEDIN_PAGES', gives: 'posting, commenting and reacting as a LinkedIn Page' };
+/**
+ * For commenting and reacting as a Page, for which LinkedIn has a scope of its own, as it has for members ({@link COMMENTS}): {@link PAGES} is for
+ * its posts alone. One setting turns on both, but a list of scopes (LINKEDIN_SCOPES) may have only that one, as those `setup` made up to 0.9.0.
+ */
+export const PAGE_ENGAGEMENT: Feature = { ...PAGES, scope: 'w_organization_social_feed', gives: 'commenting and reacting as a LinkedIn Page' };
 export const STATISTICS: Feature = { scope: 'r_member_postAnalytics', setting: 'Post statistics', variable: 'LINKEDIN_STATISTICS', gives: "statistics of the user's posts" };
 /** For how many follow the member. Apart from {@link STATISTICS}, as it would also let an app see who looked at their profile and how they were found. */
 export const PROFILE_STATISTICS: Feature = {
@@ -40,7 +45,9 @@ export const READ_PAGES: Feature = {
   gives: "reading a Page's posts, and the comments and reactions they get",
 };
 export const READ_PAGE_COMMENTS: Feature = { ...READ_PAGES, scope: 'r_organization_social_feed' };
-export const FEATURES = [COMMENTS, PAGES, STATISTICS, PROFILE_STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
+export const FEATURES = [COMMENTS, PAGES, PAGE_ENGAGEMENT, STATISTICS, PROFILE_STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
+/** Those of them that come with the setting of another. */
+const SECOND_SCOPES = [PAGE_ENGAGEMENT, READ_PAGE_COMMENTS];
 
 /** Who signed in, from "Sign In with LinkedIn using OpenID Connect": name, email address and photo. */
 const OPENID = ['openid', 'profile', 'email'];
@@ -93,8 +100,8 @@ export function refusedScope(error: string, description: string, requested: stri
   if (scope === undefined) return undefined;
   const feature = FEATURES.find((known) => known.scope === scope);
   if (feature) return { scope, product: COMMUNITY_MANAGEMENT, features: [feature] };
-  // One setting asks for two of the scopes.
-  const features = FEATURES.filter((known) => known !== READ_PAGE_COMMENTS && requested.includes(known.scope));
+  // Two of the settings ask for two scopes each.
+  const features = FEATURES.filter((known) => !SECOND_SCOPES.includes(known) && requested.includes(known.scope));
   if (scope === BASIC_PROFILE || (scope === SHARE && features.length > 0)) return { scope, product: COMMUNITY_MANAGEMENT, features };
   if (scope === SHARE) return { scope, product: 'Share on LinkedIn' };
   if (OPENID.includes(scope)) return { scope, product: 'Sign In with LinkedIn using OpenID Connect', ...(features.length > 0 && { conflicts: true }) };

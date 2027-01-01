@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyTags, edits, escapeLittleText, escapePostText, opening, plainPostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
+import { companyTags, edits, escapePostText, opening, plainPostText, textWarnings, wordChanges } from '../src/linkedin/text.js';
 
 describe('edits', () => {
   it('counts the letters to add, remove or replace to get each start of a word', () => {
@@ -22,38 +22,38 @@ describe('edits', () => {
   });
 });
 
-describe('escapeLittleText', () => {
+describe('escapePostText', () => {
   it('leaves ordinary text, emoji and line breaks untouched', () => {
     const text = 'Shipped v2 today! 🚀\n\nThanks everyone, "quotes" & apostrophes\' too.';
-    expect(escapeLittleText(text)).toBe(text);
+    expect(escapePostText(text)).toBe(text);
   });
 
   it('escapes every reserved character', () => {
-    expect(escapeLittleText('a (b) [c] {d} <e> | @f *g* _h_ ~i~ \\j')).toBe(
+    expect(escapePostText('a (b) [c] {d} <e> | @f *g* _h_ ~i~ \\j')).toBe(
       'a \\(b\\) \\[c\\] \\{d\\} \\<e\\> \\| \\@f \\*g\\* \\_h\\_ \\~i\\~ \\\\j',
     );
   });
 
   it('keeps hashtags clickable', () => {
-    expect(escapeLittleText('Loving #TypeScript and #AI.\n#2026goals')).toBe('Loving #TypeScript and #AI.\n#2026goals');
+    expect(escapePostText('Loving #TypeScript and #AI.\n#2026goals')).toBe('Loving #TypeScript and #AI.\n#2026goals');
   });
 
   it('escapes # when it is not a hashtag', () => {
-    expect(escapeLittleText('C# rocks, we are #1, see https://example.com/page#intro')).toBe(
+    expect(escapePostText('C# rocks, we are #1, see https://example.com/page#intro')).toBe(
       'C\\# rocks, we are \\#1, see https://example.com/page\\#intro',
     );
-    expect(escapeLittleText('# heading')).toBe('\\# heading');
-    expect(escapeLittleText('##double')).toBe('\\#\\#double');
+    expect(escapePostText('# heading')).toBe('\\# heading');
+    expect(escapePostText('##double')).toBe('\\#\\#double');
   });
 
   it('sees that a word goes on before # when its last letter has a mark of its own, or takes two UTF-16 units', () => {
-    expect(escapeLittleText('दी#tag e\u0301#tag 𝐁#tag')).toBe('दी\\#tag e\u0301\\#tag 𝐁\\#tag');
+    expect(escapePostText('दी#tag e\u0301#tag 𝐁#tag')).toBe('दी\\#tag e\u0301\\#tag 𝐁\\#tag');
     // Emoji have marks too, but are no letters, not even 1️⃣.
-    expect(escapeLittleText('❤️#love 1️⃣#one 🚀#launch \u0301#tag')).toBe('❤️#love 1️⃣#one 🚀#launch \u0301#tag');
+    expect(escapePostText('❤️#love 1️⃣#one 🚀#launch \u0301#tag')).toBe('❤️#love 1️⃣#one 🚀#launch \u0301#tag');
   });
 
   it('treats hashtags after punctuation as hashtags', () => {
-    expect(escapeLittleText('(#ai)')).toBe('\\(#ai\\)');
+    expect(escapePostText('(#ai)')).toBe('\\(#ai\\)');
   });
 });
 
@@ -184,7 +184,7 @@ describe('company tags', () => {
     ['a bracket that is never closed', '@[Acme [EU](42)'],
     ['a bracket that was never opened', '@[Acme EU]](42)'],
   ])('shows a tag with %s literally, and says so', (_name, text) => {
-    expect(escapePostText(text)).toBe(escapeLittleText(text));
+    expect(escapePostText(text)).toBe(text.replace(/[@[\]()]/g, '\\$&'));
     expect(companyTags(text)).toEqual([]);
     expect(textWarnings(text, 'post')).toEqual([notATag]);
   });

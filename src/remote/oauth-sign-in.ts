@@ -5,7 +5,7 @@ import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode } from '../linkedin/oauth.js';
-import { BASIC_PROFILE, COMMENTS, hasOnlyBasicProfile, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, type RefusedScope, refusedScope, STATISTICS } from '../linkedin/scopes.js';
+import { BASIC_PROFILE, COMMENTS, hasOnlyBasicProfile, LIST_PAGES, PAGE_ENGAGEMENT, PAGES, PROFILE_STATISTICS, READ_PAGES, type RefusedScope, refusedScope, STATISTICS } from '../linkedin/scopes.js';
 import { errorKind } from '../mcp/errors.js';
 import type { Capability, PageWording } from '../mcp/wording/types.js';
 import { type OAuthClient, redirectUriMatches } from './clients.js';
@@ -75,6 +75,7 @@ export function addSignIn(router: Router, context: OAuthContext): void {
   const optional: Array<[scope: string, ...capabilities: Capability[]]> = [
     [COMMENTS.scope, 'engage', 'commentsOff'],
     [PAGES.scope, 'pages'],
+    [PAGE_ENGAGEMENT.scope, 'pages'],
     [STATISTICS.scope, 'statistics'],
     [PROFILE_STATISTICS.scope, 'followers'],
     [LIST_PAGES.scope, 'listPages'],
@@ -84,7 +85,7 @@ export function addSignIn(router: Router, context: OAuthContext): void {
     ...(hasOnlyBasicProfile(scopes) ? [] : (['profile'] as const)),
     ...(scopes.includes(BASIC_PROFILE) ? (['basicProfile'] as const) : []),
     'publish',
-    ...optional.flatMap(([scope, ...granted]) => (scopes.includes(scope) ? granted : [])),
+    ...new Set(optional.flatMap(([scope, ...granted]) => (scopes.includes(scope) ? granted : []))),
   ];
 
   router.get('/authorize', async (req, res) => {

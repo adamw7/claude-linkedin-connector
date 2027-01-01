@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { COMMENTS, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
+import { COMMENTS, LIST_PAGES, PAGE_ENGAGEMENT, PROFILE_STATISTICS, READ_PAGES, STATISTICS } from '../linkedin/scopes.js';
 import { NAME, VERSION } from '../version.js';
 import { type ConnectorOptions, localFolders } from './options.js';
 import { registerPrompts } from './prompts.js';
@@ -34,7 +34,7 @@ function instructions(options: ConnectorOptions): string {
   const update = options.updateNotice?.();
   return [
     "Tools for the user's own LinkedIn account: read their profile and their exported list of connections, publish posts (text, a link, images, a document, a video, a poll or a repost), and edit or delete them" +
-      (scopes.includes(COMMENTS.scope) || scopes.includes(PAGES.scope) ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
+      (scopes.includes(COMMENTS.scope) || scopes.includes(PAGE_ENGAGEMENT.scope) ? ', and comment on posts, react to posts and comments, reply to comments, change or take that back, or turn the comments on a post of theirs off or on.' : '.') +
       statisticsOf(scopes) +
       followersOf(scopes) +
       readingOf(scopes),

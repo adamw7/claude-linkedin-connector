@@ -34,7 +34,7 @@ const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
 /** What --comments and the like turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
 const FEATURES = {
   comments: { scopes: ['w_member_social_feed'], variable: 'LINKEDIN_COMMENTS' },
-  pages: { scopes: ['w_organization_social'], variable: 'LINKEDIN_PAGES' },
+  pages: { scopes: ['w_organization_social', 'w_organization_social_feed'], variable: 'LINKEDIN_PAGES' },
   'list-pages': { scopes: ['rw_organization_admin'], variable: 'LINKEDIN_LIST_PAGES' },
   statistics: { scopes: ['r_member_postAnalytics'], variable: 'LINKEDIN_STATISTICS' },
   'profile-statistics': { scopes: ['r_member_profileAnalytics'], variable: 'LINKEDIN_PROFILE_STATISTICS' },
@@ -311,16 +311,20 @@ function checkFolders(dirs) {
   if (missing.length > 0) throw new SetupError(`--file-dirs: there is no folder ${missing.join(' or ')}. Check the spelling, or create it first.`);
 }
 
+/** Whether a yes/no setting says yes, as the connector reads it (src/config.ts). */
+const isOn = (setting = '') => ['true', '1', 'yes', 'on'].includes(setting.trim().toLowerCase());
+
 /**
  * `scopes` once what needs the Community Management API was turned on, or off: that takes another app, and LinkedIn refuses what its products
- * don't grant. Left alone are those that differ from the usual ones, and when only some of it was turned off, as they may well work.
+ * don't grant. Left alone are those that differ from the usual ones, and when only some of it was turned off, as they may well work. `byVariable`
+ * says that more of it is on by its variable, whose scopes needn't be among these.
  */
-function forApp(scopes, turnedOn) {
+function forApp(scopes, turnedOn, byVariable) {
   const listed = scopes.split(/[\s,]+/);
   const features = Object.values(FEATURES).flatMap(({ scopes: needed }) => needed.filter((scope) => listed.includes(scope)));
   const others = listed.filter((scope) => !features.includes(scope)).join(' ');
   if (turnedOn) return others === DEFAULT_SCOPES ? [COMMUNITY_SCOPES, ...features].join(' ') : scopes;
-  return features.length === 0 && others === COMMUNITY_SCOPES ? DEFAULT_SCOPES : scopes;
+  return features.length === 0 && !byVariable && others === COMMUNITY_SCOPES ? DEFAULT_SCOPES : scopes;
 }
 
 /** How to get the credentials setup is about to ask for, for someone who may not have a LinkedIn app yet. */
@@ -680,7 +684,9 @@ async function main() {
   if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
   // Blank ones mean the defaults, as they do for the connector.
   const chosen = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || '')).trim();
-  let scopes = chosen || DEFAULT_SCOPES;
+  // Someone who registered the server by hand may have turned these on by their variables, to which the connector adds the scopes by itself.
+  const byVariable = Object.entries(FEATURES).some(([feature, { variable }]) => !options[`no-${feature}`] && isOn(kept[variable]));
+  let scopes = chosen || (byVariable ? COMMUNITY_SCOPES : DEFAULT_SCOPES);
   for (const [feature, { scopes: needed, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
     if (options[feature]) scopes = [scopes, ...needed.filter((scope) => !listed.includes(scope))].join(' ');
@@ -691,7 +697,7 @@ async function main() {
   }
   const turned = (prefix) => Object.keys(FEATURES).some((feature) => options[`${prefix}${feature}`]);
   // Those given as an option are exactly what the user wants.
-  if ((turned('') || turned('no-')) && (options.scopes === undefined || chosen === '')) scopes = forApp(scopes, turned(''));
+  if ((turned('') || turned('no-')) && (options.scopes === undefined || chosen === '')) scopes = forApp(scopes, turned(''), byVariable);
   const env = {
     ...kept,
     LINKEDIN_CLIENT_ID: clientId,
