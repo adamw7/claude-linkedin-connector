@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
+import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { onTestFinished } from 'vitest';
 
@@ -29,6 +30,23 @@ export async function serve(handler: Parameters<typeof startServer>[0]): Promise
   const server = await startServer(handler);
   onTestFinished(server.close);
   return server;
+}
+
+/**
+ * Posts `size` bytes to `url`, of which only those given to `write` are sent, as over a slow connection. Resolves once the server has the headers;
+ * `answer` is "hung up" when it closes the connection instead.
+ */
+export async function postSlowly(url: string, size: number, headers: Record<string, string>) {
+  // The server answers that it may continue, which fetch() doesn't tell.
+  const sent = request(url, { method: 'POST', headers: { ...headers, 'Content-Length': size, Expect: '100-continue' } });
+  onTestFinished(() => void sent.destroy());
+  const answer = new Promise<{ status: number; body: string } | 'hung up'>((resolve) => {
+    sent.on('error', () => resolve('hung up'));
+    sent.on('response', async (response) => resolve({ status: response.statusCode!, body: Buffer.concat(await response.toArray()).toString('utf8') }));
+  });
+  sent.flushHeaders();
+  await once(sent, 'continue');
+  return { answer, write: (data: Buffer) => void sent.write(data), leave: () => void sent.destroy() };
 }
 
 /** Where LinkedIn sends the browser back to from its sign-in page at `authorizationUrl`, with `params`. */

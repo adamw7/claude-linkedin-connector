@@ -25,7 +25,7 @@ import { HOMEPAGE } from '../version.js';
 import { ClientRegistry, RedirectPolicy } from './clients.js';
 import { connectionFromAuthInfo, ConnectorAuth, grantFromAuthInfo } from './connector-auth.js';
 import { Sealer } from './crypto.js';
-import { declaredSize, largeBodies, SMALL_BODY_BYTES } from './large-bodies.js';
+import { declaredSize, largeBodies, Room, SMALL_BODY_BYTES } from './large-bodies.js';
 import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './logger.js';
 import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
 import { sendPage } from './pages.js';
@@ -58,6 +58,8 @@ const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
 /** MCP request bodies above this are rejected; base64 inflates media by a third, so data: URIs top out around 20 MB. */
 const MAX_BODY_MB = 30;
 const MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024;
+/** What is left for the large requests of others while one account sends the largest: enough for photos. Not more, as each takes several times its size while it is parsed. */
+const SPARE_BODY_BYTES = 10 * 1024 * 1024;
 
 /** What files from links and converted images may take of the server's memory, for everyone together: about those of one post with 20 photos. */
 const MAX_KEPT_BYTES = 50 * 1024 * 1024;
@@ -280,11 +282,11 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
   };
   const mcpLimit = rateLimit({ limit: config.mcpRateLimit, key: account, reject: tooMany });
   // Tool calls can carry base64 images, so allow large JSON bodies, but only from authenticated callers within their
-  // rate limit, and 30 MB of them at a time: buffering that for anyone who asks would let them exhaust memory.
+  // rate limit, and 30 MB of them at a time from each: buffering that for anyone who asks would let them exhaust memory.
   // Apart from the media's budget, which a call waits for while it holds its body: with one for both, it could wait for itself.
   const mcpTurns = largeBodies({
     largest: MAX_BODY_BYTES,
-    budget: new MediaBudget(MAX_BODY_BYTES),
+    room: new Room(MAX_BODY_BYTES, SPARE_BODY_BYTES),
     account,
     tooMany: (req, res) =>
       sendJsonError(req, res, 429, `You have too many large requests under way. Try again once they are done, or ${PASS_A_URL}`),

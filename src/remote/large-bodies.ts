@@ -1,5 +1,5 @@
 import type { Request, RequestHandler, Response } from 'express';
-import type { Reservation, MediaBudget } from '../mcp/media-budget.js';
+import { MediaBudget, type Reservation } from '../mcp/media-budget.js';
 
 /** Requests up to this size, which all without media in them are, are read at once; many of them fit in little memory. */
 export const SMALL_BODY_BYTES = 256 * 1024;
@@ -10,11 +10,50 @@ export function declaredSize({ headers }: Request): number | undefined {
   return length === undefined || encoding.toLowerCase() !== 'identity' ? undefined : Number(length);
 }
 
+/**
+ * Memory for what people send, which is taken before it comes in and so for as long as their connection takes: minutes, for a video from a
+ * phone. One account can have `largest` bytes of it under way or waiting, so that there are always `spare` more for the others.
+ */
+export class Room {
+  private readonly budget: MediaBudget;
+  private readonly underWay = new Map<string | undefined, number>();
+
+  /** Those there is no room for wait, `maxWaitMs` at most. */
+  constructor(private readonly largest: number, spare: number, maxWaitMs?: number) {
+    this.budget = new MediaBudget(largest + spare, maxWaitMs);
+  }
+
+  /** Takes room for `bytes` from `account`, until it is released, once; fails as {@link MediaBudget.reserve} does. Undefined when the account has too much under way. */
+  take(account: string | undefined, bytes: number, signal: AbortSignal): Promise<Reservation> | undefined {
+    const others = this.underWay.get(account) ?? 0;
+    if (others + bytes > this.largest) return undefined;
+    this.underWay.set(account, others + bytes);
+    const leave = () => {
+      const rest = this.underWay.get(account)! - bytes;
+      if (rest > 0) this.underWay.set(account, rest);
+      else this.underWay.delete(account);
+    };
+    return this.budget.reserve(bytes, signal).then(
+      ({ hold, release }) => ({
+        hold,
+        release: () => {
+          release();
+          leave();
+        },
+      }),
+      (error: unknown) => {
+        leave();
+        throw error;
+      },
+    );
+  }
+}
+
 export interface LargeBodyOptions {
   /** The largest body the server takes, in bytes. */
   largest: number;
   /** What large bodies may have in memory together; those there is no room for wait. */
-  budget: MediaBudget;
+  room: Room;
   /** The account a request is from. */
   account: (req: Request) => string | undefined;
   /** Answers a request whose account has too many large ones under way. */
@@ -25,30 +64,23 @@ export interface LargeBodyOptions {
 
 /**
  * Has requests with a large body take turns before it is read, and keep their turn until they are answered: the body,
- * with an image in it, say, stays in memory until then, several times over while it is parsed. One account can have
- * `largest` bytes under way or waiting, so that it can't keep the others from theirs.
+ * with an image in it, say, stays in memory until then, several times over while it is parsed.
  */
-export function largeBodies({ largest, budget, account, tooMany, busy }: LargeBodyOptions): RequestHandler {
-  const underWay = new Map<string | undefined, number>();
+export function largeBodies({ largest, room, account, tooMany, busy }: LargeBodyOptions): RequestHandler {
   return async (req, res, next) => {
     const size = declaredSize(req) ?? 0;
     // The body parser refuses those above the largest by themselves, without reading them.
     if (size <= SMALL_BODY_BYTES || size > largest) return next();
-    const key = account(req);
-    const others = underWay.get(key) ?? 0;
-    if (others + size > largest) return tooMany(req, res);
-    underWay.set(key, others + size);
     const left = new AbortController();
+    const turn = room.take(account(req), size, left.signal);
+    if (!turn) return tooMany(req, res);
     let reservation: Reservation | undefined;
     res.once('close', () => {
-      const rest = underWay.get(key)! - size;
-      if (rest > 0) underWay.set(key, rest);
-      else underWay.delete(key);
       left.abort();
       reservation?.release();
     });
     try {
-      reservation = await budget.reserve(size, left.signal);
+      reservation = await turn;
     } catch (error) {
       // Nobody is there to be told once the client has left.
       if (!left.signal.aborted) busy(req, res, error as Error);

@@ -8,6 +8,7 @@ import { ApiVersion } from '../../src/linkedin/versions.js';
 import { createRemoteApp } from '../../src/remote/app.js';
 import { HOMEPAGE } from '../../src/version.js';
 import { MEMBER } from '../helpers/fake-linkedin.js';
+import { postSlowly } from '../helpers/http.js';
 import { authorizeUrl, jsonOf, postJson, REDIRECT, register } from '../helpers/oauth-client.js';
 import { accessToken, getWithHost, logged, mcp, MCP_ACCEPT, ping, type Remote, rpcError, startRemote } from '../helpers/remote.js';
 
@@ -245,53 +246,65 @@ describe('remote connector discovery', () => {
     }
   });
 
-  /** Has the server work on a request of 16 MB from `bearer` until `answer` is called; `post` sends another. */
+  const LARGE = 24 * 1024 * 1024;
+  /** A photo, which fits besides that, but not in the 30 MB one account can have. */
+  const PHOTO = 9 * 1024 * 1024;
+  const postLarge = (remote: Remote, bearer: string, size = LARGE) =>
+    mcp(remote, bearer, 'tools/call', { name: 'linkedin_get_profile', arguments: {}, _meta: { padding: 'x'.repeat(size) } });
+  /** Has the server work on a large request from `bearer` until `answer` is called. */
   async function largeUnderWay(remote: Remote, bearer: string) {
-    const post = (from: string) =>
-      mcp(remote, from, 'tools/call', { name: 'linkedin_get_profile', arguments: {}, _meta: { padding: 'x'.repeat(16 * 1024 * 1024) } });
-    let answer = () => {};
-    const asked = new Promise<void>((resolve) => {
-      remote.linkedin.on('/', async () => {
-        resolve();
-        await new Promise<void>((go) => (answer = go));
-        return undefined;
-      });
+    const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    remote.linkedin.on('/', async () => {
+      asked.resolve();
+      await answered.promise;
+      return undefined;
     });
-    const first = post(bearer);
-    await asked;
-    return { first, post, answer: () => answer() };
+    const first = postLarge(remote, bearer);
+    await asked.promise;
+    return { first, answer: answered.resolve };
   }
+  /** Access tokens of two people. */
+  async function twoPeople(remote: Remote) {
+    const ada = await accessToken(remote);
+    remote.linkedin.on('/v2/userinfo', () => Response.json({ ...MEMBER, sub: 'grace' }));
+    const grace = await accessToken(remote);
+    remote.linkedin.reset();
+    return { ada, grace };
+  }
+  const tooMany = rpcError('You have too many large requests under way. Try again once they are done, or pass large images, documents or videos as an http(s) URL instead of a data: URI.');
 
   it('takes 30 MB of large requests at a time from one account', async () => {
     const remote = await startRemote();
     const bearer = await accessToken(remote);
-    const { first, post, answer } = await largeUnderWay(remote, bearer);
-    expect(await jsonOf(await post(bearer))).toEqual({
-      status: 429,
-      body: rpcError('You have too many large requests under way. Try again once they are done, or pass large images, documents or videos as an http(s) URL instead of a data: URI.'),
-    });
+    const { first, answer } = await largeUnderWay(remote, bearer);
+    expect(await jsonOf(await postLarge(remote, bearer, PHOTO))).toEqual({ status: 429, body: tooMany });
     // Others are served as ever.
     expect((await ping(remote, bearer)).status).toBe(200);
     answer();
     expect((await first).status).toBe(200);
   });
 
+  it('keeps nobody waiting for a large request that comes in slowly', async () => {
+    const remote = await startRemote();
+    const { ada, grace } = await twoPeople(remote);
+    const { write } = await postSlowly(remote.mcpUrl.href, 30 * 1024 * 1024, { Authorization: `Bearer ${ada}`, 'Content-Type': 'application/json' });
+    write(Buffer.from('{'));
+    expect((await postLarge(remote, ada, PHOTO)).status).toBe(429);
+    expect((await postLarge(remote, grace, PHOTO)).status).toBe(200);
+  });
+
   it('has the large requests of other accounts wait, for 20 seconds at most', async () => {
     const remote = await startRemote();
-    const bearer = await accessToken(remote);
-    let sub: string | undefined = 'someone-else';
-    remote.linkedin.on('/v2/userinfo', () => (sub ? Response.json({ ...MEMBER, sub }) : undefined));
-    const other = await accessToken(remote);
-    sub = undefined;
-    const { first, post, answer } = await largeUnderWay(remote, bearer);
+    const { ada, grace } = await twoPeople(remote);
+    const { first, answer } = await largeUnderWay(remote, ada);
     const timers = vi.spyOn(globalThis, 'setTimeout');
     try {
-      const second = post(other);
+      const waiting = postLarge(remote, grace);
       const wait = () => timers.mock.calls.find(([, ms]) => ms === 20_000);
       await vi.waitFor(() => expect(wait()).toBeDefined());
       // The time is up.
       wait()![0]();
-      expect(await jsonOf(await second)).toEqual({
+      expect(await jsonOf(await waiting)).toEqual({
         status: 503,
         body: rpcError('The connector is busy with other images, documents and videos. Nothing was published: try again in a minute.', -32603),
       });
