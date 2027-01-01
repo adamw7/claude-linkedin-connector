@@ -52,6 +52,16 @@ describe('linkedin_find_company', () => {
     );
   });
 
+  it('gives a tag that works also for a name with brackets in it', async () => {
+    const h = await harness({ scopes: LIST_PAGES_SCOPES, history: await newHistory() });
+    h.linkedin.pageNames = { 7: '[24]7.ai' };
+    const found = { name: '[24]7.ai', organization: 'urn:li:organization:7', url: 'https://www.linkedin.com/company/7/', tag: '@[[24]7.ai](urn:li:organization:7)' };
+    expect((await call(h, 'linkedin_find_company', { company: 'linkedin.com/company/7' })).data).toEqual({ companies: [found] });
+    expect((await call(h, 'linkedin_create_post', { text: `With ${found.tag}!` })).data).not.toHaveProperty('warnings');
+    expect(h.linkedin.posts[0]).toMatchObject({ commentary: 'With @[\\[24\\]7.ai](urn:li:organization:7)!' });
+    expect((await call(h, 'linkedin_find_company', { company: '24' })).data).toEqual({ companies: [{ ...found, lastTaggedAt: expect.any(String) }] });
+  });
+
   it('takes the name LinkedIn has for an address over that of a tag before, which may be wrong or old', async () => {
     const h = await harness({ scopes: LIST_PAGES_SCOPES, history: await newHistory() });
     const old = { ...acme, name: 'Acme Inc', tag: '@[Acme Inc](urn:li:organization:12)', lastTaggedAt: expect.any(String) };
@@ -144,6 +154,16 @@ describe("reading a Page's posts and comments", () => {
     expect([request!.method, request!.url.pathname + request!.url.search, request!.headers.get('x-restli-method')]).toEqual([
       'GET', '/rest/posts?author=urn%3Ali%3Aorganization%3A5&q=author&count=10&start=0&sortBy=CREATED', 'FINDER',
     ]);
+  });
+
+  it('gives the text of a post so that an edit leaves the tags as they are, also of names with brackets', async () => {
+    const h = await administering();
+    const commentary = 'Meet @[Beta \\[EU\\]](urn:li:organization:13) \\(soon\\)';
+    h.linkedin.pagePosts = { 5: [share(1, { commentary })] };
+    const [post] = (await call(h, 'linkedin_list_page_posts', { organization: '5' })).data!.posts;
+    expect(post.text).toBe('Meet @[Beta [EU]](urn:li:organization:13) (soon)');
+    expect((await call(h, 'linkedin_edit_post', { post: post.postUrn, text: `${post.text}!` })).data).not.toHaveProperty('warnings');
+    expect(h.linkedin.requests.at(-1)!.json).toEqual({ patch: { $set: { commentary: `${commentary}!` } } });
   });
 
   it('pages through the posts, as LinkedIn says whether there are more', async () => {

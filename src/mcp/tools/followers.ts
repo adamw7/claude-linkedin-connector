@@ -3,7 +3,7 @@ import { explained, LinkedInApiError, sentence, UserInputError } from '../../err
 import { AUDIENCE_KINDS, type AudienceGroup, type AudienceKind, type LinkedInClient } from '../../linkedin/client.js';
 import { LIST_PAGES, PROFILE_STATISTICS } from '../../linkedin/scopes.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
-import { checkPeriod, isoDate } from '../inputs.js';
+import { checkPeriod, checkStarted, isoDate } from '../inputs.js';
 import { Freshness } from '../statistics-cache.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -79,7 +79,7 @@ function registerOwnFollowers({ statisticsCache, now, tool }: Toolkit): void {
       const today = isoDay(now());
       const to = args.to !== undefined && args.to < today ? args.to : today;
       const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
-      if (from > to) throw new UserInputError(`${from} is still to come. Pass an earlier day as from.`);
+      checkStarted(from, today);
       const count = daysBetween(from, to);
       // Also for the sum, which LinkedIn doesn't give: it takes the numbers of each day, and all of them.
       if (count > MAX_DAYS) throw new UserInputError(`That is ${count} days; one call counts the new followers of ${MAX_DAYS} at most. Make several, and add them up.`);
@@ -229,7 +229,7 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
       // Of days that are still to come, no visits would read as if nobody had come.
       const to = args.to !== undefined && args.to < today ? args.to : today;
       const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
-      if (from > to) throw new UserInputError(`${from} is still to come. Pass an earlier day as from.`);
+      checkStarted(from, today);
       const count = daysBetween(from, to);
       if (args.daily && count > MAX_DAYS) throw tooManyDays(count);
       const { client, session } = await connect(LIST_PAGES);

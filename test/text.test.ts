@@ -152,6 +152,17 @@ describe('company tags', () => {
     expect(escapePostText('@[A](1)@[B](2)')).toBe('@[A](urn:li:organization:1)@[B](urn:li:organization:2)');
   });
 
+  it('takes names with brackets in them, as some companies have', () => {
+    const text = 'With @[[24]7.ai](7), @[Beta [EU]](urn:li:organization:13) and @[A [b] c [d]](8)';
+    expect(escapePostText(text)).toBe('With @[\\[24\\]7.ai](urn:li:organization:7), @[Beta \\[EU\\]](urn:li:organization:13) and @[A \\[b\\] c \\[d\\]](urn:li:organization:8)');
+    expect(companyTags(text).map(({ name }) => name)).toEqual(['[24]7.ai', 'Beta [EU]', 'A [b] c [d]']);
+    expect(textWarnings(text, 'post')).toEqual([]);
+    expect(opening(`${text}\n\n\nMore`)).toBe('With [24]7.ai, Beta [EU] and A [b] c [d]');
+    expect(companyTags('@[Acme [E\nU]](42)')).toEqual([]);
+    // The tag within is one, whatever is around it.
+    expect(companyTags('@[see @[Acme](42)](note)')).toEqual([{ name: 'Acme', organization: 'urn:li:organization:42' }]);
+  });
+
   it('lists the companies a text tags', () => {
     expect(companyTags('With @[Acme Corp](urn:li:organization:42) and @[X](7).')).toEqual([
       { name: 'Acme Corp', organization: 'urn:li:organization:42' },
@@ -170,6 +181,8 @@ describe('company tags', () => {
     ['no name', '@[](42)'],
     ['a space before the name', '@[ Acme](42)'],
     ['a space after the name', '@[Acme ](42)'],
+    ['a bracket that is never closed', '@[Acme [EU](42)'],
+    ['a bracket that was never opened', '@[Acme EU]](42)'],
   ])('shows a tag with %s literally, and says so', (_name, text) => {
     expect(escapePostText(text)).toBe(escapeLittleText(text));
     expect(companyTags(text)).toEqual([]);
@@ -201,6 +214,7 @@ describe('plainPostText', () => {
       'All of \\ | { } @ [ ] ( ) < > # * _ ~',
       'C# and #AI, #2026goals\n\n**bold** (or not) 🎨',
       'With @[Acme (UK) *Ltd*](urn:li:organization:42), and an e-mail: ada@example.com',
+      'With @[[24]7.ai](urn:li:organization:7) and @[Beta [EU]](urn:li:organization:13)',
     ]) {
       expect(read(escapePostText(text)), text).toEqual({ text, tagsMembers: false });
     }

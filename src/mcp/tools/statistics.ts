@@ -7,7 +7,7 @@ import { LIST_PAGES, READ_PAGES, STATISTICS } from '../../linkedin/scopes.js';
 import { parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { describeError } from '../errors.js';
-import { checkPeriod, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
+import { checkPeriod, checkStarted, EMBED_HINT, given, isoDate, nonEmpty, strictWithOrganization } from '../inputs.js';
 import { mapParallel } from '../parallel.js';
 import { Freshness, type StatisticsCache } from '../statistics-cache.js';
 import type { Toolkit } from '../toolkit.js';
@@ -445,11 +445,15 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async (args, { connect }) => {
-      const { from, to, daily } = args;
+      const { from, daily } = args;
       checkPeriod(args, 'from', 'to');
+      const today = isoDay(now());
+      checkStarted(from, today);
+      // Of days that are still to come, LinkedIn has no numbers, and might refuse to be asked.
+      const to = args.to !== undefined && args.to > today ? today : args.to;
       if (daily) {
         if (from === undefined) throw new UserInputError('Numbers by day need the day to start from: pass from too.');
-        const days = daysBetween(from, to ?? isoDay(now()));
+        const days = daysBetween(from, to ?? today);
         if (days > MAX_DAYS) throw new UserInputError(`That is ${days} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
       }
       const [post, page] = [args.post, args.organization].map(given);
