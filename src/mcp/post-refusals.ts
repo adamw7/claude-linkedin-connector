@@ -18,6 +18,16 @@ export function activityMixUp(verb: string, urn: string, error: LinkedInApiError
   );
 }
 
+/** For a `catch`: explains why LinkedIn didn't give the `what` of a Page to somebody who isn't one of its `admins`. */
+export const pageRefusal = (what: string, page: string, admins = 'super admins') => (error: unknown): never => {
+  if (!(error instanceof LinkedInApiError) || error.status !== 403) throw error;
+  throw explained(
+    error,
+    `LinkedIn didn't give the ${what} of ${page}: ${sentence(error.message)} Only a Page's ${admins} get them: ` +
+      "check your role on the Page, and that it is the right one. Signing in again won't help with that.",
+  );
+};
+
 /** Statuses with which LinkedIn refuses a post for what is in it. */
 const REFUSED_CONTENT = new Set([400, 404, 409, 422]);
 

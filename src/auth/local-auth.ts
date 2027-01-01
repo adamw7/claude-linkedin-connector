@@ -162,7 +162,7 @@ export class LocalAuth implements LinkedInAuth {
   }
 
   async login(reopen = false): Promise<LoginStart> {
-    const flow = await this.startLoopback();
+    const flow = await this.signIn().start();
     const browserOpened = await this.open(flow.authorizationUrl, reopen);
     return {
       authorizationUrl: flow.authorizationUrl,
@@ -178,7 +178,7 @@ export class LocalAuth implements LinkedInAuth {
    * called if the page didn't open in a browser here.
    */
   async loginAndWait(onUrl: (url: string) => void, onNotOpened: () => void = () => {}): Promise<string | undefined> {
-    const flow = await this.startLoopback();
+    const flow = await this.signIn().start();
     onUrl(flow.authorizationUrl);
     void this.open(flow.authorizationUrl, false).then((opened) => opened || onNotOpened());
     return flow.completion;
@@ -186,8 +186,7 @@ export class LocalAuth implements LinkedInAuth {
 
   /** Finishes the sign-in that is waiting with the address LinkedIn sent a browser to that can't reach this computer. */
   async finishLogin(address: string): Promise<string | undefined> {
-    this.loopback ??= this.newLoopback();
-    return this.loopback.finish(address);
+    return this.signIn().finish(address);
   }
 
   /**
@@ -202,13 +201,9 @@ export class LocalAuth implements LinkedInAuth {
     return this.opened.result;
   }
 
-  private startLoopback() {
-    this.loopback ??= this.newLoopback();
-    return this.loopback.start();
-  }
-
-  private newLoopback(): LoopbackLogin {
-    return new LoopbackLogin({ app: this.oauthApp(), redirectUri: this.config.redirectUri, onTokens: (tokens) => this.saveTokens(tokens) });
+  /** The browser sign-in, which needs the LinkedIn app's credentials. */
+  private signIn(): LoopbackLogin {
+    return (this.loopback ??= new LoopbackLogin({ app: this.oauthApp(), redirectUri: this.config.redirectUri, onTokens: (tokens) => this.saveTokens(tokens) }));
   }
 
   async logout(): Promise<boolean> {

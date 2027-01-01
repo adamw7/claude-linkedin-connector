@@ -80,14 +80,8 @@ export const MAX_REMEMBERED_COMPANIES = 100;
 const MAX_UNCONFIRMED_POSTS = 20;
 const UNCONFIRMED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
-interface Remembered {
-  posts: PublishedPost[];
-  unconfirmed: UnconfirmedPost[];
-  changes: PostChange[];
-  comments: RememberedComment[];
-  companies: TaggedCompany[];
-  cleared: ClearedPost[];
-}
+/** What the file holds: a list of each kind in {@link RECOGNIZED}. */
+type Remembered = { [Kind in keyof typeof RECOGNIZED]: Array<(typeof RECOGNIZED)[Kind] extends (value: unknown) => value is infer Item ? Item : never> };
 
 /** The posts there is room for. What the edited ones among the others say is kept as a change. */
 function trimmed(posts: PublishedPost[], changes: PostChange[]): Pick<Remembered, 'posts' | 'changes'> {
@@ -120,6 +114,12 @@ const isPostChange = (value: unknown): value is PostChange =>
   having<PostChange>('postUrn', 'changedAt')(value) && (value.text === undefined || typeof value.text === 'string');
 const isRememberedComment = (value: unknown): value is RememberedComment =>
   having<RememberedComment>('id', 'postUrn', 'url', 'actor')(value) && (value.text === undefined || typeof value.text === 'string');
+
+/** What the file has lists of, in this order, and how to recognize what is in each. */
+const RECOGNIZED = { posts: isPublishedPost, unconfirmed: isUnconfirmedPost, changes: isPostChange, comments: isRememberedComment, companies: isTaggedCompany, cleared: isClearedPost };
+/** The lists of a file; one it doesn't have is empty. */
+const listsIn = (data: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(RECOGNIZED).map(([kind, isItem]) => [kind, Array.isArray(data[kind]) ? data[kind].filter(isItem) : []])) as Remembered;
 
 /**
  * The posts and comments published from this computer, newest first, kept in a JSON file readable only by the user.
@@ -178,17 +178,8 @@ export class PostHistory {
 
   /** Undefined when there is no file, or none this version can read. */
   private async read(): Promise<Remembered | undefined> {
-    const data = (await readJsonFile(this.path)) as { version?: unknown; posts?: unknown; unconfirmed?: unknown; changes?: unknown; comments?: unknown; companies?: unknown; cleared?: unknown } | undefined;
-    if (data?.version !== 1 || !Array.isArray(data.posts)) return undefined;
-    const readable = <T>(items: unknown, isItem: (item: unknown) => item is T): T[] => (Array.isArray(items) ? items.filter(isItem) : []);
-    return {
-      posts: data.posts.filter(isPublishedPost),
-      unconfirmed: readable(data.unconfirmed, isUnconfirmedPost),
-      changes: readable(data.changes, isPostChange),
-      comments: readable(data.comments, isRememberedComment),
-      companies: readable(data.companies, isTaggedCompany),
-      cleared: readable(data.cleared, isClearedPost),
-    };
+    const data = (await readJsonFile(this.path)) as Record<string, unknown> | undefined;
+    return data?.version === 1 && Array.isArray(data.posts) ? listsIn(data) : undefined;
   }
 
   /**
@@ -291,18 +282,10 @@ export class PostHistory {
   private update(change: (known: Remembered) => Partial<Remembered>): Promise<void> {
     const run = async () => {
       const known = await this.read();
-      const before = known ?? { posts: [], unconfirmed: [], changes: [], comments: [], companies: [], cleared: [] };
+      const before = known ?? listsIn({});
       if (!known) await setAside(this.path, this.now());
-      const { posts, unconfirmed, changes, comments, companies, cleared } = { ...before, ...change(before) };
-      await writePrivateJsonFile(this.path, {
-        version: 1,
-        posts,
-        ...(unconfirmed.length > 0 && { unconfirmed }),
-        ...(changes.length > 0 && { changes }),
-        ...(comments.length > 0 && { comments }),
-        ...(companies.length > 0 && { companies }),
-        ...(cleared.length > 0 && { cleared }),
-      });
+      const lists = Object.entries({ ...before, ...change(before) }).filter(([kind, items]) => kind === 'posts' || items.length > 0);
+      await writePrivateJsonFile(this.path, { version: 1, ...Object.fromEntries(lists) });
     };
     const result = this.updating.then(() => withFileLock(this.path, run));
     this.updating = result.catch(() => {});

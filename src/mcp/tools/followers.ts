@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
+import { LinkedInApiError, UserInputError } from '../../errors.js';
 import { AUDIENCE_KINDS, type AudienceGroup, type AudienceKind, type LinkedInClient } from '../../linkedin/client.js';
 import { LIST_PAGES, PROFILE_STATISTICS } from '../../linkedin/scopes.js';
 import { daysAfter, daysBetween, isoDay, MAX_DAYS } from '../days.js';
 import { checkPeriod, checkStarted, isoDate } from '../inputs.js';
+import { pageRefusal } from '../post-refusals.js';
 import { Freshness } from '../statistics-cache.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -39,6 +40,14 @@ async function namesOf(client: LinkedInClient, kind: AudienceKind, groups: Audie
     throw error;
   });
   return (id) => names[numberOf(id)];
+}
+
+/** The days to count of those asked for, without those that are still to come, and how many they are. */
+function daysSoFar(asked: { from?: string; to?: string }, today: string): { from: string; to: string; count: number } {
+  const to = asked.to !== undefined && asked.to < today ? asked.to : today;
+  const from = asked.from ?? daysAfter(to, -DEFAULT_DAYS);
+  checkStarted(from, today);
+  return { from, to, count: daysBetween(from, to) };
 }
 
 const daily = z.boolean().default(false).describe(`Also give the numbers of each day, to show a trend: of ${MAX_DAYS} at most.`);
@@ -77,10 +86,7 @@ function registerOwnFollowers({ statisticsCache, now, tool }: Toolkit): void {
     async (args, { connect }) => {
       checkPeriod(args, 'from', 'to');
       const today = isoDay(now());
-      const to = args.to !== undefined && args.to < today ? args.to : today;
-      const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
-      checkStarted(from, today);
-      const count = daysBetween(from, to);
+      const { from, to, count } = daysSoFar(args, today);
       // Also for the sum, which LinkedIn doesn't give: it takes the numbers of each day, and all of them.
       if (count > MAX_DAYS) throw new UserInputError(`That is ${count} days; one call counts the new followers of ${MAX_DAYS} at most. Make several, and add them up.`);
 
@@ -107,16 +113,6 @@ function registerOwnFollowers({ statisticsCache, now, tool }: Toolkit): void {
 function registerPageAudience({ statisticsCache, now, pageUrn, describePage, tool }: Toolkit): void {
   const page = z.string().describe('The Page: its organization ID, urn:li:organization:<ID> or the address of its admin view, which linkedin_list_pages finds.');
   const tooManyDays = (count: number) => new UserInputError(`That is ${count} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
-  /** Explains why LinkedIn gave nothing of a Page, `what`, to someone who isn't its super admin. */
-  const refusal = (what: string, organization: string) => (error: unknown) => {
-    if (!(error instanceof LinkedInApiError) || error.status !== 403) throw error;
-    throw explained(
-      error,
-      `LinkedIn didn't give the ${what} of ${describePage(organization)}: ${sentence(error.message)} Only a Page's super admins get them: ` +
-        "check your role on the Page, and that it is the right one. Signing in again won't help with that.",
-    );
-  };
-
   const gained = { organic: z.number(), paid: z.number().describe('Through ads.') };
 
   tool(
@@ -182,7 +178,7 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
         ask(['followers'], () => client.getFollowerCount(organization)),
         ask(['gains', from, to], () => client.getFollowerGains(organization, { from, until: daysAfter(to, 1) })),
         audienceOf(),
-      ]).catch(refusal('followers', organization));
+      ]).catch(pageRefusal('followers', describePage(organization)));
       const sum = (kind: 'organic' | 'paid') => days.reduce((total, day) => total + day[kind], 0);
       return {
         organization,
@@ -227,16 +223,13 @@ function registerPageAudience({ statisticsCache, now, pageUrn, describePage, too
       const organization = pageUrn(args.organization);
       const today = isoDay(now());
       // Of days that are still to come, no visits would read as if nobody had come.
-      const to = args.to !== undefined && args.to < today ? args.to : today;
-      const from = args.from ?? daysAfter(to, -DEFAULT_DAYS);
-      checkStarted(from, today);
-      const count = daysBetween(from, to);
+      const { from, to, count } = daysSoFar(args, today);
       if (args.daily && count > MAX_DAYS) throw tooManyDays(count);
       const { client, session } = await connect(LIST_PAGES);
       const freshness = new Freshness(false);
       const days = await statisticsCache
         .of(session, ['visits', from, to, organization], freshness, () => client.getPageVisits(organization, { from, until: daysAfter(to, 1) }))
-        .catch(refusal('visits', organization));
+        .catch(pageRefusal('visits', describePage(organization)));
       return { organization, from, to, views: days.reduce((sum, { views }) => sum + views, 0), days: args.daily ? byDay(days) : undefined, countedAt: freshness.countedAt };
     },
   );

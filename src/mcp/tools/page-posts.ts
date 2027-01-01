@@ -4,7 +4,7 @@ import { READ_PAGE_COMMENTS, READ_PAGES } from '../../linkedin/scopes.js';
 import { plainPostText } from '../../linkedin/text.js';
 import { commentUrl, isOrganizationUrn, pageUrl, parseComment, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { checkSamePost, given } from '../inputs.js';
-import { activityMixUp } from '../post-refusals.js';
+import { activityMixUp, pageRefusal } from '../post-refusals.js';
 import { reactionName } from '../reactions.js';
 import type { Toolkit } from '../toolkit.js';
 
@@ -55,14 +55,8 @@ export function registerPageReadingTools({ readsPages, readsPageComments, listsP
       async (args, { connect }) => {
         const organization = pageUrn(args.organization);
         const { client } = await connect(READ_PAGES);
-        const { posts, more } = await client.getPagePosts(organization, args.offset, args.limit).catch((error: unknown) => {
-          if (!(error instanceof LinkedInApiError) || error.status !== 403) throw error;
-          throw explained(
-            error,
-            `LinkedIn didn't give the posts of ${describePage(organization)}: ${sentence(error.message)} Only a Page's super admins and content admins get them: ` +
-              "check your role on the Page, and that it is the right one. Signing in again won't help with that.",
-          );
-        });
+        const refusal = pageRefusal('posts', describePage(organization), 'super admins and content admins');
+        const { posts, more } = await client.getPagePosts(organization, args.offset, args.limit).catch(refusal);
         return {
           organization,
           posts: posts.map(({ urn, commentary, visibility, attachment, repostOf, publishedAt, editedAt, adOnly }) => {
