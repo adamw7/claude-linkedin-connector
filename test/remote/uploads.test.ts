@@ -1,6 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
+import { MediaBudget } from '../../src/mcp/media-budget.js';
 import { WORDINGS } from '../../src/mcp/wording/index.js';
 import { Sealer } from '../../src/remote/crypto.js';
 import { MEMBER } from '../helpers/fake-linkedin.js';
@@ -250,6 +251,62 @@ describe('the upload page', () => {
     await vi.waitFor(() => expect(logged(remote, 'http_request').at(-1)).toMatchObject({ path: '/upload', aborted: true }));
     expect(logged(remote, 'upload_failed')).toEqual([]);
     expect(uploads).toHaveLength(1);
+  });
+
+  it('counts the copy made to send a photo or document on with the media of posts, and has none of a video', async () => {
+    const remote = await startRemote();
+    const bearer = await accessToken(remote);
+    const reserve = vi.spyOn(MediaBudget.prototype, 'reserve');
+    onTestFinished(() => reserve.mockRestore());
+    for (const [kind, file, taken] of [['image', PNG, [PNG.length, PNG.length]], ['document', PDF, [PDF.length, PDF.length]], ['video', MP4, [MP4.length]]] as const) {
+      reserve.mockClear();
+      expect((await upload(await linkWith(remote, bearer, kind), file)).status).toBe(200);
+      expect([kind, reserve.mock.calls.map(([bytes]) => bytes)]).toEqual([kind, taken]);
+    }
+  });
+
+  it('frees the memory of a file once it is on LinkedIn or was refused, also of what it was converted to', async () => {
+    const remote = await startRemote();
+    const link = await linkWith(remote, await accessToken(remote));
+    const sent: Uint8Array[] = [];
+    remote.linkedin.on('/images/', ({ body }) => {
+      sent.push(body as Uint8Array);
+      expect(sent.at(-1)!.length).toBeGreaterThan(0);
+      return undefined;
+    });
+    for (const photo of [PNG, HEIC]) expect((await upload(link, photo)).status).toBe(200);
+    await vi.waitFor(() => expect(sent.map(({ length }) => length)).toEqual([0, 0]));
+    const made = vi.spyOn(Buffer, 'allocUnsafeSlow');
+    onTestFinished(() => made.mockRestore());
+    expect((await upload(link, PDF, 'slides.pdf')).status).toBe(400);
+    expect(made.mock.results.map(({ value }) => (value as Buffer).length)).toEqual([0]);
+  });
+
+  it('does not send on a file whose browser has left while it waited for its turn', async () => {
+    // One photo at a time.
+    const remote = await startRemote({ mediaMemoryBytes: PNG.length });
+    const { ada, grace } = await adaAndGrace(remote);
+    const [asked, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    remote.linkedin.on('/images/', async () => {
+      asked.resolve();
+      await go.promise;
+      return undefined;
+    });
+    const first = upload(await linkWith(remote, ada), PNG);
+    await asked.promise;
+    const reserve = vi.spyOn(MediaBudget.prototype, 'reserve');
+    onTestFinished(() => reserve.mockRestore());
+    const link = await linkWith(remote, grace);
+    const leaving = await uploadSlowly(link, PNG.length, 'photo.png');
+    leaving.write(PNG);
+    // All of it has come in.
+    await vi.waitFor(() => expect(reserve).toHaveBeenCalledTimes(2));
+    leaving.leave();
+    await vi.waitFor(() => expect(logged(remote, 'http_request').at(-1)).toMatchObject({ path: '/upload', aborted: true }));
+    go.resolve();
+    expect((await first).status).toBe(200);
+    expect((await upload(link, PNG)).status).toBe(200);
+    expect(remote.linkedin.find('PUT', '/images/')).toHaveLength(2);
   });
 
   it('takes no files from someone who is no longer allowed, by member ID or email', async () => {
