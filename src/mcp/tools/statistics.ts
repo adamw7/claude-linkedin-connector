@@ -372,6 +372,53 @@ function statisticsUrn(post: string): string {
   );
 }
 
+/** The arguments of the tool, as far as what is asked depends on them. */
+interface Arguments {
+  post?: string;
+  posts?: string[];
+  organization?: string;
+  from?: string;
+  to?: string;
+  daily: boolean;
+  metrics?: Metric[];
+}
+
+/** What the arguments ask for, once they are checked: of a Page if there is an `organization`, and to compare posts if there are `postUrns`. */
+interface Asked {
+  organization: string | undefined;
+  postUrns: string[] | undefined;
+  /** The last day that counts. */
+  to: string | undefined;
+  question: Question;
+}
+
+/** The days the numbers are of, of which `to` is no later than `today`. */
+function checkedPeriod({ from, to: last, daily }: Arguments, today: string): { from?: string; to?: string } {
+  checkPeriod({ from, to: last }, 'from', 'to');
+  checkStarted(from, today);
+  // Of days that are still to come, LinkedIn has no numbers, and might refuse to be asked.
+  const to = last !== undefined && last > today ? today : last;
+  if (daily) {
+    if (from === undefined) throw new UserInputError('Numbers by day need the day to start from: pass from too.');
+    const days = daysBetween(from, to ?? today);
+    if (days > MAX_DAYS) throw new UserInputError(`That is ${days} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
+  }
+  return { from, to };
+}
+
+/** The post the numbers are of, or those to compare; neither for all posts together. */
+function checkedPosts(args: Arguments): { postUrn: string | undefined; postUrns: string[] | undefined } {
+  const post = given(args.post);
+  const postUrn = post === undefined ? undefined : statisticsUrn(post);
+  const postUrns = args.posts && [...new Set(args.posts.map(statisticsUrn))];
+  if (postUrns !== undefined) {
+    if (postUrn !== undefined) throw new UserInputError('Pass either post or posts, not both.');
+    if (postUrns.length === 1) throw new UserInputError(`These are all the same post, ${postUrns[0]}. Pass it as post, or others to compare it with.`);
+    if (args.daily) throw new UserInputError('Posts are compared by their sums. Leave out daily, or ask for the days of one post at a time.');
+  }
+  return { postUrn, postUrns };
+}
+
 /** How the member's own posts did, and those of Pages, which need the Community Management API. */
 export function registerStatisticsTools({ mode, statistics, statisticsCache, listsPages, readsPages, history, now, settingName, pageUrn, describePage, tool }: Toolkit): void {
   if (!statistics && !listsPages) return;
@@ -412,6 +459,24 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
   const pagesOff = `Statistics of a Page's posts need ${settingName(LIST_PAGES)} turned on for this connector (Community Management API).`;
   const inputSchema = strictWithOrganization(shape, organization, listsPages ? undefined : pagesOff);
 
+  /** Checks the arguments, before LinkedIn is asked anything. */
+  const ask = (args: Arguments): Asked => {
+    const { from, to } = checkedPeriod(args, isoDay(now()));
+    const page = given(args.organization);
+    const organization = page === undefined ? undefined : pageUrn(page);
+    const { postUrn, postUrns } = checkedPosts(args);
+    if (organization === undefined && !statistics) {
+      throw new UserInputError(`Statistics of your own posts need ${settingName(STATISTICS)} turned on for this connector (Community Management API). Pass "organization" for those of a Page.`);
+    }
+    if (organization !== undefined && (postUrn ?? postUrns) !== undefined && (args.daily || from !== undefined || to !== undefined)) {
+      throw new UserInputError(`LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out ${postUrns ? 'posts' : 'post'} for all of the Page's posts.`);
+    }
+    const own = postUrns ? COMPARED_METRICS : DEFAULT_METRICS;
+    const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? own : METRICS_OF_PAGES))];
+    // LinkedIn's periods don't include their last day.
+    return { organization, postUrns, to, question: { names, postUrn, period: { from, until: to && daysAfter(to, 1) }, daily: args.daily } };
+  };
+
   tool(
     'linkedin_get_post_statistics',
     {
@@ -448,36 +513,8 @@ export function registerStatisticsTools({ mode, statistics, statisticsCache, lis
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async (args, { connect }) => {
-      const { from, daily } = args;
-      checkPeriod(args, 'from', 'to');
-      const today = isoDay(now());
-      checkStarted(from, today);
-      // Of days that are still to come, LinkedIn has no numbers, and might refuse to be asked.
-      const to = args.to !== undefined && args.to > today ? today : args.to;
-      if (daily) {
-        if (from === undefined) throw new UserInputError('Numbers by day need the day to start from: pass from too.');
-        const days = daysBetween(from, to ?? today);
-        if (days > MAX_DAYS) throw new UserInputError(`That is ${days} days; one call gives the numbers of ${MAX_DAYS} at most. Make several, or leave out daily for the sums.`);
-      }
-      const [post, page] = [args.post, args.organization].map(given);
-      const organization = page === undefined ? undefined : pageUrn(page);
-      const postUrn = post === undefined ? undefined : statisticsUrn(post);
-      const postUrns = args.posts && [...new Set(args.posts.map(statisticsUrn))];
-      if (postUrns !== undefined) {
-        if (postUrn !== undefined) throw new UserInputError('Pass either post or posts, not both.');
-        if (postUrns.length === 1) throw new UserInputError(`These are all the same post, ${postUrns[0]}. Pass it as post, or others to compare it with.`);
-        if (daily) throw new UserInputError('Posts are compared by their sums. Leave out daily, or ask for the days of one post at a time.');
-      }
-      if (organization === undefined && !statistics) {
-        throw new UserInputError(`Statistics of your own posts need ${settingName(STATISTICS)} turned on for this connector (Community Management API). Pass "organization" for those of a Page.`);
-      }
-      if (organization !== undefined && (postUrn ?? postUrns) !== undefined && (daily || from !== undefined || to !== undefined)) {
-        throw new UserInputError(`LinkedIn counts a single post of a Page only in all. Leave out from, to and daily, or leave out ${postUrns ? 'posts' : 'post'} for all of the Page's posts.`);
-      }
-      const own = postUrns ? COMPARED_METRICS : DEFAULT_METRICS;
-      const names = [...new Set<Metric>(args.metrics ?? (organization === undefined ? own : METRICS_OF_PAGES))];
-      // LinkedIn's periods don't include their last day.
-      const question: Question = { names, postUrn, period: { from, until: to && daysAfter(to, 1) }, daily };
+      const { organization, postUrns, to, question } = ask(args);
+      const { names, postUrn, period: { from }, daily } = question;
       // First, as signing in again for either gives both.
       if (organization !== undefined && pageVideos && names.some(isOfVideos)) await connect(READ_PAGES);
       const { client, session } = await connect(organization === undefined ? STATISTICS : LIST_PAGES);
