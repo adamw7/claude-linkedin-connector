@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Local mode: the connector keeps the [statistics](docs/usage.md#how-your-posts-did) LinkedIn gave for an hour also for your other conversations, in
+  `statistics.json` [on your computer](README.md#files-on-your-computer). Before, each asked LinkedIn again, which allows some apps only 100 requests a day.
 - `login`, `status` and `logout` in a terminal use the settings of Claude Code or, if you added the connector there by hand, Claude Desktop, as `doctor` does,
   unless the terminal has a Client ID or access token of its own. Before, `login` asked for a LinkedIn app right after `setup` had been given one.
 - The connector starts a little faster, by about a tenth.

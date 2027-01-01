@@ -50,10 +50,10 @@ const environment = (env: Record<string, string> = {}): Record<string, string> =
 const finish = (args: string[], env?: Record<string, string>, options?: { terminal?: boolean }) => runCli([entry, ...args], environment(env), options);
 const start = (args: string[], env?: Record<string, string>, options?: { terminal?: boolean }) => new RunningCli([entry, ...args], environment(env), options);
 
-const storeToken = () =>
+const storeToken = (...more: string[]) =>
   writeFileSync(
     tokenFile,
-    JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid', 'profile', 'email', 'w_member_social'], expiresAt: Date.now() + 86_400_000, member: { id: 'abc123', name: 'Ada Lovelace' } }),
+    JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid', 'profile', 'email', 'w_member_social', ...more], expiresAt: Date.now() + 86_400_000, member: { id: 'abc123', name: 'Ada Lovelace' } }),
   );
 /** What happens when nobody reads its diagnostics any more; ends a process that doesn't listen for it. */
 const loseReader = () => process.stderr.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
@@ -344,6 +344,19 @@ describe('stdio', () => {
     expect(terminal.stderr).toBe('[claude-linkedin-connector] Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "claude-linkedin-connector help" for the other commands.\n');
     terminal.emit('SIGINT');
     expect(await terminal.exited).toBe(0);
+  });
+
+  it('asks LinkedIn for the same statistics once an hour, for all conversations together', async () => {
+    const linkedin = new FakeLinkedIn();
+    const { url } = await serve(overHttp(linkedin));
+    storeToken('r_member_postAnalytics');
+    for (const countedAt of [undefined, expect.any(String)]) {
+      const { cli, call } = await converse({ LINKEDIN_API_BASE_URL: url, LINKEDIN_STATISTICS: 'true' });
+      expect((await call(2, 'linkedin_get_post_statistics', { metrics: ['reactions'] })).structuredContent).toEqual({ statistics: { reactions: expect.any(Number) }, countedAt });
+      cli.stdin.end();
+      expect(await cli.exited).toBe(0);
+    }
+    expect(linkedin.requests).toHaveLength(1);
   });
 
   it('finishes publishing a post before it quits, however often it is told to', async () => {

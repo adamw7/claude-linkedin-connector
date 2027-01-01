@@ -310,6 +310,8 @@ instead of `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows
 - `posts.json`: the last 1,000 posts and 1,000 comments you published, with their text, what you last changed or deleted
   among your others, and the companies you tagged. Delete it to make the connector forget them.
 - `drafts.json`: your [drafts](docs/usage.md#drafts), if you saved any.
+- `statistics.json`: the [statistics](docs/usage.md#how-your-posts-did) LinkedIn gave in the past hour, when you last
+  asked for some.
 - `update.json`: the newest version of the connector, and when that was last looked up.
 
 ### Remote mode

@@ -21,6 +21,7 @@ describe('configuration', () => {
       redirectUri: 'http://localhost:8723/callback',
       tokenFile: normalize('/cfg/claude-linkedin-connector/token.json'),
       postHistoryFile: normalize('/cfg/claude-linkedin-connector/posts.json'),
+      statisticsFile: normalize('/cfg/claude-linkedin-connector/statistics.json'),
       accessToken: undefined,
     });
     expect(loadLocalConfig({ LINKEDIN_TOKEN_FILE: '/secrets/linkedin.json' }).postHistoryFile).toBe(normalize('/secrets/posts.json'));

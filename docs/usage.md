@@ -313,8 +313,8 @@ This has to be [turned on](../README.md#tools) too. Then ask, for example, "Whic
 - **To compare posts**, just ask: up to 20 at once, by how often they were shown, reactions and comments, if you don't
   name other numbers.
 - **If LinkedIn refuses one of these numbers**, you get the others.
-- **The numbers lag behind**, and can differ a little from linkedin.com's. The connector keeps them for an hour, unless
-  you ask for the very latest.
+- **The numbers lag behind**, and can differ a little from linkedin.com's. The connector keeps them for an hour, on
+  your own computer also for other conversations, unless you ask for the very latest.
 - **LinkedIn allows some apps only 100 requests a day**, until it has reviewed them. Every number of each of your own
   posts takes one (for a Page, all but those of videos come together), so comparing many posts can use them up until
   midnight UTC.

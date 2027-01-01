@@ -12,6 +12,7 @@ import { Drafts } from './auth/drafts.js';
 import { systemKeychain } from './auth/keychain.js';
 import { openBrowser } from './auth/open-browser.js';
 import { PostHistory } from './auth/post-history.js';
+import { StatisticsFile } from './auth/statistics-file.js';
 import { TokenStore } from './auth/token-store.js';
 import { UpdateCheck } from './auth/updates.js';
 import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
@@ -24,6 +25,7 @@ import { errorKind } from './mcp/errors.js';
 import type { ToolCallEvent } from './mcp/options.js';
 import { createConnectorServer } from './mcp/server.js';
 import { signedInAs } from './mcp/sign-in.js';
+import { StatisticsCache } from './mcp/statistics-cache.js';
 import { requireCertificateChecks, requireModernTls } from './net/tls.js';
 import { HOMEPAGE, NAME, VERSION } from './version.js';
 
@@ -117,6 +119,7 @@ function runStdio(): void {
   };
   // Known only to this process, which Claude keeps running for longer than it takes to approve a post.
   const confirmationKey = randomBytes(32).toString('base64url');
+  const statisticsCache = new StatisticsCache(Date.now, new StatisticsFile(config.statisticsFile));
   const connection = serveStdio(
     () =>
       createConnectorServer({
@@ -128,6 +131,7 @@ function runStdio(): void {
         localFileDirs: config.fileDirs,
         history: new PostHistory(config.postHistoryFile),
         drafts: new Drafts(config.draftsFile),
+        statisticsCache,
         updateNotice: () => updates?.notice,
         askApproval: config.askApproval,
         language: config.language,

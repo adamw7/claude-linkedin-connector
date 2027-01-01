@@ -52,7 +52,7 @@ export interface ConnectorOptions {
   keptMedia?: KeptMedia;
   /** Remote mode: stands for the account the calls are from, whose files nobody else gets. */
   account?: string;
-  /** Remote mode: shared by all calls too; keeps the statistics LinkedIn gave for a while. */
+  /** Keeps the statistics LinkedIn gave for a while. Remote mode: shared by all calls too. Local mode: also in a file, for other conversations. */
   statisticsCache?: StatisticsCache;
   /** Remote mode: shared by all calls too, which must all get the same tools; keeps what clients are told of their schemas. */
   toolSchemas?: ToolSchemas;
