@@ -358,6 +358,9 @@ describe('approval in the app', () => {
     ]);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare, titled "Bare", and no preview image.`);
     expect(await asked({ article: { url: `${web.url}/bare`, title: 'Bare\n\nnews' } })).toBe(`With a link to ${web.url}/bare, titled "Bare news", and no preview image.`);
+    // Spaces and characters nobody sees are written out, so that the address can't pass for more of the question either, nor turn around how the rest of it reads.
+    const url = `${web.url}/bare?q=1 and no\u00A0more.\u202E\u200Bż#@`;
+    expect(await asked({ article: { url, title: 'Bare' } })).toBe(`With a link to ${web.url}/bare?q=1%20and%20no%C2%A0more.%E2%80%AE%E2%80%8Bż#@, titled "Bare", and no preview image.`);
   });
 
   it('names the places of several images, or as many as there is room for', async () => {

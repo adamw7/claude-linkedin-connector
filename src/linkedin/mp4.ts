@@ -1,5 +1,8 @@
-/** The content of the first box of this type among those that `data` is made of; undefined when it has none, or ends before that. */
-function boxIn(data: Buffer, type: string): Buffer | undefined {
+/**
+ * The content of the first box of this type among those that `data` is made of, as MP4, HEIC and AVIF files are; undefined when it has none, or ends
+ * before that.
+ */
+export function boxIn(data: Buffer, type: string): Buffer | undefined {
   const wanted = Buffer.from(type).readUInt32BE();
   for (let at = 0; at + 8 <= data.length; ) {
     const short = data.readUInt32BE(at);

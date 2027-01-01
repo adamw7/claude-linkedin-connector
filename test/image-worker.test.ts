@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ImageJob, ImageResult } from '../src/linkedin/image-worker.js';
-import { AVIF, HEIC, MIRRORED_AVIF, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, TURNED_AVIF, WEBP } from './helpers/images.js';
+import { AVIF, HEIC, LARGE_AVIF, LARGE_WEBP, MIRRORED_AVIF, SEE_THROUGH_AVIF, SEE_THROUGH_WEBP, TURNED_AVIF, WEBP } from './helpers/images.js';
 
 // Runs the thread's code in the test's own, where the coverage and the mutation tests see what it does; test/images.test.ts has it in a thread.
 
@@ -156,6 +156,22 @@ describe('the thread that converts images', () => {
   it('says how many pixels a HEIC image has when those are too many', async () => {
     expect(await work({ data: HEIC, format: 'heic', maxPixels: 64 * 48 - 1 })).toEqual({ result: { tooManyPixels: 64 * 48 }, transferred: [] });
     expect((await work({ data: HEIC, format: 'heic', maxPixels: 64 * 48 })).result).toMatchObject({ mimeType: 'image/jpeg' });
+  });
+
+  it('gives a codec only the memory that an image of the most pixels takes, as one can have more than it says', async () => {
+    const { prototype } = (globalThis as unknown as { WebAssembly: { Memory: { prototype: { grow: unknown } } } }).WebAssembly.Memory;
+    const { grow } = prototype;
+    // What it asks for counts, not only what it has already: that is less than the limit here.
+    expect(await work({ data: LARGE_AVIF, format: 'avif', maxPixels: 500_000 })).toEqual({ result: { failed: 'it takes too much memory' }, transferred: [] });
+    expect(prototype.grow).toBe(grow);
+    // AVIF takes up to 75 bytes for each pixel, and this image about 38.
+    const { result } = await work({ data: LARGE_AVIF, format: 'avif', maxPixels: 600_000 });
+    expect(result).toMatchObject({ mimeType: 'image/png' });
+    expect(prototype.grow).toBe(grow);
+    const image = await decoded(result);
+    expect([image.width, image.height]).toEqual([1600, 1250]);
+    // The others need less for each, so they get less: this one would do with what AVIF gets.
+    expect((await work({ data: LARGE_WEBP, format: 'webp', maxPixels: 1_000_000 })).result).toEqual({ failed: 'it takes too much memory' });
   });
 
   it('says why it could not', async () => {

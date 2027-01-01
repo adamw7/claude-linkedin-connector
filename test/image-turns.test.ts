@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageJob } from '../src/linkedin/image-worker.js';
 import { convertImage, smallCopy } from '../src/linkedin/images.js';
+import { mp4Box } from './helpers/media.js';
 
 /** Stands for the threads that convert images: says which run, and lets a test end them. */
 const threads = vi.hoisted(() => ({ running: [] as Array<{ name: string; end: () => void; fail: () => void }>, terminated: 0 }));
@@ -41,17 +42,25 @@ function webp(name: string, width: number, height: number): Buffer {
   return Buffer.concat([data, Buffer.from(`#${name}`)]);
 }
 
-/** A HEIC image as phones write it: in tiles, each of which says how large it is, as does the whole. */
-function heic(name: string, sizes: Array<[number, number]>, before = 0): Buffer {
-  const parts = sizes.map(([width, height]) => {
-    const part = Buffer.alloc(16);
-    part.write('ispe', 'latin1');
-    part.writeUInt32BE(width, 8);
-    part.writeUInt32BE(height, 12);
-    return part;
-  });
-  return Buffer.concat([Buffer.from('????ftypheic'), Buffer.alloc(before), ...parts, Buffer.from(`#${name}`)]);
+/** A HEIC image with these properties, and `before` them something else. */
+const heicWith = (name: string, properties: Buffer, before: Buffer = Buffer.alloc(0)): Buffer =>
+  Buffer.concat([
+    mp4Box('ftyp', Buffer.from('heic')),
+    mp4Box('free', before),
+    mp4Box('meta', Buffer.concat([Buffer.alloc(4), mp4Box('iprp', mp4Box('ipco', properties))])),
+    Buffer.from(`#${name}`),
+  ]);
+
+/** What says how large an image, or a part of it, is. */
+function size(width: number, height: number): Buffer {
+  const content = Buffer.alloc(12);
+  content.writeUInt32BE(width, 4);
+  content.writeUInt32BE(height, 8);
+  return mp4Box('ispe', content);
 }
+
+/** A HEIC image as phones write it: in tiles, each of which says how large it is, as does the whole. */
+const heic = (name: string, sizes: Array<[number, number]>, before?: Buffer): Buffer => heicWith(name, Buffer.concat(sizes.map(([width, height]) => size(width, height))), before);
 
 /** Starts converting these, with 50 megapixels allowed, as on the user's computer. */
 async function convert(images: Buffer[], options?: { alone?: boolean }): Promise<Array<Promise<unknown>>> {
@@ -119,10 +128,16 @@ describe('images to convert', () => {
     await finish(conversions);
   });
 
+  it('count by that wherever in the file it is', async () => {
+    const conversions = await convert(['a', 'b', 'c'].map((name) => heic(name, [[5000, 5000]], Buffer.alloc(100_000))));
+    expect(running()).toEqual(['a', 'b']);
+    await finish(conversions);
+  });
+
   it('are converted alone when they do not say how large they are', async () => {
     const small = webp('last', 1, 1);
-    // Nowhere, too far in, or cut off.
-    for (const unknown of [heic('unknown', []), heic('unknown', [[1, 1]], 64 * 1024), Buffer.from('ftypheic#unknown ispe'), webp('unknown', 1, 1).fill('?', 12, 16), Buffer.from('RIFF#unknown')]) {
+    // Nowhere, only where it means nothing, or cut off.
+    for (const unknown of [heic('unknown', []), heic('unknown', [], size(1, 1)), heicWith('unknown', size(1, 1).subarray(0, 19)), Buffer.from('ftypheic#unknown ispe'), webp('unknown', 1, 1).fill('?', 12, 16), Buffer.from('RIFF#unknown')]) {
       const conversions = await convert([unknown, small]);
       expect(running()).toHaveLength(1);
       expect(running()[0]).toContain('unknown');

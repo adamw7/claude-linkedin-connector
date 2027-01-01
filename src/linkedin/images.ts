@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ImageJob, ImageResult } from './image-worker.js';
+import { boxIn } from './mp4.js';
 
 export type ConvertibleFormat = 'webp' | 'heic' | 'avif';
 
@@ -75,6 +76,8 @@ async function run(job: ImageJob, room: number, signal: AbortSignal | undefined)
   }
 }
 
+const NOTHING = Buffer.alloc(0);
+
 /** How large a WebP image says it is; undefined when that can't be found, and then it can't be decoded either. */
 function webpPixels(data: Buffer): number | undefined {
   if (data.length < 30) return undefined;
@@ -86,12 +89,16 @@ function webpPixels(data: Buffer): number | undefined {
   return ((size & 0x3fff) + 1) * (((size >>> 14) & 0x3fff) + 1);
 }
 
-/** Where a HEIC or AVIF image says how large it and its parts are; the first 64 KB have that, long before the picture. */
+/**
+ * How large the largest of a HEIC or AVIF image and its parts says it is, wherever in the file that stands: it is anyone's, who can put it behind
+ * anything else. Undefined when it isn't said there, as in some animated ones.
+ */
 function isoPixels(data: Buffer): number | undefined {
-  const head = data.subarray(0, 64 * 1024);
+  // The boxes in `meta` come after its version.
+  const properties = boxIn(boxIn(boxIn(data, 'meta')?.subarray(4) ?? NOTHING, 'iprp') ?? NOTHING, 'ipco') ?? NOTHING;
   let largest: number | undefined;
-  for (let at = head.indexOf('ispe'); at >= 0 && at + 16 <= head.length; at = head.indexOf('ispe', at + 4)) {
-    largest = Math.max(largest ?? 0, head.readUInt32BE(at + 8) * head.readUInt32BE(at + 12));
+  for (let at = properties.indexOf('ispe'); at >= 0 && at + 16 <= properties.length; at = properties.indexOf('ispe', at + 4)) {
+    largest = Math.max(largest ?? 0, properties.readUInt32BE(at + 8) * properties.readUInt32BE(at + 12));
   }
   return largest;
 }
@@ -108,7 +115,7 @@ export async function convertImage(
 ): Promise<{ data: Buffer; mimeType: string }> {
   const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const pixels = format === 'webp' ? webpPixels(bytes) : isoPixels(bytes);
-  // Of a HEIC image, the thread finds out for sure before it decodes it.
+  // Of a HEIC image, the thread finds out for sure before it decodes it. What others say needn't be true, so it also limits the memory that takes.
   if (format !== 'heic' && pixels !== undefined && pixels > maxPixels) throw new TooManyPixelsError(pixels);
   const room = alone || pixels === undefined ? ROOM : Math.min(ROOM, Math.max(1, Math.ceil((ROOM * pixels) / maxPixels)));
   return run({ data, format, maxPixels }, room, signal);
