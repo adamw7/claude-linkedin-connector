@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
 - Remote server: `doctor` says when your proxy still takes connections over TLS 1.2, and how to have it take TLS 1.3 only.
 - Claude knows what is turned off, such as commenting, acting as a Page or statistics, and tells you how to turn it on when you ask for it. Before, it could
   only say that it can't do that.
+- Local mode: the connector's log messages, which Claude Desktop [keeps in a file](README.md#troubleshooting), say which tool calls failed and how, with
+  LinkedIn's ID for the request, but never the text of a post. Before, a failure left no trace there.
+- Remote server: the [log](docs/deployment.md#monitoring) says why `/mcp` refused an access token, and whose it was: the connection has ended, the member is no
+  longer allowed, or the token can't be read, as after a change of `SERVER_SECRET`. Before, it only had the `401`.
+- Remote server: when LinkedIn can't be reached while someone signs in, the log says how each of its addresses failed. Before, it had one error code for all.
 
 ### Changed
 
@@ -41,6 +46,7 @@ All notable changes to this project are documented here. The format follows
 - When you ask how your posts did in a period, Claude counts up to today and says so if it is all still to come. Before, it could say that there was nothing.
 - `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
 - Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
+- Remote server: it keeps running when nobody reads its log any more, as when a log collector crashed. Before, the next request ended it.
 
 ### Security
 

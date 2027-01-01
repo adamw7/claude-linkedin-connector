@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SCOPES, type RemoteConfig } from '../../src/config.js';
 import { fetchFailed } from '../helpers/fake-linkedin.js';
-import { approve, authorizeUrl, Browser, connect, obtainCode, pkce, REDIRECT, register, registerClient, token } from '../helpers/oauth-client.js';
+import { approve, authorizeUrl, Browser, connect, obtainCode, pkce, postJson, REDIRECT, register, registerClient, token } from '../helpers/oauth-client.js';
 import { accessToken, approvedCallback, basic, logged, mcp, openConsent, ping, profile, refusals, type Remote, startRemote, submit } from '../helpers/remote.js';
 
 describe('token endpoint', () => {
@@ -368,6 +368,29 @@ describe('a connection that ends early', () => {
     // Reconnecting works at once, even if LinkedIn gives the same token as before.
     remote.linkedin.validTokens.add('li-token');
     expect(await (await profile(remote, await accessToken(remote))).text()).toContain('Ada Lovelace');
+  });
+
+  it('has the log say why an access token no longer counts, and whose it was', async () => {
+    const remote = await startRemote();
+    const [revoked, kept] = [await connect(remote), await connect(remote)];
+    expect((await revoke(remote, { token: revoked.bearer, client_id: revoked.clientId })).status).toBe(200);
+    // Every client begins without a token, and a connection that counts has nothing to explain.
+    expect((await postJson(remote.mcpUrl, {})).status).toBe(401);
+    expect((await ping(remote, kept.bearer)).status).toBe(200);
+    expect(refusals(remote)).toEqual([]);
+
+    for (const bearer of [revoked.bearer, 'made-up']) expect((await ping(remote, bearer)).status).toBe(401);
+    await remote.restart({ allowedMembers: ['someone-else'] });
+    const response = await ping(remote, kept.bearer);
+    expect(response.status).toBe(401);
+    const refusal = { path: '/mcp', error: 'invalid_token' };
+    expect(refusals(remote)).toEqual([
+      { ...refusal, reason: 'This connection to LinkedIn has ended. Connect again', member: 'abc123', clientId: revoked.clientId },
+      { ...refusal, reason: 'Invalid access token' },
+      { ...refusal, reason: 'This LinkedIn account is no longer allowed', member: 'abc123', clientId: kept.clientId },
+    ]);
+    expect(logged(remote, 'oauth_refused').at(-1)).toMatchObject({ level: 'warn', requestId: response.headers.get('x-request-id') });
+    for (const secret of [revoked.bearer, kept.bearer, 'made-up']) expect(JSON.stringify(remote.logs)).not.toContain(secret);
   });
 
   it('is not ended by other failures', async () => {

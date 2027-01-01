@@ -271,11 +271,9 @@ export function createRemoteApp(options: RemoteAppOptions): RemoteApp {
     { onerror: mcpError },
   );
   const mcp = toNodeHandler(handler);
-  const bearer = requireBearerAuth({
-    verifier: oauth.verifier,
-    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
-    expectedResource: mcpUrl,
-  });
+  const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(mcpUrl);
+  const bearer: RequestHandler = (req, res, next) =>
+    requireBearerAuth({ verifier: oauth.verifierFor(req), resourceMetadataUrl, expectedResource: mcpUrl })(req, res, next);
   const account = ({ auth }: Request) => {
     const grant = grantFromAuthInfo(auth);
     return grant && accountOf(grant);
