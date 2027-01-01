@@ -2,10 +2,11 @@ import type { LocalConfig } from '../config.js';
 import { ConfigError, LinkedInApiError, LinkedInOAuthError, NotAuthenticatedError, sentence } from '../errors.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { checkClientId, isExpired, refreshAccessToken, type LinkedInOAuthApp, type LinkedInTokens } from '../linkedin/oauth.js';
+import { missingScopes } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { CREDENTIALS_HINT, SIGN_IN_HINT } from './hints.js';
 import { LoopbackLogin } from './loopback-login.js';
-import { memberInfo } from './member.js';
+import { lookUpMember, memberInfo } from './member.js';
 import { sessionStatus } from './status.js';
 import { LockedTokenError, TokenStore, type StoredToken } from './token-store.js';
 import type { AuthStatus, LinkedInAuth, LinkedInSession, LoginStart, MemberInfo } from './types.js';
@@ -152,11 +153,11 @@ export class LocalAuth implements LinkedInAuth {
         const expires = expiresAt === undefined ? '' : ` until ${new Date(expiresAt).toISOString().slice(0, 10)}`;
         const message = `Signed in${name ? ` as ${name}` : ''}${expires} (token stored in ${this.store.location}).`;
         // Scopes added to LINKEDIN_SCOPES after signing in (e.g. for comments) need a new sign-in to take effect.
-        const missingScopes = this.config.scopes.filter((scope) => !scopes.includes(scope));
-        if (missingScopes.length === 0) return { source: 'token-file', message };
-        const [plural, them] = missingScopes.length > 1 ? ['s', 'them'] : ['', 'it'];
-        const missing = `That sign-in predates the ${missingScopes.join(', ')} permission${plural} now configured: sign in again to grant ${them}.`;
-        return { source: 'token-file', missingScopes, message: `${message} ${missing}` };
+        const missing = missingScopes(this.config.scopes, scopes);
+        if (missing.length === 0) return { source: 'token-file', message };
+        const [plural, them] = missing.length > 1 ? ['s', 'them'] : ['', 'it'];
+        const predates = `That sign-in predates the ${missing.join(', ')} permission${plural} now configured: sign in again to grant ${them}.`;
+        return { source: 'token-file', missingScopes: missing, message: `${message} ${predates}` };
       },
     );
   }
@@ -221,10 +222,10 @@ export class LocalAuth implements LinkedInAuth {
     let member: MemberInfo | undefined;
     try {
       const { version, fetch } = this.options;
-      const info = await new LinkedInClient({ accessToken: tokens.accessToken, version, apiBaseUrl: this.config.apiBaseUrl, fetch }).getUserInfo();
-      member = memberInfo(info);
+      const client = new LinkedInClient({ accessToken: tokens.accessToken, version, apiBaseUrl: this.config.apiBaseUrl, fetch });
+      member = memberInfo(await lookUpMember(client, tokens.scopes));
     } catch {
-      // Without the openid/profile scopes there is no userinfo; posting will report the problem.
+      // Without a scope for that, LinkedIn doesn't say who it is; posting will report the problem.
     }
     await this.store.write({ version: 1, ...tokens, member });
     return member?.name;

@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { DEFAULT_SCOPES } from '../../src/config.js';
+import { DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
 import { WORDINGS } from '../../src/mcp/wording/index.js';
 import { Sealer } from '../../src/remote/crypto.js';
 import { MEMBER } from '../helpers/fake-linkedin.js';

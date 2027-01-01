@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { memberInfo } from '../../auth/member.js';
+import { lookUpMember, memberInfo } from '../../auth/member.js';
 import { UserInputError } from '../../errors.js';
 import { findProfileExports, PROFILE_SECTIONS, readExportedProfile } from '../../linkedin/exported-profile.js';
+import { hasOnlyBasicProfile } from '../../linkedin/scopes.js';
 import { personUrn } from '../../linkedin/urn.js';
 import { unsearchedFolders } from '../../paths.js';
 import { advise } from '../advice.js';
@@ -11,14 +12,14 @@ import type { Toolkit } from '../toolkit.js';
 
 /** The member's own profile. */
 export function registerProfileTools(toolkit: Toolkit): void {
-  const { auth, tool, localFileDirs, loadExport } = toolkit;
+  const { auth, scopes, tool, localFileDirs, loadExport } = toolkit;
 
   tool(
     'linkedin_get_profile',
     {
       title: 'Get LinkedIn profile',
       description:
-        "Returns the signed-in LinkedIn member's basic profile: name, email, profile photo URL, locale and member URN." +
+        `Returns the signed-in LinkedIn member's basic profile: name, ${hasOnlyBasicProfile(scopes) ? 'headline, profile address' : 'email, profile photo URL'}, locale and member URN.` +
         (localFileDirs === undefined ? '' : ' linkedin_read_exported_profile has the rest, such as their positions and skills.'),
       inputSchema: z.object({}),
       outputSchema: z.object({
@@ -29,25 +30,18 @@ export function registerProfileTools(toolkit: Toolkit): void {
         email: z.string().optional(),
         emailVerified: z.boolean().optional(),
         pictureUrl: z.string().optional(),
+        headline: z.string().optional(),
+        profileUrl: z.string().optional(),
         locale: z.string().optional(),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async (_args, { connect }) => {
       const { client, session } = await connect();
-      const info = await client.getUserInfo();
-      await auth.rememberMember(memberInfo(info), session);
-      const locale = typeof info.locale === 'string' ? info.locale : [info.locale?.language, info.locale?.country].filter(Boolean).join('_');
-      return {
-        memberUrn: personUrn(info.sub),
-        name: info.name,
-        givenName: info.given_name,
-        familyName: info.family_name,
-        email: info.email,
-        emailVerified: info.email_verified,
-        pictureUrl: info.picture,
-        locale: locale || undefined,
-      };
+      const member = await lookUpMember(client, session.scopes);
+      await auth.rememberMember(memberInfo(member), session);
+      const { id, language: _, ...profile } = member;
+      return { memberUrn: personUrn(id), ...profile };
     },
   );
 

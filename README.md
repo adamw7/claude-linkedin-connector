@@ -50,7 +50,7 @@ as it takes a while to arrive.
 
 | Tool | What it does | Needs |
 |---|---|---|
-| `linkedin_get_profile` | Your name, email, photo, locale and member URN | default scopes |
+| `linkedin_get_profile` | Your name, email, photo, locale and member URN; with the Community Management API, your headline and profile address instead of email and photo | default scopes |
 | `linkedin_read_exported_profile` | Your headline, summary, positions, education, skills and more, from your [data export](docs/usage.md#work-on-your-profile) | no sign-in; local mode |
 | `linkedin_read_connections` | Searches the connections in your [data export](docs/usage.md#get-your-data-export) by name, company, position, date or profile address | no sign-in |
 | `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows Claude its images and link preview card, says what readers see before “…more”, warns about Markdown, `@mentions` and missing alt text | no sign-in |
@@ -80,20 +80,23 @@ connector in apps that can show its question, and elsewhere [by Claude](docs/usa
 have a menu of [ready-made requests](docs/usage.md#3-ask-claude).
 
 **Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product; with any of them on,
-signing in fails without it. You have to apply for it, and LinkedIn takes that
-[only from an app without other products](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide),
-so not from the one of the quick start: create a second app for it.
+signing in fails without it. It takes a second LinkedIn app, which then does for signing in and posting too:
 
-**Before you apply:** it isn't confirmed yet with which app signing in then works.
+1. Create another app, and on its **Products** tab request only that product: LinkedIn gives it
+   [only to an app without others](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide),
+   so not to the one of the quick start.
+2. LinkedIn reviews the request first. It
+   [takes only registered organizations](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-api-migration-guide),
+   for commercial use, and asks for a business email address.
+3. Add the redirect URL to that app as well, and give the connector its Client ID and Client Secret instead.
 
-- **The second app** may not do: the connector also asks for `openid`, `profile` and `email`, which LinkedIn
-  [doesn't list for this product](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access).
-- **The app you have** may get the product later. LinkedIn
-  [describes that](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-api-migration-guide)
-  for apps with its Ads API, once the second app has passed the review for the Standard tier.
+**Nobody has confirmed yet that this works.** The connector asks such an app for exactly the permissions that LinkedIn
+[lists for the product](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access), but it was never tried
+with a real one. If you have one, please say in
+[issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) whether signing in works.
 
-If you have tried either, please say in [issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) what
-worked.
+LinkedIn doesn't tell such an app your email address. So on a remote server, `LINKEDIN_ALLOWED_MEMBERS` then takes member
+IDs.
 
 Once you have the product, turn on what you want and sign in again. Claude is only offered the tools of features that
 are on, but can tell you how to turn on the others.
@@ -250,7 +253,7 @@ For a remote server, run [`doctor` in its container](docs/deployment.md#checking
 | LinkedIn shows an error instead of asking you to approve, e.g. that the redirect URI doesn't match | On the app's **Auth** tab, add the exact callback URL (scheme, host, port, path) and check the Client ID |
 | After you approve, the browser says that `localhost` can't be reached | The connector runs on another computer than your browser, e.g. over SSH. Paste the whole address of that page into the chat, or into the terminal if you signed in there |
 | Signing in again keeps the same LinkedIn account | LinkedIn takes whoever is signed in to linkedin.com in your browser: sign out there first |
-| Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it. Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
+| Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it, and never with [what needs the Community Management API](#tools). Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
 | `Could not reach LinkedIn`, or link previews and linked files fail, on a company network | See [Behind a company proxy](#behind-a-company-proxy) |
 | `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of certificates` | Remove that variable where the connector is started, or from your computer's environment. On a company network, set `NODE_EXTRA_CA_CERTS` [instead](#behind-a-company-proxy) |
 | Remote connections fail after a restart | Set a fixed `SERVER_SECRET` |
@@ -281,7 +284,7 @@ Node.js does it for the commands you run in a terminal: `node --env-file=.env di
 |---|---|---|
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | | Your LinkedIn app's Client ID and Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
 | `LINKEDIN_COMMENTS`, `LINKEDIN_PAGES`, `LINKEDIN_LIST_PAGES`, `LINKEDIN_STATISTICS`, `LINKEDIN_PROFILE_STATISTICS`, `LINKEDIN_READ_PAGES` | `false` | `true` turns on [what needs the Community Management API](#tools) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social` | Permissions to request; also decides which tools are offered. The six settings above add to it |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social`; with one of the six settings above, `r_basicprofile w_member_social` | Permissions to request; also decides which tools are offered. Those six settings add to it |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_LANGUAGE` | That of your LinkedIn profile, and of the browser for the pages of a remote server | The language of that question, and of those pages: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
@@ -322,7 +325,7 @@ instead of `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows
 | `SERVER_SECRET` | | At least 32 characters; keep it the same across restarts and replicas. Required unless `PUBLIC_URL` is localhost, where a random one is used |
 | `SERVER_SECRET_PREVIOUS` | | The secret used before `SERVER_SECRET`, still accepted while [rotating](docs/deployment.md#rotating-server_secret) |
 | `HOST` / `PORT` | `127.0.0.1` / `3000` | Listen address (the Docker image uses `0.0.0.0`) |
-| `LINKEDIN_ALLOWED_MEMBERS` | | Comma-separated LinkedIn emails or member IDs allowed to connect, or `*` for anyone. Required unless `PUBLIC_URL` is localhost |
+| `LINKEDIN_ALLOWED_MEMBERS` | | Comma-separated LinkedIn emails or member IDs allowed to connect, or `*` for anyone. With [what needs the Community Management API](#tools), only member IDs. Required unless `PUBLIC_URL` is localhost |
 | `OAUTH_ALLOWED_REDIRECT_URIS` | Claude + `loopback` | Exact URIs, path prefixes like `https://host/path/*`, `loopback`, or `*` |
 | `ALLOWED_HOSTS` | Any host; with `HOST` at `127.0.0.1`, only that of `PUBLIC_URL` and localhost | Comma-separated host names; requests whose `Host` header names another are refused |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` from proxies: a hop count, `true`, or subnets such as `loopback, 10.0.0.0/8` |

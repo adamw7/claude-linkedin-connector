@@ -1,12 +1,12 @@
 import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthMetadata, type OAuthTokenVerifier } from '@modelcontextprotocol/server';
-import { memberInfo } from '../auth/member.js';
+import { lookUpMember, memberInfo } from '../auth/member.js';
 import type { RemoteConfig } from '../config.js';
 import { decodeHtmlEntities, decodePercent } from '../html.js';
 import { LinkedInClient } from '../linkedin/client.js';
 import { describeNetworkFailure } from '../linkedin/network-failure.js';
 import { buildAuthorizationUrl, exchangeAuthorizationCode, EXPIRY_MARGIN_MS, type LinkedInOAuthApp, type LinkedInTokens, refreshAccessToken } from '../linkedin/oauth.js';
-import { COMMENTS, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
+import { BASIC_PROFILE, COMMENTS, hasOnlyBasicProfile, LIST_PAGES, PAGES, PROFILE_STATISTICS, READ_PAGES, refusedScope, STATISTICS } from '../linkedin/scopes.js';
 import type { ApiVersion } from '../linkedin/versions.js';
 import { linkedInRequestId, LinkedInOAuthError, refusesCredentials } from '../errors.js';
 import { errorKind } from '../mcp/errors.js';
@@ -250,7 +250,12 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     [LIST_PAGES.scope, 'listPages'],
     [READ_PAGES.scope, 'readPages'],
   ];
-  const capabilities: Capability[] = ['profile', 'publish', ...optional.flatMap(([scope, ...granted]) => (scopes.includes(scope) ? granted : []))];
+  const capabilities: Capability[] = [
+    ...(hasOnlyBasicProfile(scopes) ? [] : (['profile'] as const)),
+    ...(scopes.includes(BASIC_PROFILE) ? (['basicProfile'] as const) : []),
+    'publish',
+    ...optional.flatMap(([scope, ...granted]) => (scopes.includes(scope) ? granted : [])),
+  ];
 
   /** Whether LINKEDIN_ALLOWED_MEMBERS admits this member (by member ID or verified email). */
   const memberAllowed = (grant: Pick<LinkedInGrant, 'sub' | 'email'>): boolean => {
@@ -383,9 +388,11 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       }
       logger('warn', 'linkedin_scope_not_authorized', { scope: denied.scope, clientId: request.cid, requestId });
       const product = denied.product ? `the ${denied.product} product` : `the product that grants ${denied.scope}`;
-      const fix = denied.feature
-        ? `turn off ${denied.feature.variable} until it does`
-        : `add it${denied.conflicting ? ` or, if LinkedIn doesn't allow that as the app has the Community Management API, to turn off ${denied.conflicting.join(', ')} and use another app` : ''}`;
+      const fix = denied.features
+        ? `turn off ${denied.features.map(({ variable }) => variable).join(', ') || `${denied.scope} in LINKEDIN_SCOPES`} until it does`
+        : denied.conflicts
+          ? 'take openid, profile and email out of LINKEDIN_SCOPES and add r_basicprofile, as an app with the Community Management API has no other product'
+          : 'add it';
       return back({
         error: 'access_denied',
         error_description: `This connector's LinkedIn app doesn't have ${product}. Ask whoever runs the connector to ${fix}.`,
@@ -408,13 +415,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     }
     try {
       const { version, fetch } = options;
-      const info = await new LinkedInClient({ accessToken: grant.at, version, apiBaseUrl: config.apiBaseUrl, fetch }).getUserInfo();
+      const member = await lookUpMember(new LinkedInClient({ accessToken: grant.at, version, apiBaseUrl: config.apiBaseUrl, fetch }), grant.sc);
+      const { id, name, email, language } = memberInfo(member);
       // An unconfirmed email could be anyone's address, so only a verified one may match the allowlist.
-      grant = { ...grant, sub: info.sub, name: info.name, email: info.email_verified === true ? info.email : undefined, lang: memberInfo(info).language };
+      grant = { ...grant, sub: id, name, email: member.emailVerified === true ? email : undefined, lang: language };
     } catch (error) {
-      // Without OpenID scopes there is no userinfo; tools report what is missing. With them, this is why a member on
+      // Without a scope for that, LinkedIn doesn't say who it is; tools report what is missing. With one, this is why a member on
       // the allowlist is refused.
-      if (grant.sc.includes('openid')) {
+      if (grant.sc.includes('openid') || grant.sc.includes(BASIC_PROFILE)) {
         logger('warn', 'linkedin_userinfo_failed', { clientId: request.cid, requestId, error: errorKind(error), linkedinRequestId: linkedInRequestId(error) });
       }
     }

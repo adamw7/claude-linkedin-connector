@@ -75,6 +75,7 @@ export const nl: Wording = {
     wants: (app) => `${app} wil je LinkedIn-account via deze connector gebruiken en kan dan:`,
     capabilities: {
       profile: 'Je naam, e-mailadres en profielfoto zien',
+      basicProfile: 'Je naam, kopregel, profielfoto en het adres van je profiel zien',
       publish: 'Namens jou bijdragen plaatsen, bewerken en verwijderen',
       engage: 'Namens jou op bijdragen commentaar geven en reageren, en dat terugnemen',
       commentsOff: 'Commentaren bij je bijdragen uitschakelen, wat ze verwijdert, en weer inschakelen',

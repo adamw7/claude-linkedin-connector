@@ -159,6 +159,10 @@ describe('the doctor', () => {
       result: 'problem',
       message: `Sign-in: LinkedIn no longer accepts the access token in LINKEDIN_ACCESS_TOKEN. ${ACCESS_TOKEN_HINT}`,
     });
+    // Of an app with the Community Management API, too.
+    linkedin.requests.length = 0;
+    expect((await visit({ LINKEDIN_ACCESS_TOKEN: 'revoked', LINKEDIN_COMMENTS: 'true' }, { linkedin })).about('Sign-in')!.result).toBe('problem');
+    expect(linkedin.requests.map(({ url }) => url.pathname)).toContain('/v2/me');
     // Another refusal doesn't say that the sign-in is over.
     const refusing = new FakeLinkedIn();
     refusing.refuse('/v2/userinfo', 403, 'Not allowed');

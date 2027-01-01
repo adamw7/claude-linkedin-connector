@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SCOPES } from '../../src/config.js';
+import { DEFAULT_SCOPES } from '../../src/linkedin/scopes.js';
 import { MEMBER } from '../helpers/fake-linkedin.js';
 import { dataUri, PNG, serve } from '../helpers/http.js';
 import { approve, authorizeUrl, Browser, pkce, REDIRECT, token } from '../helpers/oauth-client.js';

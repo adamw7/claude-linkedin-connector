@@ -34,7 +34,8 @@ export function turnedOff(mode: Mode, scopes: string[]): string | undefined {
   const settings = off.map((feature) => `${settingName(mode, feature)} for ${feature.gives}`).join('; ');
   return (
     `These settings are off: ${settings}. ${mode === 'local' ? 'Their' : "The server's"} LinkedIn app needs the Community Management API first: with one of these on, signing in fails without it. ` +
-    "They can only apply for it with an app without other products, so not with one that has those for signing in and posting: it takes a second app. " +
-    `Whether signing in works once it is granted isn't confirmed yet, so tell the user before they apply, and give them ${HOMEPAGE}/issues/184. ${HOW[mode]}`
+    "LinkedIn gives it only to an app without other products, so not to one that has those for signing in and posting: it takes a second app, whose Client ID and Client Secret the connector then needs instead, and which does for signing in and posting too. " +
+    'LinkedIn reviews the request first, and takes only registered organizations. ' +
+    `Nobody has confirmed yet that signing in with such an app works, so tell the user before they apply, and give them ${HOMEPAGE}/issues/184. ${HOW[mode]}`
   );
 }

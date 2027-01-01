@@ -42,18 +42,42 @@ export const READ_PAGES: Feature = {
 export const READ_PAGE_COMMENTS: Feature = { ...READ_PAGES, scope: 'r_organization_social_feed' };
 export const FEATURES = [COMMENTS, PAGES, STATISTICS, PROFILE_STATISTICS, LIST_PAGES, READ_PAGES, READ_PAGE_COMMENTS];
 
-const SIGN_IN = 'Sign In with LinkedIn using OpenID Connect';
-/** The product a LinkedIn app needs for each scope the connector asks for by default; for those of a feature, it is the Community Management API. */
-const PRODUCTS: Record<string, string> = { openid: SIGN_IN, profile: SIGN_IN, email: SIGN_IN, w_member_social: 'Share on LinkedIn' };
+/** Who signed in, from "Sign In with LinkedIn using OpenID Connect": name, email address and photo. */
+const OPENID = ['openid', 'profile', 'email'];
+/** Who signed in, from the Community Management API, which doesn't grant {@link OPENID}: name, headline, photo and address of the profile, but no email address. */
+export const BASIC_PROFILE = 'r_basicprofile';
+/** Publishing posts, which "Share on LinkedIn" grants, and the Community Management API too. */
+const SHARE = 'w_member_social';
+
+/** What is asked for when none of the {@link FEATURES} is on, of an app with the two products that LinkedIn gives to everyone. */
+export const DEFAULT_SCOPES = [...OPENID, SHARE];
+/**
+ * What is asked for besides the scopes of the {@link FEATURES} when one of them is on: an app with their product has no other, and LinkedIn
+ * refuses the whole sign-in for one scope that the app's products don't grant. https://learn.microsoft.com/linkedin/marketing/increasing-access
+ * lists those of this one.
+ */
+export const COMMUNITY_SCOPES = [BASIC_PROFILE, SHARE];
+
+/** Whether a sign-in with these scopes tells who it is of by {@link BASIC_PROFILE} only. */
+export const hasOnlyBasicProfile = (scopes: string[]): boolean => scopes.includes(BASIC_PROFILE) && !scopes.includes('openid');
+
+/** The scopes of `wanted` that a sign-in which was `granted` others lacks. To know who signed in, either way will do, so turning on a feature takes no new sign-in for that. */
+export function missingScopes(wanted: string[], granted: string[]): string[] {
+  const has = (scope: string) => granted.includes(scope);
+  const knowsMember = (scope: string) => (scope === BASIC_PROFILE ? has('openid') && has('profile') : OPENID.includes(scope) && has(BASIC_PROFILE));
+  return wanted.filter((scope) => !has(scope) && !knowsMember(scope));
+}
+
+const COMMUNITY_MANAGEMENT = 'Community Management API';
 
 export interface RefusedScope {
   scope: string;
   /** The LinkedIn product that grants it, when the connector knows it. */
   product?: string;
-  /** The setting that asked for it, when it is optional. */
-  feature?: Feature;
-  /** The variables of the settings that are on but need the Community Management API, when `product` is one that LinkedIn may not add to an app with that. */
-  conflicting?: string[];
+  /** What is turned on that needs `product`, when that is the Community Management API. */
+  features?: Feature[];
+  /** Whether what is turned on needs the Community Management API, which an app with `product` can't have. */
+  conflicts?: boolean;
 }
 
 /**
@@ -68,8 +92,11 @@ export function refusedScope(error: string, description: string, requested: stri
   const scope = requested.find((name) => words.has(name));
   if (scope === undefined) return undefined;
   const feature = FEATURES.find((known) => known.scope === scope);
-  if (feature) return { scope, product: 'Community Management API', feature };
-  const product = PRODUCTS[scope];
-  const variables = new Set(FEATURES.filter((known) => requested.includes(known.scope)).map(({ variable }) => variable));
-  return { scope, product, ...(product !== undefined && variables.size > 0 && { conflicting: [...variables] }) };
+  if (feature) return { scope, product: COMMUNITY_MANAGEMENT, features: [feature] };
+  // One setting asks for two of the scopes.
+  const features = FEATURES.filter((known) => known !== READ_PAGE_COMMENTS && requested.includes(known.scope));
+  if (scope === BASIC_PROFILE || (scope === SHARE && features.length > 0)) return { scope, product: COMMUNITY_MANAGEMENT, features };
+  if (scope === SHARE) return { scope, product: 'Share on LinkedIn' };
+  if (OPENID.includes(scope)) return { scope, product: 'Sign In with LinkedIn using OpenID Connect', ...(features.length > 0 && { conflicts: true }) };
+  return { scope };
 }

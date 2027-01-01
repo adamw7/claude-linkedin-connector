@@ -31,12 +31,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With comments, Pages or statistics turned on, the connector asks LinkedIn only for what an app with the Community Management API can grant. Before, it also
+  asked for `openid`, `profile` and `email`, which LinkedIn doesn't list for that product, and for which it refuses the whole sign-in. That app then does for
+  signing in and posting too. It wasn't tried with a real one yet: if you have one, [say whether it works](https://github.com/adamw7/claude-linkedin-connector/issues/184).
+  Sign-ins you have stay as they are. Without an email address from LinkedIn, `LINKEDIN_ALLOWED_MEMBERS` of a remote server then takes member IDs, and the
+  server warns if it has emails. To ask for the old ones, set `LINKEDIN_SCOPES`.
+- When LinkedIn refuses a permission, the connector says which app it takes, and which settings to turn off for the one you have.
 - In Claude Code, Claude now learns what to do about what a tool returns, such as to ask whether you meant a company with nearly the same name, to warn you
   that editing a Page's post takes away the tags of people in it, or that a draft couldn't be deleted after it was published. This was only in the
   descriptions of the results, which Claude Code doesn't give to Claude. Now it is in the results, whenever it applies.
 - The README, `setup`, the extension's settings, Claude and the messages about a failed sign-in no longer tell you to add LinkedIn's Community Management API,
-  which comments, Pages and statistics need, to the app you have. LinkedIn only takes applications for it from an app without other products. They also
-  say that it [isn't confirmed yet](README.md#tools) with which app signing in works once you have it.
+  which comments, Pages and statistics need, to the app you have. LinkedIn only takes applications for it from an app without other products, and [from
+  registered organizations](README.md#tools).
 - Remote server: on the page to upload one image, document or video, choosing another file replaces the first. Before, you got the codes of both to copy. What
   the page says of a file it refused goes away once you choose another.
 - In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held

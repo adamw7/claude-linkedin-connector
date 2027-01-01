@@ -25,6 +25,11 @@ const IS_NPX = !IS_CLONE && /[\\/]_npx[\\/]/.test(ROOT);
 /** The project a server in local scope belongs to: the clone, or for the npm package the folder it is run in. */
 const PROJECT = IS_CLONE ? ROOT : process.cwd();
 const DEFAULT_SCOPES = 'openid profile email w_member_social';
+/**
+ * The same for an app with the Community Management API, which has no other product: LinkedIn refuses the whole sign-in for one scope that it
+ * doesn't grant (src/linkedin/scopes.ts).
+ */
+const COMMUNITY_SCOPES = 'r_basicprofile w_member_social';
 const DEFAULT_REDIRECT_URI = 'http://localhost:8723/callback';
 /** What --comments and the like turn on: the scopes the variables add too (src/linkedin/scopes.ts). */
 const FEATURES = {
@@ -95,8 +100,8 @@ ${IS_CLONE ? '  --skip-build             Use the existing dist/ instead of runni
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
 
-The Community Management API is a LinkedIn product you have to apply for, with an app that has no other products.
-Before you do, see ${TOOLS}
+The Community Management API is a LinkedIn product you have to apply for, with an app that has no other products: use
+the Client ID and Client Secret of that app then. Before you apply, see ${TOOLS}
 
 Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL. Without a
 Client ID, setup shows how, step by step.
@@ -306,12 +311,27 @@ function checkFolders(dirs) {
   if (missing.length > 0) throw new SetupError(`--file-dirs: there is no folder ${missing.join(' or ')}. Check the spelling, or create it first.`);
 }
 
+/**
+ * `scopes` once what needs the Community Management API was turned on, or off: that takes another app, and LinkedIn refuses what its products
+ * don't grant. Left alone are those that differ from the usual ones, and when only some of it was turned off, as they may well work.
+ */
+function forApp(scopes, turnedOn) {
+  const listed = scopes.split(/[\s,]+/);
+  const features = Object.values(FEATURES).flatMap(({ scopes: needed }) => needed.filter((scope) => listed.includes(scope)));
+  const others = listed.filter((scope) => !features.includes(scope)).join(' ');
+  if (turnedOn) return others === DEFAULT_SCOPES ? [COMMUNITY_SCOPES, ...features].join(' ') : scopes;
+  return features.length === 0 && others === COMMUNITY_SCOPES ? DEFAULT_SCOPES : scopes;
+}
+
 /** How to get the credentials setup is about to ask for, for someone who may not have a LinkedIn app yet. */
 function appGuide(redirectUri, communityManagement) {
-  const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
-  const extra = communityManagement
-    ? `\n     ${COMMUNITY_OPTIONS} need\n     "Community Management API", which you can only apply for with an app without other products, so not\n     with this one: run setup without them, or signing in fails. See ${TOOLS}`
-    : '';
+  const products = communityManagement
+    ? `On the app's Products tab, request "Community Management API", and add nothing else: LinkedIn gives
+     it only to an app without other products. It is enough to sign in and post, too. LinkedIn reviews the
+     request first, and takes only registered organizations: see ${TOOLS}
+     Until you have it, use an app with "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn", and
+     run setup without ${COMMUNITY_OPTIONS}.`
+    : 'On the app\'s Products tab, add "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn".';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 
   1. Press Enter below. It opens ${APPS}
@@ -319,7 +339,7 @@ function appGuide(redirectUri, communityManagement) {
      LinkedIn asks for a Page: pick one you administer, or create one (type "Company") at
      https://www.linkedin.com/company/setup/new/ first. The Page can't be changed later. You still post as
      yourself, not as the Page. It also asks for a logo: any square picture will do.
-  2. On the app's Products tab, add ${products.map((product) => `"${product}"`).join(' and ')}.${extra}
+  2. ${products}
   3. On its Auth tab, add this redirect URL, exactly as written:
      ${redirectUri}
   4. Copy the Client ID and the Primary Client Secret from the Auth tab, and paste them here.
@@ -659,7 +679,8 @@ async function main() {
   const { LINKEDIN_REDIRECT_URI: _redirectUri, LINKEDIN_FILE_DIRS: _fileDirs, ...kept } = current;
   if (options['ask-approval']) delete kept.LINKEDIN_ASK_APPROVAL;
   // Blank ones mean the defaults, as they do for the connector.
-  let scopes = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || '')).trim() || DEFAULT_SCOPES;
+  const chosen = (options.scopes ?? (process.env.LINKEDIN_SCOPES || current.LINKEDIN_SCOPES || '')).trim();
+  let scopes = chosen || DEFAULT_SCOPES;
   for (const [feature, { scopes: needed, variable }] of Object.entries(FEATURES)) {
     const listed = scopes.split(/[\s,]+/);
     if (options[feature]) scopes = [scopes, ...needed.filter((scope) => !listed.includes(scope))].join(' ');
@@ -668,6 +689,9 @@ async function main() {
       if (needed.some((scope) => listed.includes(scope))) scopes = listed.filter((scope) => !needed.includes(scope)).join(' ');
     }
   }
+  const turned = (prefix) => Object.keys(FEATURES).some((feature) => options[`${prefix}${feature}`]);
+  // Those given as an option are exactly what the user wants.
+  if ((turned('') || turned('no-')) && (options.scopes === undefined || chosen === '')) scopes = forApp(scopes, turned(''));
   const env = {
     ...kept,
     LINKEDIN_CLIENT_ID: clientId,

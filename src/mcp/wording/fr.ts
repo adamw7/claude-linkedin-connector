@@ -75,6 +75,7 @@ export const fr: Wording = {
     wants: (app) => `${app} souhaite utiliser votre compte LinkedIn via ce connecteur. Elle pourra :`,
     capabilities: {
       profile: 'Voir votre nom, votre adresse e-mail et votre photo de profil',
+      basicProfile: 'Voir votre nom, votre titre de profil, votre photo de profil et l’adresse de votre profil',
       publish: 'Publier des posts en votre nom, et les modifier ou les supprimer',
       engage: 'Commenter des posts et y réagir en votre nom, et annuler ces actions',
       commentsOff: 'Désactiver les commentaires sur vos posts, ce qui les supprime, et les réactiver',

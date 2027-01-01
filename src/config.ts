@@ -6,14 +6,12 @@ import { defaultTokenFile } from './auth/token-store.js';
 import { ConfigError } from './errors.js';
 import { LINKEDIN_API_BASE } from './linkedin/client.js';
 import { checkClientId, LINKEDIN_OAUTH_BASE, parseScopes } from './linkedin/oauth.js';
-import { FEATURES } from './linkedin/scopes.js';
+import { COMMUNITY_SCOPES, DEFAULT_SCOPES, FEATURES } from './linkedin/scopes.js';
 import { isValidApiVersion } from './linkedin/versions.js';
 import { isLoopbackHostname, isSecureUrl } from './net/loopback.js';
 import { expandHome, isInside, isNetworkPath } from './paths.js';
 import { USER_FOLDERS, userFolders, type UserFolders } from './user-folders.js';
 
-/** Scopes granted by the self-serve "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn" products. */
-export const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'w_member_social'];
 const DEFAULT_LOCAL_REDIRECT_URI = 'http://localhost:8723/callback';
 /** Where Claude (web, desktop and mobile) receives OAuth redirects for remote connectors. */
 export const CLAUDE_REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
@@ -143,9 +141,9 @@ function common(env: Env): CommonConfig {
     throw new ConfigError(`LINKEDIN_API_VERSION must look like YYYYMM (e.g. 202609), got "${apiVersion}".`);
   }
   const listed = parseScopes(value(env, 'LINKEDIN_SCOPES'));
-  const scopes = new Set(listed.length > 0 ? listed : DEFAULT_SCOPES);
   // Yes/no switches for the features of LinkedIn's Community Management API, so nobody has to know the scope names.
-  for (const { variable, scope } of FEATURES) if (flag(env, variable)) scopes.add(scope);
+  const features = FEATURES.filter(({ variable }) => flag(env, variable)).map(({ scope }) => scope);
+  const scopes = new Set([...(listed.length > 0 ? listed : features.length > 0 ? COMMUNITY_SCOPES : DEFAULT_SCOPES), ...features]);
   return {
     clientId: value(env, 'LINKEDIN_CLIENT_ID'),
     clientSecret: secretValue(env, 'LINKEDIN_CLIENT_SECRET'),
@@ -279,6 +277,12 @@ export function loadRemoteConfig(env: Env = process.env, warn: (message: string)
   }
   if (missing.length > 0) throw new ConfigError(missing.join('\n'));
   checkClientId(base.clientId);
+  if (!base.scopes.includes('email') && allowedMembers.some((member) => member.includes('@'))) {
+    warn(
+      'LINKEDIN_ALLOWED_MEMBERS has email addresses, but without the "email" scope, which an app with the Community Management API can\'t have, LinkedIn doesn\'t tell those. ' +
+        'List LinkedIn member IDs instead: someone who is not on the list is told theirs when they try to connect.',
+    );
+  }
   if (secret === undefined) {
     secret = randomBytes(32).toString('base64url');
     warn('SERVER_SECRET is not set; using a random one. Connections will stop working when the server restarts.');

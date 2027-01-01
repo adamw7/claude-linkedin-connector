@@ -120,14 +120,16 @@ when `localFileDirs` is defined. The post history (`history`) exists only in loc
 
 ## 3. Scopes
 
-The defaults are `openid profile email w_member_social`. A tool that needs more is registered only when its feature is
+The defaults are `openid profile email w_member_social`, or `r_basicprofile w_member_social` once a feature is on, as an app
+with the Community Management API has no other product. A tool that needs more is registered only when its feature is
 on, so Claude is never offered what can't work: `memberEngagement` (`COMMENTS`), `organizations` (`PAGES`), `statistics`
 (`STATISTICS`), `profileStatistics` (`PROFILE_STATISTICS`), `listsPages` (`LIST_PAGES`), `readsPages` (`READ_PAGES`) or `readsPageComments` (`READ_PAGE_COMMENTS`) from the toolkit. Ask for a scope that allows more than the tool needs only by a
 setting of its own, as `LIST_PAGES` does.
 
 A new scope also needs all of these:
 
-- `src/linkedin/scopes.ts`: a `Feature`, added to `FEATURES`, and its LinkedIn product in `PRODUCTS`.
+- `src/linkedin/scopes.ts`: a `Feature`, added to `FEATURES`, if the Community Management API
+  [grants the scope](https://learn.microsoft.com/linkedin/marketing/increasing-access), which `test/scopes.test.ts` has a list of.
   `src/config.ts` then reads its variable.
 - `src/mcp/toolkit.ts`: a boolean for it, like `organizations`.
 - `mcpb/manifest.json`: a `user_config` entry titled exactly as the feature's `setting`, and its variable in

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, normalize, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SCOPES, defaultFileDirs, loadLocalConfig, loadRemoteConfig } from '../src/config.js';
+import { defaultFileDirs, loadLocalConfig, loadRemoteConfig } from '../src/config.js';
+import { COMMUNITY_SCOPES, DEFAULT_SCOPES } from '../src/linkedin/scopes.js';
 import { ConfigError } from '../src/errors.js';
 
 const remoteEnv = {
@@ -73,18 +74,33 @@ describe('configuration', () => {
     expect(() => loadRemoteConfig({ ...remoteEnv, MEDIA_MEMORY: '0' })).toThrow(new ConfigError('MEDIA_MEMORY must be a whole number of at least 1, got "0".'));
   });
 
-  it('adds the scopes for comments and Page posting when those switches are on', () => {
-    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'true', LINKEDIN_PAGES: 'false' }).scopes).toEqual([...DEFAULT_SCOPES, 'w_member_social_feed']);
-    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'Yes', LINKEDIN_PAGES: '1' }).scopes).toEqual([...DEFAULT_SCOPES, 'w_member_social_feed', 'w_organization_social']);
+  it('asks for what the switches that are on need, of an app that has no other product', () => {
+    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'true', LINKEDIN_PAGES: 'false' }).scopes).toEqual([...COMMUNITY_SCOPES, 'w_member_social_feed']);
+    expect(loadLocalConfig({ LINKEDIN_COMMENTS: 'Yes', LINKEDIN_PAGES: '1' }).scopes).toEqual([...COMMUNITY_SCOPES, 'w_member_social_feed', 'w_organization_social']);
     expect(loadLocalConfig({ LINKEDIN_SCOPES: 'openid w_member_social_feed', LINKEDIN_COMMENTS: 'on', LINKEDIN_PAGES: '' }).scopes).toEqual([
       'openid',
       'w_member_social_feed',
     ]);
-    expect(loadLocalConfig({ LINKEDIN_READ_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_organization_social', 'r_organization_social_feed']);
-    expect(loadLocalConfig({ LINKEDIN_STATISTICS: 'true', LINKEDIN_LIST_PAGES: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin']);
-    expect(loadLocalConfig({ LINKEDIN_PROFILE_STATISTICS: 'true' }).scopes).toEqual([...DEFAULT_SCOPES, 'r_member_profileAnalytics']);
+    expect(loadLocalConfig({ LINKEDIN_READ_PAGES: 'true' }).scopes).toEqual([...COMMUNITY_SCOPES, 'r_organization_social', 'r_organization_social_feed']);
+    expect(loadLocalConfig({ LINKEDIN_STATISTICS: 'true', LINKEDIN_LIST_PAGES: 'true' }).scopes).toEqual([...COMMUNITY_SCOPES, 'r_member_postAnalytics', 'rw_organization_admin']);
+    expect(loadLocalConfig({ LINKEDIN_PROFILE_STATISTICS: 'true' }).scopes).toEqual([...COMMUNITY_SCOPES, 'r_member_profileAnalytics']);
     for (const off of ['false', 'FALSE', '0', 'no', 'off', ' ']) expect(loadLocalConfig({ LINKEDIN_PAGES: off }).scopes, off).toEqual(DEFAULT_SCOPES);
     expect(() => loadLocalConfig({ LINKEDIN_PAGES: 'maybe' })).toThrow(new ConfigError('LINKEDIN_PAGES must be true or false, got "maybe".'));
+  });
+
+  it('warns that LinkedIn tells no email addresses to an app with the Community Management API', () => {
+    const warnings = (env: object) => {
+      const said: string[] = [];
+      loadRemoteConfig({ ...remoteEnv, ...env }, (message) => said.push(message));
+      return said;
+    };
+    const byEmail = { LINKEDIN_ALLOWED_MEMBERS: 'abc123, ada@example.com' };
+    expect(warnings({ ...byEmail, LINKEDIN_COMMENTS: 'true' })).toEqual([
+      'LINKEDIN_ALLOWED_MEMBERS has email addresses, but without the "email" scope, which an app with the Community Management API can\'t have, LinkedIn doesn\'t tell those. ' +
+        'List LinkedIn member IDs instead: someone who is not on the list is told theirs when they try to connect.',
+    ]);
+    expect(warnings(byEmail)).toEqual([]);
+    expect(warnings({ LINKEDIN_ALLOWED_MEMBERS: 'abc123', LINKEDIN_COMMENTS: 'true' })).toEqual([]);
   });
 
   it('limits local files to the usual folders, plus a working directory that is not above home', () => {

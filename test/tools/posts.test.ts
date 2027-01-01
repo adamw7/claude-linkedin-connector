@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { call, COMMENT_SCOPES, DEFAULT_SCOPES, failsWith, FakeClock, files, type Harness, harness, newHistory, offeredTools, PAGE_SCOPES, pageFetches, PAGES_OFF, photo, SIGN_IN_OPEN, StubLocalAuth, TAG_FORMAT, web, withWebAndFiles } from '../helpers/connector.js';
+import { COMMUNITY_SCOPES } from '../../src/linkedin/scopes.js';
+import { ADA, call, COMMENT_SCOPES, DEFAULT_SCOPES, failsWith, FakeClock, files, type Harness, harness, newHistory, offeredTools, PAGE_SCOPES, pageFetches, PAGES_OFF, photo, SIGN_IN_OPEN, StubLocalAuth, TAG_FORMAT, web, withWebAndFiles } from '../helpers/connector.js';
 import { fetchFailed } from '../helpers/fake-linkedin.js';
 import { dataUri, PDF, PNG } from '../helpers/http.js';
 
@@ -33,11 +34,30 @@ describe('linkedin_create_post', () => {
     expect(result).toMatchObject({
       isError: true,
       text: expect.stringContaining(
-        'the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. ' +
-          "If LinkedIn doesn't let you add it, as the app has the Community Management API, use another app.",
+        'the token has neither the "openid" and "profile" scopes nor "r_basicprofile". Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. ' +
+          "If LinkedIn doesn't let you add it, as the app has the Community Management API, make sure that LINKEDIN_SCOPES, if it is set, has r_basicprofile, and sign in again.",
       ),
     });
     expect(h.linkedin.posts).toHaveLength(0);
+  });
+
+  it('works as the member with an app that has only the Community Management API', async () => {
+    const h = await harness({ scopes: [...COMMUNITY_SCOPES, 'w_member_social_feed'] });
+    h.linkedin.community = true;
+    expect((await call(h, 'linkedin_create_post', { text: 'Hello' })).data).toMatchObject({ author: 'urn:li:person:abc123' });
+    expect(h.auth.member).toEqual({ ...ADA, language: 'en' });
+    expect((await call(h, 'linkedin_get_profile')).data).toEqual({
+      memberUrn: 'urn:li:person:abc123',
+      name: 'Ada Lovelace',
+      givenName: 'Ada',
+      familyName: 'Lovelace',
+      headline: 'Analyst of engines',
+      profileUrl: 'https://www.linkedin.com/in/ada-lovelace',
+      locale: 'en_GB',
+    });
+    const described = async (of: Harness) => (await offeredTools(of)).linkedin_get_profile!.description;
+    expect(await described(h)).toContain("basic profile: name, headline, profile address, locale and member URN.");
+    expect(await described(await harness())).toContain('basic profile: name, email, profile photo URL, locale and member URN.');
   });
 
   it("reports why the member couldn't be looked up, and publishes nothing", async () => {

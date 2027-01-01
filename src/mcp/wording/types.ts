@@ -6,7 +6,7 @@ export type Reaction = 'like' | 'celebrate' | 'support' | 'love' | 'insightful' 
 export const REACTION_ICONS: Record<Reaction, string> = { like: '👍', celebrate: '👏', support: '🫶', love: '❤️', insightful: '💡', funny: '😄' };
 
 /** What an app may do once it is connected, by what the consent page has to say of it. */
-export type Capability = 'profile' | 'publish' | 'engage' | 'commentsOff' | 'pages' | 'statistics' | 'followers' | 'listPages' | 'readPages';
+export type Capability = 'profile' | 'basicProfile' | 'publish' | 'engage' | 'commentsOff' | 'pages' | 'statistics' | 'followers' | 'listPages' | 'readPages';
 
 /** What the pages say that a remote server shows in the browser. What goes into them, such as the name of an app, is HTML already. */
 export interface PageWording {
