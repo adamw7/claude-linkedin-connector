@@ -300,7 +300,13 @@ describe('tool list', () => {
         'Whoever runs the server sets the variable to true and restarts it. Then the user disconnects the connector in Claude and connects it again.',
     );
 
-    const all = await harness({ scopes: [...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES] });
+    // Of the two scopes of a setting, a list of them may have only one.
+    const every = [...ALL_SCOPES, ...STATISTICS_SCOPES, ...PROFILE_STATISTICS_SCOPES, ...LIST_PAGES_SCOPES, ...READ_PAGES_SCOPES];
+    const half = await harness({ scopes: every.filter((scope) => scope !== 'w_organization_social_feed') });
+    expect(half.client.getInstructions()!.split('\n')[1]).toBe(mention('commenting and reacting as a LinkedIn Page'));
+    expect((await call(half, 'linkedin_auth_status')).data!.turnedOff).toContain('These settings are off: "Post as LinkedIn Pages" (LINKEDIN_PAGES) for commenting and reacting as a LinkedIn Page. ');
+
+    const all = await harness({ scopes: every });
     expect(all.client.getInstructions()!.split('\n')[1]).toMatch(/^Publishing is public and immediate/);
     expect(all.client.getInstructions()).not.toContain('Turned off');
     expect((await call(all, 'linkedin_auth_status')).data!.turnedOff).toBeUndefined();

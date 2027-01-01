@@ -1,13 +1,14 @@
-import { FEATURES, READ_PAGE_COMMENTS } from '../linkedin/scopes.js';
+import { FEATURES, PAGE_ENGAGEMENT, PAGES, READ_PAGE_COMMENTS } from '../linkedin/scopes.js';
 import { HOMEPAGE, NAME } from '../version.js';
 import type { Mode } from './errors.js';
 import { settingName } from './options.js';
 
 /**
  * The features that aren't turned on. Claude has no tools for them, and without being told of them would say that what they are for can't be done.
- * {@link READ_PAGE_COMMENTS} comes with the setting of another.
+ * {@link READ_PAGE_COMMENTS} comes with the setting of another, as does {@link PAGE_ENGAGEMENT}, which is only named where the other is there without it.
  */
-const featuresOff = (scopes: string[]) => FEATURES.filter((feature) => feature !== READ_PAGE_COMMENTS && !scopes.includes(feature.scope));
+const featuresOff = (scopes: string[]) =>
+  FEATURES.filter((feature) => !scopes.includes(feature.scope) && feature !== READ_PAGE_COMMENTS && (feature !== PAGE_ENGAGEMENT || scopes.includes(PAGES.scope)));
 
 /** What Claude is told of them in every conversation, which is little, as most users never ask for them; linkedin_auth_status has the rest. */
 export function mentionOff(scopes: string[]): string[] {

@@ -534,9 +534,7 @@ describe('company tags', () => {
     const h = await harness({ scopes: COMMENT_SCOPES });
     const { data } = await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:1', text });
     expect(data!.warnings).toEqual(["Comments can't tag anyone: a tag such as @[Name](…) shows literally, brackets and all. Write just the name."]);
-    expect(h.linkedin.find('POST', '/rest/socialActions/')[0]!.json).toMatchObject({
-      message: { text: 'Thanks \\@\\[Acme \\(UK\\)\\]\\(urn:li:organization:42\\)!' },
-    });
+    expect(h.linkedin.find('POST', '/rest/socialActions/')[0]!.json).toMatchObject({ message: { text } });
   });
 });
 

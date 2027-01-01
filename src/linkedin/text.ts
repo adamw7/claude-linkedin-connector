@@ -1,5 +1,5 @@
 /**
- * LinkedIn post and comment text uses the "little text" format, in which these
+ * LinkedIn post text uses the "little text" format, in which these
  * characters are markup. They must be backslash-escaped to appear literally;
  * left unescaped, LinkedIn can silently truncate the text at the first one.
  */
@@ -18,7 +18,7 @@ export const COMPANY_TAG_FORMAT = '@[Page name](urn:li:organization:<ID>)';
 const HASH_IN_WORD = /(?<=[\p{L}\p{N}_&#/\\](?:(?![\ufe0f\u20e3])\p{M})*)#/uy;
 
 /** Converts plain text into LinkedIn little text that renders exactly as written; `#tag` stays a hashtag. */
-export function escapeLittleText(text: string): string {
+function escapeLittleText(text: string): string {
   return text.replace(RESERVED, (ch: string, index: number) => (ch === '#' && startsHashtag(text, index) ? ch : `\\${ch}`));
 }
 
@@ -28,7 +28,7 @@ export function escapeLittleText(text: string): string {
  */
 const COMPANY_TAG = /@\[(?=\S)((?:[^[\]\n]|\[[^[\]\n]*\])+)(?<=\S)\]\((?:urn:li:organization:)?(\d+)\)/g;
 
-/** Like {@link escapeLittleText}, for the text of a post, where company tags stay tags. */
+/** Converts the text of a post like {@link escapeLittleText}, but company tags stay tags. That of a comment is plain text, and is sent as it is. */
 export function escapePostText(text: string): string {
   let result = '';
   let end = 0;

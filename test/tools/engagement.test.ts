@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_SCOPES, call, COMMENT_SCOPES, DEFAULT_SCOPES, failsWith, type Harness, harness, PAGE_SCOPES, PAGES_OFF, web, withWebAndFiles, writes } from '../helpers/connector.js';
+import { ALL_SCOPES, call, COMMENT_SCOPES, DEFAULT_SCOPES, failsWith, type Harness, harness, offeredTools, PAGE_POST_SCOPES, PAGE_SCOPES, PAGES_OFF, web, withWebAndFiles, writes } from '../helpers/connector.js';
 import { dataUri, PNG } from '../helpers/http.js';
 import { WEBP } from '../helpers/images.js';
 
@@ -80,16 +80,17 @@ describe('links to comments', () => {
 describe('engagement tools', () => {
   const scopes = ALL_SCOPES;
 
-  it('comments with escaped text', async () => {
+  it('comments with the text as it is, which LinkedIn takes for plain text, unlike that of a post', async () => {
     const h = await harness({ scopes });
-    const result = await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Congrats (well deserved)' });
+    const text = 'Congrats (well deserved)! [C#] {or} <F#> | #1 @ 50%, snake_case ~ 2 * 3 #stars \\o/';
+    const result = await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:9', text });
     expect(result.data).toEqual({
       postUrn: 'urn:li:share:9',
       url: 'https://www.linkedin.com/feed/update/urn:li:share:9/',
       actor: 'urn:li:person:abc123',
       commentId: 'urn:li:comment:(urn:li:activity:1,1)',
     });
-    expect(h.linkedin.find('POST', '/rest/socialActions/')[0]!.json).toMatchObject({ message: { text: 'Congrats \\(well deserved\\)' } });
+    expect(h.linkedin.find('POST', '/rest/socialActions/')[0]!.json).toEqual({ actor: 'urn:li:person:abc123', object: 'urn:li:share:9', message: { text } });
   });
 
   it('says a comment may have been posted when LinkedIn failed without saying, rather than to try again', async () => {
@@ -206,7 +207,7 @@ describe('engagement tools', () => {
     expect(request!.json).toEqual({
       actor: 'urn:li:person:abc123',
       object: 'urn:li:activity:7123',
-      message: { text: 'Thanks \\(really\\)' },
+      message: { text: 'Thanks (really)' },
       parentComment: 'urn:li:comment:(urn:li:activity:7123,42)',
     });
   });
@@ -260,7 +261,7 @@ describe('engagement tools', () => {
     await call(h, 'linkedin_edit_comment', { post: 'urn:li:share:9', comment: '56', text: 'Thanks', organization: '77' });
     const edits = h.linkedin.find('POST', '/rest/');
     expect(edits.map(({ url, json, headers }) => [url.pathname + url.search, json, headers.get('x-restli-method')])).toEqual([
-      ['/rest/socialActions/urn%3Ali%3Ashare%3A9/comments/55', { patch: { message: { $set: { text: '\\*\\*Well\\*\\* done \\(all\\)' } } } }, 'PARTIAL_UPDATE'],
+      ['/rest/socialActions/urn%3Ali%3Ashare%3A9/comments/55', { patch: { message: { $set: { text: '**Well** done (all)' } } } }, 'PARTIAL_UPDATE'],
       ['/rest/socialActions/urn%3Ali%3Ashare%3A9/comments/56?actor=urn%3Ali%3Aorganization%3A77', { patch: { message: { $set: { text: 'Thanks' } } } }, 'PARTIAL_UPDATE'],
     ]);
     expect((await call(h, 'linkedin_edit_comment', { post: 'urn:li:share:9', comment: '55', text: 'x'.repeat(1251) })).text).toContain(
@@ -396,6 +397,51 @@ describe('engagement tools', () => {
     expect(h.linkedin.requests).toHaveLength(0);
     // Acting as a Page needs only Pages.
     expect((await call(h, 'linkedin_comment_on_post', { post: 'urn:li:share:9', text: 'Congrats', organization: '77' })).isError).toBe(false);
+  });
+
+  it('signs in again when the sign-in lets the user post as a Page, but not comment or react as one', async () => {
+    const h = await harness({ scopes });
+    h.auth.scopes = [...COMMENT_SCOPES, 'w_organization_social'];
+    const post = 'urn:li:share:9';
+    for (const [name, args] of [
+      ['linkedin_comment_on_post', { post, text: 'Congrats' }],
+      ['linkedin_edit_comment', { post, comment: '5', text: 'Congrats' }],
+      ['linkedin_delete_comment', { post, comment: '5' }],
+      ['linkedin_react_to_post', { post }],
+      ['linkedin_remove_reaction', { post }],
+      ['linkedin_set_commenting', { post, comments: 'off' }],
+    ] as const) {
+      expect((await call(h, name, { ...args, organization: '77' })).text, name).toMatch(
+        /^Your LinkedIn sign-in predates turning on "Post as LinkedIn Pages" \(LINKEDIN_PAGES\), so LinkedIn doesn't allow this yet\. The LinkedIn sign-in page is open/,
+      );
+    }
+    expect(h.linkedin.requests).toEqual([]);
+    expect((await call(h, 'linkedin_create_post', { text: 'Company news', organization: '77' })).data).toMatchObject({ author: 'urn:li:organization:77' });
+    expect((await call(h, 'linkedin_comment_on_post', { post, text: 'Congrats' })).data).toMatchObject({ actor: 'urn:li:person:abc123' });
+  });
+
+  it('says what commenting as a Page lacks when the connector asks only for posting as one', async () => {
+    const lacks = (setting: string, setup = '') =>
+      `Commenting and reacting as a Page needs the scope w_organization_social_feed, which LINKEDIN_SCOPES lacks: turning on ${setting} adds it${setup}. Leave out "organization" to act as yourself.`;
+    const local = await harness({ scopes: [...PAGE_POST_SCOPES, 'w_member_social_feed'] });
+    const remote = await harness({ mode: 'remote', scopes: [...PAGE_POST_SCOPES, 'w_member_social_feed'] });
+    const react = async (h: Harness) => (await call(h, 'linkedin_react_to_post', { post: 'urn:li:share:9', organization: '77' })).text;
+    const invalid = 'Input validation error: Invalid arguments for tool linkedin_react_to_post: ';
+    expect(await react(local)).toBe(invalid + lacks('"Post as LinkedIn Pages" (LINKEDIN_PAGES)', ' (if setup added the connector, run it again with --yes --pages)'));
+    expect(await react(remote)).toBe(invalid + lacks('LINKEDIN_PAGES'));
+    expect(local.linkedin.requests).toEqual([]);
+    expect((await call(local, 'linkedin_create_post', { text: 'Company news', organization: '77' })).data).toMatchObject({ author: 'urn:li:organization:77' });
+
+    // Without commenting as the member, there is nothing these tools could do.
+    const h = await harness({ scopes: PAGE_POST_SCOPES });
+    const tools = await offeredTools(h);
+    expect(Object.keys(tools).filter((name) => /comment|react/.test(name))).toEqual(['linkedin_list_comments'].filter((name) => name in tools));
+    expect(h.client.getInstructions()).toMatch(/ or a repost\), and edit or delete them\.\n/);
+    expect((await call(h, 'linkedin_delete_post', { post: 'urn:li:comment:(urn:li:activity:7,42)' })).text).toContain("The connector can't delete comments this way. If");
+    // The other way round, it can comment as a Page, and not post as one.
+    const engaging = await harness({ scopes: [...DEFAULT_SCOPES, 'w_organization_social_feed'] });
+    expect((await call(engaging, 'linkedin_react_to_post', { post: 'urn:li:share:9', organization: '77' })).data).toMatchObject({ actor: 'urn:li:organization:77' });
+    expect((await call(engaging, 'linkedin_create_post', { text: 'Company news', organization: '77' })).text).toContain(PAGES_OFF);
   });
 
   it('asks to reconnect in remote mode when the connection predates a feature', async () => {

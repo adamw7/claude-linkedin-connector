@@ -29,7 +29,7 @@ const PROCESSING_DEADLINE_MS = 45_000;
 
 /** Previewing, publishing, editing and deleting posts. */
 export function registerPostTools(toolkit: Toolkit): void {
-  const { mode, history, drafts, askApproval, organizations, memberEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
+  const { mode, history, drafts, askApproval, organizations, memberEngagement, pageEngagement, now, mediaSources, settingName, tool, actorUrn, actorName, actingAs, wordsFor, remember } = toolkit;
   /** What LinkedIn would show differently than meant, for the user. */
   const issuesOf = (words: Wording, text: string) => textIssues(text, 'post').map((issue) => words.issues[issue]);
   const { preparePost, uploadAttachment } = createAttachments(toolkit);
@@ -241,7 +241,7 @@ export function registerPostTools(toolkit: Toolkit): void {
     question: (words: Wording, url: string, text: string | undefined) => string,
     operation: (client: LinkedInClient, urn: string) => Promise<void>,
   ) => {
-    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || organizations ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
+    const urn = parseWholePost(post, `The connector can't ${verb} comments this way${memberEngagement || pageEngagement ? `; linkedin_${verb}_comment ${verb}s the user's own` : ''}.`);
     const { client, session } = await connect();
     const text = await remember((history) => history.textOf(urn));
     const words = wordsFor(session);

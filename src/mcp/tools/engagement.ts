@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { explained, LinkedInApiError, sentence, UserInputError } from '../../errors.js';
 import { imagePixels, MAX_IMAGE_PIXELS } from '../../linkedin/formats.js';
 import { type LoadedMedia, maxMediaBytes } from '../../linkedin/media.js';
-import { COMMENTS, PAGES } from '../../linkedin/scopes.js';
-import { escapeLittleText, textIssues } from '../../linkedin/text.js';
+import { COMMENTS, PAGE_ENGAGEMENT } from '../../linkedin/scopes.js';
+import { textIssues } from '../../linkedin/text.js';
 import { type CommentThread, commentUrl, findComment, isOrganizationUrn, parseComment, parseCommentId, parseCommentThread, parsePostReference, parseWholePost, postUrl } from '../../linkedin/urn.js';
 import { advise } from '../advice.js';
 import { withNotes } from '../approval.js';
@@ -39,9 +39,9 @@ const ownUrl = (comment: string, postUrn: string): string => (/^https?:/i.test(c
 
 /** Comments and reactions, which need the Community Management API. */
 export function registerEngagementTools(toolkit: Toolkit): void {
-  const { organizations, memberEngagement, history, mediaSources, sources, load, upload, settingName, tool, actorUrn, actorName, actingAs, pageUrn, wordsFor, withOrganization, remember } = toolkit;
+  const { pageEngagement, memberEngagement, history, mediaSources, sources, load, upload, settingName, tool, actorUrn, actorName, actingAs, pageUrn, wordsFor, withEngagingOrganization, remember } = toolkit;
 
-  if (!memberEngagement && !organizations) return;
+  if (!memberEngagement && !pageEngagement) return;
 
   /** `question` with what LinkedIn would show differently than meant in `text`. */
   const withIssues = (words: Wording, question: string, text: string) => withNotes(words, question, textIssues(text, 'comment').map((issue) => words.issues[issue]));
@@ -69,7 +69,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       );
     }
     const target = comments === undefined ? parsePostReference(post) : parseWholePost(post, comments);
-    const { client, session } = await connect(organization ? PAGES : COMMENTS);
+    const { client, session } = await connect(organization ? PAGE_ENGAGEMENT : COMMENTS);
     const actor = await actorUrn(client, session, organization);
     const act = <T>(operation: () => Promise<T>) =>
       actingAs(
@@ -135,7 +135,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     {
       title: 'Comment on a LinkedIn post',
       description: 'Adds a comment to a LinkedIn post, or a reply to a comment on it, publicly and immediately.',
-      inputSchema: withOrganization({
+      inputSchema: withEngagingOrganization({
         post: z.string().describe('Post URN or URL.'),
         replyTo: z.string().optional().describe(
           'Reply to this comment instead of commenting on the post itself: a link to the comment ("Copy link to comment" in its menu on linkedin.com), or the commentId this tool returned for it. ' +
@@ -177,7 +177,8 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       const what = parent ? 'reply' : 'comment';
       const commentId = await act(() =>
         publishing(
-          () => client.createComment(target, actor, escapeLittleText(args.text), { parentComment: parent?.urn, image: imageUrn }),
+          // As it is: unlike that of a post, LinkedIn documents the text of a comment as plain, in which a backslash would show.
+          () => client.createComment(target, actor, args.text, { parentComment: parent?.urn, image: imageUrn }),
           (reason) => `${reason} The ${what} may have been posted anyway: look for it on ${where} before trying again, so it is not posted twice.`,
         ).catch((error: unknown) => {
           // "Unpermitted fields present in REQUEST_BODY: … [/content]", which its documentation has for some comments, without saying which.
@@ -200,7 +201,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     {
       title: 'Edit a LinkedIn comment',
       description: 'Replaces the text of a comment or reply the signed-in member (or their Page) made on a LinkedIn post. An image it has stays.',
-      inputSchema: withOrganization({
+      inputSchema: withEngagingOrganization({
         ...ownComment,
         text: limitedText(MAX_COMMENT_CHARACTERS, 'comment').describe(`The complete new text, max ${MAX_COMMENT_CHARACTERS} characters. Plain text only (no Markdown); @mentions can't tag anyone.`),
       }),
@@ -219,7 +220,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       const previousText = await rememberedText(commentId);
       const question = `${words.editComment(commentId, as)}\n${postUrl(target)}\n\n${describeChanges(words, previousText, args.text)}${args.text}`;
       await call.approve(words, withIssues(words, question, args.text));
-      await act(() => client.updateCommentText(target, commentId, escapeLittleText(args.text), isOrganizationUrn(actor) ? actor : undefined));
+      await act(() => client.updateCommentText(target, commentId, args.text, isOrganizationUrn(actor) ? actor : undefined));
       await remember((history) => history.commentEdited({ id: commentId, postUrn: target, url: ownUrl(args.comment, target), actor, text: args.text }));
       return { updated: true, postUrn: target, url: postUrl(target), commentId, actor, previousText, ...shownLiterally(args.text, 'comment') };
     },
@@ -230,7 +231,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     {
       title: 'React to a LinkedIn post',
       description: 'Adds a reaction (like, celebrate, support, love, insightful or funny) to a LinkedIn post, or to a comment on it, publicly and immediately.',
-      inputSchema: withOrganization({
+      inputSchema: withEngagingOrganization({
         ...reactedTo,
         reaction: z.enum(Object.keys(REACTIONS) as Array<keyof typeof REACTIONS>).default('like').describe('Reaction type.'),
       }),
@@ -251,7 +252,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     {
       title: 'Delete a LinkedIn comment',
       description: 'Permanently deletes a comment the signed-in member (or their Page) made on a LinkedIn post.',
-      inputSchema: withOrganization(ownComment),
+      inputSchema: withEngagingOrganization(ownComment),
       outputSchema: z.object({
         deleted: z.boolean(),
         ...ownCommentResult,
@@ -276,7 +277,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
     {
       title: 'Remove a LinkedIn reaction',
       description: "Takes back the signed-in member's (or their Page's) reaction to a LinkedIn post, or to a comment on it.",
-      inputSchema: withOrganization(reactedTo),
+      inputSchema: withEngagingOrganization(reactedTo),
       outputSchema: z.object({ removed: z.boolean(), ...reactionResult }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       approval: 'Only call this when the user asks for it.',
@@ -296,7 +297,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       description:
         'Turns comments off on a post the signed-in member (or their Page) published, or on again. Turning them off also deletes all comments the post has, for good; its reactions stay. ' +
         "To get rid of others' single comments, or to choose who can comment, the user has to go to linkedin.com instead.",
-      inputSchema: withOrganization({
+      inputSchema: withEngagingOrganization({
         post: z.string().describe('Post URN (urn:li:share:… or urn:li:ugcPost:…) or URL.'),
         comments: z.enum(['off', 'on']).describe('off: nobody can comment any more, and the comments there are deleted. on: people can comment again.'),
       }),
@@ -311,7 +312,7 @@ export function registerEngagementTools(toolkit: Toolkit): void {
       const url = postUrl(target);
       await call.approve(words, `${off ? words.commentsOff(as) : words.commentsOn(as)}\n${url}`);
       const refusal = (detail: string) =>
-        `LinkedIn didn't let you ${verb} ${target}: ${detail} Only whoever published a post can do that: check whose it is${organizations ? ", and pass the Page as organization for a Page's" : ''}. Signing in again won't help with that.`;
+        `LinkedIn didn't let you ${verb} ${target}: ${detail} Only whoever published a post can do that: check whose it is${pageEngagement ? ", and pass the Page as organization for a Page's" : ''}. Signing in again won't help with that.`;
       const change = () =>
         client.setCommentsState(target, actor, off ? 'CLOSED' : 'OPEN').catch((error: unknown) => {
           throw (error instanceof LinkedInApiError && activityMixUp(verb, target, error)) || error;

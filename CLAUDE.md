@@ -49,8 +49,8 @@ open connections, use the disk or start programs.
 
 - Tools are named `linkedin_<verb>_<noun>`; tools needing extra scopes are only registered when the scope is
   configured. See `.claude/skills/add-linkedin-tool/SKILL.md` before adding or changing a tool.
-- User-written text sent to LinkedIn goes through `escapePostText` (posts, keeps company tags) or `escapeLittleText`
-  (everything else), both in `src/linkedin/text.ts`.
+- The text of a post goes to LinkedIn through `escapePostText` (`src/linkedin/text.ts`), which keeps company tags; that of a
+  comment as it is, as LinkedIn documents it as plain text.
 - What the connector asks the user to approve, and what a remote server's consent and upload pages say, is worded in `src/mcp/wording/`, in each of its languages; all else is English, for Claude.
 - Errors the user can fix are `UserInputError`; their message reaches Claude verbatim, so write it for the user.
 - Security is load-bearing: third-party URLs go through `safeFetch`; local files are read only from
