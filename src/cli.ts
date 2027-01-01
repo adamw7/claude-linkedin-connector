@@ -151,10 +151,10 @@ function runStdio(): void {
     await Promise.race([Promise.allSettled(calls), delay(QUIT_WITHIN_MS, undefined, { ref: false })]);
     setTimeout(() => process.exit(0), 100).unref();
   };
-  process.stdin.once('close', quit);
+  process.stdin.once('close', () => void quit());
   // Clients send one soon after closing the connection. Ctrl+C and closing the terminal reach the servers Claude Code
   // started too.
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, quit);
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void quit());
 }
 
 /** What was thrown, for the log: it may be something else than an error, which JSON can't always hold, and of which it would show all that is in it. */

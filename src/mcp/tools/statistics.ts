@@ -114,7 +114,8 @@ class Findings {
 
 /** Whom LinkedIn is asked, which it may have been a while ago. */
 class Source {
-  private limit: unknown;
+  /** LinkedIn's refusal of more requests, once it came. */
+  private limit: LinkedInApiError | undefined;
 
   constructor(
     readonly client: LinkedInClient,

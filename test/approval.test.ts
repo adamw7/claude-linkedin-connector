@@ -47,7 +47,7 @@ describe('the code Claude passes on', () => {
 
 describe('approval in the app', () => {
   /** What a call that comes with `state`, but no answer, is told. */
-  async function asked(state: string | undefined, question = 'Delete it?', words = en as Wording): Promise<InputRequiredResult> {
+  async function asked(state: string | undefined, question = 'Delete it?', words = en): Promise<InputRequiredResult> {
     const ctx = { mcpReq: { inputResponses: undefined, requestState: () => state } } as unknown as ServerContext;
     const approve = throughApp(ctx, 'linkedin_delete_post', { post: 'urn:li:share:1' });
     const error = await approve(words, question).catch((e: unknown) => e);

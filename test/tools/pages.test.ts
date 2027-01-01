@@ -306,12 +306,12 @@ describe("reading a Page's posts and comments", () => {
       const at = (hour: number) => Date.UTC(2026, 11, 1, hour);
       h.linkedin.reactions = {
         'urn:li:share:1': [
-          { reactionType: 'PRAISE', actor: page!, time: at(3) },
-          { reactionType: 'LIKE', actor: ada!, time: at(2) },
+          { reactionType: 'PRAISE', actor: page, time: at(3) },
+          { reactionType: 'LIKE', actor: ada, time: at(2) },
           { reactionType: 'LIKE', actor: 'urn:li:person:grace', time: at(1) },
           { reactionType: 'MAYBE', actor: 'urn:li:person:alan', time: at(0) },
         ],
-        'urn:li:comment:(urn:li:activity:7,21)': [{ reactionType: 'EMPATHY', actor: ada!, time: at(4) }],
+        'urn:li:comment:(urn:li:activity:7,21)': [{ reactionType: 'EMPATHY', actor: ada, time: at(4) }],
       };
       return h;
     };

@@ -49,9 +49,9 @@ export const postInput = ({ sources, withOrganization, findsCompanies }: Pick<To
           url: about(
             z.url({
               protocol: /^https?$/,
-              error: (issue) => `"${issue.input}" is not a web address. Pass the whole link, starting with https:// (or http://).`,
+              error: (issue) => `"${String(issue.input)}" is not a web address. Pass the whole link, starting with https:// (or http://).`,
             })
-              .refine((url) => !namesUser(url), { error: (issue) => `"${issue.input}" has a name before the site's, up to the @, which can hide where it leads. Pass the link without that.` })
+              .refine((url) => !namesUser(url), { error: (issue) => `"${String(issue.input)}" has a name before the site's, up to the @, which can hide where it leads. Pass the link without that.` })
               .overwrite(writtenOut),
             'The link to share.',
           ),

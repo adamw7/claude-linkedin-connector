@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import http, { type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type RequestOptions } from 'node:http';
 import https from 'node:https';
-import { isIP, type LookupFunction } from 'node:net';
+import { isIP } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { vi } from 'vitest';
 
@@ -51,13 +51,13 @@ export function fakeTransport(respond: (request: FakeRequest) => FakeResponse, p
         answer();
         return;
       }
-      const lookup = options.lookup as LookupFunction | undefined;
+      const lookup = options.lookup;
       if (!lookup) answer();
       else lookup(url.hostname, {}, (error) => (error ? fake.destroy(error) : answer()));
     };
     return fake;
   }) as unknown as typeof http.request;
   vi.spyOn(http, 'request').mockImplementation(request);
-  vi.spyOn(https, 'request').mockImplementation(request as unknown as typeof https.request);
+  vi.spyOn(https, 'request').mockImplementation(request);
   return requests;
 }

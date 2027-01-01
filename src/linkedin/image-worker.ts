@@ -185,7 +185,7 @@ async function shrunk(image: Decoded, longest: number): Promise<Decoded> {
   if (scale >= 1) return image;
   await initResize(await compiled('@jsquash/resize/lib/resize/pkg/squoosh_resize_bg.wasm'));
   const [width, height] = [image.width, image.height].map((side) => Math.max(1, Math.round(side * scale))) as [number, number];
-  return resize(image as Pixels, { width, height, method: 'triangle', linearRGB: false });
+  return resize(image, { width, height, method: 'triangle', linearRGB: false });
 }
 
 async function run(job: ImageJob): Promise<ImageResult> {
@@ -199,7 +199,7 @@ async function run(job: ImageJob): Promise<ImageResult> {
   await initJpegEncoder(await compiled('@jsquash/jpeg/codec/enc/mozjpeg_enc.wasm'));
   // A progressive one would be a little smaller, but takes twice as long.
   const settings = { quality: job.longest === undefined ? 90 : 70, progressive: false };
-  return { data: new Uint8Array(await encodeJpeg(image as Pixels, settings)), mimeType: 'image/jpeg' };
+  return { data: new Uint8Array(await encodeJpeg(image, settings)), mimeType: 'image/jpeg' };
 }
 
 const result = await run(workerData as ImageJob).catch((error: unknown): ImageResult =>

@@ -10,8 +10,9 @@ Design: `docs/architecture.md`.
 ## Commands
 
 ```bash
-npm run check        # typecheck + tests: run before every push (there is no separate linter)
+npm run check        # typecheck + lint + tests: run before every push
 npm run typecheck    # tsc over src, test and bench, then over scripts (JavaScript, against the types in dist/)
+npm run lint         # oxlint, with the rules in .oxlintrc.json: promises nobody waits for, and other likely mistakes, not style
 npm test             # vitest; one file: npx vitest run test/text.test.ts
 npm run build        # tsc -p tsconfig.build.json -> dist/
 npm run test:mutation  # Stryker; slow, fails below a score of 92%; CI runs it incrementally

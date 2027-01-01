@@ -61,7 +61,7 @@ type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | Look
 function guardedLookup(hostname: string, options: LookupOptions, callback: LookupCallback): void {
   dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err, '');
-    const list = addresses as LookupAddress[];
+    const list = addresses;
     const blocked = list.find((entry) => isBlockedAddress(entry.address));
     if (blocked || list.length === 0) {
       return callback(new FetchError(`Refusing to fetch from ${hostname}: it resolves to a private or reserved address.`), '');

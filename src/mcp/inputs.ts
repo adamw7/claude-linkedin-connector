@@ -50,7 +50,7 @@ export function limitedText(max: number, noun: string) {
 }
 
 /** A day; the message says how to write one, as zod's own is just "Invalid ISO date". */
-export const isoDate = z.iso.date({ error: (issue) => `"${issue.input}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
+export const isoDate = z.iso.date({ error: (issue) => `"${String(issue.input)}" is not a date. Write it as YYYY-MM-DD, such as 2026-12-31.` });
 
 /** How many posts or comments, as `what` says, to list at most: more than 100 would take up much of the conversation. */
 export const listLimit = (what: string) => z.number().int().min(1).max(100).default(10).describe(`Maximum ${what} to return.`);
