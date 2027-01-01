@@ -27,7 +27,8 @@ import { connectionFromAuthInfo, ConnectorAuth, grantFromAuthInfo } from './conn
 import { Sealer } from './crypto.js';
 import { declaredSize, largeBodies, Room, SMALL_BODY_BYTES } from './large-bodies.js';
 import { pathOf, requestId, requestLogger, silentLogger, type Logger } from './logger.js';
-import { cors, createOAuthServer, type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-server.js';
+import { type LinkedInGrant, MAX_OAUTH_BODY } from './oauth-context.js';
+import { cors, createOAuthServer } from './oauth-server.js';
 import { sendPage } from './pages.js';
 import { rateLimit } from './rate-limit.js';
 import { REPORT_PATH, selfReport } from './self-report.js';

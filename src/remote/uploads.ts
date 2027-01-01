@@ -14,7 +14,8 @@ import type { Sealer } from './crypto.js';
 import { declaredSize, Room } from './large-bodies.js';
 import type { Logger } from './logger.js';
 import type { PageWording } from '../mcp/wording/types.js';
-import type { LinkedInGrant, OAuthServer } from './oauth-server.js';
+import type { LinkedInGrant } from './oauth-context.js';
+import type { Tokens } from './oauth-tokens.js';
 import { pageWords, sendUploadPage } from './pages.js';
 
 /** How long the link works: long enough to look for a photo, and for a second one that was forgotten. */
@@ -101,7 +102,7 @@ class Unsuitable extends UserInputError {
   }
 }
 
-export interface UploadRouterOptions extends Pick<OAuthServer, 'counts'> {
+export interface UploadRouterOptions extends Pick<Tokens, 'counts'> {
   sealer: Sealer;
   version: ApiVersion;
   apiBaseUrl: string;
