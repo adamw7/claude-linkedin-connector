@@ -80,14 +80,20 @@ connector in apps that can show its question, and elsewhere [by Claude](docs/usa
 have a menu of [ready-made requests](docs/usage.md#3-ask-claude).
 
 **Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product; with any of them on,
-signing in fails without it. LinkedIn grants it on application, and
-[only to an app without other products](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide).
-So the app from the quick start can't get it: it takes a second one, whose Client ID and Client Secret you enter instead.
+signing in fails without it. You have to apply for it, and LinkedIn takes that
+[only from an app without other products](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide),
+so not from the one of the quick start: create a second app for it.
 
-**Before you apply:** it isn't confirmed yet that signing in works with such an app. The connector also asks it for the
-permissions of the quick start's two products, which LinkedIn may refuse.
-[Issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) has what is known; if you have such an app,
-please say there whether it works.
+**Before you apply:** it isn't confirmed yet with which app signing in then works.
+
+- **The second app** may not do: the connector also asks for `openid`, `profile` and `email`, which LinkedIn
+  [doesn't list for this product](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access).
+- **The app you have** may get the product later. LinkedIn
+  [describes that](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-api-migration-guide)
+  for apps with its Ads API, once the second app has passed the review for the Standard tier.
+
+If you have tried either, please say in [issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) what
+worked.
 
 Once you have the product, turn on what you want and sign in again. Claude is only offered the tools of features that
 are on, but can tell you how to turn on the others.

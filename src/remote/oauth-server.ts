@@ -387,8 +387,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       logger('warn', 'linkedin_scope_not_authorized', { scope: denied.scope, clientId: request.cid, requestId });
       const product = denied.product ? `the ${denied.product} product` : `the product that grants ${denied.scope}`;
       const fix = denied.feature
-        ? `turn off ${denied.feature.variable}, as LinkedIn only grants that product to an app without others`
-        : `add it${denied.conflicting ? ` or, if the app has the Community Management API and so can't have others, to turn off ${denied.conflicting.join(', ')} and use another app` : ''}`;
+        ? `turn off ${denied.feature.variable} until it does`
+        : `add it${denied.conflicting ? ` or, if LinkedIn doesn't allow that as the app has the Community Management API, to turn off ${denied.conflicting.join(', ')} and use another app` : ''}`;
       return back({
         error: 'access_denied',
         error_description: `This connector's LinkedIn app doesn't have ${product}. Ask whoever runs the connector to ${fix}.`,

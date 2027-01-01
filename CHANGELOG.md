@@ -22,8 +22,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - The README, `setup`, the extension's settings, Claude and the messages about a failed sign-in no longer tell you to add LinkedIn's Community Management API,
-  which comments, Pages and statistics need, to the app you have. LinkedIn only grants it to an app without other products. They also say that it
-  [isn't confirmed yet](https://github.com/adamw7/claude-linkedin-connector/issues/184) that signing in works with such an app.
+  which comments, Pages and statistics need, to the app you have. LinkedIn only takes applications for it from an app without other products. They also
+  say that it [isn't confirmed yet](README.md#tools) with which app signing in works once you have it.
 - Remote server: on the page to upload one image, document or video, choosing another file replaces the first. Before, you got the codes of both to copy. What
   the page says of a file it refused goes away once you choose another.
 - In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held

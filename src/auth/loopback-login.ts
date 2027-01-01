@@ -50,12 +50,12 @@ function refusedScopeHelp({ scope, product, feature, conflicting }: RefusedScope
   if (feature) {
     return (
       `Your LinkedIn app doesn't have the Community Management API product, which "${feature.setting}" needs. ` +
-      'LinkedIn grants that on application, and only to an app without other products. ' +
+      'You can only apply for that with an app without other products. ' +
       `Turn that setting off (${feature.variable}, or remove ${scope} from LINKEDIN_SCOPES), then sign in again.`
     );
   }
   const instead = conflicting
-    ? " If you can't, as the app has the Community Management API, which LinkedIn doesn't combine with other products, " +
+    ? " If LinkedIn doesn't let you, as the app has the Community Management API, " +
       `turn off what needs that (${conflicting.join(', ')}) and use the Client ID and Client Secret of another app.`
     : '';
   return product

@@ -1,6 +1,6 @@
 /**
- * A feature of LinkedIn's Community Management API, which a yes/no setting turns on by adding its scope. LinkedIn grants that product only to
- * an app without others, so not to one with those of {@link PRODUCTS}.
+ * A feature of LinkedIn's Community Management API, which a yes/no setting turns on by adding its scope. LinkedIn takes applications for
+ * that product only from an app without others, so not from one with those of {@link PRODUCTS}.
  */
 export interface Feature {
   scope: string;
@@ -52,7 +52,7 @@ export interface RefusedScope {
   product?: string;
   /** The setting that asked for it, when it is optional. */
   feature?: Feature;
-  /** The variables of the settings that are on but need the Community Management API, when `product` is one that an app with that can't have. */
+  /** The variables of the settings that are on but need the Community Management API, when `product` is one that LinkedIn may not add to an app with that. */
   conflicting?: string[];
 }
 

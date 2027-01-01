@@ -5,7 +5,7 @@
   "display_name": "LinkedIn Connector",
   "version": "0.9.0",
   "description": "Unofficial connector that lets Claude read your LinkedIn profile and publish, manage and engage with LinkedIn posts.",
-  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, keep drafts for later, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments and reactions they get, and say how your posts did, how many people follow you, who follows a Page and how often it is visited: turn those on in the settings. LinkedIn only grants that access to an app without other products, so not to the one below: see https://github.com/adamw7/claude-linkedin-connector#tools first.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
+  "long_description": "Publish text, link, image, document (carousel), video and poll posts to LinkedIn from Claude, repost others' posts with your comment, edit or delete them, keep drafts for later, and read your basic profile. With LinkedIn Community Management API access it can also comment, react, post as LinkedIn Pages you administer, read their posts and the comments and reactions they get, and say how your posts did, how many people follow you, who follows a Page and how often it is visited: turn those on in the settings. You can only apply for that access with an app without other products, so not with the one below: see https://github.com/adamw7/claude-linkedin-connector#tools first.\n\nYou need your own LinkedIn app, which is free and takes about five minutes, once:\n\n1. At https://www.linkedin.com/developers/apps, choose \"Create app\" and pick a LinkedIn Page you administer (create one at https://www.linkedin.com/company/setup/new/ if you have none; you still post as yourself) and any square picture as its logo.\n2. On the app's Products tab, add \"Sign In with LinkedIn using OpenID Connect\" and \"Share on LinkedIn\".\n3. On its Auth tab, add the redirect URL http://localhost:8723/callback, exactly as written.\n4. Copy the Client ID and the Primary Client Secret from the Auth tab into this extension's settings.\n5. Ask Claude to \"connect my LinkedIn account\".\n\nNot affiliated with or endorsed by LinkedIn.",
   "author": {
     "name": "Adam Witkowski",
     "url": "https://github.com/adamw7"
@@ -102,42 +102,42 @@
     "comments": {
       "type": "boolean",
       "title": "Comments and reactions",
-      "description": "Let Claude comment on and react to posts. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude comment on and react to posts. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },
     "pages": {
       "type": "boolean",
       "title": "Post as LinkedIn Pages",
-      "description": "Let Claude post, comment and react as LinkedIn Pages you administer. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude post, comment and react as LinkedIn Pages you administer. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },
     "list_pages": {
       "type": "boolean",
       "title": "List my LinkedIn Pages",
-      "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs, and say how their posts did, who follows them and how often they are visited. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names and statistics. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude find the LinkedIn Pages you administer by name, instead of you giving it their IDs, and say how their posts did, who follows them and how often they are visited. LinkedIn only has a permission to manage your Pages for this, which the connector uses to read their names and statistics. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },
     "statistics": {
       "type": "boolean",
       "title": "Post statistics",
-      "description": "Let Claude see how your posts did: impressions, reactions, comments and more. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude see how your posts did: impressions, reactions, comments and more. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },
     "profile_statistics": {
       "type": "boolean",
       "title": "Profile statistics",
-      "description": "Let Claude see how many people follow you, and how many are new. LinkedIn's permission for this also covers who looked at your profile, which the connector doesn't read. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude see how many people follow you, and how many are new. LinkedIn's permission for this also covers who looked at your profile, which the connector doesn't read. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },
     "read_pages": {
       "type": "boolean",
       "title": "Read my LinkedIn Pages",
-      "description": "Let Claude read the posts of LinkedIn Pages you administer, and the comments and reactions they get. Needs LinkedIn's Community Management API, which LinkedIn only grants to an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
+      "description": "Let Claude read the posts of LinkedIn Pages you administer, and the comments and reactions they get. Needs LinkedIn's Community Management API, which you can only apply for with an app without other products: see Tools in the README first. Without it, signing in fails. Sign in again after turning it on.",
       "default": false,
       "required": false
     },

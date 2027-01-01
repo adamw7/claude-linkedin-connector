@@ -34,7 +34,7 @@ describe('linkedin_create_post', () => {
       isError: true,
       text: expect.stringContaining(
         'the token lacks the "openid" and "profile" scopes. Add the "Sign In with LinkedIn using OpenID Connect" product to your LinkedIn app and sign in again. ' +
-          "An app with the Community Management API can't have that product: use another app then.",
+          "If LinkedIn doesn't let you add it, as the app has the Community Management API, use another app.",
       ),
     });
     expect(h.linkedin.posts).toHaveLength(0);

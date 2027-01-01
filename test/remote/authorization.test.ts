@@ -445,11 +445,11 @@ describe('authorization endpoint', () => {
       return back.searchParams.get('error_description');
     };
     expect(await refuse('w_member_social_feed')).toBe(
-      "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to turn off LINKEDIN_COMMENTS, as LinkedIn only grants that product to an app without others.",
+      "This connector's LinkedIn app doesn't have the Community Management API product. Ask whoever runs the connector to turn off LINKEDIN_COMMENTS until it does.",
     );
     expect(await refuse('w_member_social')).toBe(
       "This connector's LinkedIn app doesn't have the Share on LinkedIn product. Ask whoever runs the connector to add it or, " +
-        "if the app has the Community Management API and so can't have others, to turn off LINKEDIN_COMMENTS, LINKEDIN_PAGES and use another app.",
+        "if LinkedIn doesn't allow that as the app has the Community Management API, to turn off LINKEDIN_COMMENTS, LINKEDIN_PAGES and use another app.",
     );
     expect(await refuse('r_ads')).toBe("This connector's LinkedIn app doesn't have the product that grants r_ads. Ask whoever runs the connector to add it.");
     expect(logged(remote, 'linkedin_scope_not_authorized')).toEqual(

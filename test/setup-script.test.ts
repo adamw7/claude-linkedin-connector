@@ -409,7 +409,7 @@ esac
       expect(stdout).toContain('Usage: claude-linkedin-connector setup [options]\n\nSteps: registers the MCP server');
       expect(stdout).toContain('"" restores the\n                           defaults\n  --scope <user|local>');
       expect(stdout).toContain('without asking\n  --no-login');
-      expect(stdout).toContain('only to an app without\nother products. Before you apply, see https://github.com/adamw7/claude-linkedin-connector#tools\n');
+      expect(stdout).toContain('with an app that has no other products.\nBefore you do, see https://github.com/adamw7/claude-linkedin-connector#tools\n');
     });
   });
 
@@ -500,7 +500,7 @@ esac
     it('names the redirect URL and the product the options need', async () => {
       const { stdout } = await talk([[ID, undefined]], ['--redirect-uri', 'http://localhost:9000/cb', '--comments']);
       expect(stdout).toContain('exactly as written:\n     http://localhost:9000/cb\n');
-      expect(stdout).toContain('--comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages need\n     "Community Management API", which LinkedIn grants on application, and only to an app without other products, so not\n     to this one: run setup without them, or signing in fails. See https://github.com/adamw7/claude-linkedin-connector#tools\n');
+      expect(stdout).toContain('--comments, --pages, --list-pages, --statistics, --profile-statistics and --read-pages need\n     "Community Management API", which you can only apply for with an app without other products, so not\n     with this one: run setup without them, or signing in fails. See https://github.com/adamw7/claude-linkedin-connector#tools\n');
     });
 
     it('copies the redirect URL given, and says so only when it is on the clipboard of this computer', async () => {

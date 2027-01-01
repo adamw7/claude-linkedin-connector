@@ -95,8 +95,8 @@ ${IS_CLONE ? '  --skip-build             Use the existing dist/ instead of runni
   --no-login               Don't sign in to LinkedIn now
   --help, -h               Show this help
 
-The Community Management API is a LinkedIn product that LinkedIn grants on application, and only to an app without
-other products. Before you apply, see ${TOOLS}
+The Community Management API is a LinkedIn product you have to apply for, with an app that has no other products.
+Before you do, see ${TOOLS}
 
 Before running it, create a LinkedIn app with ${DEFAULT_REDIRECT_URI} as a redirect URL. Without a
 Client ID, setup shows how, step by step.
@@ -310,7 +310,7 @@ function checkFolders(dirs) {
 function appGuide(redirectUri, communityManagement) {
   const products = ['Sign In with LinkedIn using OpenID Connect', 'Share on LinkedIn'];
   const extra = communityManagement
-    ? `\n     ${COMMUNITY_OPTIONS} need\n     "Community Management API", which LinkedIn grants on application, and only to an app without other products, so not\n     to this one: run setup without them, or signing in fails. See ${TOOLS}`
+    ? `\n     ${COMMUNITY_OPTIONS} need\n     "Community Management API", which you can only apply for with an app without other products, so not\n     with this one: run setup without them, or signing in fails. See ${TOOLS}`
     : '';
   return `The connector needs a LinkedIn app of your own. It is free and takes about five minutes, once.
 

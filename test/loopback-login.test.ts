@@ -293,16 +293,16 @@ describe('LoopbackLogin', () => {
     expect(await refused('w_member_social_feed')).toBe(
       'LinkedIn sign-in was not completed: Scope "w_member_social_feed" is not authorized for your application. ' +
         'Your LinkedIn app doesn\'t have the Community Management API product, which "Comments and reactions" needs. ' +
-        'LinkedIn grants that on application, and only to an app without other products. ' +
+        'You can only apply for that with an app without other products. ' +
         'Turn that setting off (LINKEDIN_COMMENTS, or remove w_member_social_feed from LINKEDIN_SCOPES), then sign in again.',
     );
     const lacksSharing =
       'LinkedIn sign-in was not completed: Scope "w_member_social" is not authorized for your application. ' +
       `Your LinkedIn app doesn't have the Share on LinkedIn product: add it at ${apps}, then sign in again.`;
     expect(await refused('w_member_social', [])).toBe(lacksSharing);
-    // An app made for the settings that are on can't have it.
+    // LinkedIn may not add it to an app made for the settings that are on.
     expect(await refused('w_member_social')).toBe(
-      `${lacksSharing} If you can't, as the app has the Community Management API, which LinkedIn doesn't combine with other products, ` +
+      `${lacksSharing} If LinkedIn doesn't let you, as the app has the Community Management API, ` +
         'turn off what needs that (LINKEDIN_COMMENTS, LINKEDIN_PAGES) and use the Client ID and Client Secret of another app.',
     );
     expect(await refused('r_ads')).toBe(

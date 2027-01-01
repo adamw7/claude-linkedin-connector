@@ -270,7 +270,7 @@ changed or deleted itself.
 
 ### Comments and Pages
 
-Both have to be [turned on](../README.md#tools) and need extra access from LinkedIn, on an app of its own.
+Both have to be [turned on](../README.md#tools) and need extra access from LinkedIn, which you apply for with a second app.
 
 #### Your comments and reactions
 
@@ -402,7 +402,7 @@ for what is wrong. What comes up most:
 | Claude can't find a file, or may not read it | Save it in your Downloads folder and give its name, or [allow its folder](#files-claude-can-use) |
 | LinkedIn can't find a post, or refuses to repost, edit or delete it | Give Claude the post's embed code instead of its link: **Embed this post** in the post's menu |
 | Claude says it can't comment, act as a Page or see statistics | Ask it how to turn that on, or [see here](../README.md#tools), then sign in again |
-| Signing in fails since you turned one of these on | Turn it off again. It needs the Community Management API, which LinkedIn [only grants to an app without other products](../README.md#tools) |
+| Signing in fails since you turned one of these on | Turn it off again. It needs the Community Management API, which you [apply for with a second app](../README.md#tools) |
 | LinkedIn's rate limit was reached | Go on when Claude says, at the latest after midnight UTC. [Statistics](#how-your-posts-did) take the most requests |
 | No data export is found, or it lacks your posts or profile | Save the zip archive in your Downloads folder. Posts, comments and profile are only in the [larger archive](#get-your-data-export) |
 
