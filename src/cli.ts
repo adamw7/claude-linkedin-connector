@@ -4,7 +4,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { inspect, parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { otherComputerHint, signInPageHint, STILL_CONNECTED_HINT, SWITCH_ACCOUNT_HINT } from './auth/hints.js';
 import { LocalAuth } from './auth/local-auth.js';
@@ -16,10 +16,12 @@ import { TokenStore } from './auth/token-store.js';
 import { UpdateCheck } from './auth/updates.js';
 import { type LocalConfig, loadLocalConfig, loadRemoteConfig } from './config.js';
 import { claudeSettings, examine, type Finding, hiddenSettings } from './doctor.js';
-import { ConfigError, LinkedInOAuthError, UserInputError } from './errors.js';
+import { ConfigError, linkedInRequestId, LinkedInOAuthError, UserInputError } from './errors.js';
 import { describeNetworkFailure } from './linkedin/network-failure.js';
 import { edits } from './linkedin/text.js';
 import { ApiVersion } from './linkedin/versions.js';
+import { errorKind } from './mcp/errors.js';
+import type { ToolCallEvent } from './mcp/options.js';
 import { createConnectorServer } from './mcp/server.js';
 import { signedInAs } from './mcp/sign-in.js';
 import { requireCertificateChecks, requireModernTls } from './net/tls.js';
@@ -74,6 +76,18 @@ function nearest(input: string, candidates: readonly string[]): string | undefin
   return near.sort((a, b) => a.count - b.count)[0]?.candidate;
 }
 
+/** Nobody may be reading the diagnostics any more, as when the client or a log collector crashed. That mustn't end the process, and with it the calls under way. */
+function outliveReader(): void {
+  process.stderr.on('error', () => {});
+}
+
+/** Notes a tool call that failed, so that it can be looked into later. Not the error's message, which can quote the post. */
+function logFailure({ tool, ok, durationMs, error }: ToolCallEvent): void {
+  if (ok) return;
+  const id = linkedInRequestId(error);
+  log(`${tool} failed after ${durationMs} ms: ${errorKind(error)}${id === undefined ? '' : ` (LinkedIn's request ID: ${id})`}`);
+}
+
 function localSetup(browser = true) {
   const config = loadLocalConfig();
   const version = new ApiVersion(config.apiVersion, undefined, log);
@@ -95,9 +109,7 @@ function runStdio(): void {
   if (process.stdin.isTTY) {
     log(`Waiting for MCP messages on stdin. Claude starts this server itself: press Ctrl+C to quit, or run "${NAME} help" for the other commands.`);
   }
-  // Nobody may be reading the diagnostics any more, as when the client crashed. That mustn't end the process, and with it
-  // the calls under way.
-  process.stderr.on('error', () => {});
+  outliveReader();
   const calls = new Set<Promise<unknown>>();
   const track = (call: Promise<unknown>) => {
     calls.add(call);
@@ -120,6 +132,7 @@ function runStdio(): void {
         askApproval: config.askApproval,
         language: config.language,
         confirmationKey,
+        onToolCall: logFailure,
         track,
       }),
     { onerror: (error) => log(`MCP error: ${error.message}`) },
@@ -140,8 +153,12 @@ function runStdio(): void {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, quit);
 }
 
+/** What was thrown, for the log: it may be something else than an error, which JSON can't always hold, and of which it would show all that is in it. */
+const thrown = (reason: unknown) => (reason instanceof Error ? reason : inspect(reason, { depth: 0 }));
+
 /** The HTTP server logs JSON lines to stderr, for log collectors. */
 async function runHttp(): Promise<void> {
+  outliveReader();
   // Loaded only here: Express and all it needs would slow down every start of the local server, which Claude waits for.
   const [{ createRemoteApp }, { jsonLogger }, { drainServer }] = await Promise.all([
     import('./remote/app.js'),
@@ -190,10 +207,10 @@ async function runHttp(): Promise<void> {
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
   process.on('uncaughtException', (error) => {
-    logger('error', 'uncaught_exception', { error });
+    logger('error', 'uncaught_exception', { error: thrown(error) });
     process.exit(1);
   });
-  process.on('unhandledRejection', (error) => logger('error', 'unhandled_rejection', { error }));
+  process.on('unhandledRejection', (error) => logger('error', 'unhandled_rejection', { error: thrown(error) }));
 }
 
 async function runLogin(browser: boolean): Promise<void> {

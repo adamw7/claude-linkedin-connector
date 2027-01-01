@@ -55,6 +55,8 @@ const storeToken = () =>
     tokenFile,
     JSON.stringify({ version: 1, accessToken: 'li-token', scopes: ['openid', 'profile', 'email', 'w_member_social'], expiresAt: Date.now() + 86_400_000, member: { id: 'abc123', name: 'Ada Lovelace' } }),
   );
+/** What happens when nobody reads its diagnostics any more; ends a process that doesn't listen for it. */
+const loseReader = () => process.stderr.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
 /** Has Claude Code have the connector with this environment. */
 const claudeCode = (env: object) => writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { linkedin: { env } } }));
 const newerVersion = () => writeFileSync(join(home, 'update.json'), JSON.stringify({ checkedAt: Date.now(), latest: '999.0.0' }));
@@ -307,11 +309,28 @@ describe('stdio', () => {
     expect(instructions).toContain('Version 999.0.0');
     expect((await call(2, 'linkedin_auth_status')).structuredContent).toMatchObject({ authenticated: false });
     expect((await call(3, 'linkedin_list_posts')).structuredContent).toMatchObject({ posts: [] });
+    expect(loseReader).not.toThrow();
     expect((await call(4, 'linkedin_list_drafts')).structuredContent).toMatchObject({ drafts: [] });
     cli.stdin.write('{"no":"message"}\n');
     await vi.waitFor(() => expect(cli.stderr).toMatch(/^\[claude-linkedin-connector\] MCP error: /));
     cli.stdin.end();
     expect(await cli.exited).toBe(0);
+  });
+
+  it('notes which tool calls failed and how, but not what was in them', async () => {
+    storeToken();
+    const linkedin = new FakeLinkedIn();
+    const { url } = await serve(overHttp(linkedin));
+    const { cli, call } = await converse({ LINKEDIN_API_BASE_URL: url, LINKEDIN_ASK_APPROVAL: 'false' });
+    expect((await call(2, 'linkedin_create_post', { text: 'Out today' })).isError).toBeUndefined();
+    expect(cli.stderr).toBe('');
+    linkedin.on('/rest/posts', () => Response.json({ message: 'Not "Private words"', code: 'INVALID' }, { status: 422, headers: { 'x-li-uuid': 'li-42' } }));
+    expect((await call(3, 'linkedin_create_post', { text: 'Private words' })).isError).toBe(true);
+    expect((await call(4, 'linkedin_delete_post', { post: 'private-post' })).isError).toBe(true);
+    expect(cli.stderr.trimEnd().split('\n')).toEqual([
+      expect.stringMatching(/^\[claude-linkedin-connector\] linkedin_create_post failed after \d+ ms: LinkedInApiError: HTTP 422 INVALID \(LinkedIn's request ID: li-42\)$/),
+      expect.stringMatching(/^\[claude-linkedin-connector\] linkedin_delete_post failed after \d+ ms: UserInputError$/),
+    ]);
   });
 
   it('is what runs without a command, and says nothing of its own unless in a terminal', async () => {
@@ -373,6 +392,7 @@ describe('http', () => {
         allowedMembers: 2,
       },
     ]);
+    expect(loseReader).not.toThrow();
     const health = await fetch(`http://127.0.0.1:${port}/healthz`);
     expect(health.headers.get('keep-alive')).toBe('timeout=61');
     cli.emit('SIGTERM', 'SIGTERM');
@@ -380,6 +400,19 @@ describe('http', () => {
     expect(await cli.exited).toBe(0);
     expect(events().slice(1)).toEqual([{ time: expect.any(String), level: 'info', event: 'shutting_down', signal: 'SIGTERM' }]);
     await expect(fetch(`http://127.0.0.1:${port}/healthz`)).rejects.toThrow();
+  });
+
+  it('logs also what was thrown without being an error, without all there is in it', async () => {
+    const { cli, events } = await listen();
+    const reason = { status: 401, request: { headers: { authorization: 'Bearer li-token' } }, self: {} };
+    reason.self = reason;
+    for (const thrown of [reason, 10n, undefined]) cli.emit('unhandledRejection', thrown);
+    expect(events().slice(1)).toEqual(
+      ['<ref *1> { status: 401, request: [Object], self: [Circular *1] }', '10n', 'undefined'].map((error) => ({ time: expect.any(String), level: 'error', event: 'unhandled_rejection', error })),
+    );
+    cli.emit('uncaughtException', 'thrown');
+    expect(await cli.exited).toBe(1);
+    expect(events().at(-1)).toMatchObject({ event: 'uncaught_exception', error: "'thrown'" });
   });
 
   it('logs what nobody caught, and ends after an exception', async () => {

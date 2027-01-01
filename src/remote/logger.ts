@@ -14,12 +14,20 @@ const MAX_CAUSES = 5;
 
 /**
  * Errors have no enumerable fields, so JSON would show them as `{}`. The code and cause matter most for network
- * failures, whose own message is a bare "fetch failed".
+ * failures, whose own message is a bare "fetch failed". When a host has several addresses, as LinkedIn has, the cause says
+ * nothing either: only its `errors` tell which address failed, and how.
  */
 function serialize(value: unknown, causes = MAX_CAUSES): unknown {
   if (!(value instanceof Error)) return value;
   const { name, message, code, stack, cause } = value as NodeJS.ErrnoException;
-  return { name, message, code, stack, cause: cause instanceof Error && causes > 0 ? serialize(cause, causes - 1) : undefined };
+  return {
+    name,
+    message,
+    code,
+    stack,
+    errors: value instanceof AggregateError ? value.errors.map(String) : undefined,
+    cause: cause instanceof Error && causes > 0 ? serialize(cause, causes - 1) : undefined,
+  };
 }
 
 /** Logs one JSON object per line (stderr by default), the format log collectors ingest without parsing rules. */

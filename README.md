@@ -257,6 +257,10 @@ For a remote server, run [`doctor` in its container](docs/deployment.md#checking
 | Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout ([details](docs/deployment.md#behind-your-own-proxy)) |
 | `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
 
+In local mode, the connector also notes which tool calls failed and how, with LinkedIn's ID for the request if it gave one,
+but never the text of a post. Claude Desktop keeps that in its `mcp*.log` files, in `~/Library/Logs/Claude` on macOS and
+`%APPDATA%\Claude\logs` on Windows. For a remote server, see [its log](docs/deployment.md#monitoring).
+
 If none of this helps, [report the problem](https://github.com/adamw7/claude-linkedin-connector/issues/new/choose). You
 can ask questions there too.
 

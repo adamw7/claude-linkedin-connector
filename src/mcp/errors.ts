@@ -82,7 +82,7 @@ export function describeError(error: unknown, mode: Mode): string {
 }
 
 /**
- * Names a failure for the remote server's log: its kind, with the HTTP status and LinkedIn's error code, or the network
+ * Names a failure for the log: its kind, with the HTTP status and LinkedIn's error code, or the network
  * error's code. Never its message, which can quote the tool's arguments, such as an image URL with a signed query string.
  */
 export function errorKind(error: unknown): string {

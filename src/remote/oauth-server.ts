@@ -108,7 +108,8 @@ export interface OAuthServerOptions {
 export interface OAuthServer {
   router: Router;
   metadata: OAuthMetadata;
-  verifier: OAuthTokenVerifier;
+  /** Checks the access token that `req` carries, and logs why one is turned down, which otherwise only the client learns. */
+  verifierFor: (req: Request) => OAuthTokenVerifier;
   /** Makes an access token count no longer, so that the client has the user connect again. */
   revoke: (token: string) => void;
   /**
@@ -188,8 +189,8 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
    * Notes a request this server turned down, whose answer only the client or the user sees. `reason` must not quote the
    * request: that can hold codes, and anyone can send one.
    */
-  const refused = (req: Request, error: string, reason?: string, clientId?: string) =>
-    logger('warn', 'oauth_refused', { path: pathOf(req), error, reason, clientId, requestId: req.get('x-request-id') });
+  const refused = (req: Request, error: string, reason?: string, clientId?: string, member?: string) =>
+    logger('warn', 'oauth_refused', { path: pathOf(req), error, reason, member, clientId, requestId: req.get('x-request-id') });
   /** The client with this ID; undefined if there is none that may connect. */
   const clientFor = (req: Request, clientId: string) =>
     // Without this, a server that can't reach the document would only say that it doesn't know the client.
@@ -572,10 +573,13 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     service_documentation: HOMEPAGE,
   };
 
-  const invalidToken = (reason: string) => new OAuthError(OAuthErrorCode.InvalidToken, reason);
-  const verifier: OAuthTokenVerifier = {
+  const verifierFor = (req: Request): OAuthTokenVerifier => ({
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       const payload = sealer.unseal<AccessTokenPayload>('access', token);
+      const invalidToken = (reason: string) => {
+        refused(req, OAuthErrorCode.InvalidToken, reason, payload?.cid, payload?.li.sub);
+        return new OAuthError(OAuthErrorCode.InvalidToken, reason);
+      };
       if (!payload) throw invalidToken('Invalid access token');
       // Re-checked on every request, so removing someone from LINKEDIN_ALLOWED_MEMBERS cuts off their tokens too.
       if (!memberAllowed(payload.li)) throw invalidToken('This LinkedIn account is no longer allowed');
@@ -583,7 +587,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       const { cid: clientId, exp: expiresAt, li: linkedin } = payload;
       return { token, clientId, scopes: [], expiresAt, resource: new URL(payload.res), extra: { linkedin, connection: revocations.idOf(endedWith(payload)) } };
     },
-  };
+  });
 
   // Not the whole connection: the client may still have LinkedIn renew it, which then says whether it is over.
   const revoke = (token: string) => {
@@ -593,5 +597,5 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
 
   const counts: OAuthServer['counts'] = (id, member) => memberAllowed(member) && !revocations.hasId(id);
 
-  return { router, metadata, verifier, revoke, counts };
+  return { router, metadata, verifierFor, revoke, counts };
 }

@@ -33,6 +33,20 @@ describe('jsonLogger', () => {
     expect(odd).toEqual({ name: 'Error', message: 'odd', stack });
   });
 
+  it('says how each address of a host failed, which the error for all of them leaves out', () => {
+    const lines: string[] = [];
+    const attempts = [new Error('connect ETIMEDOUT 13.107.42.14:443'), new Error('connect ENETUNREACH 2620:1ec:21::14:443')];
+    const all = Object.assign(new AggregateError(attempts), { code: 'ETIMEDOUT' });
+    jsonLogger((line) => lines.push(line))('warn', 'failed', { error: new TypeError('fetch failed', { cause: all }) });
+    expect(JSON.parse(lines[0]!).error.cause).toEqual({
+      name: 'AggregateError',
+      message: '',
+      code: 'ETIMEDOUT',
+      stack: expect.any(String),
+      errors: ['Error: connect ETIMEDOUT 13.107.42.14:443', 'Error: connect ENETUNREACH 2620:1ec:21::14:443'],
+    });
+  });
+
   it('logs an error that is its own cause, up to five causes deep', () => {
     const lines: string[] = [];
     const error = new Error('loop');

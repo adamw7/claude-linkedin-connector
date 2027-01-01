@@ -685,6 +685,17 @@ describe('http command', () => {
     });
   });
 
+  it('goes on when nobody reads its log any more', async () => {
+    const { child, port } = await startHttp();
+    child.stderr.destroy();
+    // Each is logged once it is answered.
+    for (let i = 0; i < 3; i++) {
+      expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(child.exitCode).toBeNull();
+  });
+
   it('logs JSON from the first line on, and exits with 1 when its port is taken', async () => {
     const taken = await serve((_req, res) => res.end());
     const { status, stdout, stderr } = await cli(['http'], settings(new URL(taken.url).port, { SERVER_SECRET: '' }));
