@@ -20,7 +20,7 @@ Then copy the closest existing tool:
 | Publishes something | `linkedin_comment_on_post` | `engagement.ts` |
 | Acts on someone's post, can be repeated safely | `linkedin_react_to_post` | `engagement.ts` |
 | Changes or deletes the user's own post | `linkedin_edit_post`, `linkedin_delete_post` | `posts.ts` |
-| Reads from LinkedIn | `linkedin_get_profile`, `linkedin_get_post_statistics` | `profile.ts`, `statistics.ts` |
+| Reads from LinkedIn | `linkedin_get_profile`, `linkedin_get_post_statistics` | `profile.ts`, `statistics.ts` (which counts in `src/mcp/post-statistics.ts`) |
 | Reads what others wrote | `linkedin_list_page_comments` | `page-posts.ts` |
 | Reads local data, with filters | `linkedin_list_posts`, `linkedin_read_connections` | `list-posts.ts`, `connections.ts` |
 
@@ -35,7 +35,7 @@ messages, `instructions()`, tests and docs quote them. Then go through the secti
 
 ## 1. API call: `src/linkedin/client.ts`
 
-- Add one method to `LinkedInClient` per endpoint, on the private `list` (for an answer with `elements`), `get` (for another
+- Add one method to `LinkedInClient` per endpoint, on `this.rest` (`src/linkedin/rest.ts`): `list` (for an answer with `elements`), `get` (for another
   read), `callForJson` (for an answer to anything else) or `call` (when the body isn't needed). They add the headers, retry with another API version on a 426 and turn failures into `LinkedInApiError`.
 - Pass `interruptible: true` only for reads and uploads. A request that changes something the user would see must run
   to its end once sent: stopping it wouldn't tell whether it took effect.
@@ -83,7 +83,7 @@ in the file for its area. A new area gets a `register…Tools(toolkit)` of its o
   `loaded(buffers, copies)`: a remote server limits how much all calls hold in memory together.
 - Wrap the request that publishes in `publishing(…)`. After a timeout or a 500/502/504 it says where to look instead of
   to try again, which could publish twice. Deleting, or setting the same thing again, doesn't need it.
-- Reads and uploads are tried again by themselves after a failure that may pass (`retrying` in `client.ts`). Never do that
+- Reads and uploads are tried again by themselves after a failure that may pass (`retrying` in `rest.ts`). Never do that
   for a request that publishes, edits or deletes.
 - The generic message for a 403 says to sign in again. Where that won't help, explain the real cause with `actingAs`
   (in `engagement.ts`, `engage` does) or, for the user's own posts, `onOwnPost`.
