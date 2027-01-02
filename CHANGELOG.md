@@ -6,87 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- Remote server: `doctor` says when your proxy still takes connections over TLS 1.2, and how to have it take TLS 1.3 only.
-- Claude knows what is turned off, such as commenting, acting as a Page or statistics, and tells you how to turn it on when you ask for it. Before, it could
-  only say that it can't do that.
-- Local mode: the connector's log messages, which Claude Desktop [keeps in a file](README.md#troubleshooting), say which tool calls failed and how, with
-  LinkedIn's ID for the request, but never the text of a post. Before, a failure left no trace there.
-- Remote server: the [log](docs/deployment.md#monitoring) says why `/mcp` refused an access token, and whose it was: the connection has ended, the member is no
-  longer allowed, or the token can't be read, as after a change of `SERVER_SECRET`. Before, it only had the `401`.
-- Remote server: when LinkedIn can't be reached while someone signs in, the log says how each of its addresses failed. Before, it had one error code for all.
-
-### Changed
-
-- Local mode: the connector keeps the [statistics](docs/usage.md#how-your-posts-did) LinkedIn gave for an hour also for your other conversations, in
-  `statistics.json` [on your computer](README.md#files-on-your-computer). Before, each asked LinkedIn again, which allows some apps only 100 requests a day.
-- `login`, `status` and `logout` in a terminal use the settings of Claude Code or, if you added the connector there by hand, Claude Desktop, as `doctor` does,
-  unless the terminal has a Client ID or access token of its own. Before, `login` asked for a LinkedIn app right after `setup` had been given one.
-- The connector starts a little faster, by about a tenth.
-- Listing your posts, comments or drafts without a search, and reading or searching your connections, takes less time, above all when you have many.
-- Remote server: listing the tools takes about a third less time, and calling them a little less, as what Claude is told of them is only worked out once.
-- When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
-  place of a draft that said something else, it learns what was in that too, as the draft is then deleted. Local mode only.
-
-### Fixed
-
-- With comments, Pages or statistics turned on, the connector asks LinkedIn only for what an app with the Community Management API can grant. Before, it also
-  asked for `openid`, `profile` and `email`, which LinkedIn doesn't list for that product, and for which it refuses the whole sign-in. That app then does for
-  signing in and posting too. It wasn't tried with a real one yet: if you have one, [say whether it works](https://github.com/adamw7/claude-linkedin-connector/issues/184).
-  Sign-ins you have stay as they are. Without an email address from LinkedIn, `LINKEDIN_ALLOWED_MEMBERS` of a remote server then takes member IDs, and the
-  server warns if it has emails. To ask for the old ones, set `LINKEDIN_SCOPES`. `setup --yes` doesn't bring them back when you turned these on by hand, such as
-  with `LINKEDIN_COMMENTS=true`.
-- Commenting and reacting as a LinkedIn Page, and turning comments on its posts off or on: **Post as LinkedIn Pages** now also asks for the permission
-  LinkedIn has for that, `w_organization_social_feed`. By its documentation, LinkedIn refuses it without, for which the connector told you to check your role
-  on the Page. It takes a new sign-in, which Claude asks for when you first want this. If `setup` added the connector, run
-  `npx claude-linkedin-connector@latest setup --yes --pages` first; if you list the permissions in `LINKEDIN_SCOPES`, add it there. Posting as a Page goes on
-  without.
-- Comments and replies go to LinkedIn as you wrote them. Before, characters such as `( ) * _ #` in them had a backslash before them, as posts need but
-  comments don't. Like the permission for Pages, this follows LinkedIn's documentation, and wasn't tried with a real app yet.
-- When LinkedIn refuses a permission, the connector says which app it takes, and which settings to turn off for the one you have.
-- In Claude Code, Claude now learns what to do about what a tool returns, such as to ask whether you meant a company with nearly the same name, to warn you
-  that editing a Page's post takes away the tags of people in it, or that a draft couldn't be deleted after it was published. This was only in the
-  descriptions of the results, which Claude Code doesn't give to Claude. Now it is in the results, whenever it applies.
-- The README, `setup`, the extension's settings, Claude and the messages about a failed sign-in no longer tell you to add LinkedIn's Community Management API,
-  which comments, Pages and statistics need, to the app you have. LinkedIn only takes applications for it from an app without other products, and [from
-  registered organizations](README.md#tools).
-- Remote server: on the page to upload one image, document or video, choosing another file replaces the first. Before, you got the codes of both to copy. What
-  the page says of a file it refused goes away once you choose another.
-- In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held
-  after you switched to another account.
-- The question whether to publish a post shows the description of an image or a link on one line, so that text in it can't pass for a part of the question.
-- When a post is published but its draft can't be deleted, Claude says so, so that you don't publish it twice.
-- Claude gives the number of times the video of a Page's post was played also when LinkedIn refuses the post's other numbers. Before, it only gave the error.
-- When you give Claude the address of a Page to tag, such as linkedin.com/company/12, it asks LinkedIn for the name with **List my LinkedIn Pages** on. Before, it
-  took the one it had tagged the Page with, even if that was wrong or the Page has another name now.
-- Companies with brackets in their name, such as [24]7.ai, can be tagged. Before, the post showed the tag as it was typed, and editing a Page's post that had
-  such a tag broke it.
-- When you ask how your posts did in a period, Claude counts up to today and says so if it is all still to come. Before, it could say that there was nothing.
-- `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
-- Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
-- Remote server: it keeps running when nobody reads its log any more, as when a log collector crashed. Before, the next request ended it.
-- Remote server: someone who uploads a large file over a slow connection, on the upload page or in a request, no longer keeps everybody else from using images,
-  documents and videos. Before, a video of 50 MB or more had the others told that the connector is busy, for as long as it took to come in. An upload of which
-  nothing comes for 30 seconds, as when a phone lost its connection, is given up. See [what the server needs memory for](docs/deployment.md#memory).
-
-### Security
-
-- A small AVIF image made for the purpose could take gigabytes of memory to convert. On a remote server, that could take the server down for everyone, also when
-  it was just the preview image of a page someone shared. Such images are now refused, and no image gets more memory than one of the largest size allowed
-  needs. Only 0.9.0 has this problem: if you run a remote server, update it.
-- The question whether to publish a post shows spaces and invisible characters in the address of its link as codes such as `%20`, so that they can't pass for
-  words of the question or turn its text around, and the post has the link that way too. It leads to the same page. Links with a name before the site's, such as
-  `https://linkedin.com@example.com`, which leads to example.com, are refused.
-- The connector no longer runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` in its environment, which has Node.js take any certificate, so that others on the network
-  could read your LinkedIn token and Client Secret. It says so instead. If you set that for a company proxy, remove it and set `NODE_EXTRA_CA_CERTS` to the
-  proxy's certificate, as [the README says](README.md#behind-a-company-proxy).
-- Link previews, images, documents and videos are only fetched over HTTPS, so that nobody on the way can swap them. A link that starts with `http://` is tried
-  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link with `http://`, if you gave it that way.
-- Remote server: browsers are told to open its domain over HTTPS only, for a year (`Strict-Transport-Security`). If something else on that domain needs plain
-  HTTP, on any port, [have your proxy remove the header](docs/deployment.md#behind-your-own-proxy).
-
-## [0.9.0] - 2026-12-31
+## [0.9.0] - 2027-01-02
 
 ### Added
 
@@ -103,12 +23,17 @@ All notable changes to this project are documented here. The format follows
   (`linkedin_list_page_reactions`). LinkedIn doesn't tell their names. This comes with **Read my LinkedIn Pages**.
 - Claude can show an image with a comment or a reply: "Reply with chart.png from my Downloads."
 - AVIF images are converted to JPEG or PNG by themselves, as HEIC and WebP ones are, also for link previews. Before, Claude asked you to do that.
-- Remote server: `doctor`, run with the server's settings as in its container, [looks for what is wrong with it](docs/deployment.md#checking-it): whether `PUBLIC_URL`
-  leads to it, its certificate, whether your proxy passes on the `Host` header and photos, and whether `TRUST_PROXY` and the `SERVER_SECRET` of each replica are right.
+- Remote server: `doctor`, run with the server's settings as in its container, [looks for what is wrong with it](docs/deployment.md#checking-it): whether
+  `PUBLIC_URL` leads to it, its certificate, whether your proxy takes TLS 1.3 only and passes on the `Host` header and photos, and whether `TRUST_PROXY` and the
+  `SERVER_SECRET` of each replica are right.
 - Remote server: the consent screen and the upload page are in the language of your browser, if that is German, Spanish, French, Italian, Dutch, Polish or
   Portuguese. `LINKEDIN_LANGUAGE` sets another.
 - Claude can turn comments on your post, or your Page's, off and on again (`linkedin_set_commenting`). As LinkedIn deletes all comments a post has when
   they are turned off, the question whether to do it says so. Like commenting, this needs LinkedIn's Community Management API.
+- Claude knows what is turned off, such as commenting, acting as a Page or statistics, and tells you how to turn it on when you ask for it. Before, it could
+  only say that it can't do that.
+- Local mode: the connector's log messages, which Claude Desktop [keeps in a file](README.md#troubleshooting), say which tool calls failed and how, with
+  LinkedIn's ID for the request, but never the text of a post. Before, a failure left no trace there.
 
 ### Changed
 
@@ -134,10 +59,56 @@ All notable changes to this project are documented here. The format follows
 - Remote server: the [log](docs/deployment.md#monitoring) says more about what goes wrong. `linkedin_sign_in_failed` has LinkedIn's reason when it sends
   someone back without signing them in, `client_metadata_failed` why the app someone connects couldn't be looked up, and `host_refused` which `Host` header
   was refused. `http_request` names the `member`, so you can tell who reached the rate limit. For a link that couldn't be fetched, `tool_call` has the HTTP
-  status or the network error's code.
+  status or the network error's code. `oauth_refused` says why `/mcp` refused an access token, and whose it was: the connection has ended, the member is no
+  longer allowed, or the token can't be read, as after a change of `SERVER_SECRET`. When LinkedIn can't be reached while someone signs in, the log says how
+  each of its addresses failed.
+- Local mode: the connector keeps the [statistics](docs/usage.md#how-your-posts-did) LinkedIn gave for an hour also for your other conversations, in
+  `statistics.json` [on your computer](README.md#files-on-your-computer). Before, each asked LinkedIn again, which allows some apps only 100 requests a day.
+- `login`, `status` and `logout` in a terminal use the settings of Claude Code or, if you added the connector there by hand, Claude Desktop, as `doctor` does,
+  unless the terminal has a Client ID or access token of its own. Before, `login` asked for a LinkedIn app right after `setup` had been given one.
+- The connector starts a little faster, by about a tenth.
+- Listing your posts, comments or drafts without a search, and reading or searching your connections, takes less time, above all when you have many.
+- Remote server: listing the tools takes about a third less time, and calling them a little less, as what Claude is told of them is only worked out once.
+- When Claude changes a draft, it learns what the draft was before, so it can put back a day or images it left out by mistake. When it publishes a post in the
+  place of a draft that said something else, it learns what was in that too, as the draft is then deleted. Local mode only.
 
 ### Fixed
 
+- With comments, Pages or statistics turned on, the connector asks LinkedIn only for what an app with the Community Management API can grant. Before, it also
+  asked for `openid`, `profile` and `email`, which LinkedIn doesn't list for that product, and for which it refuses the whole sign-in. That app then does for
+  signing in and posting too. It wasn't tried with a real one yet: if you have one, [say whether it works](https://github.com/adamw7/claude-linkedin-connector/issues/184).
+  Sign-ins you have stay as they are. Without an email address from LinkedIn, `LINKEDIN_ALLOWED_MEMBERS` of a remote server then takes member IDs, and the
+  server warns if it has emails. To ask for the old ones, set `LINKEDIN_SCOPES`.
+- Commenting and reacting as a LinkedIn Page: **Post as LinkedIn Pages** now also asks for the permission LinkedIn has for that, `w_organization_social_feed`.
+  By its documentation, LinkedIn refuses it without, for which the connector told you to check your role on the Page. It takes a new sign-in, which Claude asks
+  for when you first want this. If `setup` added the connector, run `npx claude-linkedin-connector@latest setup --yes --pages` first; if you list the
+  permissions in `LINKEDIN_SCOPES`, add it there. Posting as a Page goes on without.
+- Comments and replies go to LinkedIn as you wrote them. Before, characters such as `( ) * _ #` in them had a backslash before them, as posts need but
+  comments don't. Like the permission for Pages, this follows LinkedIn's documentation, and wasn't tried with a real app yet.
+- When LinkedIn refuses a permission, the connector says which app it takes, and which settings to turn off for the one you have.
+- In Claude Code, Claude now learns what to do about what a tool returns, such as to ask whether you meant a company with nearly the same name, or to warn you
+  that editing a Page's post takes away the tags of people in it. This was only in the descriptions of the results, which Claude Code doesn't give to Claude.
+  Now it is in the results, whenever it applies.
+- The README, `setup`, the extension's settings, Claude and the messages about a failed sign-in no longer tell you to add LinkedIn's Community Management API,
+  which comments, Pages and statistics need, to the app you have. LinkedIn only takes applications for it from an app without other products, and [from
+  registered organizations](README.md#tools).
+- Remote server: on the page to upload one image, document or video, choosing another file replaces the first. Before, you got the codes of both to copy. What
+  the page says of a file it refused goes away once you choose another.
+- In an app that can't show the connector's own question, your yes to a post counts only for the LinkedIn account you were asked about. Before, it still held
+  after you switched to another account.
+- The question whether to publish a post shows the description of an image or a link on one line, so that text in it can't pass for a part of the question.
+- When a post is published but its draft can't be deleted, Claude says so, so that you don't publish it twice.
+- When you give Claude the address of a Page to tag, such as linkedin.com/company/12, it asks LinkedIn for the name with **List my LinkedIn Pages** on. Before, it
+  took the one it had tagged the Page with, even if that was wrong or the Page has another name now.
+- Companies with brackets in their name, such as [24]7.ai, can be tagged. Before, the post showed the tag as it was typed, and editing a Page's post that had
+  such a tag broke it.
+- When you ask how your posts did in a period, Claude counts up to today and says so if it is all still to come. Before, it could say that there was nothing.
+- `setup --scopes "" --comments`, or with another of those options, keeps the default permissions. Before, it asked LinkedIn only for those the option adds.
+- Remote server: `TRUST_PROXY` takes `yes`, `no`, `on` and `off`, as the other yes/no settings do.
+- Remote server: it keeps running when nobody reads its log any more, as when a log collector crashed. Before, the next request ended it.
+- Remote server: someone who uploads a large file over a slow connection, on the upload page or in a request, no longer keeps everybody else from using images,
+  documents and videos. Before, a video of 50 MB or more had the others told that the connector is busy, for as long as it took to come in. An upload of which
+  nothing comes for 30 seconds, as when a phone lost its connection, is given up. See [what the server needs memory for](docs/deployment.md#memory).
 - Claude tells you before you approve a post, and not after, when LinkedIn won't take its document or video: a PDF of more than 300 pages, a Word,
   PowerPoint or Excel file with a password, an old Excel file (`.xls`), or a video shorter than 3 seconds or longer than 30 minutes. It also warns
   you of a protected PDF, as LinkedIn can't process one that takes a password to open.
@@ -159,6 +130,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- The question whether to publish a post shows spaces and invisible characters in the address of its link as codes such as `%20`, so that they can't pass for
+  words of the question or turn its text around, and the post has the link that way too. It leads to the same page. Links with a name before the site's, such as
+  `https://linkedin.com@example.com`, which leads to example.com, are refused.
+- The connector no longer runs with `NODE_TLS_REJECT_UNAUTHORIZED=0` in its environment, which has Node.js take any certificate, so that others on the network
+  could read your LinkedIn token and Client Secret. It says so instead. If you set that for a company proxy, remove it and set `NODE_EXTRA_CA_CERTS` to the
+  proxy's certificate, as [the README says](README.md#behind-a-company-proxy).
+- Link previews, images, documents and videos are only fetched over HTTPS, so that nobody on the way can swap them. A link that starts with `http://` is tried
+  over HTTPS, as browsers do, also when a site redirects to one; if the site doesn't offer that, Claude says so. Your post still has the link with `http://`, if you gave it that way.
+- Remote server: browsers are told to open its domain over HTTPS only, for a year (`Strict-Transport-Security`). If something else on that domain needs plain
+  HTTP, on any port, [have your proxy remove the header](docs/deployment.md#behind-your-own-proxy).
 - Remote server: a link to the upload page stops working when the connection it was made for is ended, or its member is taken off
   `LINKEDIN_ALLOWED_MEMBERS`. Before, files could still be uploaded to their LinkedIn account with it, though not published, for up to half an hour.
 
