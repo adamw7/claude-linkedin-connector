@@ -1,8 +1,7 @@
 # Development
 
 With Node.js 24 or later, `npm ci` installs the dependencies and builds `dist/`, and `npm run check` runs the typecheck,
-linter and tests: run it before every push. [`architecture.md`](architecture.md) has the code layout, its module layering and
-C4 diagrams.
+linter and tests: run it before every push. [`architecture.md`](architecture.md) has the code layout and C4 diagrams.
 
 [Commands](#commands) · [Making a change](#making-a-change) · [Tests](#tests) · [Benchmarks](#benchmarks) ·
 [Real LinkedIn API](#testing-against-the-real-linkedin-api) · [Merging](#merging) · [Releasing](#releasing) ·
@@ -20,11 +19,11 @@ C4 diagrams.
 | `npm run bench` | [Benchmarks](#benchmarks), about a minute |
 | `npm run build` | Compiles `src/` to `dist/` |
 | `npm run pack:mcpb` | Bundles the Claude Desktop extension, `claude-linkedin-connector.mcpb` |
-| `node scripts/smoke-test-extension.mjs` | Unpacks that and [runs it](#tests) as Claude Desktop does |
-| `npm run build:npm` | Builds the [npm package](#tests) in `npm-package/` |
-| `node scripts/smoke-test-package.mjs` | Builds that, installs it and runs it |
-| `docker build -t connector . && scripts/smoke-test-image.sh connector` | Builds the Docker image and checks that it runs |
-| `node scripts/smoke-test-sign-in.mjs connector` | [Signs in](#tests) to that image in Chrome and posts, against a fake LinkedIn |
+| `npm run build:npm` | Builds the npm package in `npm-package/` |
+| `node scripts/smoke-test-extension.mjs` | [Runs the extension](#tests) that `npm run pack:mcpb` made |
+| `node scripts/smoke-test-package.mjs` | Builds the npm package, [installs it and runs it](#tests) |
+| `docker build -t connector . && scripts/smoke-test-image.sh connector` | Builds the Docker image, starts and stops it |
+| `node scripts/smoke-test-sign-in.mjs connector` | [Signs in](#tests) to that image in Chrome and posts |
 | `node scripts/live-test.mjs` | Runs `dist/` against the [real LinkedIn API](#testing-against-the-real-linkedin-api) |
 
 ## Making a change
@@ -47,40 +46,31 @@ Tests run against an in-memory fake of LinkedIn, including the whole OAuth flow,
 CI reports their coverage.
 
 **The mutation score** has to be 92% at least (`thresholds.break` in `stryker.config.json`). The `Mutation tests`
-workflow runs nightly, on what changed since the night before, and on Sundays on everything, for more than four hours,
-as Stryker otherwise counts some mutants as survived that a new test catches. Run by hand with `full`, it tests
-everything at once.
+workflow runs nightly on what changed since the night before. On Sundays, and by hand with `full`, it runs on
+everything, for more than four hours, as Stryker otherwise counts some mutants as survived that a new test catches.
 
-**The CLI** is tested in a process of its own (`test/cli.test.ts`), as users have it, and in the test's own
-(`test/helpers/cli.ts`), where coverage and mutation tests see what it does. So is the thread that converts images
-(`test/image-worker.test.ts`).
+**The CLI and the thread that converts images** are tested in a process or thread of their own, as users have them
+(`test/cli.test.ts`, `test/image-worker.test.ts`), and in the test's own, where coverage and mutation tests see what
+they do.
 
-**The npm package** is what `scripts/build-npm-package.mjs` puts in `npm-package/`: `dist/` with all dependencies
-bundled, their licenses, and a `package.json` that lists none, so that `npx` fetches one package rather than 76. The
-repository's own keeps them under `dependencies`, which tells the `Audit` workflow and the Docker image what ships.
+**What ships** is tested on CI by the `scripts/smoke-test-*` of the npm package, the extension and the Docker image,
+each described at its top. They run it as its users do and, all but `smoke-test-image.sh`, sign in and post against a
+fake LinkedIn. That catches what the tests, which run `src/`, can't: a file or codec left out, a dependency that doesn't
+work bundled, a setting the extension's manifest doesn't pass on, or a consent screen that fails in a real browser. To
+test a release on npm: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
-As the tests run `src/`, `scripts/smoke-test-package.mjs`, which CI runs, checks that package: it builds and installs
-it, then runs `setup` with a stand-in for Claude Code and, against a fake LinkedIn, sign-in, posting an image over stdio
-and the remote server. It fails on a file left out, a dependency that doesn't work bundled or a broken `bin`. To test a
-release instead: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
+**The npm package** is `dist/` with all dependencies bundled, their licenses, and a `package.json` that lists none, so
+that `npx` fetches one package rather than 76. The repository's own keeps them under `dependencies`, which tells the
+`Audit` workflow and the Docker image what ships.
 
-**The Claude Desktop extension** is checked by `scripts/smoke-test-extension.mjs`, which CI runs too: it unpacks what
-`npm run pack:mcpb` made and starts it as its manifest says, with the settings a user fills in. It then signs in and posts
-two photos to a fake LinkedIn, so it fails on a codec left out or a setting the manifest doesn't pass on.
-
-**The Docker image** is checked by two scripts in CI. `scripts/smoke-test-image.sh` starts and stops it, and
-`scripts/smoke-test-sign-in.mjs` connects to it as Claude does: it approves the consent screen in Chrome, whose rules for
-cookies and forms the tests only imitate, posts to a fake LinkedIn and looks for secrets in the logs. It runs on Linux, with
-Google Chrome or the Chromium in `CHROME_PATH`.
+**The Claude Code plugin** is the npm package too, so it is as new as the version on npm, not as `main`:
+`scripts/build-npm-package.mjs` gives it a plugin manifest, with the settings in `mcpb/manifest.json`, and
+`.claude-plugin/marketplace.json` offers it. To check it, run `claude plugin validate npm-package` after
+`npm run build:npm`.
 
 **Images** are converted by `src/linkedin/image-worker.ts`, a thread with WebAssembly codecs, which
 `scripts/image-worker.mjs` puts into a bundle as files of their own. `libheif`, which reads HEIC, is under the LGPL, so
 it isn't bundled into the rest: anyone can replace its two files.
-
-**The Claude Code plugin** is the npm package too, so it is as new as the version on npm, not as `main`:
-`scripts/build-npm-package.mjs` gives it a plugin manifest, with the settings of the Claude Desktop extension from
-`mcpb/manifest.json`, and `.claude-plugin/marketplace.json` offers it. To check it, run
-`claude plugin validate npm-package` after `npm run build:npm`.
 
 **The keychain** is a stand-in in the tests, except on CI on Windows and macOS, where one test uses the real one. To run
 it on your computer: `TEST_KEYCHAIN=1 npx vitest run test/keychain.test.ts`. On Linux, that takes `secret-tool` and an
@@ -114,31 +104,25 @@ node scripts/live-test.mjs --login --upload --publish --remote
 ```
 
 Get a token with the scopes `openid profile email w_member_social` from the OAuth 2.0 tools of LinkedIn's developer
-portal, or sign in with `--login`, which keeps the token apart from yours. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.
+portal, or sign in with `--login`, which keeps the token apart from yours.
 
 Without options it changes nothing on LinkedIn: it checks how LinkedIn refuses made-up credentials and, signed in, reads
 your profile and checks that LinkedIn accepts the connector's API version, and that the connector moves to a live one
-when that is retired. The options add these. Those marked ¹ need the Community Management API and a token with its
-scopes, from `--login`:
+when that is retired. `--help` lists the options, which
 
-| Option | What it does |
-|---|---|
-| `--statistics` ¹ | Reads the statistics of your posts; with `--publish` and `--video`, also those of the test video |
-| `--profile-statistics` ¹ | Reads how many people follow you, and whether LinkedIn's numbers for each day are of new followers, which it doesn't document |
-| `--list-pages` ¹ | Lists the Pages you have a role on and reads the statistics, followers and visits of those you are super admin of; with `--publish` and `--page`, also the statistics of the Page's test post |
-| `--read-pages <id>` ¹ | Reads the posts of the Page with that ID and the comments and reactions they got; with `--list-pages`, also how its last video did; with `--page` and `--comments`, also a comment of its own, to see whether LinkedIn keeps its text as it was written |
-| `--upload` | Uploads an image and a document without posting them, which nobody sees, and waits for LinkedIn to process them |
-| `--publish` | Publishes test posts of each kind, visible to your connections, edits one and deletes them all. With `--keep`, they stay up to check how they look |
-| `--publish` with `--video <file>`, `--repost <post>` or `--tag "@[Page name](<ID>)"` | Also posts that MP4 (with captions and a thumbnail), reposts that public post or tags that company |
-| `--publish` with `--comments` ¹ | Also comments and replies, with an image too, reacts to the post and the comment, and turns comments off and on |
-| `--publish` with `--page <id>` ¹ | Also posts as that Page |
-| `--remote` | Connects to the remote server the way Claude does, through its consent screen and LinkedIn's in your browser. Add `http://localhost:3000/oauth/callback` to your app's redirect URLs first |
+- upload files without posting them (`--upload`), which nobody sees;
+- publish test posts, visible to your connections, edit one and delete them all (`--publish`, and with it `--video`,
+  `--repost`, `--tag`, `--comments` and `--page`). With `--keep`, they stay up to check how they look;
+- read statistics, followers and Pages (`--statistics`, `--profile-statistics`, `--list-pages`, `--read-pages`). These,
+  `--comments` and `--page` need the Community Management API and a token with its scopes, from `--login`;
+- connect to the remote server the way Claude does (`--remote`). Add `http://localhost:3000/oauth/callback` to your
+  app's redirect URLs first.
 
 The `Live test` workflow runs it without options every Monday, and when the script, `src/linkedin/` or
 `src/mcp/errors.ts` changes. Without a sign-in, it only checks how LinkedIn refuses made-up credentials, and that the
-API version is less than nine months old, as LinkedIn retires one after about a year. When it says that it is time, run
-the script signed in with `LINKEDIN_API_VERSION` set to a newer version, then make that the default in
-`src/linkedin/versions.ts`. Until then the connector switches to the closest version LinkedIn still has.
+API version is less than nine months old, as LinkedIn retires one after about a year. Once it is older, run the script
+signed in with `LINKEDIN_API_VERSION` set to a newer version, then make that the default in `src/linkedin/versions.ts`.
+Until then the connector switches to the closest version LinkedIn still has.
 
 **Signed in, every week.** On Mondays, and when you start it by hand, the workflow also signs in if the repository has a
 token, and warns if not. Pushes and pull requests never get the token. To set it up:
@@ -156,27 +140,22 @@ do steps 1 and 2 again.
 ## Merging
 
 The `Automerge` workflow squash-merges a pull request once `CI` and `Audit` have passed on its head, and `Setup script`
-and `Live test` when their paths changed. A draft merges once it is marked ready: that runs `Audit` once more, which
-wakes `Automerge`. Pull requests from forks and those labelled `no-automerge` are left to a person.
+and `Live test` when their paths changed. A draft merges once it is marked ready. Pull requests from forks and those
+labelled `no-automerge` are left to a person.
 
-If `main` has moved on since, `Automerge` first merges it into the branch, as two changes can each pass and still break
-`main` together. The checks then run again, and the pull request merges once they pass. So pull before you push to a
-branch whose pull request is ready. If there are conflicts, `Automerge` fails and leaves them to you.
+If `main` has moved on since, `Automerge` first merges it into the branch, and the checks run again. So pull before you
+push to a branch whose pull request is ready. If there are conflicts, `Automerge` fails and leaves them to you.
 
 It merges with the `AUTOMERGE_TOKEN` repository secret if set (a token allowed to merge pull requests and change
-workflows), else with `GITHUB_TOKEN`. That one can't merge changes to `.github/workflows/`, which then wait for a
-person, and its merges start no workflow, so `Automerge` dispatches `CI` on `main` itself. The workflow runs `main`'s
-copy of itself, so a change to it applies from the next pull request on.
+workflows), else with `GITHUB_TOKEN`, which can't merge changes to `.github/workflows/`: those then wait for a person. A
+change to the workflow itself applies from the next pull request on. Its comments give the reasons for all this.
 
 ## Releasing
 
 Follow the [`release`](../.claude/skills/release/SKILL.md) skill, as Claude Code does when you ask it to "release a new
-version". In short: set the version in `package.json`, `package-lock.json`, `mcpb/manifest.json`, `src/version.ts` and
-`server.json`, move the `Unreleased` notes in the [changelog](../CHANGELOG.md) under it, merge to `main` and push the
-tag `v<version>`.
-
-The tag starts the `Release` workflow, which audits and tests, creates the GitHub release with the `.mcpb` and then
-publishes to:
+version". In short: set the version, move the `Unreleased` notes in the [changelog](../CHANGELOG.md) under it, merge to
+`main` and push the tag `v<version>`. That starts the `Release` workflow, which audits and tests, creates the GitHub
+release with the `.mcpb` and then publishes to:
 
 - **The Docker registry**, as `<version>`, `<major.minor>` and `latest`, after a smoke test. The package has to be
   public in its settings on GitHub, or the job fails.
@@ -198,10 +177,9 @@ one has usually been found; security updates don't wait. Its pull requests merge
 [Dependency Dashboard](https://github.com/adamw7/claude-linkedin-connector/issues/33) lists what it finds and which
 updates are waiting.
 
-It is self-hosted, and its own settings enable other package managers and leave lock files alone, so
-`.github/renovate.json` sets `enabledManagers` and `skipArtifactsUpdate` itself; a new kind of dependency needs its
-manager added there. The MCP Registry's publisher, which the `Release` workflow installs, is found by a pattern under
-`customManagers`, which `test/workflows.test.ts` checks against the workflow.
+It is self-hosted, with settings of its own, so `.github/renovate.json` sets `enabledManagers` and `skipArtifactsUpdate`
+itself; a new kind of dependency needs its manager added there. A pattern under `customManagers`, which
+`test/workflows.test.ts` checks, finds the MCP Registry's publisher in the `Release` workflow.
 
 Workflows use actions by their major version tag (`actions/checkout@v7`), never an exact release or a commit SHA;
 `test/workflows.test.ts` checks this, and `pinDigests` is off for them in `.github/renovate.json`.
