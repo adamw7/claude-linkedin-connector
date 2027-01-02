@@ -138,7 +138,8 @@ A new scope also needs all of these:
 - `scripts/setup-claude-code.mjs`: an entry in `FEATURES`, and the feature in the help and messages that name `--comments`,
   with a test in `test/setup-script.test.ts`.
 - `server.json`: the variable, as the manifest describes it; a test compares them.
-- `README.md`: the **Both modes** table under **Configuration**, and the paragraph on optional features under the tools table.
+- `README.md`: a row in the table of settings under **Tools**, with the scope, and in the **Both modes** table under
+  **Configuration** the number of these settings ("four more", "those six").
 
 ## 4. Tests
 
@@ -174,7 +175,7 @@ A new scope also needs all of these:
 ## 6. Check
 
 ```bash
-npm run check          # typecheck + tests
+npm run check          # typecheck + lint + tests
 npm run build          # the build has its own tsconfig
 npm run bench          # about a minute; when tools were added or removed, or their results changed
 npx --no-install mcpb validate mcpb/manifest.json   # when the manifest changed
