@@ -277,7 +277,7 @@ Docker Compose loads [one of its own](docs/deployment.md#docker-compose-with-aut
 | Variable | Default | Description |
 |---|---|---|
 | `LINKEDIN_REDIRECT_URI` | `http://localhost:8723/callback` | Sign-in callback; must match the LinkedIn app exactly |
-| `LINKEDIN_TOKEN_FILE` | `token.json` in the [connector's folder](#files-on-your-computer) | Where the token is stored; `posts.json` goes next to it |
+| `LINKEDIN_TOKEN_FILE` | `token.json` in the [connector's folder](#files-on-your-computer) | Where the token is stored; the [other files](#files-on-your-computer) go next to it |
 | `LINKEDIN_KEYCHAIN` | `true` | Whether to [encrypt the token](#files-on-your-computer) with a key in the system's keychain. `false` for a computer that shares the file with others, such as containers |
 | `LINKEDIN_ACCESS_TOKEN` | | Use this token instead of signing in |
 | `LINKEDIN_CHECK_UPDATES` | `true` | Look once a day whether a new version is out. Only npm's registry is asked, and told nothing about you |

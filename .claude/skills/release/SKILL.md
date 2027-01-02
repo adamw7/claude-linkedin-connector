@@ -43,7 +43,8 @@ tests and development tools don't.
 
 On a branch from `origin/main`:
 
-1. Set the version, unless it is there already. `test/release.test.ts` compares the five files.
+1. Set the version, unless it is there already. `test/release.test.ts` compares the first five files, but not the image that
+   `docs/deployment.md` says to run, which a release candidate leaves at the last release.
 
    ```bash
    version=0.5.0
@@ -51,6 +52,7 @@ On a branch from `origin/main`:
    sed -i -E "s/^(export const VERSION = ').*(';)/\1$version\2/" src/version.ts
    sed -i -E "s/^(  \"version\": \").*(\",)/\1$version\2/" mcpb/manifest.json
    sed -i -E "s/^( +\"version\": \").*(\",)/\1$version\2/" server.json    # the listing's and the package's
+   sed -i -E "s/(e\.g\. \`|claude-linkedin-connector:)[0-9]+\.[0-9]+\.[0-9]+/\1$version/" docs/deployment.md    # two places
    ```
 
 2. In `CHANGELOG.md`, move the notes under `## [<version>] - <YYYY-MM-DD>` and leave `## [Unreleased]` empty above it.

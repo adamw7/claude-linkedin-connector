@@ -60,8 +60,8 @@ work bundled, a setting the extension's manifest doesn't pass on, or a consent s
 test a release on npm: `node scripts/smoke-test-package.mjs claude-linkedin-connector@<version>`.
 
 **The npm package** is `dist/` with all dependencies bundled, their licenses, and a `package.json` that lists none, so
-that `npx` fetches one package rather than 76. The repository's own keeps them under `dependencies`, which tells the
-`Audit` workflow and the Docker image what ships.
+that `npx` fetches one package rather than all of them. The repository's own keeps them under `dependencies`, which tells
+the `Audit` workflow and the Docker image what ships.
 
 **The Claude Code plugin** is the npm package too, so it is as new as the version on npm, not as `main`:
 `scripts/build-npm-package.mjs` gives it a plugin manifest, with the settings in `mcpb/manifest.json`, and
