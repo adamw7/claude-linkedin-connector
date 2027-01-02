@@ -1,13 +1,10 @@
 import { explained, LinkedInApiError, sentence } from '../errors.js';
-import { errorText } from '../html.js';
 import { parseJson } from '../json.js';
 import { USER_AGENT } from '../version.js';
-import { requestIdFrom } from './request-id.js';
-import { retrying } from './retry.js';
+import { failed, RestClient, type RestClientOptions } from './rest.js';
 import { encodeKey } from './urn.js';
-import type { ApiVersion } from './versions.js';
 
-export const LINKEDIN_API_BASE = 'https://api.linkedin.com';
+export type { RestClientOptions as LinkedInClientOptions } from './rest.js';
 
 /** OpenID Connect userinfo for the authenticated member. */
 export interface LinkedInUserInfo {
@@ -182,47 +179,6 @@ export interface PageComment {
   hasImage: boolean;
 }
 
-export interface LinkedInClientOptions {
-  accessToken: string;
-  version: ApiVersion;
-  fetch?: typeof globalThis.fetch;
-  apiBaseUrl?: string;
-  timeoutMs?: number;
-  /**
-   * Aborted when the caller gives up: no request is sent after that, and reads and uploads under way stop. A request
-   * that changes something on LinkedIn runs to its end once sent, as stopping it wouldn't tell whether it took effect.
-   */
-  signal?: AbortSignal;
-  /** Waits before a request is sent again (tests). */
-  sleep?: (ms: number) => Promise<void>;
-  /**
-   * Gets another access token when LinkedIn rejects this one, for the rejected request, with which nothing was done, and the
-   * ones after it. Called once at most. Without one (undefined), the request fails as rejected; if this fails, with that failure.
-   */
-  renewToken?: () => Promise<string | undefined>;
-}
-
-interface CallOptions {
-  body?: unknown;
-  versioned?: boolean;
-  restliMethod?: string;
-  /**
-   * Whether the request changes nothing the user would see: it may then stop halfway when the caller gives up, and be
-   * sent again when it fails for the moment. Others are sent again only when they can't have reached LinkedIn.
-   */
-  interruptible?: boolean;
-}
-
-const UNREADABLE_ANSWER =
-  "LinkedIn's answer could not be read. Something between the connector and LinkedIn, such as a proxy or a Wi-Fi sign-in page, " +
-  'may have answered instead: check the internet connection and try again.';
-
-const authHeaders = (token: string): Record<string, string> => ({ Authorization: `Bearer ${token}`, 'User-Agent': USER_AGENT });
-
-/** A failure told by LinkedIn's answer `response`, with the request's ID, which LinkedIn's support asks for. */
-const failed = (response: Response, message: string, details: LinkedInApiError['details'] = {}) =>
-  new LinkedInApiError(response.status, message, { ...details, requestId: requestIdFrom(response.headers) });
-
 /** A period as LinkedIn's API wants it: (start:(day:4,month:5,year:2024),end:(day:6,month:5,year:2024)). */
 function dateRange({ from, until }: Period): string {
   const date = (name: string, day: string | undefined) => {
@@ -276,27 +232,21 @@ const ROLES_PER_REQUEST = 10;
 const commentPath = (target: string, commentId: string, organization: string | undefined): string =>
   `/rest/socialActions/${encodeURIComponent(target)}/comments/${commentId}${organization ? `?actor=${encodeURIComponent(organization)}` : ''}`;
 
-/** Thin client for the LinkedIn REST endpoints the connector uses. */
+/** The LinkedIn REST endpoints the connector uses, one method for each; rest.ts sends the requests. */
 export class LinkedInClient {
-  private readonly fetchImpl: typeof globalThis.fetch;
-  private readonly apiBase: string;
-  private readonly timeoutMs: number;
-  /** The access token that takes the place of a rejected one, which requests made meanwhile wait for. */
-  private renewal: Promise<string | undefined> | undefined;
+  private readonly rest: RestClient;
 
-  constructor(private readonly options: LinkedInClientOptions) {
-    this.fetchImpl = options.fetch ?? globalThis.fetch;
-    this.apiBase = (options.apiBaseUrl ?? LINKEDIN_API_BASE).replace(/\/+$/, '');
-    this.timeoutMs = options.timeoutMs ?? 30_000;
+  constructor(options: RestClientOptions) {
+    this.rest = new RestClient(options);
   }
 
   async getUserInfo(): Promise<LinkedInUserInfo> {
-    return this.get('/v2/userinfo', { versioned: false });
+    return this.rest.get('/v2/userinfo', { versioned: false });
   }
 
   /** https://learn.microsoft.com/linkedin/shared/integrations/people/profile-api */
   async getBasicProfile(): Promise<LinkedInBasicProfile> {
-    return this.get('/v2/me', { versioned: false });
+    return this.rest.get('/v2/me', { versioned: false });
   }
 
   /** Publishes a post and returns its URN (urn:li:share:… or urn:li:ugcPost:…). */
@@ -307,7 +257,7 @@ export class LinkedInClient {
       lifecycleState: 'PUBLISHED',
       isReshareDisabledByAuthor: post.isReshareDisabledByAuthor ?? false,
     };
-    const response = await this.call('POST', '/rest/posts', { body });
+    const response = await this.rest.call('POST', '/rest/posts', { body });
     const id = response.headers.get('x-restli-id') ?? response.headers.get('x-linkedin-id');
     if (!id) {
       throw failed(response, 'LinkedIn accepted the post but did not return its ID, so it has probably been published. Look for it on LinkedIn before trying again, so it is not published twice.');
@@ -317,19 +267,19 @@ export class LinkedInClient {
 
   /** Replaces a post's text (Rest.li partial update). */
   async updatePostText(postUrn: string, commentary: string): Promise<void> {
-    await this.call('POST', `/rest/posts/${encodeURIComponent(postUrn)}`, {
+    await this.rest.call('POST', `/rest/posts/${encodeURIComponent(postUrn)}`, {
       body: { patch: { $set: { commentary } } },
       restliMethod: 'PARTIAL_UPDATE',
     });
   }
 
   async deletePost(postUrn: string): Promise<void> {
-    await this.call('DELETE', `/rest/posts/${encodeURIComponent(postUrn)}`, { restliMethod: 'DELETE' });
+    await this.rest.call('DELETE', `/rest/posts/${encodeURIComponent(postUrn)}`, { restliMethod: 'DELETE' });
   }
 
   /** Registers an upload and returns the URL to PUT the bytes to plus the asset URN. */
   async initializeUpload(kind: AssetKind, owner: string): Promise<{ uploadUrl: string; urn: string }> {
-    const { status, json } = await this.callForJson<{ value?: { uploadUrl?: string; image?: string; document?: string } }>(
+    const { status, json } = await this.rest.callForJson<{ value?: { uploadUrl?: string; image?: string; document?: string } }>(
       'POST',
       `/rest/${kind}?action=initializeUpload`,
       { body: { initializeUploadRequest: { owner } } },
@@ -343,12 +293,12 @@ export class LinkedInClient {
   }
 
   async upload(uploadUrl: string, data: Uint8Array): Promise<void> {
-    await this.authorized((token) => this.put(uploadUrl, data, authHeaders(token)));
+    await this.rest.upload(uploadUrl, data);
   }
 
   /** Registers a video of `size` bytes, and what goes with it; LinkedIn decides how to split it. */
   async initializeVideoUpload(owner: string, size: number, { captions = false, thumbnail = false } = {}): Promise<VideoUpload> {
-    const { status, json } = await this.callForJson<{
+    const { status, json } = await this.rest.callForJson<{
       value?: { video?: string; uploadToken?: string; uploadInstructions?: VideoUpload['parts']; captionsUploadUrl?: string; thumbnailUploadUrl?: string };
     }>('POST', '/rest/videos?action=initializeUpload', {
       body: { initializeUploadRequest: { owner, fileSizeBytes: size, uploadCaptions: captions, uploadThumbnail: thumbnail } },
@@ -362,7 +312,7 @@ export class LinkedInClient {
 
   /** Uploads one part of a video and returns its ID, which finishing the upload needs. */
   async uploadVideoPart(uploadUrl: string, data: Uint8Array): Promise<string> {
-    const response = await this.toSignedUrl('a part of the video', () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT }));
+    const response = await this.toSignedUrl('a part of the video', () => this.rest.put(uploadUrl, data, { 'User-Agent': USER_AGENT }));
     const id = response.headers.get('etag');
     if (!id) throw failed(response, 'LinkedIn accepted a part of the video but did not return its ID.');
     return id;
@@ -370,7 +320,7 @@ export class LinkedInClient {
 
   /** Uploads the picture a video shows before it plays. */
   async uploadVideoThumbnail(uploadUrl: string, data: Uint8Array): Promise<void> {
-    await this.toSignedUrl("the video's thumbnail", () => this.put(uploadUrl, data, { 'User-Agent': USER_AGENT, 'media-type-family': 'STILLIMAGE' }));
+    await this.toSignedUrl("the video's thumbnail", () => this.rest.put(uploadUrl, data, { 'User-Agent': USER_AGENT, 'media-type-family': 'STILLIMAGE' }));
   }
 
   /** Uploads a video's captions, an SRT file in UTF-8. */
@@ -379,7 +329,7 @@ export class LinkedInClient {
     form.append('metadata', JSON.stringify(CAPTIONS_METADATA));
     form.append('file', new Blob([data], { type: 'text/plain' }), 'captions.srt');
     // fetch() adds the Content-Type, which names what separates the parts of the form.
-    await this.toSignedUrl("the video's captions", () => this.sendFile(uploadUrl, { method: 'POST', headers: { 'User-Agent': USER_AGENT }, body: form }));
+    await this.toSignedUrl("the video's captions", () => this.rest.sendFile(uploadUrl, { method: 'POST', headers: { 'User-Agent': USER_AGENT }, body: form }));
   }
 
   /**
@@ -395,48 +345,15 @@ export class LinkedInClient {
 
   /** Puts a video's parts together; `partIds` are in the order of the upload's parts. */
   async finalizeVideoUpload({ urn, uploadToken }: VideoUpload, partIds: string[]): Promise<void> {
-    await this.call('POST', '/rest/videos?action=finalizeUpload', {
+    await this.rest.call('POST', '/rest/videos?action=finalizeUpload', {
       body: { finalizeUploadRequest: { video: urn, uploadToken, uploadedPartIds: partIds } },
       interruptible: true,
     });
   }
 
-  private put(uploadUrl: string, data: Uint8Array, headers: Record<string, string>): Promise<Response> {
-    return this.sendFile(uploadUrl, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: data });
-  }
-
-  private sendFile(uploadUrl: string, request: Pick<RequestInit, 'method' | 'headers' | 'body'>): Promise<Response> {
-    return this.retrying(async () => {
-      this.options.signal?.throwIfAborted();
-      const response = await this.fetchImpl(uploadUrl, { ...request, signal: this.stopAfter(Math.max(this.timeoutMs, 300_000), true) });
-      await this.check(response);
-      await response.body?.cancel();
-      return response;
-    });
-  }
-
-  /** Runs a request with the access token, again with another one if LinkedIn rejects it. */
-  private async authorized<T>(request: (token: string) => Promise<T>): Promise<T> {
-    const { accessToken, renewToken } = this.options;
-    const { renewal } = this;
-    try {
-      return await request((await renewal) ?? accessToken);
-    } catch (error) {
-      if (renewal || !renewToken || !(error instanceof LinkedInApiError) || error.status !== 401) throw error;
-      const token = await (this.renewal ??= renewToken());
-      if (token === undefined) throw error;
-      return request(token);
-    }
-  }
-
-  /** Runs a request, again if it fails for the moment and, unless it is `repeatable`, can't have reached LinkedIn. */
-  private retrying<T>(request: () => Promise<T>, repeatable = true): Promise<T> {
-    return retrying(request, { repeatable, sleep: this.options.sleep });
-  }
-
   /** Processing status of an uploaded asset, e.g. PROCESSING or AVAILABLE. */
   async getAssetStatus(kind: AssetKind | 'videos', urn: string): Promise<string | undefined> {
-    return (await this.get<{ status?: string }>(`/rest/${kind}/${encodeURIComponent(urn)}`)).status;
+    return (await this.rest.get<{ status?: string }>(`/rest/${kind}/${encodeURIComponent(urn)}`)).status;
   }
 
   /**
@@ -444,7 +361,7 @@ export class LinkedInClient {
    * number if that is all LinkedIn says. Only the URN names the thread, which a reply to the comment needs. `image` is the URN of one to show with it.
    */
   async createComment(target: string, actor: string, text: string, { parentComment, image }: { parentComment?: string; image?: string } = {}): Promise<string | undefined> {
-    const response = await this.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
+    const response = await this.rest.send('POST', `/rest/socialActions/${encodeKey(parentComment ?? target)}/comments`, {
       body: { actor, object: target, message: { text }, parentComment, ...(image !== undefined && { content: [{ entity: { image } }] }) },
     });
     // The comment is there, whatever becomes of the rest of the answer.
@@ -454,7 +371,7 @@ export class LinkedInClient {
 
   /** Replaces a comment's text (Rest.li partial update); as for {@link deleteComment}, `organization` is the Page that wrote it. */
   async updateCommentText(target: string, commentId: string, text: string, organization?: string): Promise<void> {
-    await this.call('POST', commentPath(target, commentId, organization), {
+    await this.rest.call('POST', commentPath(target, commentId, organization), {
       body: { patch: { message: { $set: { text } } } },
       restliMethod: 'PARTIAL_UPDATE',
     });
@@ -462,21 +379,21 @@ export class LinkedInClient {
 
   /** Lets people comment on a post of `actor`, or no longer, which also deletes the comments it has. */
   async setCommentsState(target: string, actor: string, commentsState: 'OPEN' | 'CLOSED'): Promise<void> {
-    await this.call('POST', `/rest/socialMetadata/${encodeURIComponent(target)}?actor=${encodeURIComponent(actor)}`, { body: { patch: { $set: { commentsState } } } });
+    await this.rest.call('POST', `/rest/socialMetadata/${encodeURIComponent(target)}?actor=${encodeURIComponent(actor)}`, { body: { patch: { $set: { commentsState } } } });
   }
 
   /** Reacts to a post or, by its URN (`urn:li:comment:(…)`), a comment. */
   async createReaction(target: string, actor: string, reactionType: ReactionType): Promise<void> {
-    await this.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
+    await this.rest.call('POST', `/rest/reactions?actor=${encodeURIComponent(actor)}`, { body: { root: target, reactionType } });
   }
 
   /** Takes back a comment, by its number; `organization` is the Page that wrote it, if one did. */
   async deleteComment(target: string, commentId: string, organization?: string): Promise<void> {
-    await this.call('DELETE', commentPath(target, commentId, organization));
+    await this.rest.call('DELETE', commentPath(target, commentId, organization));
   }
 
   async deleteReaction(target: string, actor: string): Promise<void> {
-    await this.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeKey(target)})`);
+    await this.rest.call('DELETE', `/rest/reactions/(actor:${encodeURIComponent(actor)},entity:${encodeKey(target)})`);
   }
 
   /** How often `metric` was counted for one of the member's posts, or for all of them without `postUrn`; undefined when LinkedIn doesn't say. */
@@ -511,7 +428,7 @@ export class LinkedInClient {
     const kind = postUrn?.startsWith('urn:li:ugcPost:') ? 'ugc' : 'share';
     const which = postUrn === undefined ? 'q=me' : `q=entity&entity=(${kind}:${encodeURIComponent(postUrn)})`;
     const range = period.from === undefined && period.until === undefined ? '' : `&dateRange=${dateRange(period)}`;
-    return this.list<Counted>(
+    return this.rest.list<Counted>(
       `/rest/memberCreator${metric.startsWith('VIDEO_') ? 'Video' : 'Post'}Analytics?${which}&queryType=${metric}&aggregation=${aggregation}${range}${start > 0 ? `&start=${start}` : ''}`,
     );
   }
@@ -530,7 +447,7 @@ export class LinkedInClient {
     // The brackets LinkedIn documents for the latter, ugcPosts[0]=…, it refuses together with the protocol version sent with every request.
     if (postUrns.length > 0) query.push(`${postUrns[0]!.startsWith('urn:li:ugcPost:') ? 'ugcPosts' : 'shares'}=List(${postUrns.map(encodeURIComponent).join(',')})`);
     if (period !== undefined) query.push(timeIntervals(period));
-    const { elements } = await this.list<Element>(`/rest/organizationalEntityShareStatistics?${query.join('&')}`);
+    const { elements } = await this.rest.list<Element>(`/rest/organizationalEntityShareStatistics?${query.join('&')}`);
     return elements.map(({ share, ugcPost = share, timeRange, totalShareStatistics: given = {} }) => {
       // LinkedIn's own example of days spells one name differently.
       const numbers: Record<string, unknown> = { uniqueImpressionsCount: given.uniqueImpressionsCounts, ...given };
@@ -542,12 +459,12 @@ export class LinkedInClient {
 
   /** What was counted for the video of a Page's post, by its ugcPost URN; undefined when LinkedIn has nothing. */
   async getPageVideoStatistic(postUrn: string, metric: PageVideoMetric): Promise<number | undefined> {
-    return (await this.list<{ value?: number }>(`/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`)).elements[0]?.value;
+    return (await this.rest.list<{ value?: number }>(`/rest/videoAnalytics?q=entity&entity=${encodeURIComponent(postUrn)}&type=${metric}&aggregation=ALL`)).elements[0]?.value;
   }
 
   /** How many follow the member. */
   async getOwnFollowerCount(): Promise<number | undefined> {
-    return (await this.list<{ memberFollowersCount?: number }>('/rest/memberFollowersCount?q=me')).elements[0]?.memberFollowersCount;
+    return (await this.rest.list<{ memberFollowersCount?: number }>('/rest/memberFollowersCount?q=me')).elements[0]?.memberFollowersCount;
   }
 
   /**
@@ -557,21 +474,21 @@ export class LinkedInClient {
   async getOwnFollowerGains(period: Period): Promise<DailyCount[]> {
     type Element = { memberFollowersCount?: unknown } & Pick<Counted, 'dateRange'>;
     return this.dailyCounts(async (start) => {
-      const { elements, more } = await this.list<Element>(`/rest/memberFollowersCount?q=dateRange&dateRange=${dateRange(period)}${start > 0 ? `&start=${start}` : ''}`);
+      const { elements, more } = await this.rest.list<Element>(`/rest/memberFollowersCount?q=dateRange&dateRange=${dateRange(period)}${start > 0 ? `&start=${start}` : ''}`);
       return { elements: elements.map(({ memberFollowersCount: count, dateRange }) => ({ count, dateRange })), more };
     });
   }
 
   /** How many follow a Page. */
   async getFollowerCount(organization: string): Promise<number | undefined> {
-    return (await this.get<{ firstDegreeSize?: number }>(`/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`)).firstDegreeSize;
+    return (await this.rest.get<{ firstDegreeSize?: number }>(`/rest/networkSizes/${encodeURIComponent(organization)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`)).firstDegreeSize;
   }
 
   /** The new followers of a Page on each day of a period, by themselves and through ads, for its super admins only. LinkedIn has them from 12 months ago until two days ago. */
   async getFollowerGains(organization: string, period: Required<Period>): Promise<Array<{ day: string; organic: number; paid: number }>> {
     type Element = { followerGains?: { organicFollowerGain?: number; paidFollowerGain?: number } } & Timed;
     const query = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}&${timeIntervals(period)}`;
-    const { elements } = await this.list<Element>(`/rest/organizationalEntityFollowerStatistics?${query}`);
+    const { elements } = await this.rest.list<Element>(`/rest/organizationalEntityFollowerStatistics?${query}`);
     return elements.flatMap(({ timeRange, followerGains }) => {
       const day = dayOf({ timeRange });
       return day === undefined || followerGains === undefined ? [] : [{ day, organic: followerGains.organicFollowerGain ?? 0, paid: followerGains.paidFollowerGain ?? 0 }];
@@ -582,7 +499,7 @@ export class LinkedInClient {
   async getAudience(organization: string): Promise<Record<AudienceKind, AudienceGroup[]>> {
     type Group = { followerCounts?: { organicFollowerCount?: number } } & Record<string, unknown>;
     const query = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(organization)}`;
-    const [all = {}] = (await this.list<Record<string, Group[] | undefined>>(`/rest/organizationalEntityFollowerStatistics?${query}`)).elements;
+    const [all = {}] = (await this.rest.list<Record<string, Group[] | undefined>>(`/rest/organizationalEntityFollowerStatistics?${query}`)).elements;
     const groups = ([list, field]: readonly [string, string]) =>
       (all[list] ?? [])
         // This one has those won through ads too, unlike what its name says.
@@ -597,11 +514,11 @@ export class LinkedInClient {
     const nameOf = ({ name, defaultLocalizedName }: Named) => defaultLocalizedName?.value ?? Object.values(name?.localized ?? {})[0];
     if (kind === 'functions') {
       // It gives all of them, of which there are about 26, or one.
-      const { elements } = await this.list<Named>('/v2/functions?start=0&count=100', { versioned: false });
+      const { elements } = await this.rest.list<Named>('/v2/functions?start=0&count=100', { versioned: false });
       return Object.fromEntries(elements.map((named) => [String(named.id), nameOf(named)]));
     }
     const path = kind === 'geo' ? '/v2/geo' : '/v2/industryTaxonomyVersions/DEFAULT/industries';
-    const { results } = await this.get<{ results?: Record<string, Named> }>(`${path}?ids=List(${ids.join(',')})`, { versioned: false });
+    const { results } = await this.rest.get<{ results?: Record<string, Named> }>(`${path}?ids=List(${ids.join(',')})`, { versioned: false });
     return Object.fromEntries(Object.entries(results ?? {}).map(([id, named]) => [id, nameOf(named)]));
   }
 
@@ -609,7 +526,7 @@ export class LinkedInClient {
   async getPageVisits(organization: string, period: Required<Period>): Promise<Array<{ day: string; views: number; visitors?: number }>> {
     type Views = { pageViews?: number; uniquePageViews?: number };
     type Element = { totalPageStatistics?: { views?: { allPageViews?: Views } } } & Timed;
-    const { elements } = await this.list<Element>(`/rest/organizationPageStatistics?q=organization&organization=${encodeURIComponent(organization)}&${timeIntervals(period)}`);
+    const { elements } = await this.rest.list<Element>(`/rest/organizationPageStatistics?q=organization&organization=${encodeURIComponent(organization)}&${timeIntervals(period)}`);
     return elements.flatMap(({ timeRange, totalPageStatistics }) => {
       const { pageViews, uniquePageViews } = totalPageStatistics?.views?.allPageViews ?? {};
       const day = dayOf({ timeRange });
@@ -625,7 +542,7 @@ export class LinkedInClient {
     const roles: PageRole[] = [];
     for (let request = 0; request < MAX_ROLE_REQUESTS; request++) {
       const start = request * ROLES_PER_REQUEST;
-      const { elements, more } = await this.list<Element>(`/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
+      const { elements, more } = await this.rest.list<Element>(`/rest/organizationAcls?q=roleAssignee&state=APPROVED&count=${ROLES_PER_REQUEST}&start=${start}`);
       for (const { role, organization, organizationTarget } of elements) {
         const page = organization ?? organizationTarget;
         if (page !== undefined && role !== undefined) roles.push({ organization: page, role });
@@ -649,7 +566,7 @@ export class LinkedInClient {
       distribution?: { feedDistribution?: string };
     };
     const query = `author=${encodeURIComponent(organization)}&q=author&count=${count}&start=${start}&sortBy=CREATED`;
-    const { elements, more } = await this.list<Element>(`/rest/posts?${query}`, { restliMethod: 'FINDER' });
+    const { elements, more } = await this.rest.list<Element>(`/rest/posts?${query}`, { restliMethod: 'FINDER' });
     const posts = elements.flatMap(({ id, commentary = '', visibility, publishedAt, lastModifiedAt, lifecycleStateInfo, content, reshareContext, distribution }) =>
       id === undefined
         ? []
@@ -681,7 +598,7 @@ export class LinkedInClient {
       commentsSummary?: { aggregatedTotalComments?: number };
       content?: Array<{ type?: string }>;
     };
-    const { elements, more } = await this.list<Element>(`/rest/socialActions/${encodeKey(target)}/comments?start=${start}&count=${count}`);
+    const { elements, more } = await this.rest.list<Element>(`/rest/socialActions/${encodeKey(target)}/comments?start=${start}&count=${count}`);
     const comments = elements.flatMap(({ id, object, commentUrn, actor, message, created, lastModified, likesSummary, commentsSummary, content }) => {
       // LinkedIn documents this as the one that is always right.
       const urn = id !== undefined && object !== undefined ? `urn:li:comment:(${object},${id})` : commentUrn;
@@ -706,113 +623,31 @@ export class LinkedInClient {
   async getReactions(target: string, start: number, count: number): Promise<{ reactions: PageReaction[]; more: boolean }> {
     type Element = { reactionType?: string; created?: { actor?: string; time?: number } };
     const query = `q=entity&sort=(value:REVERSE_CHRONOLOGICAL)&start=${start}&count=${count}`;
-    const { elements, more } = await this.list<Element>(`/rest/reactions/(entity:${encodeKey(target)})?${query}`);
+    const { elements, more } = await this.rest.list<Element>(`/rest/reactions/(entity:${encodeKey(target)})?${query}`);
     const reactions = elements.flatMap(({ reactionType, created }) => (reactionType === undefined ? [] : [{ actor: created?.actor, type: reactionType, reactedAt: created?.time }]));
     return { reactions, more: more || elements.length >= count };
   }
 
   /** How many reactions of each type, as named by the API, a post of a Page or a comment on one has. */
   async getReactionCounts(target: string): Promise<Record<string, number>> {
-    const { reactionSummaries } = await this.get<{ reactionSummaries?: Record<string, { count?: number }> }>(`/rest/socialMetadata/${encodeKey(target)}`);
+    const { reactionSummaries } = await this.rest.get<{ reactionSummaries?: Record<string, { count?: number }> }>(`/rest/socialMetadata/${encodeKey(target)}`);
     return Object.fromEntries(Object.entries(reactionSummaries ?? {}).flatMap(([type, { count }]) => (count === undefined ? [] : [[type, count]])));
   }
 
   /** The name of a Page, by its number; LinkedIn tells it only to the Page's super admins this way. */
   async getPageName(id: string): Promise<string | undefined> {
-    return (await this.get<{ localizedName?: string }>(`/rest/organizations/${id}`)).localizedName;
+    return (await this.rest.get<{ localizedName?: string }>(`/rest/organizations/${id}`)).localizedName;
   }
 
   /** The names of Pages, by their numbers, whatever the member's role. LinkedIn refuses this to apps that are still in development. */
   async getPageNames(ids: string[]): Promise<Record<string, string | undefined>> {
-    const { results } = await this.get<{ results?: Record<string, { localizedName?: string }> }>(`/rest/organizationsLookup?ids=List(${ids.join(',')})`);
+    const { results } = await this.rest.get<{ results?: Record<string, { localizedName?: string }> }>(`/rest/organizationsLookup?ids=List(${ids.join(',')})`);
     return Object.fromEntries(Object.entries(results ?? {}).map(([id, { localizedName }]) => [id, localizedName]));
   }
 
   /** The number and name of the Page whose address has this name of its own, whatever the member's role; undefined when there is none. */
   async findPage(vanityName: string): Promise<{ id: string; name?: string } | undefined> {
-    const [page] = (await this.list<{ id?: number; localizedName?: string }>(`/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`)).elements;
+    const [page] = (await this.rest.list<{ id?: number; localizedName?: string }>(`/rest/organizations?q=vanityName&vanityName=${encodeURIComponent(vanityName)}`)).elements;
     return page?.id === undefined ? undefined : { id: String(page.id), name: page.localizedName };
-  }
-
-  /**
-   * Like {@link call}, for reads and for registering uploads, whose answer is a JSON object. It is read before the
-   * request counts as done: a connection that breaks off halfway through the answer is as good a reason to ask again.
-   */
-  private callForJson<T extends object>(method: string, path: string, options: Omit<CallOptions, 'interruptible'> = {}): Promise<{ status: number; json: T }> {
-    const request = async (token: string) => {
-      const response = await this.callOnce(method, path, token, { ...options, interruptible: true });
-      const json = parseJson(await response.text());
-      if (typeof json !== 'object' || json === null) throw failed(response, UNREADABLE_ANSWER);
-      return { status: response.status, json: json as T };
-    };
-    return this.authorized((token) => this.retrying(() => request(token)));
-  }
-
-  /** Reads what is at `path`. */
-  private async get<T extends object>(path: string, options?: Omit<CallOptions, 'interruptible'>): Promise<T> {
-    return (await this.callForJson<T>('GET', path, options)).json;
-  }
-
-  /** Reads a list, and whether there is more of it, which the answer's links say. */
-  private async list<Element>(path: string, options?: Omit<CallOptions, 'interruptible'>): Promise<{ elements: Element[]; more: boolean }> {
-    const { elements, paging } = await this.get<{ elements?: Element[]; paging?: { links?: Array<{ rel?: string }> } }>(path, options);
-    return { elements: elements ?? [], more: paging?.links?.some(({ rel }) => rel === 'next') ?? false };
-  }
-
-  /** Ends a request after `timeoutMs` and, when it is interruptible, as soon as the caller gives up. */
-  private stopAfter(timeoutMs: number, interruptible: boolean | undefined): AbortSignal {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    return interruptible && this.options.signal ? AbortSignal.any([timeout, this.options.signal]) : timeout;
-  }
-
-  private send(method: string, path: string, options: CallOptions): Promise<Response> {
-    return this.authorized((token) => this.retrying(() => this.callOnce(method, path, token, options), options.interruptible === true));
-  }
-
-  /** Runs a request whose answer's body is not needed. */
-  private async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
-    const response = await this.send(method, path, options);
-    await response.body?.cancel();
-    return response;
-  }
-
-  private async callOnce(method: string, path: string, token: string, options: CallOptions): Promise<Response> {
-    const body = options.body === undefined ? undefined : JSON.stringify(options.body);
-    const send = async (version: string | undefined) => {
-      this.options.signal?.throwIfAborted();
-      const headers: Record<string, string> = { ...authHeaders(token), 'X-Restli-Protocol-Version': '2.0.0' };
-      if (version) headers['LinkedIn-Version'] = version;
-      if (body !== undefined) headers['Content-Type'] = 'application/json';
-      if (options.restliMethod) headers['X-RestLi-Method'] = options.restliMethod;
-      return this.fetchImpl(this.apiBase + path, { method, headers, body, signal: this.stopAfter(this.timeoutMs, options.interruptible) });
-    };
-    if (options.versioned === false) return this.check(await send(undefined));
-    const version = this.options.version.value;
-    let response = await send(version);
-    if (response.status === 426) {
-      const recovered = await this.options.version.recover(version, send);
-      if (recovered) {
-        await response.body?.cancel();
-        response = recovered;
-      }
-    }
-    return this.check(response);
-  }
-
-  private async check(response: Response): Promise<Response> {
-    if (response.ok) return response;
-    const text = await response.text().catch(() => '');
-    // A non-JSON error body falls back to its text.
-    const parsed = (parseJson(text) ?? {}) as { message?: unknown; code?: unknown; serviceErrorCode?: unknown };
-    const message =
-      (typeof parsed.message === 'string' && parsed.message.trim()) ||
-      [...errorText(text)].slice(0, 500).join('') ||
-      response.statusText ||
-      `HTTP ${response.status}`;
-    throw failed(response, message, {
-      code: typeof parsed.code === 'string' ? parsed.code : undefined,
-      serviceErrorCode: typeof parsed.serviceErrorCode === 'number' ? parsed.serviceErrorCode : undefined,
-      retryAfter: response.headers.get('retry-after') || undefined,
-    });
   }
 }
