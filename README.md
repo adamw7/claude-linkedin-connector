@@ -19,8 +19,7 @@ Guides: [using it](docs/usage.md) · [running the remote server](docs/deployment
 
 ## Quick start
 
-**1. Create a LinkedIn app** (once, about five minutes). With Claude Code, go straight to step 2: `setup` walks you
-through this.
+**1. Create a LinkedIn app** (once, about five minutes). With Claude Code, skip to step 2: `setup` walks you through it.
 
 1. At [linkedin.com/developers/apps](https://www.linkedin.com/developers/apps), choose **Create app**. An app belongs to
    a company's LinkedIn Page, which can't be changed later: pick one you administer, or
@@ -40,11 +39,9 @@ through this.
 | **Claude on the web or mobile** | Run the [remote server](#remote-server) on a host with HTTPS |
 
 **3. Ask Claude**, for example "Connect my LinkedIn account", then "Show my LinkedIn profile" or "Draft a LinkedIn post
-announcing our 2.0 release". The [usage guide](docs/usage.md) has screenshots, more requests to try and what to expect
-when posting.
-
-To also ask "Who do I know at Acme?", [request your data export](docs/usage.md#get-your-data-export) from LinkedIn now,
-as it takes a while to arrive.
+announcing our 2.0 release". The [usage guide](docs/usage.md) has more to try, and what to expect when posting. To also
+ask "Who do I know at Acme?", [request your data export](docs/usage.md#get-your-data-export) now, as LinkedIn takes a
+while to send it.
 
 ## Tools
 
@@ -53,53 +50,46 @@ as it takes a while to arrive.
 | `linkedin_get_profile` | Your name, email, photo, locale and member URN; with the Community Management API, your headline and profile address instead of email and photo | default scopes |
 | `linkedin_read_exported_profile` | Your headline, summary, positions, education, skills and more, from your [data export](docs/usage.md#work-on-your-profile) | no sign-in; local mode |
 | `linkedin_read_connections` | Searches the connections in your [data export](docs/usage.md#get-your-data-export) by name, company, position, date or profile address | no sign-in |
-| `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows Claude its images and link preview card, says what readers see before “…more”, warns about Markdown, `@mentions` and missing alt text | no sign-in |
+| `linkedin_preview_post` | Checks a post before publishing: loads its attachments, shows Claude its images, preview card and what readers see before “…more”, warns about Markdown, `@mentions` and missing alt text | no sign-in |
 | `linkedin_create_post` | Publishes text, which can tag companies, plus optionally **one** of a link preview, 1–20 images, a document (PDF, PPT(X), DOC(X)), a video (MP4), a poll, or another post to repost | default scopes |
 | `linkedin_save_draft`, `linkedin_list_drafts`, `linkedin_delete_draft` | Keeps [drafts](docs/usage.md#drafts) on your computer, with the day you mean to publish them, and says which are due | no sign-in; local mode |
 | `linkedin_get_upload_link` | A page to [upload a photo, document or video](docs/usage.md#files-claude-can-use) from your phone or computer | default scopes; remote server |
 | `linkedin_find_company` | The name and ID it takes to [tag a company](docs/usage.md#text-links-and-tags): those you tagged before and, with `LINKEDIN_LIST_PAGES`, any by the address of its Page | local mode, or `LINKEDIN_LIST_PAGES` |
 | `linkedin_edit_post`, `linkedin_delete_post` | Replaces the text of a post you authored, or deletes it (by URN, URL or embed code) | default scopes |
 | `linkedin_list_posts`, `linkedin_list_comments` | Lists the posts (also those LinkedIn never confirmed) or comments made from Claude on this computer and, with your [data export](docs/usage.md#find-your-older-posts), all your others | no sign-in; local mode |
-| `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts, video plays and more, for one of your posts, several to compare, or all; in all, in a period or day by day. Also for the posts of a Page you're super admin of | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES`, and for its videos `LINKEDIN_READ_PAGES` too |
+| `linkedin_get_post_statistics` | Impressions, members reached, reactions, comments, reposts, video plays and more, of one, several or all of your posts or of those of a Page you're super admin of; in all, in a period or day by day | `LINKEDIN_STATISTICS`; for a Page, `LINKEDIN_LIST_PAGES`, and for its videos `LINKEDIN_READ_PAGES` too |
 | `linkedin_get_followers` | How many people follow you, and how many are new in a period or day by day | `LINKEDIN_PROFILE_STATISTICS` |
-| `linkedin_comment_on_post` | Comments on a post, or replies to a comment, with an image if you like | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_edit_comment`, `linkedin_delete_comment` | Changes or deletes a comment or reply you made | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment; or takes that back | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
-| `linkedin_set_commenting` | Turns comments on your post off, which [deletes those it has](docs/usage.md#comments-and-pages), or on again | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_comment_on_post`, `linkedin_edit_comment`, `linkedin_delete_comment` | Comments on a post or replies to a comment, with an image if you like, and changes or deletes that | `LINKEDIN_COMMENTS` or `LINKEDIN_PAGES` |
+| `linkedin_react_to_post`, `linkedin_remove_reaction` | Like, celebrate, support, love, insightful or funny, on a post or a comment; or takes that back | the same |
+| `linkedin_set_commenting` | Turns comments on your post off, which [deletes those it has](docs/usage.md#comments-and-pages), or on again | the same |
 | `linkedin_list_pages` | The Pages you have a role on, with their names and IDs | `LINKEDIN_LIST_PAGES` |
 | `linkedin_get_page_followers`, `linkedin_get_page_visits` | How many follow a Page you're super admin of, how many are new and [what they have in common](docs/usage.md#followers-and-page-visits); how often it was looked at, and by how many; in a period or day by day | `LINKEDIN_LIST_PAGES` |
-| `linkedin_list_page_posts`, `linkedin_list_page_comments`, `linkedin_list_page_reactions` | The posts of a Page you administer; the comments on one, or the replies to a comment; the reactions to either, and how many there are of each kind | `LINKEDIN_READ_PAGES` |
+| `linkedin_list_page_posts`, `linkedin_list_page_comments`, `linkedin_list_page_reactions` | The posts of a Page you administer; the comments on one, or the replies to a comment; the reactions to either, and how many of each kind | `LINKEDIN_READ_PAGES` |
 | `linkedin_auth_status` | Whether LinkedIn is connected, as whom and until when, and how to turn on what is off | no sign-in |
 | `linkedin_login`, `linkedin_logout` | Opens LinkedIn's sign-in page in your browser and waits for your approval; deletes the stored token | local mode |
 
-"Local mode" means that the connector runs on your own computer, for Claude Desktop or Claude Code. The usage guide
-[compares it with a remote server](docs/usage.md#local-mode-or-a-remote-server).
+"Local mode" means that the connector runs on your own computer, for Claude Desktop or Claude Code,
+[not on a server](docs/usage.md#local-mode-or-a-remote-server).
 
 Before anything is published, edited, commented, reacted to or deleted, you are asked once, with the exact text: by the
-connector in apps that can show its question, and elsewhere [by Claude](docs/usage.md#approving-a-post). Some apps also
-have a menu of [ready-made requests](docs/usage.md#3-ask-claude).
+connector or, in apps that can't show its question, [by Claude](docs/usage.md#approving-a-post).
 
 **Comments, reactions, Pages and statistics** need LinkedIn's **Community Management API** product; with any of them on,
-signing in fails without it. It takes a second LinkedIn app, which then does for signing in and posting too:
+signing in fails without it. LinkedIn gives it
+[only to an app without other products](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide),
+so it takes a second app, which then does for signing in and posting too:
 
-1. Create another app, and on its **Products** tab request only that product: LinkedIn gives it
-   [only to an app without others](https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide),
-   so not to the one of the quick start.
-2. LinkedIn reviews the request first. It
+1. Create the app, and on its **Products** tab request only that product. LinkedIn reviews the request: it
    [takes only registered organizations](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-api-migration-guide),
    for commercial use, and asks for a business email address.
-3. Add the redirect URL to that app as well, and give the connector its Client ID and Client Secret instead.
+2. Add the redirect URL to it as well, and give the connector its Client ID and Client Secret instead.
+3. Turn on what you want below and sign in again. Claude is only offered the tools of what is on, but can tell you how
+   to turn on the rest.
 
-**Nobody has confirmed yet that this works.** The connector asks such an app for exactly the permissions that LinkedIn
-[lists for the product](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access), but it was never tried
-with a real one. If you have one, please say in
-[issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) whether signing in works.
-
-LinkedIn doesn't tell such an app your email address. So on a remote server, `LINKEDIN_ALLOWED_MEMBERS` then takes member
-IDs.
-
-Once you have the product, turn on what you want and sign in again. Claude is only offered the tools of features that
-are on, but can tell you how to turn on the others.
+**Nobody has confirmed yet that this works**, as the connector was never tried with such an app, though it asks for
+exactly the permissions that LinkedIn
+[lists for the product](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access). If you have one, please
+say in [issue 184](https://github.com/adamw7/claude-linkedin-connector/issues/184) whether signing in works.
 
 | In the Claude Desktop extension's settings | For `setup` | Elsewhere | Adds the scope |
 |---|---|---|---|
@@ -110,9 +100,9 @@ are on, but can tell you how to turn on the others.
 | **Profile statistics** | `--profile-statistics` | `LINKEDIN_PROFILE_STATISTICS=true` | `r_member_profileAnalytics` |
 | **Read my LinkedIn Pages** | `--read-pages` | `LINKEDIN_READ_PAGES=true` | `r_organization_social`, `r_organization_social_feed` |
 
-LinkedIn's permission for **List my LinkedIn Pages** also covers changing your Pages. The connector only reads with it,
-but leave it off if you'd rather not grant that, and [give a Page's ID](docs/usage.md#comments-and-pages) to post as it.
-That for **Profile statistics** also covers who looked at your profile, which the connector doesn't read.
+LinkedIn's permission for **List my LinkedIn Pages** also covers changing your Pages, and that for **Profile
+statistics** who looked at your profile. The connector does neither. To post as a Page without granting the first,
+[give its ID](docs/usage.md#comments-and-pages).
 
 ## Other ways to install locally
 
@@ -122,14 +112,13 @@ All of these need Node.js 24 or later.
   `npx -y claude-linkedin-connector` runs it without installing
   ([npm page](https://www.npmjs.com/package/claude-linkedin-connector)). Releases have
   [provenance](https://docs.npmjs.com/generating-provenance-statements), which `npm audit signatures` checks.
-- **As a Claude Code plugin,** which brings the [skill](docs/usage.md#fewer-steps-with-a-skill) too: in Claude Code, run
+- **As a Claude Code plugin,** with the [skill](docs/usage.md#fewer-steps-with-a-skill): in Claude Code, run
   `/plugin marketplace add adamw7/claude-linkedin-connector`, then `/plugin install linkedin@claude-linkedin-connector`,
-  and enter the Client ID and Client Secret when it asks. Don't also run `setup`, or Claude Code has the connector
-  twice.
+  and enter the Client ID and Client Secret. Don't also run `setup`, or Claude Code has the connector twice.
 - **From the [MCP Registry](https://registry.modelcontextprotocol.io):** apps that install from it find the connector as
   `io.github.adamw7/claude-linkedin-connector`, and run the npm package.
 - **Claude Code, from a clone:** `git clone https://github.com/adamw7/claude-linkedin-connector.git`, then
-  `npm run setup` in it, with the options of the npm package's `setup` after `--`.
+  `npm run setup` in it, with any setup options after `--`.
 - **Claude Code, by hand:** `npm ci` in a clone builds `dist/`, then
 
   ```sh
@@ -162,9 +151,9 @@ with `--yes` and that option, e.g. `--yes --comments`: it keeps the others.
 
 **Signing in from a terminal** works too: `npx claude-linkedin-connector@latest login` (or `node dist/index.js login`),
 `status` and `logout`. They use the settings of Claude Code or, if you added the connector there by hand, Claude
-Desktop, unless the terminal has a Client ID or access token of its own. With the extension or the plugin, which keep
-their settings to themselves, set the environment variables for `login`. `login --no-browser` prints the link instead
-of opening it. To skip signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
+Desktop, unless the terminal has a Client ID or access token of its own. They can't read those of the extension or the
+plugin: set the environment variables instead. `login --no-browser` prints the link instead of opening it. To skip
+signing in, set `LINKEDIN_ACCESS_TOKEN` to a token from LinkedIn's developer portal.
 
 ## Updating and uninstalling
 
@@ -188,11 +177,11 @@ remove your app under LinkedIn's
 
 ## Remote server
 
-Remote mode is for Claude on the web, desktop and mobile, as a custom connector. Run the Docker image on a host with a
-public HTTPS URL:
+For Claude on the web, desktop and mobile, as a custom connector. Run the Docker image on a host with a public HTTPS
+URL:
 
 ```sh
-openssl rand -base64 32   # once: the SERVER_SECRET that seals tokens; keep it with your other secrets
+openssl rand -base64 32   # once: the SERVER_SECRET. Keep it with your other secrets: changing it disconnects everyone
 docker run -p 3000:3000 \
   -e LINKEDIN_CLIENT_ID=your-client-id \
   -e LINKEDIN_CLIENT_SECRET=your-client-secret \
@@ -203,8 +192,7 @@ docker run -p 3000:3000 \
   ghcr.io/adamw7/claude-linkedin-connector:latest
 ```
 
-Changing `SERVER_SECRET` disconnects everyone. Without Docker, set the same variables and run
-`HOST=0.0.0.0 node dist/index.js http`. Then:
+Without Docker, set the same variables and run `HOST=0.0.0.0 node dist/index.js http`. Then:
 
 1. Add `https://linkedin-mcp.example.com/oauth/callback` to your LinkedIn app's redirect URLs.
 2. In Claude, open **Settings → Connectors → Add custom connector** and enter `https://linkedin-mcp.example.com/mcp` (on
@@ -229,43 +217,39 @@ Kubernetes.
 - **Attachments:** a post has one kind, with [size and format limits](docs/usage.md#attachments). Claude can't pass on
   files attached in the chat: [give a file or a link](docs/usage.md#files-claude-can-use) instead. In remote mode, media
   sent as `data:` URIs is limited to about 20 MB per request.
-- **Comments:** Claude can reply or react to a comment whose link you give it. It finds others' comments by itself only
-  on a Page you're super admin of.
-- **Rate limits:** LinkedIn has daily ones per member and per app, which reset at midnight UTC.
+- **Comments:** Claude can reply or react to one whose link you give it, and finds others' by itself only on a Page
+  you're super admin of.
+- **Rate limits:** LinkedIn's daily ones, per member and per app, reset at midnight UTC.
 
 ## Troubleshooting
 
-The connector's error messages say how to fix what they report. If you use Claude Code, let `doctor` check your
-settings, LinkedIn app, sign-in, folders and data export, which changes nothing:
+The connector's error messages say how to fix what they report. With Claude Code, `doctor` checks your settings,
+LinkedIn app, sign-in, folders and data export, and changes nothing:
 
 ```sh
 npx claude-linkedin-connector@latest doctor
 ```
 
-It can't read the settings of the Claude Code plugin or the Claude Desktop extension, which keep them to themselves. If you
-use one of those, ask Claude "Am I connected to LinkedIn?" instead.
-
-For a remote server, run [`doctor` in its container](docs/deployment.md#checking-it). For the rest:
+It can't read the settings of the Claude Code plugin or the Claude Desktop extension: with those, ask Claude "Am I
+connected to LinkedIn?" instead. For a remote server, run [`doctor` in its container](docs/deployment.md#checking-it).
+For the rest:
 
 | Problem | Fix |
 |---|---|
-| `Node.js 24 or later is required`, or a `SyntaxError` as soon as the connector starts | Install the LTS release from [nodejs.org](https://nodejs.org) and open a new terminal; `node --version` shows the one in use. Then run setup again, or restart Claude |
+| `Node.js 24 or later is required`, or a `SyntaxError` as soon as the connector starts | Install the LTS release from [nodejs.org](https://nodejs.org) and open a new terminal (`node --version` shows the one in use). Then run setup again, or restart Claude |
 | LinkedIn shows an error instead of asking you to approve, e.g. that the redirect URI doesn't match | On the app's **Auth** tab, add the exact callback URL (scheme, host, port, path) and check the Client ID |
 | After you approve, the browser says that `localhost` can't be reached | The connector runs on another computer than your browser, e.g. over SSH. Paste the whole address of that page into the chat, or into the terminal if you signed in there |
 | Signing in again keeps the same LinkedIn account | LinkedIn takes whoever is signed in to linkedin.com in your browser: sign out there first |
-| Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | An email only matches the account's primary email, once LinkedIn has verified it, and never with [what needs the Community Management API](#tools). Add the member ID they are told instead (also the `member` of the `member_not_allowed` log entry) and restart |
-| `Could not reach LinkedIn`, or link previews and linked files fail, on a company network | See [Behind a company proxy](#behind-a-company-proxy) |
-| `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of certificates` | Remove that variable where the connector is started, or from your computer's environment. On a company network, set `NODE_EXTRA_CA_CERTS` [instead](#behind-a-company-proxy) |
-| Remote connections fail after a restart | Set a fixed `SERVER_SECRET` |
-| Some requests fail with `502` behind a proxy or load balancer | Set `KEEP_ALIVE_TIMEOUT` above the proxy's upstream idle timeout ([details](docs/deployment.md#behind-your-own-proxy)) |
-| `Too many requests` (429) for everyone at once | The server is behind a proxy without `TRUST_PROXY`, so all clients share one address |
+| Someone listed in `LINKEDIN_ALLOWED_MEMBERS` by email is refused | List the member ID they are told instead and restart. Emails [don't always match](docs/deployment.md#how-sign-in-works) |
+| `Could not reach LinkedIn`, or link previews and linked files fail, on a company network; or `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of certificates` | See [Behind a company proxy](#behind-a-company-proxy) |
+| Connections to a remote server fail after a restart, requests fail with `502`, or everyone gets `429` (`Too many requests`) at once | Keep `SERVER_SECRET` the same, raise `KEEP_ALIVE_TIMEOUT`, or set `TRUST_PROXY`: see the [checklist](docs/deployment.md#checklist) |
 
-In local mode, the connector also notes which tool calls failed and how, with LinkedIn's ID for the request if it gave one,
-but never the text of a post. Claude Desktop keeps that in its `mcp*.log` files, in `~/Library/Logs/Claude` on macOS and
+In local mode, the connector also logs which tool calls failed and how, with LinkedIn's ID for the request if it gave
+one, but never the text of a post. Claude Desktop keeps that in `mcp*.log`, in `~/Library/Logs/Claude` on macOS and
 `%APPDATA%\Claude\logs` on Windows. For a remote server, see [its log](docs/deployment.md#monitoring).
 
-If none of this helps, [report the problem](https://github.com/adamw7/claude-linkedin-connector/issues/new/choose). You
-can ask questions there too.
+If none of this helps,
+[report the problem or ask](https://github.com/adamw7/claude-linkedin-connector/issues/new/choose).
 
 ## Configuration
 
@@ -274,17 +258,16 @@ ones. Elsewhere, set them where the connector is started, such as under `env` in
 [Claude's configuration](#other-ways-to-install-locally).
 
 [`.env.example`](.env.example) is a template for a `.env` file, which the connector doesn't load by itself. In a clone,
-Node.js does it for the commands you run in a terminal: `node --env-file=.env dist/index.js status`, or `login`,
-`doctor` or `http`. For a remote server, Docker Compose loads
-[one of its own](docs/deployment.md#docker-compose-with-automatic-https).
+have Node.js do it: `node --env-file=.env dist/index.js status` (or `login`, `doctor` or `http`). For a remote server,
+Docker Compose loads [one of its own](docs/deployment.md#docker-compose-with-automatic-https).
 
 ### Both modes
 
 | Variable | Default | Description |
 |---|---|---|
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | | Your LinkedIn app's Client ID and Primary Client Secret (required, except with `LINKEDIN_ACCESS_TOKEN`) |
-| `LINKEDIN_COMMENTS`, `LINKEDIN_PAGES`, `LINKEDIN_LIST_PAGES`, `LINKEDIN_STATISTICS`, `LINKEDIN_PROFILE_STATISTICS`, `LINKEDIN_READ_PAGES` | `false` | `true` turns on [what needs the Community Management API](#tools) |
-| `LINKEDIN_SCOPES` | `openid profile email w_member_social`; with one of the six settings above, `r_basicprofile w_member_social` | Permissions to request; also decides which tools are offered. Those six settings add to it |
+| `LINKEDIN_COMMENTS`, `LINKEDIN_PAGES` and [four more](#tools) | `false` | `true` turns on what needs the Community Management API |
+| `LINKEDIN_SCOPES` | `openid profile email w_member_social`; with one of the six above, `r_basicprofile w_member_social` | Permissions to request, to which those six add; also decides which tools are offered |
 | `LINKEDIN_ASK_APPROVAL` | `true` | The connector itself [asks for your OK](docs/usage.md#approving-a-post) before it publishes, edits or deletes. `false` leaves asking to Claude (`--no-ask-approval` for `setup`) |
 | `LINKEDIN_LANGUAGE` | That of your LinkedIn profile, and of the browser for the pages of a remote server | The language of that question, and of those pages: `de`, `en`, `es`, `fr`, `it`, `nl`, `pl` or `pt` |
 | `LINKEDIN_API_VERSION` | `202609` | `LinkedIn-Version` header (YYYYMM); if LinkedIn retires it, the connector uses the closest version it still has |
@@ -305,14 +288,14 @@ Node.js does it for the commands you run in a terminal: `node --env-file=.env di
 In local mode, the connector keeps these files in `~/.config/claude-linkedin-connector/` (under `$XDG_CONFIG_HOME`
 instead of `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows), readable only by you:
 
-- `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it. Since your last sign-in with version
-  0.8 or later, it is encrypted, with a key in the macOS Keychain, in the keyring on Linux (with `secret-tool`, from the
-  package `libsecret-tools` or `libsecret`), or by your account's data protection on Windows. A copy, such as one in a
+- `token.json`: the LinkedIn token, which lasts 60 days. Signing out deletes it. If you last signed in with version 0.8
+  or later, it is encrypted, with a key in the macOS Keychain, in the keyring on Linux (with `secret-tool`, from the
+  package `libsecret-tools` or `libsecret`), or by your account's data protection on Windows. A copy, such as in a
   backup, is then of no use, but programs you run yourself can still ask for the key. Without a keychain, as on many
-  servers, the token isn't encrypted; `status` says which it is.
+  servers, it isn't encrypted; `status` says which it is.
 - `posts.json`: the last 1,000 posts and 1,000 comments you published, with their text, what you last changed or deleted
   among your others, and the companies you tagged. Delete it to make the connector forget them.
-- `drafts.json`: your [drafts](docs/usage.md#drafts), if you saved any.
+- `drafts.json`: your [drafts](docs/usage.md#drafts).
 - `statistics.json`: the [statistics](docs/usage.md#how-your-posts-did) LinkedIn gave in the past hour, when you last
   asked for some.
 - `update.json`: the newest version of the connector, and when that was last looked up.
@@ -336,8 +319,7 @@ instead of `~/.config` if set; `%APPDATA%\claude-linkedin-connector\` on Windows
 | `KEEP_ALIVE_TIMEOUT` | `65` | Seconds idle connections stay open; keep it above your proxy's upstream idle timeout |
 
 `LINKEDIN_CLIENT_SECRET`, `SERVER_SECRET` and `SERVER_SECRET_PREVIOUS` can also be read from a file, such as a mounted
-Docker or Kubernetes secret: set `LINKEDIN_CLIENT_SECRET_FILE` (and so on) to its path instead. A trailing newline is
-ignored.
+Docker or Kubernetes secret: set `LINKEDIN_CLIENT_SECRET_FILE` (and so on) to its path. A trailing newline is ignored.
 
 ### Behind a company proxy
 
@@ -353,15 +335,15 @@ NO_PROXY=localhost,127.0.0.1
 Without the first, Node.js ignores the others. Link previews and linked files also need Node.js 24.5 or later, and a
 computer that can look up the sites' names (DNS) itself, as the connector checks that they don't lead into your network.
 A proxy that inspects TLS connections has to support TLS 1.3; add its certificate with
-`NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. The connector doesn't run with `NODE_TLS_REJECT_UNAUTHORIZED=0`, with which
-anyone on the network could read your LinkedIn token.
+`NODE_EXTRA_CA_CERTS=/path/to/ca.pem`, and remove `NODE_TLS_REJECT_UNAUTHORIZED=0`, with which the connector doesn't
+run: anyone on the network could read your LinkedIn token.
 
 ## Development
 
-`npm ci`, then `npm run check` (typecheck and tests). [`docs/development.md`](docs/development.md) covers tests, merging
-and releasing; [`docs/architecture.md`](docs/architecture.md) has the code layout and C4 diagrams.
-[`CONTRIBUTING.md`](CONTRIBUTING.md) says where to report problems and suggest changes. Report vulnerabilities as
-described in [`SECURITY.md`](SECURITY.md).
+`npm ci`, then `npm run check` (typecheck, linter and tests). [`docs/development.md`](docs/development.md) covers tests,
+merging and releasing, and [`docs/architecture.md`](docs/architecture.md) the code layout, with C4 diagrams. To report a
+problem or suggest a change, see [`CONTRIBUTING.md`](CONTRIBUTING.md); for vulnerabilities,
+[`SECURITY.md`](SECURITY.md).
 
 ## License
 

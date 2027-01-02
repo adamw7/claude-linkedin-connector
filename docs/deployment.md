@@ -1,6 +1,6 @@
 # Deploying the remote server
 
-How to run the connector in production as a remote MCP server, a custom connector in Claude. The README says how to
+How to run the connector in production, as a custom connector in Claude. The README says how to
 [add it to Claude](../README.md#remote-server) and lists [every setting](../README.md#configuration). You need:
 
 - a [LinkedIn app](../README.md#quick-start) with `https://<your-domain>/oauth/callback` among its redirect URLs;
@@ -58,8 +58,7 @@ Caddy is published on the host, and it accepts TLS 1.3 only; the connector runs 
 
 - **To update**, set `CONNECTOR_IMAGE` in `.env` to the new version (or keep `latest`) and run
   `docker compose pull && docker compose up -d`.
-- **For your own build**, run `docker build -t claude-linkedin-connector ..` in `deploy/` and set
-  `CONNECTOR_IMAGE=claude-linkedin-connector`.
+- **For [your own build](#the-image)**, set `CONNECTOR_IMAGE=claude-linkedin-connector`.
 
 ## Kubernetes
 
@@ -156,7 +155,7 @@ serves.
 
 Any platform that runs a container behind an HTTPS URL works, such as Fly.io, Render, Railway, Cloud Run or Azure
 Container Apps. Go by the [checklist](#checklist), keep the secrets in the platform's secret store, and set `PORT` if it
-expects a port other than 3000. The server keeps no state, so scaling to zero is fine.
+expects one other than 3000. The server keeps no state, so scaling to zero is fine.
 
 ## Behind your own proxy
 
@@ -164,8 +163,8 @@ Have a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
 
 - pass the original `Host` header through and set `X-Forwarded-For`;
 - accept TLS 1.3 only, as the connector's own outbound connections do (in nginx: `ssl_protocols TLSv1.3`);
-- let request bodies through uncompressed and with their `Content-Length`, up to 30 MB on `/mcp` (media sent inline) and
-  100 MB on `/upload` ([the upload page](#the-upload-page)): without one, the server refuses those on `/upload`, and
+- let request bodies through uncompressed, up to 30 MB on `/mcp` (media sent inline) and 100 MB on
+  [`/upload`](#the-upload-page), and with their `Content-Length`: without one, the server refuses all on `/upload`, and
   those of more than 256 KB on `/mcp`;
 - keep idle connections to the server open for less than `KEEP_ALIVE_TIMEOUT` (65 s by default):
 
@@ -175,8 +174,8 @@ Have a reverse proxy or load balancer other than the Caddy of [`deploy/`](../dep
   | Caddy | 2 minutes | Lower it, as [`deploy/Caddyfile`](../deploy/Caddyfile) does |
   | Google Cloud load balancers | 10 minutes | Set `KEEP_ALIVE_TIMEOUT=620` |
 
-If `PUBLIC_URL` has no port, the server tells browsers to open its domain over HTTPS only, for a year
-(`Strict-Transport-Security`), on all ports. So give it a domain of its own, or have your proxy remove that header.
+If `PUBLIC_URL` has no port, the server tells browsers to open its domain over HTTPS only, for a year and on all ports
+(`Strict-Transport-Security`). So give it a domain of its own, or have your proxy remove that header.
 
 If the server itself reaches the internet only through a proxy, see
 [Behind a company proxy](../README.md#behind-a-company-proxy).
@@ -184,27 +183,21 @@ If the server itself reaches the internet only through a proxy, see
 ## Checking it
 
 `doctor` looks at a server the way Claude reaches it, and says what to fix. It changes nothing and signs nobody in. Run
-it in the server's container, where it has the same settings:
+it in the server's container, which has the settings:
 
 ```sh
 docker compose exec connector node dist/index.js doctor                 # in deploy/
 kubectl exec deploy/linkedin-connector -- node dist/index.js doctor     # on Kubernetes
 ```
 
-It checks that
-
-- the settings are complete, and LinkedIn accepts the Client ID and Client Secret;
-- the connector answers at `PUBLIC_URL`, with a certificate Claude accepts and over TLS 1.3, and was started with that
-  address;
-- your proxy refuses TLS 1.2;
-- your proxy passes on the `Host` header and all paths, and lets a request with a photo in it through;
-- all replicas have the same `SERVER_SECRET` and version;
-- `TRUST_PROXY` is the number of proxies there are: with fewer, all clients share one rate limit, and with more, anyone
-  can get around it.
+It checks the settings and the LinkedIn app, that the connector answers at `PUBLIC_URL` with a certificate Claude
+accepts, that [your proxy](#behind-your-own-proxy) takes TLS 1.3 only and lets through what it should, and that all
+replicas have the same `SERVER_SECRET` and version. It also compares `TRUST_PROXY` with the number of proxies there are:
+with fewer, all clients share one rate limit, and with more, anyone can get around it.
 
 For the last two, it asks the server at `/doctor`, which answers only whoever has its `SERVER_SECRET`. If the server
-can't reach its own public address, run the same image with the same settings on another computer, with
-`node dist/index.js doctor` as its command.
+can't reach its own public address, run `node dist/index.js doctor` in the same image with the same settings on another
+computer.
 
 ## How sign-in works
 
@@ -212,16 +205,15 @@ The server is its own small OAuth 2.1 authorization server, as Claude expects of
 sign-in itself to LinkedIn:
 
 - **Connecting:** Claude registers through dynamic client registration (or a client ID metadata document), then sends
-  you to `/authorize`, whose consent screen names the application and where it will redirect, and then to LinkedIn.
-  Codes require PKCE (S256), expire after 5 minutes and are single-use.
+  you to `/authorize`, whose consent screen names the application and where it will redirect, and on to LinkedIn. Codes
+  require PKCE (S256), expire after 5 minutes and are single-use.
 - **Tokens:** the server encrypts LinkedIn's token with `SERVER_SECRET` (AES-256-GCM) inside the access token it issues
   to Claude for `/mcp`, and never stores it. So any replica with the same secret can serve any request.
 - **Who may connect:** by default only Claude's callback URLs and localhost redirects may register, and only the
-  accounts in `LINKEDIN_ALLOWED_MEMBERS` can connect. The list is checked on every request, so removing someone (and
-  restarting) cuts them off. Anyone refused is told their member ID, which linkedin.com shows nowhere, to have it added.
-  An email only matches an account's primary email, once LinkedIn has verified it.
-  With [what needs the Community Management API](../README.md#tools) turned on, LinkedIn tells no email addresses: list
-  member IDs. Someone who isn't on the list is told theirs when they try to connect.
+  accounts in `LINKEDIN_ALLOWED_MEMBERS` can connect. That is checked on every request, so removing someone (and
+  restarting) cuts them off. An email only matches an account's primary one, once LinkedIn has verified it, and none
+  does with [what needs the Community Management API](../README.md#tools): list member IDs then. linkedin.com shows
+  those nowhere, so anyone refused is told theirs.
 - **Reconnecting:** Claude asks you to reconnect when the access token expires with LinkedIn's, after at most 60 days,
   or when LinkedIn stops accepting it earlier, e.g. because you removed the app's access: the call that finds out fails,
   and later requests get `401`. Approved partners' apps get refresh tokens from LinkedIn, with which Claude renews the
@@ -229,17 +221,16 @@ sign-in itself to LinkedIn:
 - **Ending a connection:** a client can do so at `/revoke` (RFC 7009). The server remembers that in memory only, so
   another replica, or the server after a restart, still accepts the token (or renews it). To cut someone off for good,
   take them off `LINKEDIN_ALLOWED_MEMBERS`, or change `SERVER_SECRET` for everyone. LinkedIn's own token inside, which
-  the client can't read, stays valid until it expires or you remove the app's access on LinkedIn: apps have no
-  documented way to revoke one.
+  the client can't read, lasts until it expires or you remove the app's access on LinkedIn.
 
 ## The upload page
 
-As a remote server can't read files on people's devices, nor Claude pass on what is attached to a chat,
-`linkedin_get_upload_link` gives them a link to `<PUBLIC_URL>/upload`. The server checks the files they pick there and
+A remote server can't read files on people's devices, nor Claude pass on what is attached to a chat. So
+`linkedin_get_upload_link` gives them a link to `<PUBLIC_URL>/upload`, where the server checks the files they pick and
 passes them straight on to LinkedIn.
 
 - **It is in the language of the browser**, or the one `LINKEDIN_LANGUAGE` names, as is the consent screen. Only what is
-  wrong with a file is said in English.
+  wrong with a file is in English.
 - **The server keeps nothing.** The LinkedIn token is sealed with `SERVER_SECRET` in the link, so any replica can take
   the files.
 - **The link works for 30 minutes**, or until the client [ends the connection](#how-sign-in-works) or the member is
@@ -247,8 +238,8 @@ passes them straight on to LinkedIn.
   publish nor read anything.
 - **It stays out of your logs.** The sealed part follows a `#`, which browsers don't send; the page sends it in the
   header `X-Upload-Ticket`, which you shouldn't log.
-- **For each file, people get a receipt** to paste into the chat, signed for their account and the file's name: nobody
-  else can use it.
+- **For each file, people get a receipt** to paste into the chat, which only works for their account and that file's
+  name.
 
 ## Rotating `SERVER_SECRET`
 
@@ -268,15 +259,12 @@ rolling updates are fine. On `SIGTERM` the server finishes the requests in fligh
 **To scale**, run any number of replicas with the same `SERVER_SECRET` behind a load balancer, without sticky sessions.
 Each keeps these to itself, in memory:
 
-- **The [statistics](../README.md#tools) LinkedIn gave in the past hour**, so another may ask LinkedIn for the same
-  again.
 - **Rate limits**, so each allows the full `RATE_LIMIT_OAUTH` and `RATE_LIMIT_MCP`. Over the limit, the server answers
   `429` with `Retry-After`.
-- **The files behind links and the photos it converted of the past ten minutes**, for each account apart, so another
-  downloads and converts them again.
-- **Which authorization codes were used.** A stolen code still can't be used without the PKCE verifier only the client
-  has.
-- **Which refresh tokens were replaced.** One that comes back more than a minute after its use, as if somebody had
+- **What others then have to get again**: the [statistics](../README.md#tools) LinkedIn gave in the past hour and, for
+  each account apart, the files behind links and the photos it converted of the past ten minutes.
+- **Which authorization codes were used**, and which refresh tokens were replaced. A stolen code still takes the PKCE
+  verifier only the client has. A replaced refresh token that comes back after more than a minute, as if somebody had
   copied it, ends the connection, but only on the replica that replaced it.
 - **Which connections were ended** at [`/revoke`](#how-sign-in-works).
 
@@ -287,27 +275,26 @@ documents twice while they are being sent. `MEDIA_MEMORY` (100 MB by default) li
 Others wait up to 20 seconds for their turn, and are then told that the connector is busy and that nothing was
 published.
 
-**Files on their way from [the upload page](#the-upload-page)** have 150 MB of their own, as they can take minutes over a
-slow connection: posts made in Claude never wait for them, and only the copy of an image or document that is made to send
-it on counts for `MEDIA_MEMORY`. One account can have 100 MB of them under way, so that there is always some left for
-others. A file of which nothing comes for 30 seconds is given up.
+**Files on their way from [the upload page](#the-upload-page)** have 150 MB of their own, so posts made in Claude never
+wait for them: only the copy of an image or document that is made to send it on counts for `MEDIA_MEMORY`. One account
+can have 100 MB of them under way, which leaves some for others. A file of which nothing comes for 30 seconds is given
+up.
+
+**Files sent inline**, in the request itself, have a limit too: requests of more than 256 KB are only read while those
+under way have at most 40 MB together. Others wait up to 20 seconds and then get `503`. An account that has 30 MB under
+way or waiting gets `429` for more.
 
 **Give the container about 900 MB more than `MEDIA_MEMORY`**, and raise both if people often post large videos at the
 same time. The rest is for
 
 - Node.js itself, which frees what it has sent only a little later;
-- one image at a time that is converted (HEIC or WebP of up to 12 megapixels, AVIF of up to 8) or made smaller for
-  Claude to look at, which takes up to 375 MB for some seconds, or 800 MB for an AVIF image that is partly see-through
-  and keeps its colors in full (4:4:4). One that would take more, whatever size it says it has, is refused;
+- one image at a time that is converted or made smaller for Claude to look at, which takes up to 375 MB for some
+  seconds, or 800 MB for some AVIF images. One that would take more, whatever size it says it has, is refused;
 - up to 50 MB of files behind links and of converted photos, kept until their post is published, or for ten minutes
-  after their last use, so that publishing doesn't download and convert those of the preview again.
+  after their last use.
 
-[`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts at
-once with a video of 95 MB each, 25 accounts sending 25 MB inline and 6 uploading 95 MB on the page took up to 760 MB.
-
-**Files sent inline**, in the request itself, have a limit of their own: requests of more than 256 KB are only read
-while those under way have at most 40 MB together. Others wait up to 20 seconds and then get `503`, and an account that
-has 30 MB under way or waiting gets `429` for more, so that one that sends slowly leaves room for others.
+[`deploy/`](../deploy) limits it to 1 GB, which `CONNECTOR_MEMORY` in `.env` changes. With the defaults, 14 posts with a
+95 MB video, 25 accounts sending 25 MB inline and 6 uploads of 95 MB on the page, all at once, took up to 760 MB.
 
 ## Monitoring
 
@@ -320,8 +307,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `http_request` | info, error for 5xx | One per request except health checks: method, path, status, duration, client IP, the `member` if signed in, request ID; `aborted` if the client left before the answer was complete, e.g. as a tool call took too long (without a status if it hadn't begun) |
 | `host_refused` | warn | A request got `403` as its `Host` header, `host`, is not in `ALLOWED_HOSTS`. If every request does, your proxy sends a name of its own instead |
 | `member_authorized` / `member_not_allowed` | info / warn | Someone finished connecting, or was refused by `LINKEDIN_ALLOWED_MEMBERS`: add the `member` ID to let them in, or without one, see `linkedin_userinfo_failed` |
-| `member_disconnected` | info | A client ended someone's connection at `/revoke` |
-| `member_renewed` | info | LinkedIn renewed someone's connection |
+| `member_disconnected` / `member_renewed` | info | A client ended someone's connection at `/revoke`; or LinkedIn renewed it |
 | `linkedin_refresh_failed` | warn | LinkedIn didn't renew a connection. After `invalid_request` or `invalid_grant`, Claude asks the member to reconnect; after anything else, such as a network failure, it can try again |
 | `linkedin_token_rejected` | warn | LinkedIn no longer accepts someone's token; Claude asks them to reconnect |
 | `file_uploaded` / `upload_failed` | info / warn | A file was uploaded on the [upload page](#the-upload-page), or refused: its kind and size, the member and the kind of failure |
@@ -331,7 +317,7 @@ The server writes one JSON object per line to stderr, with `time`, `level` (`inf
 | `linkedin_sign_in_failed` | warn, info if the user cancelled | LinkedIn sent someone back without signing them in: its error code, e.g. `user_cancelled_login`, or `missing_code` if it gave none |
 | `linkedin_token_exchange_failed` | warn | LinkedIn rejected a sign-in, often for a wrong client secret or redirect URL, or couldn't be reached (see the error's `cause`, and the `errors` in that for each address tried) |
 | `linkedin_userinfo_failed` | warn | LinkedIn didn't say who signed in (the error has its HTTP status or the network failure), so they are refused, even if listed, unless `LINKEDIN_ALLOWED_MEMBERS` is `*` |
-| `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: turn the feature off until the app has that ([how to apply](../README.md#tools)). For another scope, add the product |
+| `linkedin_scope_not_authorized` | warn | LinkedIn refused a scope because the app lacks the product that grants it, e.g. `LINKEDIN_COMMENTS` without the Community Management API: turn the feature off until the app [has that](../README.md#tools). For another scope, add the product |
 | `mcp_error` | warn | A malformed or unsupported MCP request |
 | `unhandled_error`, `uncaught_exception`, `unhandled_rejection` | error | Bugs; please [report them](https://github.com/adamw7/claude-linkedin-connector/issues) |
 | `shutting_down`, `shutdown_timeout` | info, warn | Stopping; requests still running after `SHUTDOWN_TIMEOUT` were cancelled |
@@ -352,8 +338,7 @@ message, which can quote them. It also has
 
 Every log entry about a request has its ID as `requestId`, which the response has in the `X-Request-Id` header. If your
 proxy sends one, that is used, so its logs and the connector's line up. Entries about a failure on LinkedIn's side also
-have LinkedIn's ID, if it gave one, as `linkedinRequestId`: pass it on when you report the failure to LinkedIn's
-support.
+have LinkedIn's ID, if it gave one, as `linkedinRequestId`, for reporting the failure to LinkedIn's support.
 
 ### What to alert on
 

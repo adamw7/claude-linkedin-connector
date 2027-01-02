@@ -34,8 +34,8 @@ C4Context
 
 ## Level 2: Containers
 
-Local mode is a process Claude starts on the member's computer; remote mode is a stateless HTTP server that Claude reaches as a
-custom connector.
+Local mode is a process Claude starts on the member's computer; remote mode a stateless HTTP server that Claude reaches
+as a custom connector.
 
 ```mermaid
 C4Container
@@ -77,8 +77,8 @@ C4Container
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
 ```
 
-In remote mode the LinkedIn token never touches disk: it is sealed inside the access token the server issues to Claude; see
-[how sign-in works](deployment.md#how-sign-in-works).
+In remote mode the LinkedIn token never touches disk: it is
+[sealed inside the access token](deployment.md#how-sign-in-works) the server issues to Claude.
 
 ## Level 3: Components of the local MCP server
 
@@ -234,17 +234,17 @@ C4Component
 
 ## Module layering
 
-The code in `src/`, bottom to top; each layer may import only from layers below it, be it lazily, by a re-export or only a
-type. The test reads the layers from this table and the one in [`CLAUDE.md`](../CLAUDE.md): add a module that is in none of
-their folders to both.
+The code in `src/`, bottom to top; each layer may import only from layers below it, be it lazily, by a re-export or only
+a type. The test reads the layers from this table and the one in [`CLAUDE.md`](../CLAUDE.md): add a module that is in
+none of their folders to both.
 
 | Layer | Modules | Notes |
 |---|---|---|
 | Leaf | `errors.ts`, `version.ts`, `html.ts`, `paths.ts`, `user-folders.ts`, `json.ts`, `encryption.ts` | No project imports |
 | Network | `net/` | `safeFetch` refuses private and loopback addresses; no LinkedIn or MCP knowledge |
-| LinkedIn | `linkedin/` | REST client (`client.ts`: the endpoints; `rest.ts`: how requests are sent, tried again and answered), OAuth, API versions, text escaping, link previews, media (`media.ts`: what a file is by its content in `formats.ts`, the files on the user's computer in `local-files.ts`), the data export, text search (`search-text.ts`); the only code allowed to call the global `fetch`. `images.ts` converts each image in a thread of its own (`image-worker.ts`, with WebAssembly codecs); `kept-media.ts` keeps the results (`converted-images.ts`) and the files behind links (`downloads.ts`) for a while |
+| LinkedIn | `linkedin/` | REST client (`client.ts`: the endpoints; `rest.ts`: how requests are sent, tried again and answered), OAuth, API versions, text escaping, link previews, media (`media.ts`, with `formats.ts`: what a file is by its content; `local-files.ts`: those on the user's computer), the data export, text search (`search-text.ts`); the only code allowed to call the global `fetch`. `images.ts` converts each image in a thread of its own (`image-worker.ts`); `kept-media.ts` keeps the results (`converted-images.ts`) and the files behind links (`downloads.ts`) for a while |
 | Local auth, config | `auth/`, `config.ts` | Token storage, post history, drafts, statistics kept for a while, browser sign-in and the check for a new version; environment variables |
-| MCP | `mcp/` | Transport agnostic, so of `auth/` it loads only what both modes need (`hints.ts`, `member.ts`), and types. The tools in `tools/`, put together by `server.ts`, on what `toolkit.ts` gives them: running a call, the member's client, acting as them or a Page, uploads. Approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask) in their language (`wording/`), ready-made requests (`prompts.ts`), what Claude is to do about a result (`advice.ts`), counting how posts did (`post-statistics.ts`), memory for media (`media-budget.ts`) |
+| MCP | `mcp/` | Transport agnostic, so of `auth/` it loads only `hints.ts`, `member.ts` and types. `server.ts` puts together the tools in `tools/`, which are built on `toolkit.ts`: running a call, the member's client, acting as them or a Page, uploads. Approval by the user (`approval.ts`: in Claude's app, or by a code Claude passes on where the app can't ask) in their language (`wording/`), ready-made requests (`prompts.ts`), what Claude is to do about a result (`advice.ts`), counting how posts did (`post-statistics.ts`), memory for media (`media-budget.ts`) |
 | Remote | `remote/` | HTTP app, OAuth authorization server, client registration, upload page, logging, rate limits, turns for large requests; the only code allowed to use Express; never loads local sign-in or token storage, even through `mcp/` |
 | Diagnosis | `doctor.ts`, `server-doctor.ts` | What `doctor` checks: all layers of local mode; and a remote server, from outside (`net/probe.ts`) and, with its secret, by its own account (`remote/self-report.ts`) |
 | Composition root | `cli.ts` | CLI (`stdio`, `http`, `login`, `logout`, `status`, `doctor`, and `setup`, which runs `scripts/setup-claude-code.mjs`); imported only by `index.ts` |

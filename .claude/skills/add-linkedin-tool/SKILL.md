@@ -168,7 +168,7 @@ A new scope also needs all of these:
 - `mcpb/manifest.json`: `tools`, and `long_description` for a new kind of action. No test compares this list.
 - `CHANGELOG.md`: under `## [Unreleased]`, in `### Added`, `### Changed` or `### Fixed`. Say what users can do now, not
   which code changed. If the feature is itself unreleased, edit its entry instead of adding a fix.
-- `scripts/live-test.mjs`: a step for a new endpoint, undone afterwards, and `docs/development.md` for a new option.
+- `scripts/live-test.mjs`: a step for a new endpoint, undone afterwards, and its `--help` for a new option.
   Don't run it with options that sign in, upload or publish unless the user asks: it uses their real LinkedIn account.
 
 ## 6. Check
